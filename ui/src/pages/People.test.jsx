@@ -59,6 +59,26 @@ describe('People', () => {
     expect(zoya).toHaveValue('cousin')
   })
 
+  it('editing the match sends only the match, so the relationship is left alone', async () => {
+    mockApi.patch.mockResolvedValue({ ...PEOPLE[0], upi: 'meena.b' })
+    renderPeople()
+    await waitFor(() => expect(screen.getByText('Meena')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('meena'))
+    const box = screen.getByPlaceholderText('To help us better match')
+    fireEvent.change(box, { target: { value: 'meena.b' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalledWith('/people/p1', { upi: 'meena.b' }))
+  })
+
+  it('changing the relationship sends only the relationship', async () => {
+    mockApi.patch.mockResolvedValue({ ...PEOPLE[0], relationship: 'friend' })
+    renderPeople()
+    await waitFor(() => expect(screen.getByText('Meena')).toBeInTheDocument())
+    const [select] = screen.getAllByRole('combobox').filter(el => el.closest('tr'))
+    fireEvent.change(select, { target: { value: 'friend' } })
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalledWith('/people/p1', { relationship: 'friend' }))
+  })
+
   it('states what the figure counts and over what period', async () => {
     renderPeople()
     await waitFor(() => expect(screen.getByText('Meena')).toBeInTheDocument())
