@@ -131,6 +131,13 @@ describe('Dialog', () => {
     expect(opener).toHaveFocus()
   })
 
+  it('takes focus itself when it has no field, without a ring round the whole panel', () => {
+    render(<Dialog open title="T" onClose={() => {}}><button>Inside</button></Dialog>)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveFocus()
+    expect(dialog.className).toContain('focus:outline-none')
+  })
+
   it('locks the page from scrolling while open and lets go when the last one closes', () => {
     document.documentElement.style.overflow = ''
     const { rerender } = render(
