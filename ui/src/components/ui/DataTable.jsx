@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { cx } from './cx.js'
 
@@ -5,12 +6,12 @@ import { cx } from './cx.js'
  * A table that reads, sorts and opens from the keyboard.
  *
  *   <DataTable
- *     caption="Payments"                      // names the table; also names its scroll region
+ *     caption="Payments"                      // names the table (a visually hidden <caption>); its scroll region is labelled by it
  *     columns={[{ key: 'date', header: 'Date', sortable: true }, ...]}
  *     rows={payments}
  *     rowKey={p => p.id}
  *     sort={{ key: 'date', dir: 'desc' }} onSort={key => ...}
- *     onRowClick={p => open(p)} selectedKey={openId}
+ *     onRowClick={p => open(p)} selectedKey={openId}   // the open row gets aria-current
  *     stackBelow empty={<EmptyState ... />}
  *   />
  *
@@ -47,6 +48,7 @@ function SortIcon({ dir }) {
 export default function DataTable({
   caption, columns, rows, rowKey, sort, onSort, onRowClick, selectedKey, stackBelow = false, empty, className,
 }) {
+  const captionId = useId()
   if (!rows.length && empty) return empty
 
   const roles = stackBelow
@@ -62,15 +64,15 @@ export default function DataTable({
   return (
     <div
       role="region"
-      aria-label={caption}
+      aria-labelledby={captionId}
       tabIndex={onRowClick ? undefined : 0}
       className={cx('max-w-full overflow-x-auto', className)}
     >
       <table
         role={roles ? 'table' : undefined}
-        aria-label={caption}
         className={cx('w-full border-collapse text-sm', stack('max-sm:block'))}
       >
+        <caption id={captionId} className="sr-only">{caption}</caption>
         <thead role={roles ? 'rowgroup' : undefined} className={stack('max-sm:sr-only')}>
           <tr role={roles ? 'row' : undefined}>
             {columns.map(col => {
@@ -114,13 +116,13 @@ export default function DataTable({
                 key={key}
                 role={roles ? 'row' : undefined}
                 tabIndex={onRowClick ? 0 : undefined}
-                aria-selected={selected ? true : undefined}
+                aria-current={selected ? 'true' : undefined}
                 onClick={onRowClick ? event => openRow(event, row) : undefined}
                 onKeyDown={onRowClick ? event => {
                   if (event.key === 'Enter' && event.target === event.currentTarget) onRowClick(row)
                 } : undefined}
                 className={cx(
-                  'aria-selected:bg-active',
+                  'aria-[current=true]:bg-active',
                   onRowClick && 'cursor-pointer focus-visible:outline-offset-[-2px]',
                   stack('max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-rule max-sm:px-3 max-sm:py-2.5'),
                   'last:[&>*]:border-b-0',

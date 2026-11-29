@@ -131,6 +131,33 @@ describe('toasts stack, at most three', () => {
     expect(screen.queryByText('Saved')).not.toBeInTheDocument()
   })
 
+  it('keeps both toasts when two carry an action, so neither Undo is lost', () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    renderRaiser([
+      ['one', 'Unpaired Priya', 'success', { action: { label: 'Undo', onClick: first } }],
+      ['two', 'Unpaired Priya', 'success', { action: { label: 'Undo', onClick: second } }],
+    ])
+    fireEvent.click(screen.getByText('one'))
+    fireEvent.click(screen.getByText('two'))
+    const undos = screen.getAllByRole('button', { name: 'Undo' })
+    expect(undos).toHaveLength(2)
+    fireEvent.click(undos[0])
+    expect(first).toHaveBeenCalledOnce()
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1)
+  })
+
+  it('does not let a plain repeat replace a toast that has an action', () => {
+    renderRaiser([
+      ['one', 'Sorted', 'success', { action: { label: 'Undo', onClick: () => {} } }],
+      ['two', 'Sorted', 'success'],
+    ])
+    fireEvent.click(screen.getByText('one'))
+    fireEvent.click(screen.getByText('two'))
+    expect(screen.getAllByText('Sorted')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+  })
+
   it('can be dismissed by hand', () => {
     renderRaiser([['go', 'Saved']])
     fireEvent.click(screen.getByText('go'))

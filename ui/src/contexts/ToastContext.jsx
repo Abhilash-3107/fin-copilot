@@ -41,7 +41,7 @@ const MAX_TOASTS = 3
 // or 'error'; options is a duration in milliseconds or { duration, action: { label, onClick } }.
 // Up to three toasts show at once, newest last; a fourth pushes out the oldest, and the
 // same message raised again replaces its earlier toast (so a retry loop does not stack
-// copies). Each has a Dismiss button and waits while the pointer or focus is on it.
+// copies), unless either one has an action: those are never merged. Each has a Dismiss button and waits while the pointer or focus is on it.
 export function ToastProvider({ children }) {
   const { hidden } = usePrivacy()
   const [toasts, setToasts] = useState([])
@@ -54,7 +54,10 @@ export function ToastProvider({ children }) {
     const id = ++counter.current
     const ms = duration ?? (action ? ACTION_MS : type === 'error' ? ERROR_MS : DEFAULT_MS)
     const next = { id, message, type, action, duration: ms }
-    setToasts(list => [...list.filter(t => !(t.type === type && t.message === message)), next].slice(-MAX_TOASTS))
+    // A repeat of a plain toast replaces it; a toast with an action is never replaced or
+    // merged, because each one carries its own way to take something back.
+    const repeat = t => !action && !t.action && t.type === type && t.message === message
+    setToasts(list => [...list.filter(t => !repeat(t)), next].slice(-MAX_TOASTS))
   }, [])
 
   useEffect(() => {
