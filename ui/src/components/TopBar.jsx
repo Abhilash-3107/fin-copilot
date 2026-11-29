@@ -2,8 +2,7 @@ import { Eye, EyeOff, Keyboard, Menu, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { modKeyLabel, openPalette, openShortcuts } from '../lib/shortcuts.js'
-import { Button, IconButton, Kbd, Mark } from './ui'
-import Tooltip from './Tooltip.jsx'
+import { Button, IconButton, Kbd, Tooltip } from './ui'
 
 export default function TopBar({ onMenu }) {
   const { hidden, toggle } = usePrivacy()
@@ -13,24 +12,24 @@ export default function TopBar({ onMenu }) {
     <header className="h-12 shrink-0 border-b border-border bg-ground pointer-coarse:h-14">
       {/* The same width and gutters as Page, so the bar lines up with the title under it. */}
       <div className="mx-auto flex h-full w-full max-w-6xl items-center gap-2 px-4 sm:px-8">
-        <IconButton icon={Menu} label="Open menu" onClick={onMenu} className="-ml-2 md:hidden" />
-        {/* The rail carries the name from md up; below that it lives here. */}
-        <Link to="/dashboard" className="flex items-center gap-2 rounded-control font-medium text-ink md:hidden">
-          <Mark />
-          <span>Finance Copilot</span>
+        <IconButton icon={Menu} label="Open menu" onClick={onMenu} className="-ml-2 lg:hidden" />
+        {/* The rail carries the name from lg up; below that it lives here. Without the
+            Mark: its ledger rules read as a second hamburger next to the menu button. */}
+        <Link to="/dashboard" className="rounded-control font-medium text-ink lg:hidden">
+          Finance Copilot
         </Link>
         {/* A visible way into the command palette; Cmd/Ctrl+K does the same. */}
         <button
           type="button"
           onClick={openPalette}
           aria-label="Search"
-          className="ml-auto flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm text-muted transition-colors duration-base hover:bg-raised hover:text-ink pointer-coarse:h-11 md:ml-0 md:w-80"
+          className="ml-auto flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm text-muted transition-colors duration-base hover:bg-raised hover:text-ink pointer-coarse:h-11 md:w-80 lg:ml-0"
         >
           <Search size={16} aria-hidden="true" className="shrink-0" />
           <span className="hidden flex-1 truncate text-left md:inline">Search</span>
           <span className="hidden md:inline"><Kbd>{mod === 'Ctrl' ? 'Ctrl K' : '⌘K'}</Kbd></span>
         </button>
-        <div className="hidden flex-1 md:block" />
+        <div className="hidden flex-1 lg:block" />
         <Tooltip content="Keyboard shortcuts (?)" position="left" className="inline-flex max-md:hidden">
           <IconButton icon={Keyboard} label="Keyboard shortcuts" onClick={openShortcuts} />
         </Tooltip>

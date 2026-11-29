@@ -15,7 +15,7 @@ export default function Layout() {
   const { job } = useAnnotationJob()
   const { error: ledgerError, reload: reloadLedger } = useLedger()
   const { pathname } = useLocation()
-  // The menu drawer, only meaningful below md; a route change closes it.
+  // The menu drawer, only meaningful below lg; a route change closes it.
   const [navOpen, setNavOpen] = useState(false)
   const mainRef = useRef(null)
   const closeNav = useCallback(() => setNavOpen(false), [])
