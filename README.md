@@ -67,7 +67,7 @@ See [`docs/annotation-pipeline.md`](https://github.com/Abhilash-3107/fin-copilot
 |-------|-----------|
 | Backend | FastAPI (async Python), Pydantic v2 |
 | Frontend | React 18, React Router, Vite |
-| Styling | Tailwind CSS, Lucide React icons |
+| Styling | Tailwind CSS, Lucide React icons, Geist typeface (self-hosted) |
 | Database | SQLite + sqlite-vec (vectors in the same DB file) |
 | LLM | Ollama (qwen3.5:4b), any OpenAI-compatible API, or a built-in local model via llama.cpp (`finance-copilot[local-llm]`) |
 | Embeddings | Ollama (nomic-embed-text) or built-in fastembed (BAAI/bge-small-en-v1.5) |
