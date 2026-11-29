@@ -50,16 +50,16 @@ describe('Settings', () => {
   it('renders tabs and defaults to General', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /General/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /AI & Model/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Teach Me/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Insights/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /General/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /AI & Model/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Teach Me/ })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Insights/ })).not.toBeInTheDocument()
   })
 
   it('shows when to ask you, as a slider, on the Teach Me tab', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /Teach Me/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Teach Me/ }))
     expect(screen.getByText('When to ask you')).toBeInTheDocument()
     expect(screen.getByRole('slider')).toBeInTheDocument()
     // Default 85% shown.
@@ -84,7 +84,7 @@ describe('Settings', () => {
   it('loads the BYOM form on the AI & Model tab', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /AI & Model/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /AI & Model/ }))
     await waitFor(() => expect(screen.getByText('AI model')).toBeInTheDocument())
     // The machinery sits behind Advanced: Ollama is only the AI provider until it opens.
     expect(screen.getAllByText('Ollama')).toHaveLength(1)
@@ -111,7 +111,7 @@ describe('Settings', () => {
     })
     renderSettings()
     await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /Rules/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Rules/ }))
     await waitFor(() => expect(screen.getByText('Ravi Kumar')).toBeInTheDocument())
     expect(screen.getAllByText('money in')).toHaveLength(1)
     // One name for this list, and the count reads as a sentence.
@@ -134,9 +134,9 @@ describe('Settings', () => {
   it('writes the tab into the URL when you pick one, and leaves General bare', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /Data/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Data/ }))
     expect(screen.getByTestId('where')).toHaveTextContent('/settings?tab=data')
-    fireEvent.click(screen.getByRole('button', { name: /General/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /General/ }))
     expect(screen.getByTestId('where').textContent).toBe('/settings')
   })
 
@@ -215,5 +215,34 @@ describe('Settings when the API fails', () => {
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('AI model')).toBeInTheDocument()
+  })
+
+  it('is a tablist: one tab stop on the selected tab, arrows move between tabs, and Enter opens the one with focus', async () => {
+    renderSettings()
+    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(t => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false'])
+    expect(tabs.map(t => t.tabIndex)).toEqual([0, -1, -1, -1, -1, -1])
+    // The panel is named by the selected tab.
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('General')
+
+    tabs[0].focus()
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
+    expect(tabs[1]).toHaveFocus()
+    // Moving focus does not open the tab (it would fetch on the way past).
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(tabs[1], { key: 'End' })
+    expect(tabs[5]).toHaveFocus()
+    fireEvent.keyDown(tabs[5], { key: 'ArrowRight' })
+    expect(tabs[0]).toHaveFocus()
+    fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' })
+    expect(tabs[5]).toHaveFocus()
+    fireEvent.keyDown(tabs[5], { key: 'Home' })
+    expect(tabs[0]).toHaveFocus()
+
+    fireEvent.click(tabs[2])
+    expect(screen.getAllByRole('tab')[2]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByRole('tab')[2].tabIndex).toBe(0)
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Teach Me')
   })
 })

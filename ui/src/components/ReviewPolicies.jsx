@@ -3,14 +3,13 @@ import { Plus, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import CategoryPicker from './CategoryPicker.jsx'
-import InlineError from './InlineError.jsx'
+import { Button, Card, EmptyState, Field, IconButton, InlineError, Input, Pill, Skeleton, Switch } from './ui'
+import { cx } from './ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
 import { formatRupees } from './Amount.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
-const field = 'w-full bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] placeholder:text-[#94a3b8] transition-colors'
-const label = 'block text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5'
 const EMPTY = { max_amount: '500', category: '', subcategory: '' }
 
 function sortedMessage(resolved) {
@@ -100,31 +99,26 @@ export default function ReviewPolicies() {
   }
 
   return (
-    <div>
-      <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Policies</h2>
-      <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+    <section aria-labelledby="policies-title">
+      <h2 id="policies-title" className="mb-1 text-base font-medium text-ink">Policies</h2>
+      <p className="mb-3 max-w-xl text-sm text-muted">
         One answer for a kind of payment you'd otherwise sort one at a time. Small UPI
         payments to people who aren't in your People list (autos, street vendors) get this
         category automatically. Businesses, people you've added, and payees you've sorted
         differently before are never affected.
       </p>
 
-      <form onSubmit={save} className="bg-[#13151f] border border-[#2d3148] rounded-xl p-4 mb-4 space-y-4">
+      <form onSubmit={save} className="mb-4 space-y-4 rounded-panel border border-border bg-surface p-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className={label} htmlFor="policy-max">
-              Payments to people up to (₹) <span className="text-red-400">*</span>
-            </label>
-            <input
-              id="policy-max"
+          <Field label="Payments to people up to (₹)" required className="content-start">
+            <Input
               type="number"
               min="1"
               inputMode="numeric"
               value={draft.max_amount}
               onChange={e => setDraft(d => ({ ...d, max_amount: e.target.value }))}
-              className={field}
             />
-          </div>
+          </Field>
           <CategoryPicker
             category={draft.category}
             subcategory={draft.subcategory}
@@ -132,70 +126,63 @@ export default function ReviewPolicies() {
           />
         </div>
         <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={!ready || saving}
-            className="flex items-center gap-1.5 bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm hover:bg-[#5558e3] disabled:opacity-40 transition-colors"
-          >
-            <Plus size={14} /> {saving ? 'Adding…' : 'Add policy'}
-          </button>
+          <Button type="submit" icon={Plus} disabled={!ready || saving}>
+            {saving ? 'Adding…' : 'Add policy'}
+          </Button>
         </div>
       </form>
 
-      <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-hidden">
-        {error ? (
-          <InlineError what="your policies" error={error} onRetry={reload} className="m-3" />
-        ) : data == null ? (
-          <p className="px-5 py-4 text-sm text-[#94a3b8]">Loading…</p>
-        ) : policies.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-[#94a3b8]">No policies yet.</p>
-        ) : (
-          <ul className="divide-y divide-[#2d3148]">
+      {error ? (
+        <InlineError what="your policies" error={error} onRetry={reload} />
+      ) : data == null ? (
+        <Skeleton lines={2} label="Loading your policies" />
+      ) : policies.length === 0 ? (
+        <EmptyState title="No policies yet" />
+      ) : (
+        <Card padded={false} className="overflow-hidden">
+          <ul className="divide-y divide-rule">
             {policies.map(p => (
-              <li key={p.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm ${p.enabled ? '' : 'opacity-50'}`}>
-                <label className="flex items-center gap-2 text-[#e2e8f0]">
+              <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm">
+                <label className={cx('flex items-center gap-2', p.enabled ? 'text-ink' : 'text-muted')}>
                   Payments to people up to ₹
-                  <input
-                    type="number"
-                    min="1"
-                    defaultValue={p.max_amount}
-                    aria-label="Amount limit"
-                    disabled={busyId === p.id}
-                    onBlur={e => saveLimit(p, e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && e.currentTarget.blur()}
-                    className="w-20 bg-[#0f1117] border border-[#2d3148] text-[#e2e8f0] px-2 py-1 rounded-md text-sm tabular-nums focus:outline-none focus:border-[#6366f1]"
-                  />
+                  <span className="block w-24">
+                    <Input
+                      type="number"
+                      min="1"
+                      defaultValue={p.max_amount}
+                      aria-label="Amount limit"
+                      disabled={busyId === p.id}
+                      onBlur={e => saveLimit(p, e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && e.currentTarget.blur()}
+                    />
+                  </span>
                 </label>
-                <span className="text-[#cbd5e1] flex-1 min-w-[10rem]">
+                <span className={cx('min-w-40 flex-1', p.enabled ? 'text-ink' : 'text-muted')}>
                   → {p.category}
-                  {p.subcategory && <span className="text-[#94a3b8]"> › {p.subcategory}</span>}
+                  {p.subcategory && <span className="text-muted"> › {p.subcategory}</span>}
                 </span>
-                <div className="flex items-center gap-3 ml-auto">
-                  <button
-                    role="switch"
-                    aria-checked={p.enabled}
-                    aria-label={`${p.enabled ? 'Pause' : 'Resume'} policy`}
-                    onClick={() => toggle(p)}
+                <div className="ml-auto flex items-center gap-3">
+                  {!p.enabled && <Pill>Paused</Pill>}
+                  <Switch
+                    aria-label="Use this policy"
+                    checked={p.enabled}
+                    onChange={() => toggle(p)}
                     disabled={busyId === p.id}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${p.enabled ? 'bg-[#6366f1]' : 'bg-[#2d3148]'}`}
-                  >
-                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${p.enabled ? 'translate-x-[18px]' : 'translate-x-[3px]'}`} />
-                  </button>
-                  <button
+                  />
+                  <IconButton
+                    size="sm"
+                    variant="danger"
+                    icon={X}
+                    label="Remove policy"
                     onClick={() => remove(p)}
                     disabled={busyId === p.id}
-                    aria-label="Remove policy"
-                    title="Remove policy"
-                    className="text-[#94a3b8] hover:text-[#f87171] transition-colors disabled:opacity-40"
-                  >
-                    <X size={15} />
-                  </button>
+                  />
                 </div>
               </li>
             ))}
           </ul>
-        )}
-      </div>
-    </div>
+        </Card>
+      )}
+    </section>
   )
 }

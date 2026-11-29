@@ -89,12 +89,12 @@ test.describe('J6 privacy mode', () => {
     await hideWithButton(page)
 
     for (const [tab, loaded] of Object.entries(SETTINGS_TABS)) {
-      await page.getByRole('button', { name: tab, exact: true }).click()
+      await page.getByRole('tab', { name: tab, exact: true }).click()
       await loaded(page)
       await expectNoLeaks(page, `Settings > ${tab}`)
     }
     // The limit is still there to read.
-    await page.getByRole('button', { name: 'Rules', exact: true }).click()
+    await page.getByRole('tab', { name: 'Rules', exact: true }).click()
     await expect(page.getByLabel('Amount limit')).toHaveValue('500')
   })
 

@@ -198,7 +198,7 @@ describe('Upload', () => {
     const zone = screen.getByText(/Drop your bank statements here/).closest('[aria-disabled]')
     expect(zone).toHaveAttribute('aria-disabled', 'true')
     expect(zone.className).not.toMatch(/opacity-/)
-    expect(zone.querySelector('p').className).not.toMatch(/opacity-/)
+    expect(zone.querySelector('span').className).not.toMatch(/opacity-/)
     const picker = container.querySelector('input[type="file"]')
     expect(picker).toBeDisabled()
     const open = vi.spyOn(picker, 'click')
@@ -243,6 +243,39 @@ describe('Upload', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/statements/s1/data'))
     await waitFor(() => expect(demoCtx.refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('the statements list says what to look at in words, with the quiet states quiet', async () => {
+    ledger.statements = [
+      { ...stmt, id: 's1', balance_check: { checked: 7, consistent: 7, balanced: true }, txn_count: 10, sorted_count: 10 },
+      { ...stmt, id: 's2', account_label: 'HDFC credit card', balance_check: { checked: 7, consistent: 5, balanced: false }, txn_count: 10, sorted_count: 4 },
+    ]
+    renderUpload()
+    await screen.findByText('Kotak savings')
+    const rows = screen.getAllByRole('row').filter(row => within(row).queryByRole('button', { name: /^More for / }))
+    // The same words for a screen reader whatever the colour: balanced or not, and how much is sorted.
+    expect(within(rows[0]).getByText('Balanced:')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Full · 10/10')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Not balanced:')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Partial · 4/10')).toBeInTheDocument()
+    // A healthy statement is neutral; only the one that needs a look takes the warning tone.
+    expect(within(rows[0]).getByText('Full · 10/10').className).not.toMatch(/text-warning/)
+    expect(within(rows[1]).getByText('Partial · 4/10').className).toMatch(/text-warning/)
+  })
+
+  it('has one primary action at a time: adding what is waiting, then the way on to Teach Me', async () => {
+    ledger.statements = ledgerRows(['s1', 8, 7])
+    mockApi.upload.mockResolvedValue(uploaded('s1'))
+    pollJob.mockResolvedValueOnce(SORTED)
+    const { container } = renderUpload()
+    fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+    const add = screen.getByRole('button', { name: 'Add statement' })
+    expect(add.className).toMatch(/bg-primary/)
+    fireEvent.click(add)
+    const summary = (await screen.findByText(/^Finished:/)).closest('[role=status]')
+    const next = await within(summary).findByRole('link', { name: /Teach Me|See your payments/ })
+    expect(next.className).toMatch(/bg-primary/)
+    expect(screen.queryByRole('button', { name: /^Add statement$/ })).not.toBeInTheDocument()
   })
 
   describe('naming an account from the menu', () => {
@@ -371,7 +404,7 @@ describe('Upload', () => {
         transfers: [],
       }
       renderUpload()
-      const table = (await screen.findByText('Your statements')).closest('div')
+      const table = (await screen.findByRole('heading', { name: 'Your statements' })).closest('section')
       await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3))
       fireEvent.click(screen.getByRole('button', { name: 'Statements in Kotak savings, June 2026' }))
       expect(within(table).getAllByRole('row')).toHaveLength(2)
@@ -1293,7 +1326,7 @@ describe('Upload with spreadsheets', () => {
       const leave = await screen.findByRole('button', { name: 'Leave it out' })
       await waitFor(() => expect(leave).toHaveFocus())
       fireEvent.keyDown(leave, { key: 'Escape' })
-      await waitFor(() => expect(screen.getByRole('button', { name: /Drop your bank statements here/ })).toHaveFocus())
+      await waitFor(() => expect(screen.getByLabelText(/Drop your bank statements here/)).toHaveFocus())
       expect(document.body).not.toHaveFocus()
     })
 
@@ -1316,27 +1349,28 @@ describe('Upload with spreadsheets', () => {
       fireEvent.click(within(forms[0]).getByRole('button', { name: 'Cancel' }))
       const row = screen.getByText('two.csv').closest('li')
       await waitFor(() => expect(row).toHaveFocus())
-      expect(row.className).toContain('focus-visible:ring-2')
+      expect(row.className).toContain('focus-visible:outline')
     })
 
     it('Remove on a ready file moves focus to the drop zone when it was the last', async () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
       fireEvent.click(screen.getByRole('button', { name: 'Remove export.csv' }))
-      await waitFor(() => expect(screen.getByRole('button', { name: /Drop your bank statements here/ })).toHaveFocus())
+      await waitFor(() => expect(screen.getByLabelText(/Drop your bank statements here/)).toHaveFocus())
     })
 
-    it('the drop zone opens the file picker from the keyboard', async () => {
+    it('the drop zone is a real file input with the zone as its label, so a keyboard reaches it and opens the picker', async () => {
       const { container } = renderUpload()
       await screen.findByText(/No statements yet/)
       const picker = container.querySelector('input[type=file]')
-      const click = vi.spyOn(picker, 'click')
-      const zone = screen.getByRole('button', { name: /Drop your bank statements here/ })
-      fireEvent.keyDown(zone, { key: 'Enter' })
-      expect(click).toHaveBeenCalled()
-      click.mockClear()
-      fireEvent.keyDown(zone, { key: ' ' })
-      expect(click).toHaveBeenCalled()
+      // Named by the zone's words, wrapped by it (a click anywhere on the zone is a click on it),
+      // and hidden by size, not by display, so it keeps its place in the tab order.
+      expect(screen.getByLabelText(/Drop your bank statements here/)).toBe(picker)
+      expect(picker.closest('label')).toHaveTextContent('PDF, CSV, XLSX or XLS')
+      expect(picker.className).toContain('sr-only')
+      expect(picker.className).not.toMatch(/\bhidden\b/)
+      picker.focus()
+      expect(picker).toHaveFocus()
     })
   })
 

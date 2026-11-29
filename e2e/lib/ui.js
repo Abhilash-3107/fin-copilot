@@ -110,7 +110,7 @@ export const PERIOD_WORDS = new RegExp(
 /** Open Settings on one of its tabs. The tab names match whole, so "Data" is not "Remove sample data". */
 export async function openSettingsTab(page, name) {
   await open(page, '/settings')
-  await page.getByRole('button', { name, exact: true }).click()
+  await page.getByRole('tab', { name, exact: true }).click()
 }
 
 // What a leak looks like: a rupee amount (the minus may come before the rupee

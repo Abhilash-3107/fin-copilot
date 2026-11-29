@@ -23,21 +23,7 @@ export const hexBan = [HEX, COLOUR_FUNCTION].flatMap(pattern => [
 // deletes its own lines when it moves the file to tokens, and the last part of R5
 // ships with this list empty. A file here that no longer has a hex fails
 // src/lib/hexBan.test.js, so a cleaned file cannot stay on the list.
-export const legacyHexFiles = [
-  'src/components/AnnotationProgress.jsx',
-  'src/components/BooksGrid.jsx',
-  'src/components/CategorySettings.jsx',
-  'src/components/DataSettings.jsx',
-  'src/components/ImportMapping.jsx',
-  'src/components/ModelSettings.jsx',
-  'src/components/NameField.jsx',
-  'src/components/ReviewPolicies.jsx',
-  'src/components/RunSummary.jsx',
-  'src/components/TaxonomyHealth.jsx',
-  'src/components/UserRules.jsx',
-  'src/pages/Settings.jsx',
-  'src/pages/Upload.jsx',
-]
+export const legacyHexFiles = []
 
 export default [
   { ignores: ['dist', 'node_modules'] },

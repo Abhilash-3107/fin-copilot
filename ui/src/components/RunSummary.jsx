@@ -1,19 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api.js'
-import InlineError from './InlineError.jsx'
+import { Card, InlineError, Skeleton } from './ui'
 import { count } from '../lib/plural.js'
 
-// Per-stage accent colours - one hue per pipeline stage, reused across the funnel
-// and any stage tags so a stage reads the same everywhere.
-const STAGE_COLOR = {
-  user_rule: '#34d399',
-  rule: '#22d3ee',
-  learned_rule: '#4ade80',
-  rag_direct: '#a5b4fc',
-  rag_knn: '#818cf8',
-  rag_prompted: '#c084fc',
-  llm: '#f59e0b',
-}
+// One name per pipeline stage. A stage is told apart by its label and its place in the
+// funnel, not by a colour of its own: the whole screen has one hue.
 const STAGE_LABEL = {
   user_rule: 'Your rule',
   rule: 'Rule',
@@ -35,24 +26,20 @@ function StageFunnel({ funnel, total }) {
   return (
     <div className="space-y-2">
       {funnel.map(s => {
-        const color = STAGE_COLOR[s.stage] ?? '#64748b'
         const widthPct = total ? (s.count / total) * 100 : 0
         const reviewFrac = s.count ? s.review / s.count : 0
         return (
           <div key={s.stage} className="flex items-center gap-3 text-xs">
-            <span className="w-28 shrink-0 text-[#94a3b8]">{STAGE_LABEL[s.stage] ?? s.stage}</span>
-            <div className="flex-1 h-5 rounded bg-[#0f0f1a] overflow-hidden flex" title={`${s.count} total`}>
-              <div
-                className="h-full flex items-center"
-                style={{ width: `${widthPct}%` }}
-              >
-                <div className="h-full" style={{ width: `${(1 - reviewFrac) * 100}%`, backgroundColor: color }} />
-                <div className="h-full" style={{ width: `${reviewFrac * 100}%`, backgroundColor: color, opacity: 0.3 }} />
+            <span className="w-28 shrink-0 text-muted">{STAGE_LABEL[s.stage] ?? s.stage}</span>
+            <div className="flex h-5 flex-1 overflow-hidden rounded-control bg-raised" title={`${s.count} total`}>
+              <div className="flex h-full items-center" style={{ width: `${widthPct}%` }}>
+                <div className="h-full bg-chart-1" style={{ width: `${(1 - reviewFrac) * 100}%` }} />
+                <div className="h-full bg-chart-1 opacity-30" style={{ width: `${reviewFrac * 100}%` }} />
               </div>
             </div>
-            <span className="w-24 shrink-0 text-right tabular-nums text-[#cbd5e1]">
+            <span className="num w-24 shrink-0 text-right text-ink">
               {s.count}
-              <span className="text-[#94a3b8]"> ({s.review} rev)</span>
+              <span className="text-muted"> ({s.review} rev)</span>
             </span>
           </div>
         )
@@ -63,14 +50,14 @@ function StageFunnel({ funnel, total }) {
 
 // A binned histogram over [0,1] with vertical threshold markers. Bars below any
 // threshold line are dimmed so the "would auto-accept / would clear the gate"
-// split is visible at a glance.
-function ThresholdHistogram({ hist, markers, accent = '#a5b4fc' }) {
+// split is visible at a glance. A marker's `line` is its border class.
+function ThresholdHistogram({ hist, markers }) {
   if (!hist || hist.n === 0) return null
   const max = Math.max(...hist.counts, 1)
   const binW = 1 / hist.bins
   return (
     <div>
-      <div className="relative flex items-end gap-px h-24">
+      <div className="relative flex h-24 items-end gap-px">
         {hist.counts.map((c, i) => {
           const binMid = (i + 0.5) * binW
           // Dim a bar if it sits left of the *highest* marker (i.e. below the gate).
@@ -79,13 +66,8 @@ function ThresholdHistogram({ hist, markers, accent = '#a5b4fc' }) {
           return (
             <div
               key={i}
-              className="flex-1 rounded-t transition-colors"
-              style={{
-                height: `${(c / max) * 100}%`,
-                minHeight: c > 0 ? '2px' : '0',
-                backgroundColor: accent,
-                opacity: belowGate ? 0.3 : 0.85,
-              }}
+              className={`flex-1 rounded-t-control bg-chart-1 ${belowGate ? 'opacity-30' : 'opacity-85'}`}
+              style={{ height: `${(c / max) * 100}%`, minHeight: c > 0 ? '2px' : '0' }}
               title={`${(i * binW).toFixed(2)}–${((i + 1) * binW).toFixed(2)}: ${c}`}
             />
           )
@@ -94,27 +76,27 @@ function ThresholdHistogram({ hist, markers, accent = '#a5b4fc' }) {
         {markers.map(m => (
           <div
             key={m.label}
-            className="absolute top-0 bottom-0 border-l border-dashed pointer-events-none"
-            style={{ left: `${m.value * 100}%`, borderColor: m.color }}
+            className={`pointer-events-none absolute bottom-0 top-0 border-l-2 border-dashed ${m.line}`}
+            style={{ left: `${m.value * 100}%` }}
           />
         ))}
       </div>
       {/* Axis + marker legend */}
-      <div className="flex justify-between text-[10px] text-[#94a3b8] mt-1 tabular-nums">
+      <div className="num mt-1 flex justify-between text-xs text-muted">
         <span>0.0</span>
         <span>0.5</span>
         <span>1.0</span>
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5">
+      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
         {markers.map(m => (
-          <span key={m.label} className="text-[10px] flex items-center gap-1">
-            <span className="inline-block w-2 border-t border-dashed" style={{ borderColor: m.color }} />
-            <span className="text-[#94a3b8]">{m.label}</span>
-            <span className="tabular-nums text-[#94a3b8]">{m.value.toFixed(2)}</span>
+          <span key={m.label} className="flex items-center gap-1 text-xs">
+            <span className={`inline-block w-3 border-t-2 border-dashed ${m.line}`} />
+            <span className="text-muted">{m.label}</span>
+            <span className="num text-muted">{m.value.toFixed(2)}</span>
           </span>
         ))}
       </div>
-      <p className="text-[10px] text-[#94a3b8] mt-1">{count(hist.n, 'annotation')} with this signal</p>
+      <p className="mt-1 text-xs text-muted">{count(hist.n, 'annotation')} with this signal</p>
     </div>
   )
 }
@@ -123,22 +105,22 @@ function NearMissList({ title, items, band, gate, valueKey, gateLabel }) {
   if (!items.length) return null
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5">
+      <h3 className="mb-1.5 text-xs font-medium text-muted">
         {title} ({items.length})
-      </p>
-      <p className="text-[11px] text-[#94a3b8] mb-2 leading-relaxed">
+      </h3>
+      <p className="mb-2 text-xs text-muted">
         Within {band.toFixed(2)} of {gateLabel} ({gate.toFixed(2)}) - lowering that
         threshold slightly would flip these.
       </p>
       <div className="space-y-1">
         {items.map(m => (
           <div key={m.transaction_id} className="flex items-center justify-between gap-3 text-xs">
-            <span className="truncate text-[#94a3b8]">
-              <span className="text-[#a5b4fc]">{m.category}</span>
-              <span className="text-[#94a3b8]"> · {m.source}</span>
-              {m.raw_description && <span className="text-[#94a3b8]"> · {m.raw_description.slice(0, 44)}</span>}
+            <span className="truncate text-muted">
+              <span className="text-ink">{m.category}</span>
+              <span> · {m.source}</span>
+              {m.raw_description && <span> · {m.raw_description.slice(0, 44)}</span>}
             </span>
-            <span className="shrink-0 tabular-nums text-[#f59e0b]">{Number(m[valueKey]).toFixed(3)}</span>
+            <span className="num shrink-0 text-ink">{Number(m[valueKey]).toFixed(3)}</span>
           </div>
         ))}
       </div>
@@ -172,43 +154,43 @@ export default function RunSummary({ threshold }) {
   }, [threshold, attempt])
 
   if (loading) {
-    return <p className="px-5 py-4 text-sm text-[#94a3b8]">Loading run summary…</p>
+    return <div className="p-5"><Skeleton lines={3} label="Loading run summary" /></div>
   }
   if (error) {
     return <InlineError what="the run summary" error={error} onRetry={() => setAttempt(n => n + 1)} className="m-3" />
   }
   if (!data || data.total === 0) {
     return (
-      <p className="px-5 py-4 text-sm text-[#94a3b8]">
+      <p className="px-5 py-4 text-sm text-muted">
         No annotated transactions yet. Run auto-annotate to populate this.
       </p>
     )
   }
 
   const simMarkers = [
-    { label: 'novelty floor', value: data.similarity.thresholds.rag_similarity_floor, color: '#94a3b8' },
-    { label: 'RAG-direct', value: data.similarity.thresholds.rag_direct_threshold, color: '#4ade80' },
+    { label: 'novelty floor', value: data.similarity.thresholds.rag_similarity_floor, line: 'border-muted' },
+    { label: 'RAG-direct', value: data.similarity.thresholds.rag_direct_threshold, line: 'border-ink' },
   ]
   const confMarkers = [
-    { label: 'review threshold', value: data.confidence.thresholds.confidence_threshold, color: '#f59e0b' },
+    { label: 'review threshold', value: data.confidence.thresholds.confidence_threshold, line: 'border-warning' },
   ]
 
   return (
-    <div className="px-5 py-5 space-y-6">
+    <div className="space-y-6 px-5 py-5">
       {/* Headline */}
-      <div className="flex items-baseline gap-4 flex-wrap">
-        <span className="text-2xl font-semibold text-[#e2e8f0] tabular-nums">{data.total}</span>
-        <span className="text-xs text-[#94a3b8]">annotated</span>
-        <span className="text-sm text-[#cbd5e1] tabular-nums">
+      <div className="flex flex-wrap items-baseline gap-4">
+        <span className="num text-2xl font-medium text-ink">{data.total}</span>
+        <span className="text-xs text-muted">annotated</span>
+        <span className="num text-sm text-ink">
           {data.auto_accepted_count} auto-accepted · {data.review_count} to review
         </span>
-        <span className="text-xs text-[#f59e0b] tabular-nums ml-auto">
+        <span className="num ml-auto text-xs text-muted">
           {pct(data.review_rate)} review rate
         </span>
       </div>
 
       {data.truncated && (
-        <p className="text-[11px] text-[#94a3b8]">
+        <p className="text-xs text-muted">
           Showing the most recent {data.scan_cap.toLocaleString()} annotations; older
           ones are excluded from these aggregates.
         </p>
@@ -216,32 +198,28 @@ export default function RunSummary({ threshold }) {
 
       {/* Stage funnel */}
       <div>
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-2.5">
+        <h3 className="mb-2.5 text-xs font-medium text-muted">
           Stage funnel
-          <span className="ml-2 normal-case font-normal text-[#94a3b8]">solid = auto-accepted, faded = routed to review</span>
-        </p>
+          <span className="ml-2 font-normal">solid = auto-accepted, faded = routed to review</span>
+        </h3>
         <StageFunnel funnel={data.stage_funnel} total={data.total} />
       </div>
 
       {/* Distributions */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-2">
-            RAG best-similarity
-          </p>
-          <ThresholdHistogram hist={data.similarity} markers={simMarkers} accent="#a5b4fc" />
+          <h3 className="mb-2 text-xs font-medium text-muted">RAG best-similarity</h3>
+          <ThresholdHistogram hist={data.similarity} markers={simMarkers} />
         </div>
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-2">
-            Final confidence
-          </p>
-          <ThresholdHistogram hist={data.confidence} markers={confMarkers} accent="#818cf8" />
+          <h3 className="mb-2 text-xs font-medium text-muted">Final confidence</h3>
+          <ThresholdHistogram hist={data.confidence} markers={confMarkers} />
         </div>
       </div>
 
       {/* Near-miss candidates */}
       {(data.near_miss_confidence.length > 0 || data.near_miss_similarity.length > 0) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
           <NearMissList
             title="Near auto-accept"
             items={data.near_miss_confidence}
@@ -269,17 +247,17 @@ export default function RunSummary({ threshold }) {
 // vocabulary guard's developer-mode list.
 export function DeveloperInsights({ threshold }) {
   return (
-    <div>
-      <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Auto-categorization insights</h2>
-      <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+    <section aria-labelledby="dev-insights-title">
+      <h2 id="dev-insights-title" className="mb-1 text-base font-medium text-ink">Auto-categorization insights</h2>
+      <p className="mb-3 max-w-xl text-sm text-muted">
         Where your annotated transactions sit relative to the pipeline's thresholds:
         which stage decided each, how the similarity and confidence scores are
         distributed against their cutoffs, and the transactions sitting just below the
         review bar. The lists and review rate update live as you drag the slider.
       </p>
-      <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-hidden">
+      <Card padded={false} className="overflow-hidden">
         <RunSummary threshold={threshold} />
-      </div>
-    </div>
+      </Card>
+    </section>
   )
 }
