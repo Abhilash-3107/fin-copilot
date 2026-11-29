@@ -85,6 +85,9 @@ function serverEnv(dataDir, port, modelUrl, today) {
   return env
 }
 
+/** How long one health request may take before it is abandoned and tried again. */
+const HEALTH_ATTEMPT_MS = 2000
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
@@ -95,20 +98,37 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  */
 async function waitUntilServing(child, url, port, log, timeoutMs) {
   const announced = new RegExp(`(?:Uvicorn running on|Finance Copilot is running at) ${url.replace(/[.]/g, '\\.')}(?!\\d)`)
-  const deadline = Date.now() + timeoutMs
+  const started = Date.now()
+  const deadline = started + timeoutMs
+  // What the wait saw, so that a timeout says which stage stalled: the process printing
+  // nothing at all (it never got going), printing but not announcing, or announcing and
+  // not answering.
+  let firstOutputAt = null
+  let announcedAt = null
+  let lastHealth = 'not tried'
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new ServerExited(child.exitCode, log.text())
+    if (firstOutputAt === null && log.all()) firstOutputAt = Date.now() - started
     if (announced.test(log.all())) {
+      announcedAt ??= Date.now() - started
       try {
-        const res = await fetch(`${url}/api/health`)
+        // A request that gets no answer must not outlast the wait: a loaded machine can
+        // leave a connection open with nothing coming back.
+        const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(HEALTH_ATTEMPT_MS) })
+        lastHealth = `HTTP ${res.status}`
         if (res.ok && child.exitCode === null) return
-      } catch {
-        // announced but not answering yet
+      } catch (error) {
+        lastHealth = String(error.cause?.code ?? error.name)
       }
     }
     await sleep(100)
   }
-  throw new Error(`Server did not announce ${url} and become healthy within ${timeoutMs / 1000}s (port ${port}).\n${log.text()}`)
+  const stage = [
+    `first output ${firstOutputAt === null ? 'never' : `after ${firstOutputAt}ms`}`,
+    `announced ${announcedAt === null ? 'never' : `after ${announcedAt}ms`}`,
+    `last health check: ${lastHealth}`,
+  ].join(', ')
+  throw new Error(`Server did not announce ${url} and become healthy within ${timeoutMs / 1000}s (port ${port}; ${stage}).\n${log.text()}`)
 }
 
 class ServerExited extends Error {

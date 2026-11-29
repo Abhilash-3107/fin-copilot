@@ -207,10 +207,16 @@ test.describe('J6 privacy mode', () => {
   test('the toggle tooltip stays inside the window and in one piece', async ({ page }) => {
     await open(page, '/dashboard')
     const button = page.getByRole('button', { name: 'Hide amounts' })
-    const buttonBox = await button.boundingBox()
-    await button.hover()
+    // The sample-data banner arrives after the page and moves the button down; a hover that
+    // began before that sits on empty space and never sees the pointer enter the button.
+    await expect(page.getByText("You're looking at sample data")).toBeVisible()
     const tip = page.getByText('Hide all amounts (Shift+P)')
-    await expect(tip).toBeVisible()
+    let buttonBox
+    await expect(async () => {
+      buttonBox = await button.boundingBox()
+      await button.hover()
+      await expect(tip).toBeVisible({ timeout: 2000 })
+    }).toPass()
     const box = await tip.boundingBox()
     const { width } = page.viewportSize()
     expect(box.x + box.width, 'tooltip right edge').toBeLessThanOrEqual(width)
