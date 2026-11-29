@@ -4,16 +4,20 @@ import react from 'eslint-plugin-react'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 
-// No hex colour in JS or JSX: colours come from the token layer in src/index.css
-// (bg-surface, text-ink, var(--hue)). The selectors match any string or template
-// text that holds a 3, 4, 6 or 8 digit hex colour, so className, style and chart
-// options are all covered. Tests are exempt.
-const HEX = '/#[0-9a-fA-F]{3,8}\\b/'
-const HEX_MESSAGE = 'No hex colour in code. Use a token from src/index.css (a Tailwind utility such as bg-surface or text-ink, or var(--hue)).'
-export const hexBan = [
-  { selector: `Literal[value=${HEX}]`, message: HEX_MESSAGE },
-  { selector: `TemplateElement[value.raw=${HEX}]`, message: HEX_MESSAGE },
-]
+// No colour literal in JS or JSX: colours come from the token layer in src/index.css
+// (bg-surface, text-ink, var(--hue)). The selectors match any string or template text
+// that holds a hex colour (3, 4, 6 or 8 digits: 5 and 7 digit runs are not colours) or
+// an rgb(, rgba(, hsl( or hsla( colour function, so className, style and chart options
+// are all covered. Tests are exempt.
+// A short word that happens to be valid hex, such as "#123" or "#add" in prose, still
+// matches. That is accepted: write it in plain words ("number 123") instead.
+const HEX = '/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\b/'
+const COLOUR_FUNCTION = '/\\b(?:rgba?|hsla?)\\(/'
+const MESSAGE = 'No colour literal in code. Use a token from src/index.css (a Tailwind utility such as bg-surface or text-ink, or var(--hue)).'
+export const hexBan = [HEX, COLOUR_FUNCTION].flatMap(pattern => [
+  { selector: `Literal[value=${pattern}]`, message: MESSAGE },
+  { selector: `TemplateElement[value.raw=${pattern}]`, message: MESSAGE },
+])
 
 // Files that still carry hex from before the token layer. Each screen's part of R5
 // deletes its own lines when it moves the file to tokens, and the last part of R5

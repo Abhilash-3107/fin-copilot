@@ -42,6 +42,33 @@ describe('hex ban', () => {
     expect(await hexMessages(code, 'src/lib/fresh.js')).toHaveLength(0)
   })
 
+  it('leaves 5 and 7 digit runs alone: no CSS colour has that length', async () => {
+    const code = 'export const x = ["Order #12345", "#1234567", "ref #abcde", "#abcdef0"]\n'
+    expect(await hexMessages(code, 'src/lib/fresh.js')).toHaveLength(0)
+  })
+
+  // Known and accepted: a 3 or 4 character word of hex letters or digits after a hash is
+  // a valid CSS colour, so text like "#123" or "#add" is flagged too. Write it in plain
+  // words ("number 123") instead of an exemption.
+  it('also flags text that reads like a short colour, such as "#123" or "#add"', async () => {
+    expect(await hexMessages('export const x = ["#123", "#add"]\n', 'src/lib/fresh.js')).toHaveLength(2)
+  })
+
+  it('fails the colour functions in a string, a template and a style value', async () => {
+    const code = [
+      'export const a = "bg-[rgb(10_20_30)]"',
+      'export const b = `border-[rgba(0,0,0,0.5)] ${a}`',
+      'export const c = { color: "hsl(210 40% 50%)" }',
+      'export const d = { color: "hsla(210, 40%, 50%, 0.5)" }',
+    ].join('\n')
+    expect(await hexMessages(code, 'src/lib/fresh.js')).toHaveLength(4)
+  })
+
+  it('leaves words that merely end in a colour function name alone', async () => {
+    const code = 'export const x = ["the rgb value", "morgb(", "shsl(x"]\n'
+    expect(await hexMessages(code, 'src/lib/fresh.js')).toHaveLength(0)
+  })
+
   it('does not apply to tests', async () => {
     expect(await hexMessages('export const x = "#ffffff"\n', 'src/lib/fresh.test.js')).toHaveLength(0)
   })
