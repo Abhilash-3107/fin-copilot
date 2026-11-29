@@ -1,11 +1,14 @@
 import { useMemo } from 'react'
 import {
-  Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend,
+  Chart as ChartJS, CategoryScale, LinearScale, LineController, PointElement, LineElement, Tooltip, Legend,
 } from 'chart.js'
 import { Chart as ReactChart } from 'react-chartjs-2'
 import { lineDataset, lineOptions, useChartTheme } from '../../lib/chartTheme'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend)
+// The generic react-chartjs-2 Chart, unlike its Line component, does not register the
+// controller for its type: without LineController the canvas stays empty and Chart.js
+// logs '"line" is not a registered controller'.
+ChartJS.register(CategoryScale, LinearScale, LineController, PointElement, LineElement, Tooltip, Legend)
 
 /**
  * A line chart drawn from the token layer: one hue, straight lines, 3 to 5

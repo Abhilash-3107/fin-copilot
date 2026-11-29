@@ -9,6 +9,7 @@ vi.mock('react-chartjs-2', () => ({
   },
 }))
 
+import { Chart as ChartJS } from 'chart.js'
 import Chart from './Chart'
 
 const data = {
@@ -34,6 +35,14 @@ beforeEach(() => {
 })
 
 describe('Chart', () => {
+  it('registers everything a line chart needs, the controller included', () => {
+    // react-chartjs-2's generic Chart (unlike its Line) leaves the controller to the caller.
+    for (const [kind, id] of [['controller', 'line'], ['element', 'line'], ['element', 'point'], ['scale', 'category'], ['scale', 'linear']]) {
+      const get = { controller: 'getController', element: 'getElement', scale: 'getScale' }[kind]
+      expect(ChartJS.registry[get](id), `${kind} ${id}`).toBeDefined()
+    }
+  })
+
   it('is one image with the summary as its name', () => {
     render(<Chart data={data} summary="Balance rose from 1,000 to 2,500 in November" />)
     expect(screen.getByRole('img', { name: 'Balance rose from 1,000 to 2,500 in November' })).toBeInTheDocument()
