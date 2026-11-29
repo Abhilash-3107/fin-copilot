@@ -55,7 +55,7 @@ describe.each([['TransactionTable', TransactionTable], ['TransactionCards', Tran
     const debit = within(row('Rent')).getByText('−₹250.00')
     const credit = within(row('SOME BANK LINE 123')).getByText('+₹250.00')
     expect(debit.className).not.toMatch(/red/)
-    expect(credit).toHaveClass('text-green-400')
+    expect(credit).toHaveClass('text-positive')
   })
 
   it('opens the row on click', async () => {

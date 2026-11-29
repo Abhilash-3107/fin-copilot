@@ -17,6 +17,25 @@ if (typeof globalThis.localStorage === 'undefined' || typeof globalThis.localSto
   }
 }
 
+// jsdom 25 has HTMLDialogElement but not show, showModal or close, so a component
+// built on a native <dialog> could not open in a test. These stand in for them:
+// they set and clear `open` and fire `close`, which is all the components read.
+// The top layer, the inert page behind and the backdrop are the browser's own and
+// are checked in the e2e journeys, not here.
+if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal !== 'function') {
+  const open = function () {
+    if (this.hasAttribute('open')) throw new DOMException('The dialog is already open.', 'InvalidStateError')
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.show = open
+  HTMLDialogElement.prototype.showModal = open
+  HTMLDialogElement.prototype.close = function () {
+    if (!this.hasAttribute('open')) return
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+}
+
 // Unmount and reset the DOM between tests so nothing leaks across specs.
 afterEach(() => {
   cleanup()

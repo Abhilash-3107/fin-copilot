@@ -1,0 +1,165 @@
+import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
+import { cx } from './cx.js'
+
+/**
+ * A table that reads, sorts and opens from the keyboard.
+ *
+ *   <DataTable
+ *     caption="Payments"                      // names the table; also names its scroll region
+ *     columns={[{ key: 'date', header: 'Date', sortable: true }, ...]}
+ *     rows={payments}
+ *     rowKey={p => p.id}
+ *     sort={{ key: 'date', dir: 'desc' }} onSort={key => ...}
+ *     onRowClick={p => open(p)} selectedKey={openId}
+ *     stackBelow empty={<EmptyState ... />}
+ *   />
+ *
+ * Column: { key, header, cell?(row), align?: 'right', sortable?, rowHeader?,
+ *   stackRole?: 'title' | 'amount', className? }
+ * - `cell` draws the cell; without it the value is row[key].
+ * - `align: 'right'` right-aligns a figure column. Every cell uses tabular figures, so
+ *   a column of amounts lines up wherever it is.
+ * - `sortable` needs `onSort`; the header becomes a button and the th says aria-sort.
+ *   The caller sorts the rows: the table only reports the click.
+ * - `rowHeader` makes that cell the row's th, the name a screen reader gives the row.
+ *
+ * Rows: with `onRowClick` a row is focusable and Enter or a click opens it. A click
+ * or Enter on a button, link or field inside the row belongs to that control and
+ * does not open the row.
+ *
+ * `stackBelow`: under 640px each row becomes a labelled stack, a card of its own
+ * (CSS only, the same DOM). The `stackRole: 'title'` cell and the `stackRole:
+ * 'amount'` cell share the first line, always shown; every other cell is a
+ * "Label  value" line below. The table roles are written out so the restyled table
+ * is still a table to a screen reader.
+ *
+ * Overflow: a table wider than its container scrolls inside its own wrapper, which
+ * takes keyboard focus so it can be scrolled without a mouse. The page never scrolls
+ * sideways.
+ */
+const INTERACTIVE = 'button, a, input, select, textarea, label, [role="button"]'
+
+function SortIcon({ dir }) {
+  const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ChevronsUpDown
+  return <Icon size={14} aria-hidden="true" className={dir ? 'text-ink' : 'text-faint'} />
+}
+
+export default function DataTable({
+  caption, columns, rows, rowKey, sort, onSort, onRowClick, selectedKey, stackBelow = false, empty, className,
+}) {
+  if (!rows.length && empty) return empty
+
+  const roles = stackBelow
+  const stack = (yes, no = '') => (stackBelow ? yes : no)
+
+  function openRow(event, row) {
+    if (!onRowClick) return
+    const control = event.target.closest(INTERACTIVE)
+    if (control && event.currentTarget.contains(control)) return
+    onRowClick(row)
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label={caption}
+      tabIndex={onRowClick ? undefined : 0}
+      className={cx('max-w-full overflow-x-auto', className)}
+    >
+      <table
+        role={roles ? 'table' : undefined}
+        aria-label={caption}
+        className={cx('w-full border-collapse text-sm', stack('max-sm:block'))}
+      >
+        <thead role={roles ? 'rowgroup' : undefined} className={stack('max-sm:sr-only')}>
+          <tr role={roles ? 'row' : undefined}>
+            {columns.map(col => {
+              const sortable = col.sortable && onSort
+              const dir = sort?.key === col.key ? sort.dir : null
+              return (
+                <th
+                  key={col.key}
+                  scope="col"
+                  role={roles ? 'columnheader' : undefined}
+                  aria-sort={sortable ? (dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none') : undefined}
+                  className={cx(
+                    'h-9 whitespace-nowrap border-b border-border px-3 text-xs font-normal text-muted',
+                    col.align === 'right' ? 'text-right' : 'text-left',
+                  )}
+                >
+                  {sortable ? (
+                    <button
+                      type="button"
+                      onClick={() => onSort(col.key)}
+                      className={cx(
+                        'inline-flex items-center gap-1 rounded-control hover:text-ink',
+                        col.align === 'right' && 'flex-row-reverse',
+                      )}
+                    >
+                      {col.header}
+                      <SortIcon dir={dir} />
+                    </button>
+                  ) : col.header}
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody role={roles ? 'rowgroup' : undefined} className={stack('max-sm:block')}>
+          {rows.map(row => {
+            const key = rowKey(row)
+            const selected = selectedKey !== undefined && key === selectedKey
+            return (
+              <tr
+                key={key}
+                role={roles ? 'row' : undefined}
+                tabIndex={onRowClick ? 0 : undefined}
+                aria-selected={selected ? true : undefined}
+                onClick={onRowClick ? event => openRow(event, row) : undefined}
+                onKeyDown={onRowClick ? event => {
+                  if (event.key === 'Enter' && event.target === event.currentTarget) onRowClick(row)
+                } : undefined}
+                className={cx(
+                  'aria-selected:bg-active',
+                  onRowClick && 'cursor-pointer focus-visible:outline-offset-[-2px]',
+                  stack('max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-rule max-sm:px-3 max-sm:py-2.5'),
+                  'last:[&>*]:border-b-0',
+                )}
+              >
+                {columns.map(col => {
+                  const content = col.cell ? col.cell(row) : row[col.key]
+                  const Cell = col.rowHeader ? 'th' : 'td'
+                  const title = col.stackRole === 'title'
+                  const amount = col.stackRole === 'amount'
+                  return (
+                    <Cell
+                      key={col.key}
+                      scope={col.rowHeader ? 'row' : undefined}
+                      role={roles ? (col.rowHeader ? 'rowheader' : 'cell') : undefined}
+                      data-label={stackBelow ? col.header : undefined}
+                      data-stack={stackBelow && (title || amount) ? col.stackRole : undefined}
+                      className={cx(
+                        'num border-b border-rule px-3 py-2.5 align-baseline text-ink',
+                        col.rowHeader ? 'text-left font-medium' : 'font-normal',
+                        col.align === 'right' && 'text-right',
+                        stack(cx(
+                          'max-sm:border-b-0 max-sm:p-0',
+                          title && 'max-sm:col-start-1 max-sm:row-start-1',
+                          amount && 'max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right',
+                          !title && !amount && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
+                        )),
+                        col.className,
+                      )}
+                    >
+                      {content}
+                    </Cell>
+                  )
+                })}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
