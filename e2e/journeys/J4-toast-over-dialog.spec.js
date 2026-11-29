@@ -1,4 +1,4 @@
-// J11 - A toast that shows while a dialog is open. A modal dialog makes the rest of the
+// J4 - A toast that shows while a dialog is open. A modal dialog makes the rest of the
 // page inert, so a toast drawn in the page would be visible but dead: its Undo could not
 // be clicked or reached with Tab, and a click on it would land on the dialog's backdrop.
 // The toast stack moves into the open dialog, so it stays usable.
@@ -16,7 +16,7 @@ async function hitAt(locator) {
   })
 }
 
-test.describe('J11 toast over a dialog', () => {
+test.describe('J4 toast over a dialog', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
   })
