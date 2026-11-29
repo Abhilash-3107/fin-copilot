@@ -44,11 +44,30 @@ describe('TopBar menu', () => {
     expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/dashboard')
   })
 
+  it('shows the menu button and the name only below lg, and keeps the name free of a second hamburger-like mark', () => {
+    renderBar()
+    expect(screen.getByRole('button', { name: 'Open menu' })).toHaveClass('lg:hidden')
+    const home = screen.getByRole('link', { name: 'Finance Copilot' })
+    expect(home).toHaveClass('lg:hidden')
+    // The ledger-rules Mark beside the menu icon read as two hamburgers: the rail carries the Mark.
+    expect(home.querySelector('svg')).toBeNull()
+  })
+
   it('says whether amounts are hidden, in words and in state', () => {
     renderBar()
     const button = screen.getByRole('button', { name: 'Hide amounts' })
     expect(button).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(button)
     expect(screen.getByRole('button', { name: 'Show amounts' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('TopBar tooltips', () => {
+  it('describes the privacy button through the kit tooltip, on focus', () => {
+    renderBar()
+    const button = screen.getByRole('button', { name: 'Hide amounts' })
+    fireEvent.focus(button)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Hide all amounts (Shift+P)')
+    expect(button).toHaveAttribute('aria-describedby', screen.getByRole('tooltip').id)
   })
 })
