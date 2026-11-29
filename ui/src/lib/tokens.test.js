@@ -74,7 +74,7 @@ describe.each(Object.keys(themes))('%s tokens', name => {
       }
     })
 
-  it.each(['ink', 'muted'])('text colour %s reads at 4.5:1 on the selected row', key => {
+  it.each(['ink', 'muted', 'faint'])('text colour %s reads at 4.5:1 on the selected row', key => {
     expect(ratio(hex(key), hex('active'))).toBeGreaterThanOrEqual(4.5)
   })
 
@@ -85,14 +85,24 @@ describe.each(Object.keys(themes))('%s tokens', name => {
   it('control borders and the focus ring hold 3:1 on the surfaces they sit on', () => {
     for (const ground of onGrounds) {
       expect(ratio(hex('control'), hex(ground)), `control on ${ground}`).toBeGreaterThanOrEqual(3)
-      expect(ratio(hex('hue'), hex(ground)), `hue on ${ground}`).toBeGreaterThanOrEqual(3)
+    }
+    // The focus ring also lands on the selected row.
+    for (const ground of [...onGrounds, 'active']) {
+      expect(ratio(hex('hue'), hex(ground)), `focus ring (hue) on ${ground}`).toBeGreaterThanOrEqual(3)
     }
   })
 
+  // chart-muted is a mark: the dimmed series of a chart (a previous period beside the
+  // current one, lineDataset(..., { muted: true })), so it is held to the 3:1 a mark needs
+  // and stays quieter than chart-2 so the dimming still reads.
   it('chart marks hold 3:1 on the panel', () => {
-    for (const key of ['chart-1', 'chart-2']) {
+    for (const key of ['chart-1', 'chart-2', 'chart-muted']) {
       expect(ratio(hex(key), hex('surface')), key).toBeGreaterThanOrEqual(3)
     }
+  })
+
+  it('the dimmed chart series is quieter than the neutral one', () => {
+    expect(ratio(hex('chart-muted'), hex('surface'))).toBeLessThan(ratio(hex('chart-2'), hex('surface')))
   })
 
   it('keeps the two series apart', () => {
@@ -127,15 +137,38 @@ describe('token layer wiring', () => {
     }
   })
 
-  it('leaves no hex literal outside the two token blocks', () => {
+  it('leaves no colour literal outside the two token blocks', () => {
     const stripped = css
       .replace(block(css, ':root {'), '')
       .replace(block(css, '@media (prefers-color-scheme: light)'), '')
-    expect(stripped.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([])
+    expect(stripped.match(/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\(/g) ?? []).toEqual([])
+  })
+
+  it('draws one focus ring in the hue, 2px off the control', () => {
+    const ring = block(css, ':focus-visible')
+    expect(ring).toMatch(/outline:\s*2px solid var\(--hue\)/)
+    expect(ring).toMatch(/outline-offset:\s*2px/)
+  })
+
+  // Tailwind's reset draws a placeholder as the text colour at half strength, which
+  // fails 4.5:1. Say the colour outright so the contrast test above covers it.
+  it('draws placeholder text in the muted token, at full strength', () => {
+    const rule = block(css, '::placeholder')
+    expect(rule).toMatch(/color:\s*var\(--muted\)/)
+    expect(rule).toMatch(/opacity:\s*1/)
+  })
+
+  it('stops the Tailwind spinner and pulse when motion is not welcome', () => {
+    const reduce = block(css, '@media (prefers-reduced-motion: reduce)')
+    expect(reduce).toMatch(/\.animate-spin/)
+    expect(reduce).toMatch(/\.animate-pulse/)
+    expect(reduce).toMatch(/animation:\s*none/)
   })
 
   it('runs every animation only when motion is welcome', () => {
-    const outside = css.replace(block(css, '@media (prefers-reduced-motion: no-preference)'), '')
+    const outside = css
+      .replace(block(css, '@media (prefers-reduced-motion: no-preference)'), '')
+      .replace(block(css, '@media (prefers-reduced-motion: reduce)'), '') // only ever says `animation: none`
     expect(outside).not.toMatch(/\banimation(-name)?:/)
     expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{[^]*animation:/)
   })
