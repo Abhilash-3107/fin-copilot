@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ActionMenu from './ActionMenu.jsx'
 
@@ -151,6 +151,81 @@ describe('ActionMenu', () => {
       expect(item.className).toContain('hover:bg-')
       expect(item.className).toContain('focus:ring-[#818cf8]')
     }
+  })
+
+  describe('focus never scrolls the page', () => {
+    // Focusing an element scrolls it into view unless told not to. A page that
+    // scrolls under an open menu closes it, so a button near the bottom of the window
+    // would close its own menu the moment it took focus. jsdom does not scroll, so
+    // this focus() stand-in does what a browser does: it fires a scroll event when
+    // it is not given preventScroll.
+    afterEach(() => vi.restoreAllMocks())
+
+    function scrollOnFocus() {
+      const real = HTMLElement.prototype.focus
+      return vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function focus(options) {
+        if (!options?.preventScroll) window.dispatchEvent(new Event('scroll'))
+        return real.call(this, options)
+      })
+    }
+
+    it('stays open when its first item takes focus', async () => {
+      const spy = scrollOnFocus()
+      const { user, button } = setup()
+      await user.click(button())
+      expect(screen.getByRole('menu')).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus()
+      // (The click's own focus on the button is the test library's, not the menu's.)
+      const itemFocus = spy.mock.calls.filter((_, i) => spy.mock.contexts[i].getAttribute('role') === 'menuitem')
+      expect(itemFocus).toHaveLength(1)
+      expect(itemFocus[0][0]).toEqual({ preventScroll: true })
+    })
+
+    it('gives focus back to its button without scrolling', async () => {
+      const spy = scrollOnFocus()
+      const { user, button } = setup()
+      await user.click(button())
+      spy.mockClear()
+      await user.keyboard('{Escape}')
+      expect(button()).toHaveFocus()
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith({ preventScroll: true })
+    })
+  })
+
+  describe('scrolling', () => {
+    // A scroll event arrives a frame after the scroll. The menu closes when the scroll moved
+    // its button, and stays open when it did not (the scroll began before the menu opened).
+    afterEach(() => vi.restoreAllMocks())
+
+    function buttonAt(position) {
+      const real = Element.prototype.getBoundingClientRect
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function rect() {
+        if (this.tagName === 'BUTTON' && this.getAttribute('aria-haspopup')) {
+          return { top: position.top, bottom: position.top + 24, left: 900, right: 924, width: 24, height: 24 }
+        }
+        return real.call(this)
+      })
+    }
+
+    it('closes when the page scrolls the button away', async () => {
+      const position = { top: 300 }
+      buttonAt(position)
+      const { user, button } = setup()
+      await user.click(button())
+      expect(screen.getByRole('menu')).toBeInTheDocument()
+      position.top = 220
+      act(() => { window.dispatchEvent(new Event('scroll')) })
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    })
+
+    it('stays open for a scroll that left the button where it was', async () => {
+      buttonAt({ top: 300 })
+      const { user, button } = setup()
+      await user.click(button())
+      act(() => { window.dispatchEvent(new Event('scroll')) })
+      expect(screen.getByRole('menu')).toBeInTheDocument()
+    })
   })
 
   it('hands its button to a caller that needs to return focus to it', async () => {
