@@ -178,7 +178,8 @@ test.describe('J1 first run', () => {
     await developer.click()
     await expect(page.getByText('Developer mode off')).toBeVisible()
 
-    // The statement menu and a dialog it opens.
+    // The statement menu and a dialog it opens. A plain click: Playwright scrolls the button
+    // into view as it clicks, and the scroll event that follows must not close the menu.
     await open(page, '/upload')
     await page.getByRole('button', { name: /^More for / }).first().click()
     await expect(page.getByRole('menu')).toBeVisible()
