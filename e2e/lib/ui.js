@@ -28,13 +28,14 @@ export async function figureNear(page, label) {
 
 /**
  * The card under a heading: the nearest ancestor of the heading's text that
- * holds a table or a list. `heading` is a string or a regular expression.
+ * holds a table or a list. A card is a div or, when it is a labelled region, a
+ * section. `heading` is a string or a regular expression.
  */
 export function sectionOf(page, heading) {
   return page
     .getByText(heading)
     .first()
-    .locator('xpath=ancestor::div[.//table or .//ul][1]')
+    .locator('xpath=ancestor::*[self::div or self::section][.//table or .//ul][1]')
 }
 
 /**

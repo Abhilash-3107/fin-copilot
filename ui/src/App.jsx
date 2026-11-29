@@ -10,6 +10,7 @@ import { ROUTER_FUTURE } from './lib/routerFuture.js'
 import Layout from './components/Layout.jsx'
 import TokenGate from './components/TokenGate.jsx'
 import NotFound from './pages/NotFound.jsx'
+import { Page, Skeleton } from './components/ui'
 
 // Route-level code splitting: each page is its own chunk, so the ~150 KB
 // Chart.js bundle only loads on the pages that render a chart (Dashboard,
@@ -23,8 +24,13 @@ const Upload = lazy(() => import('./pages/Upload.jsx'))
 const Insights = lazy(() => import('./pages/Insights.jsx'))
 const Settings = lazy(() => import('./pages/Settings.jsx'))
 
+// A page's own code is still arriving: bars where its title and first block will be.
 function PageFallback() {
-  return <div className="p-6 text-sm text-[#94a3b8]">Loading…</div>
+  return (
+    <Page>
+      <Skeleton label="Loading the page" lines={3} className="max-w-xl" />
+    </Page>
+  )
 }
 
 export default function App() {

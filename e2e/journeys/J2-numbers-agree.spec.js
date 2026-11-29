@@ -47,10 +47,16 @@ async function recurringPanel(page) {
   if ((await headerText.count()) === 0) return { header: 0, monthlyRows: [], all: [] }
   const header = firstRupees(await headerText.locator('..').innerText())
   const rows = []
-  for (const tr of await card.locator('tbody > tr').all()) {
-    const cells = await tr.locator('td').allInnerTexts()
-    // A heading row inside the table ("not in the monthly total", "Stopped") has one cell.
-    rows.push(cells.length === 1 ? { heading: cells[0].trim() } : { amount: firstRupees(cells.at(-1)), text: cells.join(' ') })
+  // Each group is its own table under its own subheading ("not in the monthly total", "Stopped"),
+  // so the subheadings and the rows are read together, in the order they are on the page.
+  for (const el of await card.locator('h3, tbody > tr').all()) {
+    if ((await el.evaluate((node) => node.tagName)) === 'H3') {
+      rows.push({ heading: (await el.innerText()).trim() })
+      continue
+    }
+    const cells = await el.locator('td').allInnerTexts()
+    // The payee is the row's header cell, so the row's text is read whole.
+    rows.push({ amount: firstRupees(cells.at(-1)), text: (await el.innerText()).replace(/\s+/g, ' ') })
   }
   // The header counts the monthly charges that are still running: the rows
   // above the first heading. Everything after a heading is listed for
@@ -189,7 +195,7 @@ test.describe('J2 numbers agree', () => {
     // Found by what it holds, so a retitled panel is still the panel.
     const person = page.getByRole('main').getByRole('listitem').filter({ hasText: /sent\s+₹[\d,]+\s*·\s*received\s+₹/ }).first()
     await expect(person, 'a person row with sent and received figures').toBeVisible()
-    const panel = person.locator('xpath=ancestor::ul[1]/parent::div')
+    const panel = person.locator('xpath=ancestor::ul[1]/parent::*')
 
     expect(rupeeFigures(await panel.innerText()).length, 'person figures found').toBeGreaterThan(0)
     await expect(panel).toContainText(PERIOD_WORDS, { useInnerText: true })

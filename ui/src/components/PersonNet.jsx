@@ -6,9 +6,9 @@ import Amount from './Amount.jsx'
 // reads as even rather than "₹0 more sent".
 export default function PersonNet({ net }) {
   const rupees = Math.round(Math.abs(net))
-  if (rupees === 0) return <span className="text-[#94a3b8]">Even</span>
+  if (rupees === 0) return <span className="text-muted">Even</span>
   return (
-    <span className="text-[#cbd5e1]">
+    <span className="text-ink">
       <Amount value={rupees} decimals={0} /> more {net > 0 ? 'received' : 'sent'}
     </span>
   )
