@@ -323,6 +323,13 @@ describe('Dashboard', () => {
     expect(screen.getByText(/around the 15th/)).toBeInTheDocument()
   })
 
+  it('gives the balance card\'s Money Map link a 44px hit area on a touch screen', async () => {
+    renderDashboard()
+    await screen.findByText('Balance over time')
+    const link = screen.getAllByRole('link', { name: 'Money Map' }).find(l => l.closest('section')?.textContent.includes('Balance over time'))
+    expect(link).toHaveClass('pointer-coarse:min-h-11', 'pointer-coarse:inline-flex')
+  })
+
   it('hands off to Money Map from the spending glance', async () => {
     renderDashboard()
     const cat = await screen.findByRole('link', { name: /Food & Dining/ })
