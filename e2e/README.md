@@ -102,7 +102,7 @@ Run it on another day to check that: `FC_UPGRADE_TODAY=2027-02-28 npm run upgrad
 
 For a new release, set `version` and `from` at the top of `expected-changes.json` and review every entry: the file describes one release.
 A release candidate (`0.3.0rc1`) runs the file of the release it leads to (`0.3.0`): the journey compares base versions, and still checks that the server reports the wheel's exact version.
-`npm run test:lib` unit-tests the comparison and the damage it must catch.
+`npm run test:lib` unit-tests the comparison and the damage it must catch, and the helper that keeps a Mac awake during a run.
 J15 runs in the Release workflow, between the build and the publish, and not on every push, because it depends on PyPI.
 
 ## Layout
