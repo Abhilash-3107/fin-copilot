@@ -1,16 +1,14 @@
 import { Link } from 'react-router-dom'
+import { Button, Page, PageHeader } from '../components/ui'
 
 export default function NotFound() {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
-      <h1 className="text-lg font-semibold text-[#e2e8f0]">Page not found</h1>
-      <p className="max-w-sm text-sm text-[#94a3b8]">There is nothing at this address. It may have moved, or the link is mistyped.</p>
-      <Link
-        to="/dashboard"
-        className="mt-2 rounded-lg bg-[#4f46e5] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-      >
-        Back to the Dashboard
-      </Link>
-    </div>
+    <Page width="narrow" className="py-16">
+      <PageHeader
+        title="Page not found"
+        subtitle="There is nothing at this address. It may have moved, or the link is mistyped."
+      />
+      <Button as={Link} to="/dashboard" variant="primary">Back to the Dashboard</Button>
+    </Page>
   )
 }

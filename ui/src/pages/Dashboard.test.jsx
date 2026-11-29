@@ -31,7 +31,7 @@ vi.mock('../contexts/ToastContext.jsx', () => {
 // tooltip and axis callbacks that chart.js would run on a canvas.
 const chart = vi.hoisted(() => ({ options: null }))
 vi.mock('react-chartjs-2', () => ({
-  Line: ({ options }) => {
+  Chart: ({ options }) => {
     chart.options = options
     return <div data-testid="balance-sparkline" />
   },
@@ -142,6 +142,29 @@ beforeEach(() => {
 })
 
 describe('Dashboard', () => {
+  it('names the page: one h1, and the tab says Dashboard', async () => {
+    renderDashboard()
+    await screen.findByText('Needs your attention')
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1, name: 'Your money at a glance' })).toBeInTheDocument()
+    expect(document.title).toBe('Dashboard - Finance Copilot')
+  })
+
+  it('gives each block a heading a screen reader can jump to', async () => {
+    renderDashboard()
+    await screen.findByText('Needs your attention')
+    const names = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
+    expect(names).toEqual(expect.arrayContaining([
+      'Needs your attention', 'Balance over time', 'Spoken for each month', "Where May's money went", 'Where your help matters most',
+    ]))
+  })
+
+  it('draws the balance as one image that says where it went', async () => {
+    renderDashboard()
+    await screen.findByText('Balance over time')
+    expect(screen.getByRole('img', { name: /^Balance in Kotak went from ₹/ })).toBeInTheDocument()
+  })
+
   it('renders the verdict sentence and server-computed tiles', async () => {
     renderDashboard()
     // The hero's "kept" is the Kept tile's figure (In - Out - Invested), with
@@ -228,7 +251,8 @@ describe('Dashboard', () => {
     // Money Map. The old month-end balance headline and delta are gone.
     expect(await screen.findByText('Balance over time')).toBeInTheDocument()
     expect(screen.getByTestId('balance-sparkline')).toBeInTheDocument()
-    expect(screen.queryByText('₹90,770')).not.toBeInTheDocument()
+    // The chart's own table lists every reading; no figure stands outside it as a headline.
+    expect(screen.queryAllByText('₹90,770').filter(el => !el.closest('table'))).toHaveLength(0)
     expect(screen.queryByText(/vs end of April/)).not.toBeInTheDocument()
   })
 
@@ -422,7 +446,9 @@ describe('Dashboard', () => {
       return Promise.resolve([])
     })
     renderDashboard()
-    expect(await screen.findByRole('button', { name: /Sorting/ })).toBeDisabled()
+    const sorting = await screen.findByRole('button', { name: /Sorting/ })
+    expect(sorting).toHaveAttribute('aria-busy', 'true')
+    fireEvent.click(sorting)
     expect(mockRunAnnotationJob).not.toHaveBeenCalled()
   })
 
@@ -443,9 +469,9 @@ describe('Dashboard', () => {
     })
 
     describe.each([
-      ['shown', false, 0.4325, '43%', 'rgb(52, 211, 153)'],
-      ['hidden', true, 0.0969, '10%', 'rgb(251, 191, 36)'],
-    ])('the kept rate colour with amounts %s', (_, hide, rate, label, color) => {
+      ['shown', false, 0.4325, '43%', 'text-positive'],
+      ['hidden', true, 0.0969, '10%', 'text-warning'],
+    ])('the kept rate colour with amounts %s', (_, hide, rate, label, tone) => {
       it('follows how healthy the rate is', async () => {
         if (hide) localStorage.setItem('fc_privacy_hidden', '1')
         mockApi.get.mockImplementation(path => (
@@ -455,7 +481,7 @@ describe('Dashboard', () => {
         ))
         renderDashboard()
         await text(/you kept/)
-        expect(screen.getByText(label).closest('span.font-semibold')).toHaveStyle({ color })
+        expect(screen.getByText(label).closest('span.font-bold')).toHaveClass(tone)
       })
     })
 
@@ -580,7 +606,7 @@ describe('Dashboard', () => {
         : Promise.resolve([])
     ))
     renderDashboard()
-    const note = (await screen.findByText(/in refunds and paybacks/)).closest('p')
+    const note = await screen.findByText(/in refunds and paybacks/)
     expect(note).toHaveTextContent('incl ₹750Amount hidden in refunds and paybacks')
     expect(note.querySelector('[data-privacy-mask]')).toHaveTextContent('₹750')
   })
@@ -620,7 +646,7 @@ describe('Dashboard', () => {
         : Promise.resolve([])
     ))
     renderDashboard()
-    const card = (await screen.findByText(/money went/)).closest('div')
+    const card = await screen.findByRole('region', { name: /money went/ })
     const rows = within(card).getAllByRole('listitem')
     expect(rows).toHaveLength(4)
     expect(rows[3]).toHaveTextContent('and 4 more')
@@ -641,8 +667,8 @@ describe('Dashboard', () => {
         : Promise.resolve([])
     ))
     renderDashboard()
-    const title = await screen.findByText('Spoken for each month')
-    const card = title.closest('.overflow-hidden')
+    const card = await screen.findByRole('region', { name: 'Spoken for each month' })
+    const title = within(card).getByRole('heading', { name: 'Spoken for each month' })
     const rows = within(card).getAllByRole('listitem')
     expect(rows).toHaveLength(6) // five rows plus "and 2 more"
     expect(rows[5]).toHaveTextContent('and 2 more')

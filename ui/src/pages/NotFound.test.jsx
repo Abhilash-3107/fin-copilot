@@ -16,4 +16,15 @@ describe('NotFound', () => {
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to the Dashboard' })).toHaveAttribute('href', '/dashboard')
   })
+
+  it('names the tab, so a screen reader hears the page change', () => {
+    render(
+      <MemoryRouter initialEntries={['/nope']}>
+        <Routes>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(document.title).toBe('Page not found - Finance Copilot')
+  })
 })

@@ -50,3 +50,23 @@ describe('Layout and the statement list', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('Layout skip link', () => {
+  it('is the first stop in the page and moves focus to the main region', () => {
+    statementCtx.error = null
+    renderAt('/dashboard')
+    const skip = screen.getByRole('link', { name: 'Skip to main content' })
+    const stops = [...document.querySelectorAll('a[href], button, [tabindex="0"]')]
+    expect(stops[0]).toBe(skip)
+    fireEvent.click(skip)
+    expect(screen.getByRole('main')).toHaveFocus()
+    // It does not change the route: this app routes on the hash.
+    expect(skip.getAttribute('href')).toBe('#main')
+  })
+
+  it('names the main region so the link has somewhere to go', () => {
+    statementCtx.error = null
+    renderAt('/dashboard')
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'main')
+  })
+})

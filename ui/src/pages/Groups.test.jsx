@@ -49,6 +49,25 @@ describe('Groups', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('names the page: one h1, the tab, and a labelled search and create field', async () => {
+    renderGroups()
+    await screen.findByText('Goa Trip')
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1, name: 'Groups' })).toBeInTheDocument()
+    expect(document.title).toBe('Groups - Finance Copilot')
+    expect(screen.getByRole('searchbox', { name: 'Search groups' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'New group name' })).toBeInTheDocument()
+  })
+
+  it('keeps Create off until a name is typed', async () => {
+    renderGroups()
+    await screen.findByText('Goa Trip')
+    const create = screen.getByRole('button', { name: 'Create' })
+    expect(create).toBeDisabled()
+    fireEvent.change(screen.getByRole('textbox', { name: 'New group name' }), { target: { value: 'Pune' } })
+    expect(create).toBeEnabled()
+  })
+
   it('merges an edited group into the list', async () => {
     mockApi.patch.mockResolvedValue({ ...GROUPS[0], name: 'Goa 2026' })
     renderGroups()

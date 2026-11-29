@@ -1,49 +1,29 @@
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  Chart as ChartJS, CategoryScale, LinearScale,
-  PointElement, LineElement, Tooltip, Filler,
-} from 'chart.js'
-import { Line } from 'react-chartjs-2'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
-import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import PeriodPicker from '../components/PeriodPicker.jsx'
 import AccountFilter from '../components/AccountFilter.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
-import InlineError from '../components/InlineError.jsx'
 import { useLoad } from '../lib/useLoad.js'
-import Amount, { Percent, useMoney } from '../components/Amount.jsx'
+import Amount, { Percent } from '../components/Amount.jsx'
+import BalanceChart from '../components/BalanceChart.jsx'
+import Block from '../components/Block.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
 import RecurringPanel from '../components/RecurringPanel.jsx'
-import Delta, { tileDelta } from '../components/Delta.jsx'
 import PersonNet from '../components/PersonNet.jsx'
+import { Card, DataTable, InlineError, Page, PageHeader, Pill, Section, Skeleton, Stat } from '../components/ui'
+import { cx } from '../components/ui/cx.js'
+import { tileDelta } from '../lib/tileDelta.js'
 import { count } from '../lib/plural.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { coverageLabel, comparisonLabel, comparisonNoteLabel, insightsPath, shortAccountsLabel } from '../lib/period.js'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler)
-
-const card = 'bg-[#13151f] border border-[#2d3148] rounded-xl'
-const cardTitle = 'text-xs font-semibold uppercase tracking-wider text-[#94a3b8]'
-
-function StatTile({ label, value, delta, vs, goodWhenDown, sub }) {
-  return (
-    <div className={`${card} p-4`}>
-      <p className={cardTitle}>{label}</p>
-      <p className="text-xl font-semibold text-[#e2e8f0] mt-1 tabular-nums">
-        <Amount value={value} decimals={0} />
-      </p>
-      <div className="mt-1 flex flex-wrap items-center gap-x-2">
-        <Delta delta={delta} label={vs} goodWhenDown={goodWhenDown} />
-        {sub && (typeof sub === 'string'
-          ? <span className="text-xs text-[#94a3b8]">{sub}</span>
-          : sub)}
-      </div>
-    </div>
-  )
-}
+// The tiles of a verdict strip are cells of one container: its 1px gaps are the hairlines,
+// so a tile draws no edge of its own.
+const CELL = 'rounded-none! border-0!'
 
 // Row 1: the page's answer to "am I OK this month?". A cash view, so the
 // four tiles always reconcile: In = Out + Invested + Kept by construction.
@@ -53,108 +33,46 @@ function StatTile({ label, value, delta, vs, goodWhenDown, sub }) {
 // absent altogether when there is none.
 function VerdictStrip({ verdict, vs }) {
   const { money_in, money_out, invested, kept, kept_rate, other_in, unsorted_in } = verdict
+  const inNote = other_in > 0 || unsorted_in > 0 ? <OtherInNote amount={other_in} unsorted={unsorted_in} className="" /> : null
   return (
-    <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-      <StatTile
-        label="In" value={money_in} delta={tileDelta(verdict, 'money_in')} vs={vs}
-        sub={<OtherInNote amount={other_in} unsorted={unsorted_in} />}
-      />
-      <StatTile
-        label="Out" value={money_out} delta={tileDelta(verdict, 'money_out')} vs={vs} goodWhenDown
-      />
-      <StatTile
-        label="Invested" value={invested} delta={tileDelta(verdict, 'invested')} vs={vs}
-        sub="not part of Out"
-      />
-      <StatTile
-        label="Kept" value={kept} delta={tileDelta(verdict, 'kept')} vs={vs}
-        sub={kept_rate != null
-          ? <span className="text-xs text-[#94a3b8]"><Percent value={kept_rate} /> of money in</span>
-          : null}
-      />
-    </div>
+    <Card padded={false} className="overflow-hidden">
+      <div className="grid grid-cols-2 gap-px bg-rule xl:grid-cols-4">
+        <Stat
+          className={CELL} label="Kept" lead value={<Amount value={kept} decimals={0} />}
+          delta={tileDelta(verdict, 'kept')} deltaLabel={vs}
+          sub={kept_rate != null ? <><Percent value={kept_rate} /> of money in</> : null}
+        />
+        <Stat
+          className={CELL} label="In" value={<Amount value={money_in} decimals={0} />}
+          delta={tileDelta(verdict, 'money_in')} deltaLabel={vs} sub={inNote}
+        />
+        <Stat
+          className={CELL} label="Out" goodWhen="down" value={<Amount value={money_out} decimals={0} />}
+          delta={tileDelta(verdict, 'money_out')} deltaLabel={vs}
+        />
+        <Stat
+          className={CELL} label="Invested" value={<Amount value={invested} decimals={0} />}
+          delta={tileDelta(verdict, 'invested')} deltaLabel={vs} sub="not part of Out"
+        />
+      </div>
+    </Card>
   )
 }
 
-function BalanceChart({ balance }) {
-  const { hidden } = usePrivacy()
-  const { money, tick } = useMoney()
+function BalanceSection({ balance }) {
   const { multiple, accountId } = useLedger()
-  const series = balance.series
-  const account = balance.account
-  const data = {
-    labels: series.map(p => p.date),
-    datasets: [{
-      data: series.map(p => p.balance),
-      borderColor: '#6366f1',
-      backgroundColor: 'rgba(99,102,241,0.12)',
-      fill: true,
-      tension: 0.3,
-      pointRadius: 0,
-      pointHitRadius: 12,
-      borderWidth: 2,
-    }],
-  }
-  const options = {
-    responsive: true,
-    maintainAspectRatio: false,
-    interaction: { mode: 'index', intersect: false },
-    plugins: {
-      tooltip: {
-        backgroundColor: '#1e2235', titleColor: '#e2e8f0', bodyColor: '#94a3b8',
-        borderColor: '#2d3148', borderWidth: 1, displayColors: false,
-        callbacks: {
-          title: items => dayjs(items[0].label).format('D MMM YYYY'),
-          label: item => money(item.raw, { decimals: 0 }),
-        },
-      },
-    },
-    scales: {
-      x: {
-        ticks: {
-          color: '#94a3b8', font: { size: 11 }, autoSkip: false,
-          // One label per month (on its first data point), so a daily series
-          // never renders duplicate month labels.
-          callback(value, index) {
-            const cur = dayjs(this.getLabelForValue(value)).format('MMM YY')
-            const prev = index > 0 ? dayjs(this.getLabelForValue(index - 1)).format('MMM YY') : null
-            return cur === prev ? undefined : cur
-          },
-        },
-        grid: { display: false },
-      },
-      y: {
-        ticks: {
-          color: '#94a3b8', font: { size: 11 }, maxTicksLimit: 5,
-          callback: tick,
-        },
-        grid: { color: '#1e2235' },
-      },
-    },
-  }
+  const empty = balance.no_balances
+    ? 'These statements have no running balance to chart.'
+    : 'Balance history appears once statements are imported'
   return (
-    <div className={`${card} p-4`}>
-      <div className="flex items-baseline justify-between mb-3">
-        <p className={cardTitle}>Balance over time</p>
-        {account && (
-          <span className="text-xs text-[#94a3b8]">
-            {/* With every account selected the line is still one account's, never a sum. */}
-            {multiple && !accountId ? `Showing ${account}` : account}
-          </span>
-        )}
-      </div>
-      <div className={`h-52 ${hidden ? 'blur-[6px] select-none' : ''}`}>
-        {series.length > 1 ? (
-          <Line data={data} options={options} />
-        ) : (
-          <div className="flex items-center justify-center h-full text-sm text-[#94a3b8]">
-            {balance.no_balances
-              ? 'These statements have no running balance to chart.'
-              : 'Balance history appears once statements are imported'}
-          </div>
-        )}
-      </div>
-    </div>
+    <Section
+      title="Balance over time"
+      // With every account selected the line is still one account's, never a sum.
+      meta={balance.account && (multiple && !accountId ? `Showing ${balance.account}` : balance.account)}
+      className="h-full"
+    >
+      <BalanceChart points={balance.series} account={balance.account} axis="month" empty={empty} className="h-44" />
+    </Section>
   )
 }
 
@@ -163,16 +81,15 @@ function BalanceChart({ balance }) {
 function WhatChanged({ changes, month, vs, explained = false }) {
   const { accountId: account } = useLedger()
   return (
-    <div className={`${card} p-4`}>
-      <p className={`${cardTitle} mb-3`}>{vs ? `What changed vs ${vs}` : 'What changed'}</p>
+    <Section title={vs ? `What changed vs ${vs}` : 'What changed'} className="h-full">
       {!vs ? (
-        <p className="text-sm text-[#94a3b8]">
+        <p className="text-sm text-muted">
           {explained
             ? 'This month is not compared, so nothing is listed here.'
             : 'There is no earlier period to compare with yet.'}
         </p>
       ) : changes.length === 0 ? (
-        <p className="text-sm text-[#94a3b8]">No meaningful shifts from {vs}.</p>
+        <p className="text-sm text-muted">No meaningful shifts from {vs}.</p>
       ) : (
         <ul className="space-y-3">
           {changes.map(c => (
@@ -181,11 +98,11 @@ function WhatChanged({ changes, month, vs, explained = false }) {
                 to={txnFilterPath({ category: c.category, month, account })}
                 className="group flex items-baseline justify-between gap-3 text-sm"
               >
-                <span className="text-[#e2e8f0] group-hover:text-[#a5b4fc]">
+                <span className="text-ink group-hover:underline group-hover:underline-offset-4">
                   {c.category} {c.delta > 0 ? 'up' : 'down'}{' '}
-                  <Amount value={Math.abs(c.delta)} decimals={0} className="tabular-nums" />
+                  <Amount value={Math.abs(c.delta)} decimals={0} />
                 </span>
-                <span className="text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">
+                <span className="num whitespace-nowrap text-xs text-muted">
                   <Amount value={c.previous} decimals={0} /> → <Amount value={c.current} decimals={0} />
                 </span>
               </Link>
@@ -193,20 +110,31 @@ function WhatChanged({ changes, month, vs, explained = false }) {
           ))}
         </ul>
       )}
-    </div>
+    </Section>
   )
 }
 
+// How a category's spending moved: more is the bad direction, less the good one. The
+// arrow and a word say it too, so colour is never the only signal.
 function DeltaShort({ delta }) {
   if (delta == null) return null
-  if (!delta) return <span className="text-xs text-[#94a3b8]">-</span>
+  if (!delta) return <span className="text-xs text-muted">-</span>
   const up = delta > 0
+  const Arrow = up ? ArrowUp : ArrowDown
   return (
-    <span className={`text-xs tabular-nums ${up ? 'text-red-400' : 'text-emerald-400'}`}>
-      {up ? '▲' : '▼'} <Amount value={Math.abs(delta)} decimals={0} />
+    <span className={cx('num inline-flex items-center gap-1 text-xs', up ? 'text-negative' : 'text-positive')}>
+      <Arrow size={12} aria-hidden="true" />
+      <span className="sr-only">{up ? 'Up' : 'Down'}</span>
+      <Amount value={Math.abs(delta)} decimals={0} />
     </span>
   )
 }
+
+// A breakdown row: name, bar, amount, change. A phone has no room for four columns, so the
+// name and amount share a line and the bar and the change follow under them.
+const ROW = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-5 py-3 text-sm sm:grid-cols-[minmax(10rem,1fr)_2fr_6rem_6rem]'
+const PHONE_BAR = 'max-sm:order-3 max-sm:col-span-2'
+const PHONE_DELTA = 'max-sm:order-4 max-sm:col-span-2 sm:text-right'
 
 // Row 3: one component instead of the old chart + table pair. Each category
 // row carries the bar, the net amount, the delta against the comparison window,
@@ -220,59 +148,55 @@ function CategoryBreakdown({ categories, breakdown, unexplained, month, heading,
   const maxNet = Math.max(1, ...categories.map(c => Math.abs(c.net)))
   const hasDeltas = categories.some(c => c.delta != null)
   return (
-    <div className={`${card} overflow-hidden`}>
-      <div className="flex items-baseline justify-between gap-3 px-4 py-3 border-b border-[#2d3148]">
-        <p className={cardTitle}>Where it went - {heading}</p>
-        {hasDeltas && vs && <p className="text-xs text-[#94a3b8]">vs {vs}</p>}
-      </div>
+    <Block title={`Where it went - ${heading}`} meta={hasDeltas && vs ? `vs ${vs}` : null}>
       {categories.length === 0 && breakdown.extras.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-[#94a3b8]">No spending recorded this month.</p>
+        <p className="px-5 pb-4 text-sm text-muted">No spending recorded this month.</p>
       ) : (
         <ul>
           {categories.map(c => (
-            <li key={c.category} className="border-b border-[#1a1d27] last:border-0">
-              <div className="px-4 py-2.5 grid grid-cols-[minmax(10rem,1fr)_2fr_7rem_7rem] items-center gap-3 text-sm">
+            <li key={c.category} className="border-t border-rule">
+              <div className={ROW}>
                 <button
+                  type="button"
                   onClick={() => setExpanded(expanded === c.category ? null : c.category)}
-                  className="text-left text-[#e2e8f0] hover:text-[#a5b4fc] truncate cursor-pointer"
+                  aria-expanded={expanded === c.category}
+                  className="flex min-w-0 items-center gap-1.5 rounded-control text-left text-ink hover:underline hover:underline-offset-4 max-sm:order-1"
                   title="Show subcategories"
                 >
-                  <span className="text-[#94a3b8] mr-1.5">{expanded === c.category ? '▾' : '▸'}</span>
-                  {c.category}
+                  {expanded === c.category
+                    ? <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-muted" />
+                    : <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-muted" />}
+                  <span className="truncate">{c.category}</span>
                 </button>
-                <div className="h-2 rounded bg-[#1e2235] overflow-hidden">
+                <div aria-hidden="true" className={cx('h-2 overflow-hidden rounded-full bg-raised', PHONE_BAR)}>
                   <div
-                    className="h-full rounded bg-[#6366f1]"
+                    className="h-full rounded-full bg-hue"
                     style={{ width: `${Math.min(100, (Math.max(c.net, 0) / maxNet) * 100)}%` }}
                   />
                 </div>
-                <span className="text-right tabular-nums text-[#e2e8f0]">
-                  <Amount value={c.net} decimals={0} />
-                </span>
-                <span className="text-right">
+                <Amount value={c.net} decimals={0} className="text-right text-ink max-sm:order-2" />
+                <span className={cx('text-right', PHONE_DELTA)}>
                   <DeltaShort delta={c.delta} />
                 </span>
               </div>
               {c.offsets > 0 && (
-                <p className="px-4 pb-2 -mt-1 text-xs text-[#94a3b8]">
+                <p className="-mt-1 px-5 pb-3 text-xs text-muted">
                   gross <Amount value={c.gross} decimals={0} />, of which{' '}
                   <Amount value={c.offsets} decimals={0} /> was refunded or paid back
                 </p>
               )}
               {expanded === c.category && (
-                <ul className="pb-2">
+                <ul className="pb-3">
                   {c.subcategories.map(s => (
-                    <li key={s.name} className="px-4 py-1 pl-10 flex items-baseline justify-between text-xs">
-                      <span className="text-[#94a3b8]">
-                        {s.name} <span className="text-[#94a3b8]">× {s.count}</span>
-                      </span>
-                      <span className="tabular-nums text-[#94a3b8]"><Amount value={s.total} decimals={0} /></span>
+                    <li key={s.name} className="flex items-baseline justify-between gap-3 py-1 pl-10 pr-5 text-xs">
+                      <span className="text-muted">{s.name} <span>× {s.count}</span></span>
+                      <Amount value={s.total} decimals={0} className="text-muted" />
                     </li>
                   ))}
-                  <li className="px-4 pt-1 pl-10">
+                  <li className="pl-10 pr-5 pt-1">
                     <Link
                       to={txnFilterPath({ category: c.category, month, account })}
-                      className="text-xs text-[#818cf8] hover:text-[#a5b4fc]"
+                      className="text-xs font-medium text-ink underline underline-offset-4"
                     >
                       View payments →
                     </Link>
@@ -282,35 +206,31 @@ function CategoryBreakdown({ categories, breakdown, unexplained, month, heading,
             </li>
           ))}
           {breakdown.extras.map(e => (
-            <li key={e.key} className="border-t border-[#1a1d27]">
-              <div className="px-4 py-2.5 grid grid-cols-[minmax(10rem,1fr)_2fr_7rem_7rem] items-center gap-3 text-sm">
+            <li key={e.key} className="border-t border-rule">
+              <div className={ROW}>
                 {e.key === 'transfers' ? (
                   <Link
                     to={txnFilterPath({ category: 'Transfers', month, account })}
-                    className="truncate text-[#94a3b8] hover:text-[#a5b4fc]"
+                    className="truncate text-muted hover:text-ink hover:underline hover:underline-offset-4"
                   >
                     {e.label}
-                    <span className="ml-1.5 text-xs text-[#94a3b8]">× {e.count}</span>
+                    <span className="ml-1.5 text-xs">× {e.count}</span>
                   </Link>
                 ) : (
-                  <span className="truncate text-[#94a3b8]">{e.label}</span>
+                  <span className="truncate text-muted">{e.label}</span>
                 )}
-                <span />
-                <span className="text-right tabular-nums text-[#94a3b8]">
-                  <Amount value={e.total} decimals={0} />
-                </span>
-                <span />
+                <span className="max-sm:hidden" />
+                <Amount value={e.total} decimals={0} className="text-right text-muted" />
+                <span className="max-sm:hidden" />
               </div>
             </li>
           ))}
-          <li className="border-t border-[#2d3148]">
-            <div className="px-4 py-2.5 grid grid-cols-[minmax(10rem,1fr)_2fr_7rem_7rem] items-center gap-3 text-sm font-semibold">
-              <span className="text-[#e2e8f0]">Total out</span>
-              <span />
-              <span className="text-right tabular-nums text-[#e2e8f0]">
-                <Amount value={breakdown.total} decimals={0} />
-              </span>
-              <span />
+          <li className="border-t border-border">
+            <div className={cx(ROW, 'font-medium')}>
+              <span className="text-ink">Total out</span>
+              <span className="max-sm:hidden" />
+              <Amount value={breakdown.total} decimals={0} className="text-right text-ink" />
+              <span className="max-sm:hidden" />
             </div>
           </li>
         </ul>
@@ -318,12 +238,12 @@ function CategoryBreakdown({ categories, breakdown, unexplained, month, heading,
       {unexplained.count > 0 && (
         <Link
           to="/review"
-          className="block px-4 py-2.5 border-t border-[#2d3148] text-xs text-[#f59e0b] hover:text-[#fbbf24]"
+          className="block border-t border-border px-5 py-3 text-sm text-warning transition-colors duration-base hover:bg-raised"
         >
           <Amount value={unexplained.total} decimals={0} /> across {count(unexplained.count, 'payment')} is unexplained - sort them →
         </Link>
       )}
-    </div>
+    </Block>
   )
 }
 
@@ -333,40 +253,34 @@ function CategoryBreakdown({ categories, breakdown, unexplained, month, heading,
 // netted out server-side. The People page has the all-time view.
 function PeoplePanel({ people, monthName }) {
   return (
-    <div className={`${card} overflow-hidden`}>
-      <p className={`${cardTitle} px-4 py-3 border-b border-[#2d3148]`}>
-        Sent and received in {monthName}
-      </p>
+    <Block title={`Sent and received in ${monthName}`}>
       {people.items.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-[#94a3b8]">
+        <p className="px-5 pb-4 text-sm text-muted">
           No transfers to or from people in {monthName}. To match transfers to names,{' '}
-          <Link to="/people" className="text-[#818cf8] hover:text-[#a5b4fc]">add people</Link>{' '}
+          <Link to="/people" className="font-medium text-ink underline underline-offset-4">add people</Link>{' '}
           and their UPI handles.
         </p>
       ) : (
         <ul>
           {people.items.map(p => (
-            <li
-              key={p.id}
-              className="px-4 py-2.5 border-b border-[#1a1d27] last:border-0 flex items-center justify-between gap-3 text-sm"
-            >
+            <li key={p.id} className="flex items-center justify-between gap-3 border-t border-rule px-5 py-3 text-sm">
               <div className="min-w-0">
-                <p className="text-[#e2e8f0] truncate">
+                <p className="truncate text-ink">
                   {p.name}
-                  {p.relationship && <span className="ml-2 text-xs text-[#94a3b8]">{p.relationship}</span>}
+                  {p.relationship && <span className="ml-2 text-xs text-muted">{p.relationship}</span>}
                 </p>
-                <p className="text-xs text-[#94a3b8] tabular-nums">
+                <p className="num text-xs text-muted">
                   sent <Amount value={p.sent} decimals={0} /> · received <Amount value={p.received} decimals={0} /> · {count(p.count, 'transfer')}
                 </p>
               </div>
-              <span className="tabular-nums whitespace-nowrap">
+              <span className="num whitespace-nowrap text-right">
                 <PersonNet net={p.net} />
               </span>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </Block>
   )
 }
 
@@ -374,48 +288,37 @@ function PeoplePanel({ people, monthName }) {
 // payee keys so ZOMATO and ZOMATO LIMITED are one payee.
 function MerchantsPanel({ merchants, heading, month }) {
   const { accountId: account } = useLedger()
+  const columns = [
+    {
+      key: 'name', header: 'Payee', rowHeader: true, stackRole: 'title',
+      cell: m => (
+        <Link
+          to={txnFilterPath({ payeeKeys: m.keys, month, account })}
+          state={{ payeeName: m.name }}
+          className="hover:underline hover:underline-offset-4"
+        >
+          {m.name}
+        </Link>
+      ),
+    },
+    { key: 'total', header: 'Total', align: 'right', stackRole: 'amount', cell: m => <Amount value={m.total} decimals={0} /> },
+    { key: 'count', header: 'Orders', align: 'right', cell: m => <span className="text-muted">{m.count}</span> },
+    { key: 'avg', header: 'Avg order', align: 'right', cell: m => <Amount value={m.avg} decimals={0} className="text-muted" /> },
+  ]
   return (
-    <div className={`${card} overflow-hidden`}>
-      <p className={`${cardTitle} px-4 py-3 border-b border-[#2d3148]`}>
-        Top payees - {heading}
-      </p>
+    <Block title={`Top payees - ${heading}`}>
       {merchants.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-[#94a3b8]">No spending on payees this month.</p>
+        <p className="px-5 pb-4 text-sm text-muted">No spending on payees this month.</p>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <tr>
-              {['Payee', 'Total', 'Orders', 'Avg order'].map((h, i) => (
-                <th
-                  key={h}
-                  className={`px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] border-b border-[#1e2235] ${i === 0 ? 'text-left' : 'text-right'}`}
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {merchants.map(m => (
-              <tr key={m.keys.join(',')} className="border-b border-[#1a1d27] last:border-0">
-                <td className="px-4 py-2">
-                  <Link
-                    to={txnFilterPath({ payeeKeys: m.keys, month, account })}
-                    state={{ payeeName: m.name }}
-                    className="text-[#e2e8f0] hover:text-[#a5b4fc]"
-                  >
-                    {m.name}
-                  </Link>
-                </td>
-                <td className="px-4 py-2 text-right tabular-nums text-[#e2e8f0]"><Amount value={m.total} decimals={0} /></td>
-                <td className="px-4 py-2 text-right tabular-nums text-[#94a3b8]">{m.count}</td>
-                <td className="px-4 py-2 text-right tabular-nums text-[#94a3b8]"><Amount value={m.avg} decimals={0} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <DataTable
+          caption={`Top payees - ${heading}`}
+          columns={columns}
+          rows={merchants}
+          rowKey={m => m.keys.join(',')}
+          stackBelow
+        />
       )}
-    </div>
+    </Block>
   )
 }
 
@@ -438,42 +341,40 @@ export default function Insights() {
   const heading = data?.month ? dayjs(data.month).format('MMMM YYYY') : ''
 
   return (
-    <div className="px-6 py-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-base font-semibold text-[#e2e8f0]">
-          Money Map
-          {data?.month && (
-            <span className="text-sm font-normal text-[#94a3b8]"> - {dayjs(data.month).format('MMMM YYYY')}</span>
-          )}
-          {coverage && (
-            <span className="ml-2 rounded-full bg-[#2a2310] px-2 py-0.5 text-xs font-normal text-[#fbbf24]">
-              {coverage}
-            </span>
-          )}
-        </h1>
-        <div className="flex items-center gap-3">
-          <AccountFilter />
-          <PeriodPicker allowAll={false} shown={data?.month} months={data?.months} />
-        </div>
-      </div>
-      {behind && <p className="-mt-2 text-xs text-[#fbbf24]">Not every account is covered to the end of the month: {behind}.</p>}
-      {noComparison && <p className="-mt-2 text-xs text-[#94a3b8]">{noComparison}</p>}
+    <Page className="space-y-4">
+      <PageHeader
+        title="Money Map"
+        subtitle={(data?.month || coverage) && (
+          <>
+            {data?.month && dayjs(data.month).format('MMMM YYYY')}
+            {coverage && <Pill tone="warning" className="ml-2 align-middle">{coverage}</Pill>}
+          </>
+        )}
+        actions={(
+          <>
+            <AccountFilter />
+            <PeriodPicker allowAll={false} shown={data?.month} months={data?.months} />
+          </>
+        )}
+      />
+      {behind && <p className="-mt-2 text-sm text-warning">Not every account is covered to the end of the month: {behind}.</p>}
+      {noComparison && <p className="-mt-2 text-sm text-muted">{noComparison}</p>}
       {multiple && accountId && data?.month && data.annotation?.total === 0 && (
-        <p className="text-sm text-[#94a3b8]">{data.account?.label ?? 'This account'} has no payments in {dayjs(data.month).format('MMMM YYYY')}.</p>
+        <p className="text-sm text-muted">{data.account?.label ?? 'This account'} has no payments in {dayjs(data.month).format('MMMM YYYY')}.</p>
       )}
 
       {loading ? (
-        <p className="text-sm text-[#94a3b8]">Crunching your numbers…</p>
+        <Skeleton label="Crunching your numbers…" lines={4} />
       ) : error ? (
         <InlineError what="your Money Map" error={error} onRetry={reload} />
       ) : !data?.month ? (
-        <p className="text-sm text-[#94a3b8]">Nothing here yet - add a statement to get started.</p>
+        <p className="text-sm text-muted">Nothing here yet - add a statement to get started.</p>
       ) : (
         <>
           <VerdictStrip verdict={data.verdict} vs={vs} />
 
-          <div className="grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-4">
-            <BalanceChart balance={data.balance} />
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[3fr_2fr]">
+            <BalanceSection balance={data.balance} />
             <WhatChanged changes={data.what_changed} month={data.month} vs={vs} explained={Boolean(noComparison)} />
           </div>
 
@@ -482,7 +383,7 @@ export default function Insights() {
             unexplained={data.unexplained} month={data.month} heading={heading} vs={vs}
           />
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[3fr_2fr]">
             <RecurringPanel items={data.recurring} summary={data.recurring_summary} />
             <PeoplePanel people={data.people} monthName={dayjs(data.month).format('MMMM')} />
           </div>
@@ -490,6 +391,6 @@ export default function Insights() {
           <MerchantsPanel merchants={data.merchants} heading={heading} month={data.month} />
         </>
       )}
-    </div>
+    </Page>
   )
 }
