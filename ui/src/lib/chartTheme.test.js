@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { readTokens, lineOptions, lineDataset, prefersReducedMotion } from './chartTheme'
+import { renderHook, waitFor } from '@testing-library/react'
+import { readTokens, lineOptions, lineDataset, prefersReducedMotion, useChartTheme } from './chartTheme'
 
 const VARS = {
   '--ink': '#111111', '--muted': '#222222', '--surface': '#333333', '--raised': '#444444',
@@ -112,5 +113,35 @@ describe('lineDataset', () => {
 
   it('draws a dimmed series in the muted colour', () => {
     expect(lineDataset(tokens, 0, { muted: true }).borderColor).toBe(tokens.chartMuted)
+  })
+})
+
+describe('useChartTheme and web fonts', () => {
+  // The font stack is read once at first render. Geist may still be loading then, so the
+  // theme is read again when document.fonts.ready resolves.
+  const quiet = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  afterEach(() => {
+    delete document.fonts
+    window.matchMedia = undefined
+  })
+
+  it('reads the tokens again once the fonts are ready', async () => {
+    window.matchMedia = quiet
+    let ready
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: new Promise(r => { ready = r }) } })
+    setVars({ ...VARS, '--font-sans': 'system-ui' })
+    const { result } = renderHook(() => useChartTheme())
+    expect(result.current.tokens.fontFamily).toBe('system-ui')
+    setVars({ '--font-sans': '"Geist Variable", system-ui' })
+    ready()
+    await waitFor(() => expect(result.current.tokens.fontFamily).toBe('"Geist Variable", system-ui'))
+  })
+
+  it('works where document.fonts does not exist', () => {
+    window.matchMedia = quiet
+    expect(document.fonts).toBeUndefined()
+    setVars()
+    const { result } = renderHook(() => useChartTheme())
+    expect(result.current.tokens.chart1).toBe('#0000ff')
   })
 })
