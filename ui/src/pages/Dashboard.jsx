@@ -88,11 +88,11 @@ function VerdictHero({ verdict, period }) {
 }
 
 // A tile that is also the way into Money Map. The sections of a verdict strip are cells
-// of one container: the hairlines come from its 1px gaps, so a tile draws no edge of its own.
-const CELL = 'rounded-none! border-0! transition-colors duration-base hover:bg-raised'
+// of one container: the hairlines come from its 1px gaps, so a tile is bare (no edge of its own) and only paints the ground the hairlines show round.
+const CELL = 'bg-surface transition-colors duration-base hover:bg-raised'
 
 function StatCell({ hint, ...stat }) {
-  const tile = <Stat as={Link} to="/insights" className={CELL} {...stat} />
+  const tile = <Stat as={Link} to="/insights" bare className={CELL} {...stat} />
   return hint ? <Tooltip content={hint} className="block h-full w-full">{tile}</Tooltip> : tile
 }
 
@@ -119,7 +119,7 @@ function SetupStage({ annotation, verdict, month, annotating, onSort }) {
       <Card padded={false} className="overflow-hidden">
         <div className="grid grid-cols-1 gap-px bg-rule sm:grid-cols-2">
           {[['In', verdict.money_in], ['Out', verdict.money_out]].map(([label, value]) => (
-            <Stat key={label} label={label} value={<Amount value={value} decimals={0} />} className="rounded-none! border-0!" />
+            <Stat key={label} label={label} value={<Amount value={value} decimals={0} />} bare className="bg-surface" />
           ))}
         </div>
       </Card>
@@ -182,7 +182,7 @@ function BalanceCard({ balance, month }) {
       title="Balance over time"
       // With every account selected the line is still one account's, never a sum.
       meta={balance.account && (multiple && !accountId ? `Showing ${balance.account}` : balance.account)}
-      actions={<Link to="/insights" className="text-sm font-medium text-ink underline-offset-4 hover:underline">Money Map</Link>}
+      actions={<Link to="/insights" className="text-sm font-medium text-ink underline-offset-4 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">Money Map</Link>}
     >
       <BalanceChart points={points} account={balance.account} axis="day" empty={empty} className="h-44" />
     </Section>

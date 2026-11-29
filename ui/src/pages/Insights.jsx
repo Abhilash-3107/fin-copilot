@@ -22,8 +22,8 @@ import { txnFilterPath } from '../lib/txnLink.js'
 import { coverageLabel, comparisonLabel, comparisonNoteLabel, insightsPath, shortAccountsLabel } from '../lib/period.js'
 
 // The tiles of a verdict strip are cells of one container: its 1px gaps are the hairlines,
-// so a tile draws no edge of its own.
-const CELL = 'rounded-none! border-0!'
+// so a tile is bare (no edge of its own) and only paints the ground the hairlines show round.
+const CELL = 'bg-surface'
 
 // Row 1: the page's answer to "am I OK this month?". A cash view, so the
 // four tiles always reconcile: In = Out + Invested + Kept by construction.
@@ -38,20 +38,20 @@ function VerdictStrip({ verdict, vs }) {
     <Card padded={false} className="overflow-hidden">
       <div className="grid grid-cols-2 gap-px bg-rule xl:grid-cols-4">
         <Stat
-          className={CELL} label="Kept" lead value={<Amount value={kept} decimals={0} />}
+          bare className={CELL} label="Kept" lead value={<Amount value={kept} decimals={0} />}
           delta={tileDelta(verdict, 'kept')} deltaLabel={vs}
           sub={kept_rate != null ? <><Percent value={kept_rate} /> of money in</> : null}
         />
         <Stat
-          className={CELL} label="In" value={<Amount value={money_in} decimals={0} />}
+          bare className={CELL} label="In" value={<Amount value={money_in} decimals={0} />}
           delta={tileDelta(verdict, 'money_in')} deltaLabel={vs} sub={inNote}
         />
         <Stat
-          className={CELL} label="Out" goodWhen="down" value={<Amount value={money_out} decimals={0} />}
+          bare className={CELL} label="Out" goodWhen="down" value={<Amount value={money_out} decimals={0} />}
           delta={tileDelta(verdict, 'money_out')} deltaLabel={vs}
         />
         <Stat
-          className={CELL} label="Invested" value={<Amount value={invested} decimals={0} />}
+          bare className={CELL} label="Invested" value={<Amount value={invested} decimals={0} />}
           delta={tileDelta(verdict, 'invested')} deltaLabel={vs} sub="not part of Out"
         />
       </div>
