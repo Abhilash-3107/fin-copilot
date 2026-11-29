@@ -1,5 +1,6 @@
 import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { DISMISS_TOOLTIP } from '../../lib/useDialog.js'
 
 /**
  * A short explanation of a control or a term, shown on hover and on keyboard focus.
@@ -19,7 +20,8 @@ import { createPortal } from 'react-dom'
  * and the tooltip's text is added as its description (aria-describedby) while shown.
  * A tooltip is never the only place an icon button's name lives, and never the only
  * place essential information lives (touch screens cannot hover). Escape dismisses
- * it without taking the key from anything else.
+ * it without taking the key from anything else (inside a dialog it closes the
+ * tooltip first and the dialog on the next press).
  *
  * The bubble is drawn in <body>, or inside the dialog the trigger sits in (a
  * dialog's top layer would otherwise cover it).
@@ -85,6 +87,16 @@ export default function Tooltip({ content, position = 'top', delay = 300, focusa
     return () => window.removeEventListener('keydown', onKey)
   }, [shown, hide])
 
+  // Inside a dialog Escape reaches the dialog first (it owns the key), which asks the open
+  // tooltip to go through this event instead of closing itself.
+  const bubbleRef = useRef(null)
+  useEffect(() => {
+    const bubble = bubbleRef.current
+    if (!shown || !bubble) return undefined
+    bubble.addEventListener(DISMISS_TOOLTIP, hide)
+    return () => bubble.removeEventListener(DISMISS_TOOLTIP, hide)
+  }, [shown, hide])
+
   const describedBy = shown ? id : undefined
   const trigger = only
     ? cloneElement(only, { 'aria-describedby': [only.props['aria-describedby'], describedBy].filter(Boolean).join(' ') || undefined })
@@ -107,6 +119,7 @@ export default function Tooltip({ content, position = 'top', delay = 300, focusa
       {trigger}
       {shown && host && createPortal(
         <div
+          ref={bubbleRef}
           id={id}
           role="tooltip"
           className="pointer-events-none fixed z-tooltip w-max max-w-64 whitespace-normal break-words rounded-control border border-border bg-raised px-2.5 py-1.5 text-xs text-ink shadow-popover animate-tooltip-in"

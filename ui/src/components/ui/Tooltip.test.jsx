@@ -3,6 +3,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Tooltip from './Tooltip.jsx'
 import Legacy from '../Tooltip.jsx'
+import { Dialog } from './Dialog.jsx'
 
 describe('Tooltip', () => {
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
@@ -55,6 +56,28 @@ describe('Tooltip', () => {
     expect(screen.getByRole('tooltip')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('inside a dialog, Escape closes the tooltip first and the dialog on the next press', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const onClose = vi.fn()
+    const pageEscape = vi.fn()
+    window.addEventListener('keydown', pageEscape)
+    render(
+      <Dialog open title="Edit" onClose={onClose}>
+        <Tooltip content="Hint"><button data-autofocus>X</button></Tooltip>
+      </Dialog>,
+    )
+    // The dialog puts focus on the marked button, which shows its tooltip.
+    expect(screen.getByRole('button', { name: 'X' })).toHaveFocus()
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(pageEscape).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', pageEscape)
   })
 
   it('keeps the control own name: the tooltip adds a description and never replaces the name', () => {

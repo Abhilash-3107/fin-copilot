@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ToastStack } from './Toast.jsx'
+import { Dialog } from './Dialog.jsx'
 
 const info = { id: 1, message: 'Saved', type: 'info', duration: 2500 }
 const error = { id: 2, message: 'Could not save', type: 'error', duration: 6000 }
@@ -91,5 +92,82 @@ describe('a toast leaves on its own', () => {
     fireEvent.blur(button)
     act(() => { vi.advanceTimersByTime(1100) })
     expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a toast while a modal dialog is open', () => {
+  const undo = { ...info, action: { label: 'Undo', onClick: () => {} } }
+
+  function Scene({ open = true, onClose = () => {}, onAction = () => {}, toasts = [undo] }) {
+    return (
+      <>
+        <ToastStack toasts={toasts} onDismiss={() => {}} onAction={onAction} />
+        <Dialog open={open} title="Confirm" onClose={onClose} footer={<button>Save</button>}>body</Dialog>
+      </>
+    )
+  }
+
+  it('is drawn inside the dialog, which is the only part of the page that is not inert, and goes back to the page when it closes', () => {
+    const { rerender } = render(<Scene open={false} />)
+    const stack = () => document.querySelector('[data-toast-stack]')
+    expect(stack().parentElement).toBe(document.body)
+    rerender(<Scene open />)
+    expect(screen.getByRole('dialog')).toContainElement(stack())
+    rerender(<Scene open={false} />)
+    expect(stack().parentElement).toBe(document.body)
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+  })
+
+  it('keeps its live regions and its toasts when it moves', () => {
+    const { rerender } = render(<Scene open={false} />)
+    const status = screen.getByRole('status')
+    rerender(<Scene open />)
+    expect(screen.getByRole('status')).toBe(status)
+    expect(within(status).getByText('Saved')).toBeInTheDocument()
+  })
+
+  it('sits in the topmost dialog when two are open, and falls back to the one under it', () => {
+    function Two({ second }) {
+      return (
+        <>
+          <ToastStack toasts={[undo]} onDismiss={() => {}} onAction={() => {}} />
+          <Dialog open title="First" onClose={() => {}}>a</Dialog>
+          <Dialog open={second} title="Second" onClose={() => {}}>b</Dialog>
+        </>
+      )
+    }
+    const { rerender } = render(<Two second />)
+    expect(screen.getByRole('dialog', { name: 'Second' })).toContainElement(document.querySelector('[data-toast-stack]'))
+    rerender(<Two second={false} />)
+    expect(screen.getByRole('dialog', { name: 'First' })).toContainElement(document.querySelector('[data-toast-stack]'))
+  })
+
+  it('can be used: its action runs, and the click does not count as a click on the backdrop', async () => {
+    const onClose = vi.fn()
+    const onAction = vi.fn()
+    render(<Scene onClose={onClose} onAction={onAction} />)
+    const button = screen.getByRole('button', { name: 'Undo' })
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('is reachable by Tab, and Tab wraps from its last button back to the dialog', async () => {
+    const user = userEvent.setup()
+    render(<Scene />)
+    screen.getByRole('button', { name: 'Save' }).focus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Dismiss notification' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+  })
+
+  it('is left in the page when the dialog is not open, as before', () => {
+    render(<Scene open={false} />)
+    expect(screen.getByRole('status').closest('dialog')).toBeNull()
   })
 })
