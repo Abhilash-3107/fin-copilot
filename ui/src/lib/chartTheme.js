@@ -110,16 +110,24 @@ function readTheme() {
 
 /**
  * The tokens and the motion preference, read again when the system theme or the
- * motion setting changes, so a chart re-colours without a reload.
+ * motion setting changes, so a chart re-colours without a reload, and once more when
+ * the web fonts have loaded (the font stack is read at first render, and Geist may
+ * still be on its way then). Chart.js draws on a canvas, so it needs the new read.
  */
 export function useChartTheme() {
   const [theme, setTheme] = useState(readTheme)
   useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return undefined
+    let live = true
+    const update = () => { if (live) setTheme(readTheme()) }
+    // document.fonts is missing in jsdom and in old browsers: nothing to wait for there.
+    document.fonts?.ready?.then(update)
+    if (typeof window.matchMedia !== 'function') return () => { live = false }
     const queries = [window.matchMedia(SCHEME_QUERY), window.matchMedia(MOTION_QUERY)]
-    const update = () => setTheme(readTheme())
     queries.forEach(q => q.addEventListener('change', update))
-    return () => queries.forEach(q => q.removeEventListener('change', update))
+    return () => {
+      live = false
+      queries.forEach(q => q.removeEventListener('change', update))
+    }
   }, [])
   return theme
 }
