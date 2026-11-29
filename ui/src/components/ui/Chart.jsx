@@ -44,23 +44,26 @@ export default function Chart({
       <div role="img" aria-label={summary} className="h-full w-full">
         <ReactChart type="line" data={themedData} options={themedOptions} />
       </div>
-      <table className="sr-only">
-        <caption>{summary}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Date</th>
-            {data.datasets.map((ds, i) => <th key={i} scope="col">{ds.label ?? `Series ${i + 1}`}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {data.labels.map((label, row) => (
-            <tr key={row}>
-              <th scope="row">{formatLabel(label)}</th>
-              {data.datasets.map((ds, i) => <td key={i}>{formatValue(ds.data[row])}</td>)}
+      {/* overflow does not clip a table box, so the hiding class goes on a div round it. */}
+      <div className="sr-only">
+        <table>
+          <caption>{summary}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Date</th>
+              {data.datasets.map((ds, i) => <th key={i} scope="col">{ds.label ?? `Series ${i + 1}`}</th>)}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.labels.map((label, row) => (
+              <tr key={row}>
+                <th scope="row">{formatLabel(label)}</th>
+                {data.datasets.map((ds, i) => <td key={i}>{formatValue(ds.data[row])}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
