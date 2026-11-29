@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0rc1 - unreleased
+## 0.3.0 - 2026-11-29
 
 Several statements make one month.
 Your accounts have names you can give, a statement can move between them, and a file that overlaps one you already added brings only the payments that are new.
@@ -8,13 +8,11 @@ A transfer between two of your own accounts is paired and counted as neither spe
 The Dashboard, Money Map and Transactions show one month across all your accounts, with an account filter, and Add Statement shows which accounts and months your statements cover, with the gaps.
 CSV, XLSX and XLS statements are read as well as PDFs, and you can write a note on any payment.
 
-### Trying the release candidate
+### Upgrading from 0.1.2
 
-0.3.0rc1 is a release candidate.
-Plain `uvx finance-copilot` stays on the last stable release until 0.3.0 itself is out.
-It changes your ledger and some figures (see below), so try it on a copy first:
-copy your data folder, then run `uvx finance-copilot==0.3.0rc1 --data-dir <a copy of your data folder>`.
-Your own folder is untouched until you point the new version at it.
+0.3.0 is the first stable release since 0.1.2.
+0.2.0 was published only as a release candidate, so 0.3.0 also brings everything listed under 0.2.0 in CHANGELOG.md.
+On its first start on a 0.1.2 ledger it makes the 0.2.0 changes first, then the ones below.
 
 ### Before you upgrade
 
@@ -121,20 +119,15 @@ A second account at another bank is balanced, deduplicated and paired, and its r
   The previous release's demo is seeded on the pinned day with that release's own seeder, the new release opens it on any day (`FC_UPGRADE_TODAY`), and no entry in `e2e/upgrade/expected-changes.json` is optional.
 - `finance_copilot/tests/fixtures/sample_statement_transfer_out_late.pdf` is a second export of one fixture account, made by `scripts/make_smoke_statement.py`.
 
-## 0.2.0 - unreleased
+## 0.2.0 - not released as stable
+
+Published only as 0.2.0rc1 (2026-11-18).
+Its changes reach a stable release in 0.3.0.
 
 The app speaks in your words, and the core job, sorting what the machine could not, can be done from the keyboard.
 Every payment is shown by who it went to and what you wrote, you can rename it, sorting starts by itself when a statement lands, and a failure says it failed and offers Retry.
 Every number on screen agrees with every other number or says what it counts, and Teach Me holds every payment that still has no category.
 The categorizer and the statement reader got a round of fixes, and there is now a browser test suite behind all of it.
-
-### Trying the release candidate
-
-0.2.0rc1 is a release candidate.
-Plain `uvx finance-copilot` stays on 0.1.2, the last stable release, until 0.2.0 itself is out.
-It rewrites data in your ledger (see below), so try it on a copy first:
-copy your data folder, then run `uvx finance-copilot==0.2.0rc1 --data-dir <a copy of your data folder>`.
-Your own folder is untouched until you point the new version at it.
 
 ### Before you upgrade
 
