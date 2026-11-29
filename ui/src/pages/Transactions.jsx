@@ -11,7 +11,7 @@ import TransactionTable from '../components/TransactionTable.jsx'
 import AnnotationPanel from '../components/AnnotationPanel.jsx'
 import Amount from '../components/Amount.jsx'
 import {
-  Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select,
+  Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select, Skeleton,
 } from '../components/ui'
 import { sourceFilterOptions } from '../lib/sources.js'
 import { couldnt } from '../lib/errors.js'
@@ -823,7 +823,9 @@ export default function Transactions() {
 
       {loadError ? (
         <InlineError what="your payments" error={loadError} onRetry={loadTransactions} retrying={loading} />
-      ) : !busy && transactions.length === 0 ? (
+      ) : busy && transactions.length === 0 ? (
+        <Skeleton lines={6} label="Loading payments" />
+      ) : transactions.length === 0 ? (
         <EmptyState
           title="No payments"
           description={filtersActive ? 'No payments match the current filters.' : 'Add a statement to get started.'}
