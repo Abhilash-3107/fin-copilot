@@ -178,6 +178,51 @@ test.describe('J3 add a statement', () => {
     expect(jobs.map((j) => month(j.statement_id))).toEqual(['2026-10', '2026-11'])
   })
 
+  // The keyboard alone: no click, no hover, no pointer of any kind. Tab moves along the page the way a
+  // person without a mouse does, and the file picker is opened with Enter.
+  test('a statement is added, named and followed to Teach Me with the keyboard alone', async ({ page, app }) => {
+    /** Press Tab until `target` has focus, as a person without a mouse would. */
+    async function tabTo(target) {
+      for (let presses = 0; presses < 80; presses++) {
+        if (await target.evaluate((el) => el === document.activeElement)) return
+        await page.keyboard.press('Tab')
+      }
+      throw new Error('Tab never reached the control')
+    }
+
+    await open(page, '/upload')
+    // The drop zone is a tab stop, and Enter on it opens the picker.
+    const zone = page.getByLabel(/Drop your bank statements here/)
+    await tabTo(zone)
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')])
+    await chooser.setFiles(FIXTURE_PDF)
+    const item = fileRow(page, 'sample_statement.pdf')
+    await expect(item).toContainText('Ready to add')
+
+    // The one primary action is next along, and Enter adds the statement.
+    await tabTo(page.getByRole('button', { name: /^Add (\d+ statements|statement)$/ }))
+    await page.keyboard.press('Enter')
+    await expect(item).toContainText('8 payments added')
+    await expect(summaryOf(page)).toContainText(/Finished: \d+ sorted/)
+
+    // Name the new account where it was added.
+    await tabTo(item.getByRole('button', { name: 'Name it' }))
+    await page.keyboard.press('Enter')
+    await expect(item.getByRole('textbox', { name: 'Name this account' })).toBeFocused()
+    await page.keyboard.type('Keyboard account')
+    await page.keyboard.press('Enter')
+    await expect(item).toContainText('Added to a new account, Keyboard account.')
+
+    // The way on is a link in the summary, and Enter follows it.
+    await tabTo(summaryOf(page).getByRole('link', { name: /Teach Me/ }))
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/#\/review/)
+
+    const [account] = await app.api.get('/accounts')
+    expect(account.name).toBe('Keyboard account')
+    expect(await app.api.get('/statements')).toHaveLength(1)
+  })
+
   test('a file that is not a PDF is refused up front and the PDF beside it still goes in', async ({ page, app }) => {
     await open(page, '/upload')
     await page.locator('input[type=file]').setInputFiles([

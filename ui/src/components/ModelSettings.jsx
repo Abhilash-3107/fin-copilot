@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, XCircle, Loader2, Plug, ChevronDown } from 'lucide-react'
+import { CheckCircle2, XCircle, Plug, ChevronDown } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
-import InlineError from './InlineError.jsx'
+import { Button, Field, InlineError, Input, Skeleton } from './ui'
+import { cx } from './ui/cx.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
@@ -22,8 +23,38 @@ const MATCH_PROVIDERS = [
   { id: 'none', label: 'Off', hint: 'Similar payments are not matched. Your rules still work.' },
 ]
 
-const field = 'w-full bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-3 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] placeholder:text-[#94a3b8]'
-const label = 'block text-xs text-[#94a3b8] mb-1'
+const CODE = 'block overflow-x-auto rounded-control border border-border bg-ground px-3 py-2 font-mono text-xs text-ink'
+
+// A choice among a few, drawn as a card with a native radio in it: the whole card is the
+// label, so it is as easy to hit as the radio, and a keyboard user has the radio's own keys.
+function ChoiceCard({ name, checked, disabled = false, onChange, title, children }) {
+  return (
+    <label
+      className={cx(
+        'flex items-start gap-3 rounded-panel border px-4 py-3 transition-colors duration-base',
+        'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hue',
+        disabled
+          ? 'cursor-not-allowed border-border'
+          : checked
+            ? 'cursor-pointer border-ink bg-surface'
+            : 'cursor-pointer border-border hover:border-control',
+      )}
+    >
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+        className="mt-0.5 size-4 accent-primary"
+      />
+      <div>
+        <div className="text-sm text-ink">{title}</div>
+        <div className="mt-0.5 text-xs text-muted">{children}</div>
+      </div>
+    </label>
+  )
+}
 
 // Local-AI management: shows exactly one of (install hint | download button |
 // download progress | ready + remove). The model artifact is managed by
@@ -73,54 +104,56 @@ function LocalAICard() {
     }
   }
 
-  if (!status) return <p className="text-sm text-[#94a3b8]">Checking the model on this computer…</p>
+  if (!status) return <p className="text-sm text-muted">Checking the model on this computer…</p>
 
   const downloading = job && (job.status === 'queued' || job.status === 'running')
   const pct = downloading && job.total ? Math.round((job.processed / job.total) * 100) : 0
 
   return (
-    <div className="bg-[#13151f] border border-[#2d3148] rounded-lg px-4 py-3 space-y-3">
+    <div className="space-y-3 rounded-panel border border-border bg-surface px-4 py-3">
       {!status.extra_installed ? (
         <>
-          <p className="text-sm text-[#e2e8f0]">The local-llm add-on isn't installed.</p>
-          <p className="text-xs text-[#94a3b8]">Restart the app with it included:</p>
-          <code className="block text-xs bg-[#0f1117] border border-[#2d3148] rounded-md px-3 py-2 text-[#a5b4fc] overflow-x-auto">
-            {status.install_hint.uvx}
-          </code>
+          <p className="text-sm text-ink">The local-llm add-on isn't installed.</p>
+          <p className="text-xs text-muted">Restart the app with it included:</p>
+          <code className={CODE}>{status.install_hint.uvx}</code>
         </>
       ) : downloading ? (
         <>
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-[#e2e8f0]">Downloading model… {pct}%</p>
-            <button onClick={cancelDownload} className="text-xs text-[#94a3b8] hover:text-[#e2e8f0]">Cancel</button>
+          <div className="flex items-center justify-between gap-3">
+            <p className="num text-sm text-ink">Downloading model… {pct}%</p>
+            <Button size="sm" variant="ghost" onClick={cancelDownload}>Cancel</Button>
           </div>
-          <div className="h-1.5 rounded-full bg-[#1e2235] overflow-hidden">
-            <div className="h-full bg-[#6366f1] transition-all" style={{ width: `${pct}%` }} />
+          <div
+            role="progressbar"
+            aria-label="Downloading the model"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            className="h-1.5 overflow-hidden rounded-full bg-active"
+          >
+            <div className="h-full bg-primary transition-[width] duration-slow" style={{ width: `${pct}%` }} />
           </div>
-          <p className="text-xs text-[#94a3b8]">
+          <p className="text-xs text-muted">
             Safe to keep using the app. If the download is interrupted, it resumes where it left off.
           </p>
         </>
       ) : status.model_present ? (
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm text-[#e2e8f0]">
-            Model ready <span className="text-xs text-[#94a3b8]">({status.quant}, {(status.size / 1024 ** 3).toFixed(1)}GB on disk)</span>
+          <p className="text-sm text-ink">
+            Model ready <span className="text-xs text-muted">({status.quant}, {(status.size / 1024 ** 3).toFixed(1)}GB on disk)</span>
           </p>
-          <button onClick={removeModel} className="text-xs text-[#f87171] hover:opacity-80">Remove model</button>
+          <Button size="sm" variant="ghost" onClick={removeModel}>Remove model</Button>
         </div>
       ) : (
         <>
           {!status.preflight.ok && (
-            <p className="text-xs text-[#fdba74]">{status.preflight.problems.join(' ')}</p>
+            <p className="text-xs text-warning">{status.preflight.problems.join(' ')}</p>
           )}
-          <div className="flex items-center gap-3">
-            <button
-              onClick={startDownload}
-              className="bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm font-medium hover:opacity-90"
-            >
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={startDownload}>
               {status.download_partial ? 'Resume download' : 'Enable local AI'}
-            </button>
-            <span className="text-xs text-[#94a3b8]">
+            </Button>
+            <span className="text-xs text-muted">
               Downloads {(status.size / 1024 ** 3).toFixed(1)}GB once, into your app data folder.
             </span>
           </div>
@@ -154,11 +187,11 @@ function AiStatus({ saved, health, localReady }) {
   return (
     <p
       role="status"
-      className="flex items-start gap-2 rounded-lg border border-[#2d3148] bg-[#13151f] px-4 py-3 text-sm leading-relaxed text-[#e2e8f0]"
+      className="flex items-start gap-2 rounded-panel border border-border bg-surface px-4 py-3 text-sm text-ink"
     >
       <span
         aria-hidden="true"
-        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${ok ? 'bg-[#4ade80]' : 'bg-[#f59e0b]'}`}
+        className={cx('mt-1.5 size-2 shrink-0 rounded-full', ok ? 'bg-positive' : 'bg-warning')}
       />
       <span>{text}</span>
     </p>
@@ -197,8 +230,8 @@ function MatchingCoverage({ health, reloadKey }) {
   }
 
   if (error) return <InlineError what="the matching status" error={error} onRetry={load} compact />
-  if (coverage == null) return <p className="text-xs text-[#94a3b8]">Loading…</p>
-  if (coverage.total === 0) return <p className="text-xs text-[#94a3b8]">No sorted payments to match yet. Add a statement first.</p>
+  if (coverage == null) return <p className="text-xs text-muted">Loading…</p>
+  if (coverage.total === 0) return <p className="text-xs text-muted">No sorted payments to match yet. Add a statement first.</p>
 
   const missing = coverage.ready < coverage.total
   const blocked = coverage.unavailable
@@ -206,21 +239,20 @@ function MatchingCoverage({ health, reloadKey }) {
     || (jobActive ? 'Finance Copilot is busy sorting. Try again when it finishes.' : null)
   return (
     <div>
-      <p className="text-sm tabular-nums text-[#e2e8f0]">
+      <p className="num text-sm text-ink">
         {coverage.ready} of {count(coverage.total, 'payment')} ready to match
       </p>
       {missing && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <button
-            type="button"
+          <Button
+            size="sm"
             onClick={update}
             disabled={busy || !!blocked}
             aria-describedby={blocked ? 'update-now-reason' : undefined}
-            className="rounded-md bg-[#4f46e5] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {busy ? 'Updating…' : 'Update now'}
-          </button>
-          {blocked && <span id="update-now-reason" className="text-xs text-[#94a3b8]">{blocked}</span>}
+          </Button>
+          {blocked && <span id="update-now-reason" className="text-xs text-muted">{blocked}</span>}
         </div>
       )}
     </div>
@@ -329,53 +361,42 @@ export default function ModelSettings() {
   }
 
   if (loadError) return <InlineError what="your model settings" error={loadError} onRetry={loadConfig} />
-  if (loading || !cfg) return <p className="text-sm text-[#94a3b8]">Loading…</p>
+  if (loading || !cfg) return <Skeleton lines={3} />
 
   const provider = cfg.llm_provider
 
   return (
-    <div className="space-y-6 max-w-xl">
-      <div>
-        <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">AI model</h2>
-        <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed">
+    <div className="max-w-xl space-y-6">
+      <section aria-labelledby="ai-model-title">
+        <h2 id="ai-model-title" className="mb-1 text-base font-medium text-ink">AI model</h2>
+        <p className="mb-3 text-sm text-muted">
           Rules and your remembered payees sort what they can. A model, if you connect
           one, takes the payments they can't resolve on their own.
         </p>
         {saved && <div className="mb-3"><AiStatus saved={saved} health={health} localReady={localReady} /></div>}
         <div className="space-y-2">
           {PROVIDERS.map(p => (
-            <label
+            <ChoiceCard
               key={p.id}
-              className={`flex items-start gap-3 px-4 py-3 rounded-lg border cursor-pointer transition-colors ${
-                provider === p.id ? 'border-[#6366f1] bg-[#13151f]' : 'border-[#2d3148] hover:border-[#3d4468]'
-              }`}
+              name="provider"
+              checked={provider === p.id}
+              onChange={() => set('llm_provider', p.id)}
+              title={p.label}
             >
-              <input
-                type="radio"
-                name="provider"
-                checked={provider === p.id}
-                onChange={() => set('llm_provider', p.id)}
-                className="mt-0.5 accent-[#6366f1]"
-              />
-              <div>
-                <div className="text-sm text-[#e2e8f0]">{p.label}</div>
-                <div className="text-xs text-[#94a3b8] mt-0.5">{p.hint}</div>
-              </div>
-            </label>
+              {p.hint}
+            </ChoiceCard>
           ))}
         </div>
-      </div>
+      </section>
 
       {provider === 'ollama' && (
         <div className="space-y-3">
-          <div>
-            <label className={label}>Ollama URL</label>
-            <input className={field} value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder="http://localhost:11434" />
-          </div>
-          <div>
-            <label className={label}>Model</label>
-            <input className={field} value={cfg.ollama_model ?? ''} onChange={e => set('ollama_model', e.target.value)} placeholder="qwen3.5:4b" />
-          </div>
+          <Field label="Ollama URL">
+            <Input value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder="http://localhost:11434" />
+          </Field>
+          <Field label="Model">
+            <Input value={cfg.ollama_model ?? ''} onChange={e => set('ollama_model', e.target.value)} placeholder="qwen3.5:4b" />
+          </Field>
         </div>
       )}
 
@@ -383,57 +404,51 @@ export default function ModelSettings() {
 
       {provider === 'openai' && (
         <div className="space-y-3">
-          <div>
-            <label className={label}>Endpoint URL</label>
-            <input className={field} value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
-          </div>
-          <div>
-            <label className={label}>Model</label>
-            <input className={field} value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} placeholder="gpt-4o-mini" />
-          </div>
-          <div>
-            <label className={label}>
-              API key {cfg.llm_api_key_set && <span className="text-[#4ade80]">· a key is saved</span>}
-            </label>
-            <input
+          <Field label="Endpoint URL">
+            <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
+          </Field>
+          <Field label="Model">
+            <Input value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} placeholder="gpt-4o-mini" />
+          </Field>
+          <Field label="API key" hint={cfg.llm_api_key_set ? 'A key is saved. Leave this blank to keep it.' : undefined}>
+            <Input
               type="password"
-              className={field}
               value={cfg.llm_api_key ?? ''}
               onChange={e => set('llm_api_key', e.target.value)}
               placeholder={cfg.llm_api_key_set ? '•••••••• (leave blank to keep)' : 'sk-…'}
             />
-          </div>
+          </Field>
         </div>
       )}
 
       {/* Advanced: the machinery behind sorting. */}
-      <div className="rounded-lg border border-[#2d3148]">
+      <div className="rounded-panel border border-border">
         <button
           type="button"
           onClick={() => setAdvanced(a => !a)}
           aria-expanded={advanced}
           aria-controls="advanced-model-settings"
-          className="flex w-full items-center justify-between px-4 py-3 text-sm text-[#e2e8f0] hover:bg-[#13151f] rounded-lg transition-colors"
+          className="flex w-full items-center justify-between rounded-panel px-4 py-3 text-sm text-ink transition-colors duration-base hover:bg-raised pointer-coarse:min-h-11"
         >
           Advanced
-          <ChevronDown size={15} className={`text-[#94a3b8] transition-transform ${advanced ? 'rotate-180' : ''}`} />
+          <ChevronDown size={16} aria-hidden="true" className={cx('text-muted transition-transform duration-base', advanced && 'rotate-180')} />
         </button>
         {advanced && (
-          <div id="advanced-model-settings" className="space-y-5 border-t border-[#2d3148] px-4 py-4">
+          <div id="advanced-model-settings" className="space-y-5 border-t border-border px-4 py-4">
             <div>
-              <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Matching similar payments</h2>
-              <p className="text-xs text-[#94a3b8] leading-relaxed">
+              <h3 className="mb-1 text-sm font-medium text-ink">Matching similar payments</h3>
+              <p className="text-sm text-muted">
                 Finance Copilot compares a new payment with ones you already sorted, so it
                 can sort similar ones on its own. All of it stays on your computer.
               </p>
             </div>
 
             {health && !health.ai_message && health.embeddings === 'unavailable' && (
-              <p className="text-xs text-[#94a3b8] bg-[#13151f] border border-[#2d3148] rounded-md px-3 py-2 leading-relaxed">
+              <p className="rounded-control border border-border bg-surface px-3 py-2 text-sm text-muted">
                 {health.embedding_provider === 'local'
                   ? <>Matching similar payments is paused: the built-in matcher isn't available on
                       this Python version. Switch to Ollama below, or run{' '}
-                      <code className="text-[#c7d2fe]">uvx --python 3.14 finance-copilot</code>.</>
+                      <code className="font-mono text-ink">uvx --python 3.14 finance-copilot</code>.</>
                   : builtinAvailable
                     ? <>Matching similar payments is paused because Ollama isn't reachable. Switch
                         to Built-in below to run it inside the app instead.</>
@@ -442,8 +457,8 @@ export default function ModelSettings() {
             )}
 
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5">How payments are matched</h3>
-              <p className="text-xs text-[#94a3b8] mb-2 leading-relaxed">
+              <h3 className="mb-1 text-sm font-medium text-ink">How payments are matched</h3>
+              <p className="mb-2 text-sm text-muted">
                 Changing this updates matching for every payment. It runs in the background
                 and matching pauses until it's done.
               </p>
@@ -451,40 +466,25 @@ export default function ModelSettings() {
                 {MATCH_PROVIDERS.map(p => {
                   const disabled = p.id === 'local' && !builtinAvailable
                   return (
-                    <label
+                    <ChoiceCard
                       key={p.id}
-                      className={`flex items-start gap-3 px-4 py-3 rounded-lg border transition-colors ${
-                        disabled
-                          ? 'border-[#2d3148] opacity-60 cursor-not-allowed'
-                          : cfg.embedding_provider === p.id
-                            ? 'border-[#6366f1] bg-[#13151f] cursor-pointer'
-                            : 'border-[#2d3148] hover:border-[#3d4468] cursor-pointer'
-                      }`}
+                      name="embedding_provider"
+                      checked={cfg.embedding_provider === p.id}
+                      disabled={disabled}
+                      onChange={() => set('embedding_provider', p.id)}
+                      title={p.label}
                     >
-                      <input
-                        type="radio"
-                        name="embedding_provider"
-                        checked={cfg.embedding_provider === p.id}
-                        disabled={disabled}
-                        onChange={() => set('embedding_provider', p.id)}
-                        className="mt-0.5 accent-[#6366f1]"
-                      />
-                      <div>
-                        <div className="text-sm text-[#e2e8f0]">{p.label}</div>
-                        <div className="text-xs text-[#94a3b8] mt-0.5">
-                          {disabled
-                            ? <>Not available on this Python version. Run <code className="text-[#cbd5e1]">uvx --python 3.14 finance-copilot</code> to use it.</>
-                            : p.hint}
-                        </div>
-                      </div>
-                    </label>
+                      {disabled
+                        ? <>Not available on this Python version. Run <code className="font-mono text-ink">uvx --python 3.14 finance-copilot</code> to use it.</>
+                        : p.hint}
+                    </ChoiceCard>
                   )
                 })}
               </div>
             </div>
 
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5">Ready to match</h3>
+              <h3 className="mb-1 text-sm font-medium text-ink">Ready to match</h3>
               <MatchingCoverage health={health} reloadKey={saved?.embedding_provider} />
             </div>
           </div>
@@ -493,30 +493,25 @@ export default function ModelSettings() {
 
       {/* Test result banner */}
       {result && (
-        <div className={`flex items-start gap-2 px-3 py-2.5 rounded-md text-sm ${
-          result.ok ? 'bg-[#0f2419] text-[#4ade80] border border-[#1f5138]' : 'bg-[#2a1518] text-[#f87171] border border-[#5b2731]'
-        }`}>
-          {result.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <XCircle size={16} className="mt-0.5 shrink-0" />}
+        <div
+          role={result.ok ? 'status' : 'alert'}
+          className={cx(
+            'flex items-start gap-2 rounded-panel border bg-surface px-3 py-2.5 text-sm',
+            result.ok ? 'border-positive text-positive' : 'border-negative text-negative',
+          )}
+        >
+          {result.ok ? <CheckCircle2 size={16} aria-hidden="true" className="mt-0.5 shrink-0" /> : <XCircle size={16} aria-hidden="true" className="mt-0.5 shrink-0" />}
           <span>{result.detail}</span>
         </div>
       )}
 
-      <div className="flex gap-3 pt-1">
-        <button
-          onClick={save}
-          disabled={saving}
-          className="bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-        >
+      <div className="flex flex-wrap gap-3 pt-1">
+        <Button variant="primary" onClick={save} loading={saving}>
           {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button
-          onClick={test}
-          disabled={testing || provider === 'none'}
-          className="flex items-center gap-1.5 bg-[#13151f] border border-[#2d3148] text-[#cbd5e1] px-4 py-2 rounded-md text-sm hover:border-[#6366f1] hover:text-[#e2e8f0] disabled:opacity-50 transition-colors"
-        >
-          {testing ? <Loader2 size={14} className="animate-spin" /> : <Plug size={14} />}
+        </Button>
+        <Button icon={Plug} onClick={test} loading={testing} disabled={provider === 'none'}>
           {testing ? 'Testing…' : 'Test connection'}
-        </button>
+        </Button>
       </div>
     </div>
   )

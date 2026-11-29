@@ -85,9 +85,19 @@ describe('UserRules', () => {
     mockApi.patch.mockResolvedValue({ ...RULE, enabled: false })
     mockApi.delete.mockResolvedValue(null)
     renderRules()
-    fireEvent.click(await screen.findByLabelText('Pause rule "zepto"'))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Use rule "zepto"' }))
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalledWith('/rules/r1', { enabled: false }))
     fireEvent.click(screen.getByLabelText('Remove rule "zepto"'))
     await waitFor(() => expect(screen.queryByText('"zepto"')).not.toBeInTheDocument())
+  })
+
+  it('names a rule\'s switch once, and says the state with the switch and a Paused pill, never by renaming it', async () => {
+    mockApi.get.mockImplementation(path => Promise.resolve(path === '/categories' ? TREE : [{ ...RULE, enabled: false }]))
+    renderRules()
+    const toggle = await screen.findByRole('switch', { name: 'Use rule "zepto"' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText('Paused')).toBeInTheDocument()
+    // The apply button names the rule too, since the list has one per row.
+    expect(screen.getByRole('button', { name: 'Apply rule "zepto" to existing payments' })).toBeDisabled()
   })
 })
