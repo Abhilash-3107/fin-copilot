@@ -40,7 +40,7 @@
   /* Charts */
   --chart-1: #5b9bf0;
   --chart-2: #74747c;
-  --chart-muted: #4a4a50;
+  --chart-muted: #66666d;
   --grid: #232327;
   --axis: #8e8e95;
 
@@ -91,7 +91,7 @@
 
     --chart-1: #1d5fbf;
     --chart-2: #7b828c;
-    --chart-muted: #c5cad1;
+    --chart-muted: #8a909a;
     --grid: #e9ebee;
     --axis: #636870;
 
@@ -182,6 +182,13 @@ html, body {
     outline: 2px solid var(--hue);
     outline-offset: 2px;
   }
+
+  /* Tailwind's reset draws a placeholder as the text colour at half strength, which
+     fails 4.5:1. Muted passes on every surface. */
+  ::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
 }
 
 /* Animations run only when the person has not asked for less motion. */
@@ -206,6 +213,15 @@ html, body {
 @keyframes progressIndeterminate {
   0%   { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
+}
+
+/* Tailwind's own spinner and pulse are decorative on top of a label or a changed icon,
+   so a person who asked for less motion gets them still, not slower. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
