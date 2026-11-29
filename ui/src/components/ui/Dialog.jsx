@@ -49,7 +49,9 @@ function lockScroll() {
 const SIZE = { sm: 'w-96', md: 'w-[28rem]', lg: 'w-[40rem]' }
 
 const PANEL =
-  'flex-col bg-raised p-0 text-ink shadow-dialog open:flex backdrop:bg-black/60 animate-fade'
+  // focus:outline-none: a dialog with no field takes focus itself, and a ring round the whole
+  // panel says nothing about where the keyboard is (its controls draw their own).
+  'flex-col bg-raised p-0 text-ink shadow-dialog open:flex backdrop:bg-black/60 animate-fade focus:outline-none'
 
 const SHAPE = {
   dialog: 'm-auto max-h-[calc(100dvh-3rem)] max-w-[calc(100vw-2rem)] overflow-hidden rounded-panel border border-border',
