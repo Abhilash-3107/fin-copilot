@@ -21,11 +21,11 @@ async function readRow(item) {
 }
 
 /**
- * The Ledger rows whose payee cell reads `name`. A row's accessible name holds every cell,
+ * The Ledger rows whose payee reads `name` (the payee is the row header). A row's accessible name holds every cell,
  * so a name like "Rent" would also match the "Housing > Rent" subcategory of other rows.
  */
 const rowsPaidTo = (page, name) =>
-  page.getByRole('row').filter({ has: page.getByRole('cell', { name: new RegExp(`^${name}(\\s|$)`) }) })
+  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
 /** The Money Map breakdown card and its top-level rows, one per category or reconciling line. */
 async function breakdownRows(page) {
@@ -367,7 +367,7 @@ test.describe('J2 renaming', () => {
     await expect(page.getByRole('textbox', { name: 'Your note' })).toHaveValue(upiNote)
     await page.getByRole('textbox', { name: 'Your note' }).fill('Zebra crossing party')
     await page.keyboard.press('Enter')
-    const panel = page.locator('aside').filter({ hasText: 'As printed on the statement' })
+    const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Your noteZebra crossing party')
     await page.keyboard.press('Escape')
     await expect(page.getByRole('row', { name: /Swiggy Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)

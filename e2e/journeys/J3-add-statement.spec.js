@@ -512,7 +512,7 @@ test.describe('J3 a transfer between your own accounts', () => {
     await open(page, '/transactions')
     await page.getByRole('row').filter({ hasText: 'Moved to Axis ··1234' }).click()
 
-    const panel = page.locator('aside').filter({ hasText: 'As printed on the statement' })
+    const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Paired with the payment on 15 Oct in Axis ··1234. Not counted as spending or income.')
     await panel.getByRole('button', { name: 'Unpair' }).click()
     await expect(panel.getByRole('button', { name: 'Unpair' })).toHaveCount(0)

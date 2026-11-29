@@ -740,6 +740,7 @@ describe('Transactions on open', () => {
     mockApi.get.mockImplementation(path => (path === '/accounts' ? new Promise(r => { release = () => r(ONE_ACCOUNT) }) : base(path)))
     renderPage()
     expect(await screen.findByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Loading payments') // a placeholder where the rows will be, announced once
     expect(screen.queryByText('Add a statement to get started.')).not.toBeInTheDocument()
     expect(callsTo('/transactions?')).toHaveLength(0)
     release()
