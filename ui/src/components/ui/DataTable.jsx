@@ -15,8 +15,10 @@ import { cx } from './cx.js'
  *     stackBelow empty={<EmptyState ... />}
  *   />
  *
- * Column: { key, header, cell?(row), align?: 'right', sortable?, rowHeader?,
+ * Column: { key, header, label?, cell?(row), align?: 'right', sortable?, rowHeader?,
  *   stackRole?: 'title' | 'amount', className? }
+ * - `header` is text, or a node such as a select-all checkbox. A node needs a `label` (text) too:
+ *   it is what the stacked layout prints before the value, and the attribute cannot hold a node.
  * - `cell` draws the cell; without it the value is row[key].
  * - `align: 'right'` right-aligns a figure column. Every cell uses tabular figures, so
  *   a column of amounts lines up wherever it is.
@@ -138,7 +140,7 @@ export default function DataTable({
                       key={col.key}
                       scope={col.rowHeader ? 'row' : undefined}
                       role={roles ? (col.rowHeader ? 'rowheader' : 'cell') : undefined}
-                      data-label={stackBelow ? col.header : undefined}
+                      data-label={stackBelow ? (typeof col.header === 'string' ? col.header : col.label) : undefined}
                       data-stack={stackBelow && (title || amount) ? col.stackRole : undefined}
                       className={cx(
                         'num border-b border-rule px-3 py-2.5 align-baseline text-ink',

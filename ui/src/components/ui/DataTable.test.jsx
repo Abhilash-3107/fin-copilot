@@ -173,6 +173,17 @@ describe('DataTable stackBelow', () => {
     expect(screen.getByRole('rowheader', { name: 'Swiggy' })).toHaveAttribute('data-stack', 'title')
   })
 
+  it('labels a cell from `label` when the header is a node, never "[object Object]"', () => {
+    const withNode = [
+      { key: 'pick', header: <input type="checkbox" aria-label="Select all" />, label: 'Select', cell: () => <input type="checkbox" aria-label="Select one" /> },
+      ...columns,
+    ]
+    render(<DataTable caption="Payments" columns={withNode} rows={rows} rowKey={r => r.id} stackBelow />)
+    const [first] = screen.getAllByRole('cell')
+    expect(first).toHaveAttribute('data-label', 'Select')
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeInTheDocument()
+  })
+
   it('adds no stack markup when not asked', () => {
     setup()
     expect(screen.getByRole('cell', { name: '12 Nov' })).not.toHaveAttribute('data-label')
