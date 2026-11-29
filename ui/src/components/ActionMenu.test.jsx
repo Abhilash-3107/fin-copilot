@@ -144,12 +144,13 @@ describe('ActionMenu', () => {
 
   it('shows hover and a visible focus ring, on the button and on every item', async () => {
     const { user, button } = setup()
+    // The button is the kit's icon button: it hovers, and keeps the global focus ring (it never turns it off).
     expect(button().className).toContain('hover:bg-')
-    expect(button().className).toContain('focus-visible:ring-[#818cf8]')
+    expect(button().className).not.toContain('outline-none')
     await user.click(button())
     for (const item of screen.getAllByRole('menuitem')) {
       expect(item.className).toContain('hover:bg-')
-      expect(item.className).toContain('focus:ring-[#818cf8]')
+      expect(item.className).toContain('focus:outline-hue')
     }
   })
 

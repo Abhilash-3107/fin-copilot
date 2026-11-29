@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MoreHorizontal } from 'lucide-react'
+import IconButton from './ui/IconButton.jsx'
 
 const MENU_WIDTH = 176 // matches w-44
 const GAP = 4 // between the button and the menu
@@ -105,18 +106,16 @@ export default function ActionMenu({ label, items, triggerRef }) {
 
   return (
     <>
-      <button
+      <IconButton
         ref={node => { button.current = node; triggerRef?.(node) }}
-        type="button"
-        aria-label={label}
+        icon={MoreHorizontal}
+        label={label}
+        size="sm"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => (open ? close() : show())}
-        className="rounded p-1 text-[#94a3b8] outline-none transition-colors hover:bg-[#1e2235] hover:text-[#e2e8f0] focus-visible:ring-2 focus-visible:ring-[#818cf8]"
-      >
-        <MoreHorizontal size={16} />
-      </button>
+      />
       {open && at && createPortal(
         <div
           ref={menu}
@@ -125,7 +124,7 @@ export default function ActionMenu({ label, items, triggerRef }) {
           aria-label={label}
           onKeyDown={onMenuKeyDown}
           style={{ top: at.top, left: at.left, width: MENU_WIDTH }}
-          className="fixed z-[60] rounded-lg border border-[#2d3148] bg-[#1a1d27] py-1 shadow-xl shadow-black/40"
+          className="fixed z-dropdown rounded-panel border border-border bg-raised py-1 shadow-popover"
         >
           {items.map(item => (
             <button
@@ -134,8 +133,8 @@ export default function ActionMenu({ label, items, triggerRef }) {
               role="menuitem"
               tabIndex={-1}
               onClick={() => { close(); item.onSelect() }}
-              className={`block w-full px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-[#1e2235] focus:bg-[#1e2235] focus:ring-2 focus:ring-inset focus:ring-[#818cf8] ${
-                item.danger ? 'text-[#f87171]' : 'text-[#e2e8f0]'
+              className={`block w-full px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-active focus:bg-active focus:outline-2 focus:-outline-offset-2 focus:outline-hue pointer-coarse:min-h-11 ${
+                item.danger ? 'text-negative' : 'text-ink'
               }`}
             >
               {item.label}

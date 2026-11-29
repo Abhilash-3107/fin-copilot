@@ -1,6 +1,9 @@
 import { useState } from 'react'
+import { X } from 'lucide-react'
 
-export default function TagInput({ tags = [], onChange, placeholder = 'type and press Enter' }) {
+// Free-text tags: type and press Enter (or a comma) to add, Backspace on an empty
+// field to take the last one back. Each tag has its own Remove button.
+export default function TagInput({ tags = [], onChange, placeholder = 'type and press Enter', 'aria-label': ariaLabel = 'Add a tag' }) {
   const [input, setInput] = useState('')
 
   function addTag(raw) {
@@ -14,19 +17,20 @@ export default function TagInput({ tags = [], onChange, placeholder = 'type and 
   }
 
   return (
-    <div className="flex flex-wrap gap-1.5 bg-[#13151f] border border-[#2d3148] rounded-md px-2 py-1.5 min-h-[36px] items-center focus-within:border-[#6366f1] transition-colors">
+    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-control border border-control bg-surface px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-hue">
       {tags.map(tag => (
         <span
           key={tag}
-          className="flex items-center gap-1 bg-[#1e1b4b] text-[#a5b4fc] text-xs px-2 py-0.5 rounded-full"
+          className="inline-flex h-6 items-center gap-0.5 rounded-full border border-border bg-raised pl-2 pr-0.5 text-xs font-medium text-ink"
         >
           {tag}
           <button
             type="button"
             onClick={() => removeTag(tag)}
-            className="text-[#818cf8] hover:text-white leading-none text-base"
+            aria-label={`Remove tag ${tag}`}
+            className="grid size-5 place-items-center rounded-full text-muted hover:text-ink pointer-coarse:size-8"
           >
-            &times;
+            <X size={12} aria-hidden="true" />
           </button>
         </span>
       ))}
@@ -41,7 +45,8 @@ export default function TagInput({ tags = [], onChange, placeholder = 'type and 
             onChange(tags.slice(0, -1))
           }
         }}
-        className="bg-transparent border-none outline-none text-sm text-[#e2e8f0] flex-1 min-w-[80px] placeholder:text-[#94a3b8]"
+        aria-label={ariaLabel}
+        className="min-w-20 flex-1 border-none bg-transparent text-sm text-ink outline-none"
         placeholder={tags.length === 0 ? placeholder : ''}
       />
     </div>

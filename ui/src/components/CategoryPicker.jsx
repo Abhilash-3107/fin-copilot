@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
+import { Field, Select } from './ui'
 
 // Module-level cache - avoids refetching on every panel open within a session
 let _cache = null
@@ -8,12 +9,6 @@ let _cache = null
 export function resetCategoryPickerCache() {
   _cache = null
 }
-
-const SELECT_CLASS =
-  'w-full bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] transition-colors'
-
-const LABEL_CLASS =
-  'block text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5'
 
 export default function CategoryPicker({ category, subcategory, onChange }) {
   const [tree, setTree] = useState(_cache ?? [])
@@ -45,31 +40,26 @@ export default function CategoryPicker({ category, subcategory, onChange }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div>
-        <label className={LABEL_CLASS}>
-          Category <span className="text-red-400">*</span>
-        </label>
-        <select value={category} onChange={handleCategoryChange} className={SELECT_CLASS}>
+      <Field label="Category">
+        <Select value={category} onChange={handleCategoryChange}>
           <option value="">Select a category</option>
           {roots.map(r => (
             <option key={r.id} value={r.name}>{r.name}</option>
           ))}
-        </select>
-      </div>
-      <div>
-        <label className={LABEL_CLASS}>Subcategory</label>
-        <select
+        </Select>
+      </Field>
+      <Field label="Subcategory">
+        <Select
           value={subcategory}
           onChange={handleSubChange}
-          className={SELECT_CLASS}
           disabled={!category || children.length === 0}
         >
           <option value="">None</option>
           {children.map(c => (
             <option key={c.id} value={c.name}>{c.name}</option>
           ))}
-        </select>
-      </div>
+        </Select>
+      </Field>
     </div>
   )
 }

@@ -1,9 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import TransactionTable from './TransactionTable.jsx'
-import TransactionCards from './TransactionCards.jsx'
 
 const BASE = {
   txn_date: '2026-01-15', amount: 250, debit_credit: 'debit', upi_meta: null,
@@ -23,7 +22,8 @@ function renderTable(props = {}, Component = TransactionTable) {
   )
 }
 
-describe.each([['TransactionTable', TransactionTable], ['TransactionCards', TransactionCards]])('%s rows', (_name, Component) => {
+describe('TransactionTable rows', () => {
+  const Component = TransactionTable
   const row = text => screen.getByText(text).closest('tr, li')
 
   it('leads with the payee and puts the note and channel beneath', () => {
@@ -66,7 +66,8 @@ describe.each([['TransactionTable', TransactionTable], ['TransactionCards', Tran
   })
 })
 
-describe.each([['TransactionTable', TransactionTable], ['TransactionCards', TransactionCards]])('%s paired rows', (_name, Component) => {
+describe('TransactionTable paired rows', () => {
+  const Component = TransactionTable
   const PAIRED = [
     {
       ...BASE, id: 'p1', raw_description: 'IMPS/P2P/TRANSFER/TO OWN SBI SAVINGS', payee: 'To Own Sbi Savings',
@@ -98,7 +99,8 @@ describe.each([['TransactionTable', TransactionTable], ['TransactionCards', Tran
   })
 })
 
-describe.each([['TransactionTable', TransactionTable], ['TransactionCards', TransactionCards]])('%s rows waiting on a pair', (_name, Component) => {
+describe('TransactionTable rows waiting on a pair', () => {
+  const Component = TransactionTable
   const WAITING = [
     { ...BASE, id: 'w1', raw_description: 'NEFT/N123456789/ABHI B', payee: 'Abhi B', channel: 'NEFT', waiting_on_pair: true },
     { ...BASE, id: 'w2', raw_description: 'UPI/SWIGGY/1/UPI', payee: 'Swiggy', channel: 'UPI', waiting_on_pair: false },
@@ -139,5 +141,88 @@ describe('TransactionTable header', () => {
   it('names the first column Payee', () => {
     renderTable()
     expect(screen.getByRole('columnheader', { name: 'Payee' })).toBeInTheDocument()
+  })
+})
+
+describe('TransactionTable from the keyboard and a screen reader', () => {
+  it('opens a row with Enter, and a checkbox in the row is its own', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onToggle = vi.fn()
+    renderTable({ onSelect, selectable: true, selected: new Set(), onToggle, onToggleAll: () => {} })
+    const row = screen.getByRole('row', { name: /Chai Wala Corner/ })
+    row.focus()
+    await user.keyboard('{Enter}')
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }))
+
+    onSelect.mockClear()
+    await user.click(within(row).getByRole('checkbox', { name: 'Select payment' }))
+    expect(onToggle).toHaveBeenCalledWith('t1')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('marks the open payment as the current row', () => {
+    renderTable({ activeId: 't2' })
+    expect(screen.getByRole('row', { name: /Rent/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('row', { name: /Chai Wala Corner/ })).not.toHaveAttribute('aria-current')
+  })
+
+  it('says which column it is sorted by, and sorts from the header button', async () => {
+    const user = userEvent.setup()
+    const onSort = vi.fn()
+    renderTable({ sort: 'amount', order: 'desc', onSort })
+    expect(screen.getByRole('columnheader', { name: /Amount/ })).toHaveAttribute('aria-sort', 'descending')
+    expect(screen.getByRole('columnheader', { name: /Date/ })).toHaveAttribute('aria-sort', 'none')
+    await user.click(within(screen.getByRole('columnheader', { name: /Date/ })).getByRole('button'))
+    expect(onSort).toHaveBeenCalledWith('date')
+  })
+
+  it('shows a mixed selection on Select all as indeterminate', () => {
+    renderTable({ selectable: true, selected: new Set(['t1']), onToggle: () => {}, onToggleAll: () => {} })
+    const all = screen.getByRole('checkbox', { name: 'Select all' })
+    expect(all.indeterminate).toBe(true)
+    expect(all).not.toBeChecked()
+  })
+
+  it('tells how sure a guess was in words and in the right tone, and nothing for a hand label', () => {
+    const rows = [
+      { ...BASE, id: 'a', payee: 'Alpha' }, { ...BASE, id: 'b', payee: 'Beta' },
+      { ...BASE, id: 'c', payee: 'Gamma' }, { ...BASE, id: 'd', payee: 'Delta' },
+    ]
+    const annotationMap = {
+      a: { category: 'Food', source: 'llm', confidence: 0.9 },
+      b: { category: 'Food', source: 'llm', confidence: 0.6 },
+      c: { category: 'Food', source: 'llm', confidence: 0.3 },
+      d: { category: 'Food', source: 'manual', confidence: 1 },
+    }
+    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider>)
+    const sure = name => within(screen.getByText(name).closest('tr')).queryByText(/^\d+%$/)
+    expect(sure('Alpha')).toHaveClass('text-muted')
+    expect(sure('Beta')).toHaveClass('text-warning')
+    expect(sure('Gamma')).toHaveClass('text-negative')
+    expect(sure('Delta')).toBeNull()
+    expect(within(screen.getByText('Delta').closest('tr')).getByText('you')).toBeInTheDocument()
+  })
+
+  it('labels the checkbox column for the stacked layout instead of printing an object', () => {
+    renderTable({ selectable: true, selected: new Set(), onToggle: () => {}, onToggleAll: () => {} })
+    const first = within(screen.getByRole('row', { name: /Rent/ })).getAllByRole('cell')[0]
+    expect(first).toHaveAttribute('data-label', 'Select')
+  })
+})
+
+describe('TransactionTable on a mid-width screen', () => {
+  afterEach(() => { delete window.matchMedia })
+
+  it('keeps the amount in view by moving category and account under the payee', () => {
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const annotationMap = { t1: { category: 'Food', subcategory: 'Cafe', source: 'llm', confidence: 0.9 } }
+    const rows = ROWS.map(r => ({ ...r, account_label: 'Kotak savings' }))
+    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} showAccount showBalance onSelect={() => {}} /></PrivacyProvider>)
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Date', 'Payee', 'Amount'])
+    const first = screen.getByRole('row', { name: /Chai Wala Corner/ })
+    expect(within(first).getByText('Food › Cafe')).toBeInTheDocument()
+    expect(within(first).getByText('Kotak savings')).toBeInTheDocument()
+    expect(within(first).getByText('−₹250.00')).toBeInTheDocument()
   })
 })

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 
 export default function PeoplePicker({ selectedIds = [], allPeople = [], onChange, onCreatePerson, compact = false }) {
   const [query, setQuery] = useState('')
@@ -86,11 +87,18 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
 
   return (
     <div ref={ref} className="relative">
-      <div className={`flex flex-wrap items-center bg-[#13151f] border border-[#2d3148] rounded-md focus-within:border-[#6366f1] transition-colors ${compact ? 'gap-1 px-1.5 py-0.5 min-h-[26px]' : 'gap-1.5 px-2 py-1.5 min-h-[36px]'}`}>
+      <div className={`flex flex-wrap items-center rounded-control border border-control bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-hue ${compact ? 'min-h-7 gap-1 px-1.5 py-0.5' : 'min-h-9 gap-1.5 px-2 py-1'}`}>
         {selected.map(p => (
-          <span key={p.id} className={`flex items-center gap-1 bg-[#1e2440] text-[#a5b4fc] rounded-full ${compact ? 'text-[11px] px-1.5 py-0' : 'text-xs px-2 py-0.5'}`}>
+          <span key={p.id} className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-raised font-medium text-ink ${compact ? 'h-5 pl-1.5 pr-0.5 text-xs' : 'h-6 pl-2 pr-0.5 text-xs'}`}>
             {p.name}
-            <button type="button" onClick={() => remove(p.id)} aria-label={`Remove ${p.name}`} className="text-[#818cf8] hover:text-white">&times;</button>
+            <button
+              type="button"
+              onClick={() => remove(p.id)}
+              aria-label={`Remove ${p.name}`}
+              className="grid size-5 place-items-center rounded-full text-muted hover:text-ink pointer-coarse:size-8"
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
           </span>
         ))}
         <input
@@ -105,7 +113,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
           aria-activedescendant={menuOpen && active >= 0 ? optionId(active) : undefined}
           placeholder={selected.length === 0 ? (compact ? 'Tag people…' : 'Search people…') : ''}
           aria-label="Search people"
-          className={`bg-transparent border-none outline-none text-[#e2e8f0] flex-1 placeholder:text-[#94a3b8] ${compact ? 'text-xs min-w-[60px]' : 'text-sm min-w-[80px]'}`}
+          className={`min-w-16 flex-1 border-none bg-transparent text-ink outline-none ${compact ? 'text-xs' : 'text-sm'}`}
         />
       </div>
       {menuOpen && (
@@ -113,7 +121,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
           id={listId}
           role="listbox"
           aria-label="People"
-          className="absolute z-20 top-full left-0 right-0 mt-1 bg-[#1a1d27] border border-[#2d3148] rounded-md shadow-xl overflow-hidden"
+          className="absolute z-dropdown top-full left-0 right-0 mt-1 overflow-hidden rounded-panel border border-border bg-raised shadow-popover"
         >
           {options.map((option, i) => (
             <div
@@ -124,16 +132,12 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
               onMouseDown={e => e.preventDefault()}
               onMouseEnter={() => setMoved(i)}
               onClick={() => choose(option)}
-              className={
-                option.kind === 'person'
-                  ? `w-full text-left px-3 py-2 text-sm text-[#e2e8f0] cursor-pointer transition-colors ${i === active ? 'bg-[#1e2440]' : 'hover:bg-[#1e2440]'}`
-                  : `w-full text-left px-3 py-2 text-sm text-[#818cf8] cursor-pointer transition-colors border-t border-[#2d3148] ${i === active ? 'bg-[#1e2440]' : 'hover:bg-[#1e2440]'}`
-              }
+              className={`w-full cursor-pointer px-3 py-2 text-left text-sm text-ink transition-colors ${option.kind === 'person' ? '' : 'border-t border-border font-medium'} ${i === active ? 'bg-active' : 'hover:bg-active'}`}
             >
               {option.kind === 'person' ? (
                 <>
                   {option.person.name}
-                  {option.person.upi && <span className="ml-2 text-xs text-[#94a3b8]">{option.person.upi}</span>}
+                  {option.person.upi && <span className="ml-2 text-xs text-muted">{option.person.upi}</span>}
                 </>
               ) : (
                 <>+ Create "{query.trim()}"</>
