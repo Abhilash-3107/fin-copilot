@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Copy, Sparkles, Undo2 } from 'lucide-react'
+import { Check, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { annotationSummary } from '../lib/annotationSummary.js'
@@ -8,12 +8,12 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import Amount, { formatRupees } from '../components/Amount.jsx'
 import SortCard from '../components/SortCard.jsx'
-import InlineError from '../components/InlineError.jsx'
+import { Button, Card, Checkbox, Dialog, InlineError, Kbd, Page, PageHeader } from '../components/ui'
 import { groupName } from '../components/PayeeHeading.jsx'
 import { resetCategoryPickerCache } from '../components/CategoryPicker.jsx'
 import { labelOf } from '../lib/categoryOptions.js'
 import { count, joinWords } from '../lib/plural.js'
-import { isDialogOpen, useDialog } from '../lib/useDialog.js'
+import { isDialogOpen } from '../lib/useDialog.js'
 import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
 import { couldnt } from '../lib/errors.js'
 
@@ -23,13 +23,7 @@ let _catCache = null
 function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
   const { label, items } = propagate
   const [selected, setSelected] = useState(() => new Set(items.map(i => i.transaction_id)))
-  const titleId = useId()
   const canApply = !applying && selected.size > 0
-  // Escape is "No thanks"; Enter applies to what is ticked.
-  const dialog = useDialog({
-    onCancel: onDismiss,
-    onConfirm: () => { if (canApply) onApply([...selected]) },
-  })
 
   function toggle(id) {
     setSelected(s => {
@@ -39,63 +33,45 @@ function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
     })
   }
 
+  // Escape is "No thanks"; Enter applies to what is ticked.
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 px-4">
-      <div
-        {...dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="bg-[#13151f] border border-[#2d3148] rounded-xl w-full max-w-lg max-h-[80vh] flex flex-col outline-none"
-      >
-        <div className="px-5 py-4 border-b border-[#2d3148]">
-          <div id={titleId} className="flex items-center gap-2 text-[#e2e8f0] text-sm font-semibold">
-            <Copy size={15} className="text-[#818cf8]" />
-            Apply "{label}" to similar payments?
-          </div>
-          <p className="text-xs text-[#94a3b8] mt-1">
-            These look like the same payee and were sorted by the AI. Untick any that are different.
-          </p>
-        </div>
-        <div className="overflow-y-auto px-5 py-3 space-y-2 flex-1">
-          {items.map(it => (
-            <label
-              key={it.transaction_id}
-              className="flex items-start gap-2.5 text-xs cursor-pointer group"
-            >
-              <input
-                type="checkbox"
-                checked={selected.has(it.transaction_id)}
-                onChange={() => toggle(it.transaction_id)}
-                className="mt-0.5 accent-[#6366f1]"
-              />
-              <span className="flex-1 min-w-0">
-                <span className="block text-[#cbd5e1] truncate">{it.payee}</span>
-                <span className="text-[#94a3b8]">
+    <Dialog
+      open
+      size="lg"
+      title={`Apply "${label}" to similar payments?`}
+      onClose={onDismiss}
+      onConfirm={() => { if (canApply) onApply([...selected]) }}
+      footer={(
+        <>
+          <Button onClick={onDismiss}>No thanks</Button>
+          <Button variant="primary" onClick={() => onApply([...selected])} disabled={!canApply}>
+            {applying ? 'Applying…' : `Apply to ${count(selected.size, 'payment')}`}
+          </Button>
+        </>
+      )}
+    >
+      <p className="mb-3 text-sm text-muted">
+        These look like the same payee and were sorted by the AI. Untick any that are different.
+      </p>
+      <div className="grid gap-3">
+        {items.map(it => (
+          <Checkbox
+            key={it.transaction_id}
+            checked={selected.has(it.transaction_id)}
+            onChange={() => toggle(it.transaction_id)}
+            label={(
+              <span className="block min-w-0">
+                <span className="block truncate text-ink">{it.payee}</span>
+                <span className="text-xs text-muted">
                   {dayjs(it.txn_date).format('DD MMM')} · <Amount value={it.amount} debitCredit={it.debit_credit} /> · currently {it.category}
                   {it.similarity != null && ` · ${Math.round(it.similarity * 100)}% similar`}
                 </span>
               </span>
-            </label>
-          ))}
-        </div>
-        <div className="px-5 py-4 border-t border-[#2d3148] flex gap-3">
-          <button
-            onClick={() => onApply([...selected])}
-            disabled={!canApply}
-            className="flex-1 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            {applying ? 'Applying…' : `Apply to ${count(selected.size, 'payment')}`}
-          </button>
-          <button
-            onClick={onDismiss}
-            className="px-4 py-2 rounded-lg border border-[#2d3148] text-[#94a3b8] text-sm hover:text-[#e2e8f0] transition-colors"
-          >
-            No thanks
-          </button>
-        </div>
+            )}
+          />
+        ))}
       </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -769,7 +745,12 @@ export default function ReviewQueue() {
   }
 
   if (loading) {
-    return <div className="flex items-center justify-center h-full text-[#94a3b8]">Getting your review list ready…</div>
+    return (
+      <Page width="narrow">
+        <PageHeader title="Teach Me" />
+        <p role="status" className="py-10 text-center text-sm text-muted">Getting your review list ready…</p>
+      </Page>
+    )
   }
 
   const propagateDialog = propagate && (
@@ -783,7 +764,8 @@ export default function ReviewQueue() {
 
   if (outOfCards && loadError) {
     return (
-      <div className="max-w-3xl mx-auto w-full px-4 py-10">
+      <Page width="narrow">
+        <PageHeader title="Teach Me" />
         <InlineError
           what="your review list"
           error={loadError}
@@ -794,16 +776,17 @@ export default function ReviewQueue() {
             setRetrying(false)
           }}
         />
-      </div>
+      </Page>
     )
   }
 
   if (outOfCards && !verified) {
     return (
-      <div className="flex items-center justify-center h-full text-[#94a3b8]">
+      <Page width="narrow">
         {propagateDialog}
-        Checking for anything left…
-      </div>
+        <PageHeader title="Teach Me" />
+        <p role="status" className="py-10 text-center text-sm text-muted">Checking for anything left…</p>
+      </Page>
     )
   }
 
@@ -813,81 +796,69 @@ export default function ReviewQueue() {
     const awayAll = snoozedCount
     const setAside = (
       snoozedCount > 0 && (
-        <button
-          onClick={restoreSnoozed}
-          className="text-sm text-[#a5b4fc] hover:text-[#c7d2fe] underline underline-offset-2 transition-colors"
-        >
+        <Button variant="ghost" onClick={restoreSnoozed}>
           Review {snoozedCount === 1 ? 'it' : 'them'} again
-        </button>
+        </Button>
       )
     )
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-6">
+      <Page width="narrow">
         {propagateDialog}
-        {!hasTransactions ? (
-          <>
-            <h2 className="text-lg font-semibold text-[#e2e8f0]">Nothing to sort yet</h2>
-            <p className="text-sm text-[#94a3b8] max-w-sm">
-              Once you add a statement, any payment that needs a decision shows up here, one card at a time.
-            </p>
-            <Link
-              to="/upload"
-              className="rounded-lg bg-[#4f46e5] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            >
-              Add a statement
-            </Link>
-          </>
-        ) : snoozedCount > 0 ? (
-          <>
-            <h2 className="text-lg font-semibold text-[#e2e8f0]">
-              {snoozedCount} {snoozedCount === 1 ? 'payment is' : 'payments are'} set aside
-            </h2>
-            <p className="text-sm text-[#94a3b8]">
-              {awayUnsorted === awayAll
-                ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still not sorted.`
-                : awayUnsorted === 0
-                  ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still unchecked.`
-                  : `You skipped ${awayAll === 1 ? 'it' : 'them'}: ${awayUnsorted} still not sorted, the rest unchecked.`}
-            </p>
-            {setAside}
-          </>
-        ) : (
-          <>
-            <div className="text-4xl">✓</div>
-            <h2 className="text-lg font-semibold text-[#e2e8f0]">You're all done!</h2>
-            <p className="text-sm text-[#94a3b8]">
-              {sortedCount > 0
-                ? `You sorted ${count(sortedCount, 'payment')}.`
-                : 'Everything is sorted. Nothing to review right now.'}
-            </p>
-            {newRules > 0 && (
-              <p className="text-sm text-[#94a3b8]">
-                {count(newRules, 'payee')} will now be sorted {newRules === 1 ? 'on its own' : 'on their own'} from here.
+        <PageHeader title="Teach Me" />
+        <Card className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+          {!hasTransactions ? (
+            <>
+              <h2 className="text-base font-medium text-ink">Nothing to sort yet</h2>
+              <p className="max-w-sm text-sm text-muted">
+                Once you add a statement, any payment that needs a decision shows up here, one card at a time.
               </p>
+              <Button variant="primary" as={Link} to="/upload">Add a statement</Button>
+            </>
+          ) : snoozedCount > 0 ? (
+            <>
+              <h2 className="text-base font-medium text-ink">
+                {snoozedCount} {snoozedCount === 1 ? 'payment is' : 'payments are'} set aside
+              </h2>
+              <p className="text-sm text-muted">
+                {awayUnsorted === awayAll
+                  ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still not sorted.`
+                  : awayUnsorted === 0
+                    ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still unchecked.`
+                    : `You skipped ${awayAll === 1 ? 'it' : 'them'}: ${awayUnsorted} still not sorted, the rest unchecked.`}
+              </p>
+              {setAside}
+            </>
+          ) : (
+            <>
+              <Check size={28} aria-hidden="true" className="text-positive" />
+              <h2 className="text-base font-medium text-ink">You're all done!</h2>
+              <p className="text-sm text-muted">
+                {sortedCount > 0
+                  ? `You sorted ${count(sortedCount, 'payment')}.`
+                  : 'Everything is sorted. Nothing to review right now.'}
+              </p>
+              {newRules > 0 && (
+                <p className="text-sm text-muted">
+                  {count(newRules, 'payee')} will now be sorted {newRules === 1 ? 'on its own' : 'on their own'} from here.
+                </p>
+              )}
+            </>
+          )}
+          {handled > 0 && <p className="text-xs text-muted">{statsLine(stats)}</p>}
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+            {hasTransactions && (
+              <Button variant={snoozedCount > 0 ? 'secondary' : 'primary'} as={Link} to="/dashboard">
+                Back to the Dashboard
+              </Button>
             )}
-          </>
-        )}
-        {handled > 0 && <p className="text-xs text-[#94a3b8] mt-1">{statsLine(stats)}</p>}
-        <div className="mt-2 flex items-center gap-3">
-          {hasTransactions && (
-            <Link
-              to="/dashboard"
-              className="rounded-lg bg-[#4f46e5] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            >
-              Back to the Dashboard
-            </Link>
-          )}
-          {undoCount > 0 && (
-            <button
-              onClick={undoLast}
-              disabled={saving}
-              className="flex items-center gap-2 text-sm text-[#94a3b8] hover:text-[#e2e8f0] border border-[#2d3148] px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <Undo2 size={15} /> Undo <kbd className="text-[10px]">{keyLabel(TEACH_ME_KEYS.undo)}</kbd>
-            </button>
-          )}
-        </div>
-      </div>
+            {undoCount > 0 && (
+              <Button icon={Undo2} onClick={undoLast} disabled={saving}>
+                Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
+              </Button>
+            )}
+          </div>
+        </Card>
+      </Page>
     )
   }
 
@@ -903,10 +874,11 @@ export default function ReviewQueue() {
   const suggestionKeys = Math.min(current.suggestions?.length ?? 0, 3)
 
   return (
-    <div className="flex flex-col h-full px-4 py-5">
+    <Page width="narrow">
       {propagateDialog}
+      <PageHeader title="Teach Me" subtitle="Each answer teaches the next statement." />
       {sideFailures.length > 0 && (
-        <div className="max-w-3xl mx-auto w-full mb-4">
+        <div className="mb-4">
           <InlineError
             what={joinWords(sideFailures.map(f => f.what))}
             error={sideFailures[0].error}
@@ -915,18 +887,25 @@ export default function ReviewQueue() {
         </div>
       )}
       {/* Progress */}
-      <div className="max-w-3xl mx-auto w-full mb-5">
-        <div className="flex justify-between text-xs text-[#94a3b8] mb-1.5">
-          <span>Teach Me</span>
-          <span>{handled} / {total}</span>
+      <div className="mb-5">
+        <div className="mb-1.5 flex justify-between text-xs text-muted">
+          <span>Progress</span>
+          <span className="num">{handled} / {total}</span>
         </div>
-        <div className="h-1.5 bg-[#1e2235] rounded-full overflow-hidden">
+        <div
+          role="progressbar"
+          aria-label="Teach Me progress"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={handled}
+          className="h-1.5 overflow-hidden rounded-full bg-active"
+        >
           <div
-            className="h-full bg-[#6366f1] rounded-full transition-all"
+            className="h-full rounded-full bg-primary transition-all"
             style={{ width: `${(handled / total) * 100}%` }}
           />
         </div>
-        <p className="text-[11px] text-[#94a3b8] mt-1">
+        <p className="mt-1 text-xs text-muted">
           {statsLine(stats)}
           {payeesLeft > 0 && ` · ${payeesLeft} payee${payeesLeft === 1 ? '' : 's'} left`}
           {waiting > queue.length && ` · showing the first ${queue.length} of ${waiting} waiting`}
@@ -934,50 +913,37 @@ export default function ReviewQueue() {
       </div>
 
       {unannotatedLeft > 0 && (
-        <div className="max-w-3xl mx-auto w-full mb-4 flex items-center gap-4 rounded-xl border border-[#2d3148] bg-[#13151f] px-5 py-3">
-          <p className="flex-1 text-sm text-[#cbd5e1]">
+        <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+          <p className="min-w-48 flex-1 text-sm text-ink">
             {job != null || sorting
               ? 'Automatic sorting is running. Payments it settles will leave this list.'
               : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'payment has' : 'payments have'} no guess yet. Pick a category for ${unannotatedLeft === 1 ? 'it' : 'each'} below${canSort ? ', or run automatic sorting.' : '.'}`}
           </p>
           {canSort && job == null && !sorting && (
-            <button
-              onClick={sortAutomatically}
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-[#2d3148] px-3 py-1.5 text-xs font-medium text-[#e2e8f0] transition-colors hover:border-[#6366f1]"
-            >
-              <Sparkles size={13} /> Sort payments
-            </button>
+            <Button size="sm" icon={Sparkles} onClick={sortAutomatically}>Sort payments</Button>
           )}
-        </div>
+        </Card>
       )}
 
       {policySuggestion && (
-        <div className="max-w-3xl mx-auto w-full mb-4 bg-[#1e1b4b]/60 border border-[#4f46e5]/40 rounded-xl px-5 py-3.5 flex items-center gap-4">
-          <p className="flex-1 text-sm text-[#c7d2fe]">
+        <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
+          <p className="min-w-48 flex-1 text-sm text-ink">
             Sort small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
-            <span className="font-semibold text-[#e0e7ff]">
+            <span className="font-medium">
               {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
             </span>{' '}
             automatically?
             {policySuggestion.matches > 0 && (
-              <span className="text-[#a5b4fc]">
+              <span className="text-muted">
                 {' '}It would sort {count(policySuggestion.matches, 'waiting payment')} now.
               </span>
             )}
           </p>
-          <button
-            onClick={createPolicy}
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-[#4f46e5] text-white text-xs font-medium hover:opacity-90 transition-opacity"
-          >
-            Yes, always
-          </button>
-          <button
-            onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}
-            className="shrink-0 text-xs text-[#94a3b8] hover:text-[#e2e8f0] transition-colors"
-          >
-            Not now
-          </button>
-        </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={createPolicy}>Yes, always</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}>Not now</Button>
+          </div>
+        </Card>
       )}
 
       <SortCard
@@ -1002,28 +968,26 @@ export default function ReviewQueue() {
         typeaheadRef={typeaheadRef}
       />
 
-      <p className="text-center text-xs text-[#94a3b8] mt-4">
+      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted pointer-coarse:hidden">
         Keyboard:
         {suggestionKeys > 0 && (
           <>
-            {' '}{TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => (
-              <kbd key={k} className="bg-[#1e2235] px-1.5 py-0.5 rounded mr-1">{keyLabel(k)}</kbd>
-            ))}
+            {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
             choose ·
           </>
         )}
         {!needsPick && (
           <>
-            <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.confirm)}</kbd> confirm ·
+            <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
           </>
         )}
-        <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.skip)}</kbd> skip ·
-        <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.undo)}</kbd> undo ·
-        <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.another)}</kbd> another category
+        <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
+        <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
+        <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
         {groupSize > 1 && (
-          <> · <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded">{keyLabel(TEACH_ME_KEYS.group)}</kbd> all from this payee</>
+          <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
         )}
       </p>
-    </div>
+    </Page>
   )
 }

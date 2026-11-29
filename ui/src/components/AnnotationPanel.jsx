@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, ChevronDown, ChevronRight, Plus, Trash2, Pencil } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus, Trash2, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import CategoryPicker from './CategoryPicker.jsx'
 import TagInput from './TagInput.jsx'
-import { SOURCE_PILL, sourceLabel } from '../lib/sources.js'
+import { sourceLabel } from '../lib/sources.js'
 import Amount from './Amount.jsx'
 import ReasoningPanel from './ReasoningPanel.jsx'
-import InlineError from './InlineError.jsx'
+import { Button, Drawer, Field, Input, InlineError, Pill, IconButton } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { noteLabel } from './PayeeHeading.jsx'
 import { WAITING_WORDS, categoryText } from './CategoryPill.jsx'
@@ -90,58 +90,58 @@ function GroupsSection({ txnId }) {
   const showCreate = search.trim() && !suggestions.some(g => g.name.toLowerCase() === search.toLowerCase())
 
   return (
-    <div className="border-t border-[#2d3148] pt-3 mt-1">
+    <div className="mt-1 border-t border-border pt-3">
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] hover:text-[#e2e8f0] w-full mb-2"
+        aria-expanded={open}
+        className="mb-2 flex w-full items-center gap-2 rounded-control text-sm font-medium text-ink pointer-coarse:min-h-11"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
         Groups
-        {groups.length > 0 && (
-          <span className="bg-[#1e2440] text-[#a5b4fc] text-[10px] px-1.5 rounded-full">{groups.length}</span>
-        )}
+        {groups.length > 0 && <Pill>{groups.length}</Pill>}
       </button>
 
       {open && (
         <div className="flex flex-col gap-2">
           {loading ? (
-            <p className="text-xs text-[#94a3b8]">Loading…</p>
+            <p className="text-xs text-muted">Loading…</p>
           ) : groups.length > 0 ? (
             groups.map(g => (
-              <div key={g.id} className="flex items-center justify-between bg-[#13151f] border border-[#2d3148] rounded-md px-3 py-2">
-                <span className="text-sm text-[#e2e8f0]">{g.name}</span>
-                <button
-                  type="button"
+              <div key={g.id} className="flex items-center justify-between rounded-control border border-border bg-surface py-1 pl-3 pr-1">
+                <span className="text-sm text-ink">{g.name}</span>
+                <IconButton
+                  size="sm"
+                  variant="danger"
+                  icon={Trash2}
+                  label={`Remove from ${g.name}`}
                   onClick={() => removeFromGroup(g.id, g.name)}
-                  className="text-[#94a3b8] hover:text-red-400 transition-colors"
-                >
-                  <Trash2 size={13} />
-                </button>
+                />
               </div>
             ))
           ) : null}
 
           {/* Add to group input */}
           <div className="relative" ref={searchRef}>
-            <div className="flex items-center gap-1.5 bg-[#13151f] border border-[#2d3148] rounded-md px-2.5 py-2 focus-within:border-[#6366f1] transition-colors">
-              <Plus size={13} className="text-[#94a3b8] shrink-0" />
-              <input
+            <div className="relative">
+              <Plus size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <Input
                 value={search}
                 onChange={e => searchGroups(e.target.value)}
                 onFocus={() => search && setShowSuggestions(true)}
                 placeholder="Add to group…"
-                className="bg-transparent border-none outline-none text-sm text-[#e2e8f0] flex-1 placeholder:text-[#94a3b8]"
+                aria-label="Add to group"
+                className="pl-9"
               />
             </div>
             {showSuggestions && (suggestions.length > 0 || showCreate) && (
-              <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-[#1a1d27] border border-[#2d3148] rounded-md shadow-xl overflow-hidden">
+              <div className="absolute left-0 right-0 top-full z-dropdown mt-1 overflow-hidden rounded-panel border border-border bg-raised shadow-popover">
                 {suggestions.slice(0, 6).map(g => (
                   <button
                     key={g.id}
                     type="button"
                     onMouseDown={() => addToGroup(g)}
-                    className="w-full text-left px-3 py-2 text-sm text-[#e2e8f0] hover:bg-[#1e2440] transition-colors"
+                    className="w-full px-3 py-2 text-left text-sm text-ink hover:bg-active"
                   >
                     {g.name}
                   </button>
@@ -150,7 +150,7 @@ function GroupsSection({ txnId }) {
                   <button
                     type="button"
                     onMouseDown={() => createAndAdd(search.trim())}
-                    className="w-full text-left px-3 py-2 text-sm text-[#818cf8] hover:bg-[#1e2440] transition-colors border-t border-[#2d3148]"
+                    className="w-full border-t border-border px-3 py-2 text-left text-sm font-medium text-ink hover:bg-active"
                   >
                     + Create group "{search.trim()}"
                   </button>
@@ -203,53 +203,47 @@ function RenameForm({ txn, onRenamed, onCancel }) {
 
   return (
     <form
-      className="mt-3 flex flex-col gap-2.5 bg-[#1a1d27] border border-[#2d3148] rounded-md p-3"
+      className="mt-3 flex flex-col gap-3 rounded-control border border-border bg-raised p-3"
       onSubmit={e => { e.preventDefault(); if (name.trim()) save(name.trim()) }}
     >
-      <label className="text-xs text-[#94a3b8]" htmlFor="rename-input">Name</label>
-      <input
-        id="rename-input"
-        autoFocus
-        value={name}
-        onChange={e => setName(capCharacters(e.target.value, MAX_NAME))}
-        onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel() } }}
-        className="w-full bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1]"
-      />
-      <div className="flex flex-col gap-1.5 text-sm text-[#cbd5e1]">
+      <Field label="Name">
+        <Input
+          autoFocus
+          value={name}
+          onChange={e => setName(capCharacters(e.target.value, MAX_NAME))}
+        />
+      </Field>
+      <div className="flex flex-col gap-1.5 text-sm text-ink">
         {canRenamePayee && (
-          <label className="flex items-center gap-2">
-            <input type="radio" name="rename-scope" checked={scope === 'payee'} onChange={() => pick('payee')} className="accent-[#6366f1]" />
+          <label className="flex items-center gap-2 pointer-coarse:min-h-11">
+            <input type="radio" name="rename-scope" checked={scope === 'payee'} onChange={() => pick('payee')} className="accent-primary" />
             Every payment to {txn.payee_all}
           </label>
         )}
-        <label className="flex items-center gap-2">
-          <input type="radio" name="rename-scope" checked={scope === 'payment'} onChange={() => pick('payment')} className="accent-[#6366f1]" />
+        <label className="flex items-center gap-2 pointer-coarse:min-h-11">
+          <input type="radio" name="rename-scope" checked={scope === 'payment'} onChange={() => pick('payment')} className="accent-primary" />
           Just this payment
         </label>
       </div>
       {keepsOwnName && (
-        <p className="text-xs text-[#94a3b8] flex items-center gap-2">
+        <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <span>This payment keeps its own name, {txn.display_name}</span>
-          <button type="button" disabled={saving} onClick={() => save(null, 'payment')} className="text-[#a5b4fc] hover:text-[#e2e8f0] underline">
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => save(null, 'payment')}>
             Clear name
-          </button>
+          </Button>
         </p>
       )}
-      <div className="flex items-center gap-2">
-        <button
-          type="submit"
-          disabled={saving || !name.trim()}
-          className="px-3 py-1.5 rounded-md bg-[#4f46e5] text-white text-xs font-medium hover:opacity-90 disabled:opacity-50"
-        >
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={saving || !name.trim()}>
           Save name
-        </button>
-        <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-md bg-[#1e2235] text-[#94a3b8] text-xs hover:text-[#e2e8f0]">
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
         {hasName && (
-          <button type="button" disabled={saving} onClick={() => save(null)} className="ml-auto text-xs text-[#94a3b8] hover:text-[#e2e8f0] underline">
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => save(null)} className="ml-auto">
             {keepsOwnName ? 'Clear payee name' : 'Clear name'}
-          </button>
+          </Button>
         )}
       </div>
     </form>
@@ -284,33 +278,27 @@ function NoteForm({ txn, onNoted, onCancel }) {
 
   return (
     <form
-      className="mt-3 flex flex-col gap-2.5 bg-[#1a1d27] border border-[#2d3148] rounded-md p-3"
+      className="mt-3 flex flex-col gap-3 rounded-control border border-border bg-raised p-3"
       onSubmit={e => { e.preventDefault(); save(note) }}
     >
-      <label className="text-xs text-[#94a3b8]" htmlFor="note-input">Your note</label>
-      <input
-        id="note-input"
-        autoFocus
-        value={note}
-        onChange={e => setNote(capCharacters(e.target.value, MAX_NOTE))}
-        onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel() } }}
-        className="w-full bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1]"
-      />
-      <div className="flex items-center gap-2">
-        <button
-          type="submit"
-          disabled={saving}
-          className="px-3 py-1.5 rounded-md bg-[#4f46e5] text-white text-xs font-medium hover:opacity-90 disabled:opacity-50"
-        >
+      <Field label="Your note">
+        <Input
+          autoFocus
+          value={note}
+          onChange={e => setNote(capCharacters(e.target.value, MAX_NOTE))}
+        />
+      </Field>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={saving}>
           Save note
-        </button>
-        <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-md bg-[#1e2235] text-[#94a3b8] text-xs hover:text-[#e2e8f0]">
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
         {txn.note_is_yours && (
-          <button type="button" disabled={saving} onClick={() => save('')} className="ml-auto text-xs text-[#94a3b8] hover:text-[#e2e8f0] underline">
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => save('')} className="ml-auto">
             Clear note
-          </button>
+          </Button>
         )}
       </div>
     </form>
@@ -321,13 +309,13 @@ function NoteForm({ txn, onNoted, onCancel }) {
 
 function ConfidenceBar({ confidence }) {
   const pct = Math.round((confidence ?? 0) * 100)
-  const color = confidence >= 0.85 ? 'bg-green-500' : confidence >= 0.6 ? 'bg-amber-500' : 'bg-red-500'
+  const color = confidence >= 0.85 ? 'bg-positive' : confidence >= 0.6 ? 'bg-warning' : 'bg-negative'
   return (
     <div className="flex items-center gap-2">
-      <div className="flex-1 h-1.5 bg-[#1e2235] rounded-full overflow-hidden">
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-active">
         <div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs tabular-nums text-[#94a3b8]">{pct}%</span>
+      <span className="num text-xs text-muted">{pct}%</span>
     </div>
   )
 }
@@ -437,162 +425,157 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
   // A guess held back is not an answer: no source or confidence of its own beside it.
   const src = txn?.waiting_on_pair ? 'pending' : annotation?.source
 
-  return (
-    <>
-      {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/50 z-40" onClick={onClose} />
-      {/* Panel */}
-      <aside className="fixed right-0 top-0 bottom-0 w-full max-w-[440px] bg-[#1a1d27] border-l border-[#2d3148] z-50 flex flex-col animate-slide-in">
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[#2d3148] flex items-center justify-between shrink-0">
-          <h2 className="text-sm font-semibold text-[#a5b4fc]">
-            {loadError ? "Couldn't load this payment" : annotation ? 'Edit this payment' : 'Sort this payment'}
-          </h2>
-          <button onClick={onClose} className="text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">
-            <X size={17} />
-          </button>
-        </div>
+  // Escape, the Close button and the backdrop all arrive here. The first Escape in an
+  // open Rename or Note form cancels that form, and in any other text field only leaves
+  // the field, so a half-typed edit is not thrown away; the next one closes the panel.
+  function dismiss() {
+    const at = document.activeElement
+    if (at instanceof HTMLElement && at.closest('dialog')) {
+      if (openForm && at.closest('form')) {
+        setRenaming(false)
+        setNoting(false)
+        return
+      }
+      if (at.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')) {
+        at.blur()
+        return
+      }
+    }
+    onClose?.()
+  }
 
-        {/* Transaction summary */}
-        <div className="px-5 py-4 bg-[#13151f] border-b border-[#2d3148] shrink-0">
-          <div className="flex items-start justify-between gap-4 mb-2">
-            <span className="text-xs text-[#94a3b8]">{dayjs(txn.txn_date).format('DD MMM YYYY')}</span>
-            <Amount value={txn.amount} debitCredit={txn.debit_credit} className="text-lg font-bold tabular-nums" />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-base font-semibold text-[#e2e8f0] break-words min-w-0">{txn.payee || txn.raw_description}</h3>
-            {!renaming && (
-              <button
-                type="button"
-                ref={renameButton}
-                onClick={() => { setNoting(false); setRenaming(true) }}
-                className="shrink-0 inline-flex items-center gap-1 text-xs text-[#94a3b8] hover:text-[#e2e8f0] transition-colors"
-              >
-                <Pencil size={12} />Rename
-              </button>
-            )}
-          </div>
-          {renaming && (
-            <RenameForm
-              txn={txn}
-              onRenamed={(updated, scope) => { setRenaming(false); onRenamed?.(updated, scope) }}
-              onCancel={() => setRenaming(false)}
-            />
+  const title = loadError ? "Couldn't load this payment" : annotation ? 'Edit this payment' : 'Sort this payment'
+
+  return (
+    <Drawer
+      open
+      title={title}
+      onClose={dismiss}
+      footer={(
+        <>
+          <Button onClick={onClose}>{loadError ? 'Close' : 'Cancel'}</Button>
+          {!loadError && (
+            <Button variant="primary" onClick={handleSave} loading={saving}>
+              {saving ? 'Saving…' : annotation ? 'Update' : 'Save'}
+            </Button>
           )}
-          {noting ? (
-            <NoteForm
-              txn={txn}
-              onNoted={updated => { setNoting(false); onNoted?.(updated) }}
-              onCancel={() => setNoting(false)}
-            />
-          ) : (
-            <div className="mt-2 flex items-start gap-3">
-              {txn.note && (
-                <div className="flex-1 min-w-0 px-3 py-1.5 bg-[#1e2440] border-l-2 border-[#6366f1] rounded text-xs text-[#a5b4fc] break-words">
-                  <span className="text-[#94a3b8] mr-1.5 whitespace-nowrap">{noteLabel(txn)}</span>{txn.note}
-                </div>
-              )}
-              <button
-                type="button"
-                ref={noteButton}
-                onClick={() => { setRenaming(false); setNoting(true) }}
-                className={`inline-flex items-center gap-1 text-xs text-[#94a3b8] hover:text-[#e2e8f0] transition-colors ${txn.note ? 'shrink-0 mt-1.5' : ''}`}
-              >
-                <Pencil size={12} />{txn.note ? 'Edit note' : 'Add a note'}
-              </button>
+        </>
+      )}
+    >
+      {/* Transaction summary */}
+      <div className="-mx-5 border-y border-border bg-surface px-5 py-4">
+        <div className="mb-2 flex items-start justify-between gap-4">
+          <span className="text-xs text-muted">{dayjs(txn.txn_date).format('DD MMM YYYY')}</span>
+          <Amount value={txn.amount} debitCredit={txn.debit_credit} className="text-2xl font-medium" />
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="min-w-0 break-words text-base font-medium text-ink">{txn.payee || txn.raw_description}</h3>
+          {!renaming && (
+            <Button
+              ref={renameButton}
+              size="sm"
+              variant="ghost"
+              icon={Pencil}
+              onClick={() => { setNoting(false); setRenaming(true) }}
+            >
+              Rename
+            </Button>
+          )}
+        </div>
+        {renaming && (
+          <RenameForm
+            txn={txn}
+            onRenamed={(updated, scope) => { setRenaming(false); onRenamed?.(updated, scope) }}
+            onCancel={() => setRenaming(false)}
+          />
+        )}
+        {noting ? (
+          <NoteForm
+            txn={txn}
+            onNoted={updated => { setNoting(false); onNoted?.(updated) }}
+            onCancel={() => setNoting(false)}
+          />
+        ) : (
+          <div className="mt-2 flex items-start gap-3">
+            {txn.note && (
+              <div className="min-w-0 flex-1 break-words rounded-control bg-raised px-3 py-1.5 text-xs text-ink">
+                <span className="mr-1.5 whitespace-nowrap text-muted">{noteLabel(txn)}</span>{txn.note}
+              </div>
+            )}
+            <Button
+              ref={noteButton}
+              size="sm"
+              variant="ghost"
+              icon={Pencil}
+              onClick={() => { setRenaming(false); setNoting(true) }}
+              className={txn.note ? 'shrink-0' : '-ml-2.5'}
+            >
+              {txn.note ? 'Edit note' : 'Add a note'}
+            </Button>
+          </div>
+        )}
+        {/* Focus parks here after Unpair, which removes the line above it. */}
+        <div ref={pairedRef} tabIndex={-1} className="outline-none">
+          {txn.transfer && (
+            <div className="mt-3 flex items-start gap-3 rounded-control border border-border bg-raised px-3 py-2">
+              <p className="min-w-0 flex-1 break-words text-xs text-ink">
+                <span className="font-medium">{txn.transfer.text}.</span>{' '}
+                Paired with the payment on {dayjs(txn.transfer.txn_date).format('D MMM')} in {txn.transfer.account_label}.
+                Not counted as spending or income.
+              </p>
+              <Button size="sm" variant="ghost" onClick={handleUnpair} disabled={unpairing || !onUnpair}>
+                Unpair
+              </Button>
             </div>
           )}
-          {/* Focus parks here after Unpair, which removes the line above it. */}
-          <div ref={pairedRef} tabIndex={-1} className="outline-none">
-            {txn.transfer && (
-              <div className="mt-3 flex items-start gap-3 rounded-md border border-[#2d3148] bg-[#1a1d27] px-3 py-2">
-                <p className="flex-1 min-w-0 text-xs text-[#cbd5e1] break-words">
-                  <span className="font-medium text-[#a5b4fc]">{txn.transfer.text}.</span>{' '}
-                  Paired with the payment on {dayjs(txn.transfer.txn_date).format('D MMM')} in {txn.transfer.account_label}.
-                  Not counted as spending or income.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleUnpair}
-                  disabled={unpairing || !onUnpair}
-                  className="shrink-0 text-xs text-[#a5b4fc] hover:text-[#e2e8f0] underline disabled:opacity-50"
-                >
-                  Unpair
-                </button>
+        </div>
+        {txn.waiting_on_pair && annotation && (
+          <p className="mt-3 break-words rounded-control border border-warning bg-raised px-3 py-2 text-xs text-ink">
+            <span className="font-medium text-warning">{WAITING_WORDS}.</span>{' '}
+            The guess was {categoryText(annotation)}. It is in Teach Me, where you can pair it with the other payment,
+            or pick a category here.
+          </p>
+        )}
+        <p className="mt-3 text-xs font-medium text-muted">As printed on the statement</p>
+        <p className="mt-1 break-words text-xs leading-relaxed text-muted">{txn.raw_description}</p>
+        {annotation && (
+          <div className="mt-3 flex items-center gap-2">
+            <Pill>{sourceLabel(src)}</Pill>
+            {/* Manual annotations are human truth, and a pair is a fact: a
+                confidence next to either reads as a contradiction. */}
+            {src !== 'manual' && src !== 'pair' && !txn.waiting_on_pair && (
+              <div className="flex-1">
+                <ConfidenceBar confidence={annotation.confidence} />
               </div>
             )}
           </div>
-          {txn.waiting_on_pair && annotation && (
-            <p className="mt-3 rounded-md border border-[#78350f] bg-[#1a1d27] px-3 py-2 text-xs text-[#cbd5e1] break-words">
-              <span className="font-medium text-[#fcd34d]">{WAITING_WORDS}.</span>{' '}
-              The guess was {categoryText(annotation)}. It is in Teach Me, where you can pair it with the other payment,
-              or pick a category here.
-            </p>
-          )}
-          <p className="mt-3 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">As printed on the statement</p>
-          <p className="mt-1 text-xs text-[#94a3b8] break-words leading-relaxed">{txn.raw_description}</p>
-          {annotation && (
-            <div className="mt-3 flex items-center gap-2">
-              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${SOURCE_PILL[src] ?? SOURCE_PILL.pending}`}>
-                {sourceLabel(src)}
-              </span>
-              {/* Manual annotations are human truth, and a pair is a fact: a
-                  confidence next to either reads as a contradiction. */}
-              {src !== 'manual' && src !== 'pair' && !txn.waiting_on_pair && (
-                <div className="flex-1">
-                  <ConfidenceBar confidence={annotation.confidence} />
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        )}
+      </div>
 
-        {/* Dev mode: collapsible reasoning trace (backend only sends it when DEV_MODE is on) */}
-        {annotation?.reasoning && <ReasoningPanel reasoning={annotation.reasoning} />}
+      {/* Dev mode: collapsible reasoning trace (backend only sends it when DEV_MODE is on) */}
+      {annotation?.reasoning && <div className="-mx-5"><ReasoningPanel reasoning={annotation.reasoning} /></div>}
 
-        {/* Form */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-4">
-          {loadError ? (
-            <InlineError what="this payment's details" error={loadError} onRetry={onRetryLoad} />
-          ) : (
+      {/* Form */}
+      <div className="flex flex-col gap-4 pt-4">
+        {loadError ? (
+          <InlineError what="this payment's details" error={loadError} onRetry={onRetryLoad} />
+        ) : (
           <>
-          <CategoryPicker
-            category={form.category}
-            subcategory={form.subcategory}
-            onChange={vals => setForm(f => ({ ...f, ...vals }))}
-          />
+            <CategoryPicker
+              category={form.category}
+              subcategory={form.subcategory}
+              onChange={vals => setForm(f => ({ ...f, ...vals }))}
+            />
 
-          <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5">
-              Tags
-            </label>
-            <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} />
-          </div>
+            <div className="grid gap-1.5">
+              <span className="text-sm font-medium text-ink">Tags</span>
+              <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
+            </div>
 
-          <GroupsSection txnId={txn.id} />
+            <GroupsSection txnId={txn.id} />
           </>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-5 py-4 border-t border-[#2d3148] flex gap-3 shrink-0">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-md bg-[#1e2235] text-[#94a3b8] text-sm hover:text-[#e2e8f0] transition-colors"
-          >
-            {loadError ? 'Close' : 'Cancel'}
-          </button>
-          {!loadError && (
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="flex-1 px-4 py-2 rounded-md bg-[#4f46e5] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-            >
-              {saving ? 'Saving…' : annotation ? 'Update' : 'Save'}
-            </button>
-          )}
-        </div>
-      </aside>
-    </>
+        )}
+      </div>
+    </Drawer>
   )
 }

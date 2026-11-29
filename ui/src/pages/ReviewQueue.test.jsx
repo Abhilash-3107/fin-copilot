@@ -1612,3 +1612,63 @@ describe('Teach Me offers a transfer between your own accounts', () => {
     expect(mockApi.post).not.toHaveBeenCalledWith('/transfers/pair', expect.anything())
   })
 })
+
+describe('Teach Me as a page', () => {
+  it('has its own heading and a progress bar that says how far along it is', async () => {
+    stubGet([makeCard(), uber()])
+    await renderQueue()
+    expect(screen.getByRole('heading', { level: 1, name: 'Teach Me' })).toBeInTheDocument()
+    expect(document.title).toBe('Teach Me - Finance Copilot')
+    const bar = screen.getByRole('progressbar', { name: 'Teach Me progress' })
+    expect(bar).toHaveAttribute('aria-valuenow', '0')
+    expect(bar).toHaveAttribute('aria-valuemax', '2')
+    expect(screen.getByText('0 / 2')).toBeInTheDocument()
+  })
+
+  it('every control on the card is reachable by Tab, in reading order, with no mouse', async () => {
+    const user = userEvent.setup()
+    stubGet([makeCard({ suggestions: [
+      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
+    ] })])
+    await renderQueue()
+    await user.tab()
+    const reached = []
+    for (let i = 0; i < 12 && document.activeElement !== document.body; i++) {
+      const el = document.activeElement
+      reached.push(el.getAttribute('aria-label') ?? el.textContent.replace(/\s+/g, ' ').trim())
+      await user.tab()
+    }
+    const order = name => reached.findIndex(r => r.includes(name))
+    expect(order('As printed on the statement')).toBeGreaterThanOrEqual(0)
+    expect(order('AI guess')).toBeGreaterThan(order('As printed on the statement'))
+    expect(order('Transport')).toBeGreaterThan(order('AI guess'))
+    expect(order('Another category')).toBeGreaterThan(order('Transport'))
+    expect(order('Edit tags')).toBeGreaterThan(order('Another category'))
+    expect(order('Confirm')).toBeGreaterThan(order('Edit tags'))
+    expect(order('Skip')).toBeGreaterThan(order('Confirm'))
+  })
+
+  it('a suggestion is chosen with Enter or Space on its button, like a click', async () => {
+    const user = userEvent.setup()
+    stubGet([makeCard({ suggestions: [
+      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
+    ] })])
+    await renderQueue()
+    const transport = screen.getByRole('button', { name: /You chose this 8 times/ })
+    transport.focus()
+    await user.keyboard(' ')
+    expect(transport).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /AI guess/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('the finish names its way on: a primary link back to the Dashboard', async () => {
+    stubGet([makeCard()])
+    await renderQueue()
+    key('Enter')
+    await screen.findByText("You're all done!")
+    expect(screen.getByRole('heading', { level: 1, name: 'Teach Me' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to the Dashboard' })).toHaveAttribute('href', '/dashboard')
+  })
+})

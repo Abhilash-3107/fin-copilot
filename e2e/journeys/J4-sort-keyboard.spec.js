@@ -4,7 +4,7 @@
 // no real guess cannot be confirmed with Enter, and the finish says what the
 // session achieved.
 import { test, expect } from '../fixtures.js'
-import { open } from '../lib/ui.js'
+import { open, waitForRows } from '../lib/ui.js'
 
 const progress = (page) => page.getByText(/^\d+ \/ \d+$/)
 const card = (page) => page.getByRole('group', { name: /^Payment to / })
@@ -49,6 +49,25 @@ async function sortWithKeys(page) {
   await expect(page.getByRole('button', { name: /^Confirm/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await movedOn(page, before)
+}
+
+
+/** Press Tab until `target` has focus. Throws if Tab never gets there: the control is not in the tab order. */
+async function tabTo(page, target, max = 40) {
+  for (let i = 0; i < max; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error(`Tab never reached ${target}`)
+}
+
+/** Count every click that came from a pointer. A key that activates a button also fires "click", with detail 0. */
+async function watchPointerClicks(page) {
+  await page.evaluate(() => {
+    window.__pointerClicks = 0
+    document.addEventListener('click', (e) => { if (e.detail > 0) window.__pointerClicks += 1 }, true)
+  })
+  return () => page.evaluate(() => window.__pointerClicks)
 }
 
 test.describe('J4 sort from the keyboard', () => {
@@ -130,6 +149,53 @@ test.describe('J4 sort from the keyboard', () => {
     const sentence = newRules === 1 ? '1 payee will now be sorted on its own from here.' : `${newRules} payees will now be sorted on their own from here.`
     await expect(page.getByText(sentence)).toBeVisible()
     await expect(page.getByRole('link', { name: 'Back to the Dashboard' })).toBeVisible()
+  })
+
+  test('a payment is sorted with Tab, Space and Enter alone: reaching Teach Me, choosing, confirming and moving on, with no pointer click at all', async ({ page, app }) => {
+    const waiting = (await app.api.get('/annotations/review-queue')).length
+    await open(page, '/dashboard')
+    const pointerClicks = await watchPointerClicks(page)
+
+    // From the Dashboard, Tab to the Teach Me link in the navigation and follow it with Enter.
+    const queue = page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue'))
+    await tabTo(page, page.getByRole('link', { name: /^Teach Me/ }).first())
+    await page.keyboard.press('Enter')
+    await queue
+    await expect(card(page)).toBeFocused()
+    await expect(progress(page)).toHaveText(`0 / ${waiting}`)
+
+    // The first card has no guess. Tab to the category field, type, pick, and Tab to Confirm.
+    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
+    await tabTo(page, page.getByRole('combobox', { name: 'Another category' }))
+    await page.keyboard.type('groc')
+    await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
+    await tabTo(page, page.getByRole('button', { name: /^Confirm/ }))
+    await page.keyboard.press('Enter')
+    await expect(progress(page)).toHaveText(`1 / ${waiting}`)
+
+    // The next card takes the keyboard, so nothing is left to reach for.
+    await expect(card(page)).toBeFocused()
+
+    // Skip until a card with a suggestion comes up, then choose it with Space and answer it with Enter.
+    for (let i = 0; i < waiting && !(await page.getByText('Which is it?').isVisible()); i++) {
+      const label = await card(page).getAttribute('aria-label')
+      await tabTo(page, page.getByRole('button', { name: /^Skip/ }))
+      await page.keyboard.press('Enter')
+      await expect(card(page)).not.toHaveAttribute('aria-label', label)
+    }
+    const suggestion = card(page).locator('button[aria-pressed]').first()
+    await tabTo(page, suggestion)
+    await page.keyboard.press('Space')
+    await expect(suggestion).toHaveAttribute('aria-pressed', 'true')
+    await expect(card(page).locator('button[aria-pressed="true"]')).toHaveCount(1)
+    await tabTo(page, page.getByRole('button', { name: /^Confirm/ }))
+    const answered = page.waitForResponse((r) => answers.test(r.url()) && r.request().method() === 'POST')
+    await page.keyboard.press('Enter')
+    expect((await answered).ok()).toBe(true)
+    await expect(card(page)).toBeFocused()
+    expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)
   })
 
   test('a card with no real guess cannot be confirmed with Enter', async ({ page, app }) => {
@@ -308,6 +374,30 @@ test.describe('J4 the keyboard outside Teach Me', () => {
     await page.keyboard.press('Escape')
     await expect(sheet).toHaveCount(0)
     await expect(card(page)).toHaveAttribute('aria-label', first)
+  })
+
+  test('a payment in the ledger opens from its row with Enter, its panel keeps the keyboard, and Escape hands it back to the row', async ({ page }) => {
+    await open(page, '/transactions')
+    await waitForRows(page)
+    const pointerClicks = await watchPointerClicks(page)
+
+    const row = page.getByRole('row').nth(1)
+    await tabTo(page, row)
+    await page.keyboard.press('Enter')
+    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    await expect(panel).toBeVisible()
+
+    // Tab stays inside the panel, however long the walk is.
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press('Tab')
+      expect(await panel.evaluate((el) => el.contains(document.activeElement)), 'focus left the open payment').toBe(true)
+    }
+
+    // Escape leaves a text field first, so it can take a second press.
+    for (let i = 0; i < 2 && (await panel.count()) > 0; i++) await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(row).toBeFocused()
+    expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)
   })
 
   test('the search opens with the cursor in its field, so typing works at once', async ({ page }) => {
