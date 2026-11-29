@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { maskRupees } from '../components/Amount.jsx'
+import { ToastStack } from '../components/ui/Toast.jsx'
 import { usePrivacy } from './PrivacyContext.jsx'
 
 const ToastCtx = createContext(null)
@@ -29,85 +30,54 @@ function takeToastAfterReload() {
   }
 }
 
-const TYPE_STYLES = {
-  success: 'border-green-800 text-green-300',
-  error:   'border-red-800 text-red-300',
-  info:    'border-[#2d3148] text-[#e2e8f0]',
-}
-
-// A message stays as written until it is shown, so hiding amounts also hides
-// the ones in a toast that is already on screen. Messages the app builds from
-// a figure use useMoney(); this covers text that comes from the server. A
-// message that is not a string (a fragment) is shown as written, for a figure
-// that must stay visible, such as a policy limit.
-function Toast({ message, type, action, onAction }) {
-  const { hidden } = usePrivacy()
-  return (
-    <div
-      className={`animate-fade-in flex items-center gap-4 bg-[#1e2235] border rounded-lg px-5 py-2.5 text-sm shadow-xl pointer-events-auto ${TYPE_STYLES[type] ?? TYPE_STYLES.info}`}
-    >
-      <span>{hidden && typeof message === 'string' ? maskRupees(message) : message}</span>
-      {action && (
-        <button
-          onClick={onAction}
-          className="shrink-0 font-medium underline underline-offset-2 hover:text-white"
-        >
-          {action.label}
-        </button>
-      )}
-    </div>
-  )
-}
-
 const DEFAULT_MS = 2500
-// A toast with an action is a chance to take something back: it stays longer.
+// A toast with an action is a chance to take something back: it stays longer. An error
+// stays longer still, because a person has to read what went wrong.
 const ACTION_MS = 8000
+const ERROR_MS = 6000
+const MAX_TOASTS = 3
 
-// One toast at a time: a new one replaces the one on screen. The third
-// argument is a duration in milliseconds, or { duration, action: { label, onClick } }.
+// useToast() returns toast(message, type, options): type is 'info' (default), 'success'
+// or 'error'; options is a duration in milliseconds or { duration, action: { label, onClick } }.
+// Up to three toasts show at once, newest last; a fourth pushes out the oldest, and the
+// same message raised again replaces its earlier toast (so a retry loop does not stack
+// copies). Each has a Dismiss button and waits while the pointer or focus is on it.
 export function ToastProvider({ children }) {
-  const [current, setCurrent] = useState(null)
+  const { hidden } = usePrivacy()
+  const [toasts, setToasts] = useState([])
   const counter = useRef(0)
-  const timer = useRef(null)
 
-  const dismiss = useCallback(() => {
-    clearTimeout(timer.current)
-    setCurrent(null)
-  }, [])
+  const dismiss = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), [])
 
   const toast = useCallback((message, type = 'info', options) => {
     const { duration, action } = typeof options === 'object' && options !== null ? options : { duration: options }
     const id = ++counter.current
-    clearTimeout(timer.current)
-    setCurrent({ id, message, type, action })
-    timer.current = setTimeout(() => setCurrent(c => (c?.id === id ? null : c)), duration ?? (action ? ACTION_MS : DEFAULT_MS))
+    const ms = duration ?? (action ? ACTION_MS : type === 'error' ? ERROR_MS : DEFAULT_MS)
+    const next = { id, message, type, action, duration: ms }
+    setToasts(list => [...list.filter(t => !(t.type === type && t.message === message)), next].slice(-MAX_TOASTS))
   }, [])
 
   useEffect(() => {
     const parked = takeToastAfterReload()
     if (parked) toast(parked.message, parked.type, parked.duration)
-    return () => clearTimeout(timer.current)
   }, [toast])
 
-  function runAction() {
-    const { action } = current
-    dismiss()
-    action.onClick()
-  }
+  const runAction = useCallback(t => {
+    dismiss(t.id)
+    t.action.onClick()
+  }, [dismiss])
+
+  // A message stays as written until it is shown, so hiding amounts also hides the ones
+  // in a toast that is already on screen. Messages the app builds from a figure use
+  // useMoney(); this covers text that comes from the server. A message that is not a
+  // string (a fragment) is shown as written, for a figure that must stay visible, such
+  // as a policy limit.
+  const shown = toasts.map(t => (hidden && typeof t.message === 'string' ? { ...t, message: maskRupees(t.message) } : t))
 
   return (
     <ToastCtx.Provider value={toast}>
       {children}
-      {/* The live regions stay mounted: a screen reader announces what is put into
-          one, which it does not for a region that appears together with its text. */}
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 items-center pointer-events-none">
-        <div role="status" className="flex flex-col items-center">
-          {current && current.type !== 'error' && <Toast key={current.id} {...current} onAction={runAction} />}
-        </div>
-        <div role="alert" className="flex flex-col items-center">
-          {current && current.type === 'error' && <Toast key={current.id} {...current} onAction={runAction} />}
-        </div>
-      </div>
+      <ToastStack toasts={shown} onDismiss={dismiss} onAction={runAction} />
     </ToastCtx.Provider>
   )
 }

@@ -29,8 +29,12 @@ const stack = []
 // Whether any dialog is open, for page code that moves focus on its own.
 export const isDialogOpen = () => stack.length > 0
 
-// Keyboard and focus for a modal dialog. Call it in the component that is only
-// mounted while the dialog is open, and spread the result on the dialog element.
+// Keyboard and focus for a modal dialog. The kit's Dialog and Drawer
+// (components/ui/Dialog.jsx) are built on it, and so are the three overlays that have not
+// moved onto the kit yet (CommandPalette, ShortcutSheet, Teach Me's propagate dialog); it
+// is retired when they do. A native <dialog> already makes the page inert and draws the
+// backdrop; this adds what the browser leaves to the page. Call it in the component that is
+// only mounted while the dialog is open, and spread the result on the dialog element.
 //
 // - Focus moves into the dialog when it opens: to the element marked
 //   `data-autofocus`, else to the dialog itself. It returns to what had it before.

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { render, renderHook, screen, fireEvent } from '@testing-library/react'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
-import Amount, { Percent, formatRupees, maskRupees, useMoney, HIDDEN_FIGURE } from './Amount.jsx'
+import Amount, { Percent, formatRupees, formatRupeesCompact, maskRupees, useMoney, HIDDEN_FIGURE } from './Amount.jsx'
 
 function renderWithPrivacy(ui) {
   return render(<PrivacyProvider>{ui}</PrivacyProvider>)
@@ -47,7 +47,7 @@ describe('<Amount> polarity', () => {
 
   it('shows a credit in green with a plus', () => {
     renderWithPrivacy(<Amount value={250} debitCredit="credit" />)
-    expect(screen.getByText('+₹250.00')).toHaveClass('text-green-400')
+    expect(screen.getByText('+₹250.00')).toHaveClass('text-positive')
   })
 
   it('leaves a plain figure in the surrounding ink', () => {
@@ -58,7 +58,39 @@ describe('<Amount> polarity', () => {
   it('keeps a credit green when privacy mode blurs it', () => {
     localStorage.setItem('fc_privacy_hidden', '1')
     const { container } = renderWithPrivacy(<Amount value={250} debitCredit="credit" />)
-    expect(container.firstChild).toHaveClass('text-green-400')
+    expect(container.firstChild).toHaveClass('text-positive')
+  })
+})
+
+describe('<Amount> tone', () => {
+  it('uses tabular figures so a column of amounts lines up', () => {
+    renderWithPrivacy(<Amount value={250} />)
+    expect(screen.getByText('₹250.00')).toHaveClass('num')
+    expect(screen.getByText('₹250.00')).toHaveClass('num')
+  })
+
+  it('is auto by default: positive for money in, plain ink for money out', () => {
+    renderWithPrivacy(<><Amount value={1} debitCredit="credit" /><Amount value={2} debitCredit="debit" /></>)
+    expect(screen.getByText('+₹1.00')).toHaveClass('text-positive')
+    expect(screen.getByText('−₹2.00').className).not.toMatch(/text-(positive|negative)/)
+  })
+
+  it('can be neutral even for money in', () => {
+    renderWithPrivacy(<Amount value={250} debitCredit="credit" tone="neutral" />)
+    expect(screen.getByText('+₹250.00').className).not.toMatch(/text-(positive|negative)/)
+  })
+
+  it('can be told positive, negative or muted outright', () => {
+    renderWithPrivacy(<><Amount value={1} tone="positive" /><Amount value={2} tone="negative" /><Amount value={3} tone="muted" /></>)
+    expect(screen.getByText('₹1.00')).toHaveClass('text-positive')
+    expect(screen.getByText('₹2.00')).toHaveClass('text-negative')
+    expect(screen.getByText('₹3.00')).toHaveClass('text-muted')
+  })
+
+  it('keeps tone and tabular figures when the figure is blurred', () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    const { container } = renderWithPrivacy(<Amount value={250} tone="negative" />)
+    expect(container.firstChild).toHaveClass('text-negative', 'num')
   })
 })
 
@@ -125,6 +157,31 @@ describe('<Amount>', () => {
   })
 })
 
+describe('formatRupeesCompact', () => {
+  it('writes lakh and crore, one decimal at most, no trailing zero', () => {
+    expect(formatRupeesCompact(150000)).toBe('₹1.5L')
+    expect(formatRupeesCompact(23000000)).toBe('₹2.3Cr')
+    expect(formatRupeesCompact(200000)).toBe('₹2L')
+    expect(formatRupeesCompact(10000000)).toBe('₹1Cr')
+  })
+
+  it('writes thousands as k and small amounts whole', () => {
+    expect(formatRupeesCompact(12500)).toBe('₹12.5k')
+    expect(formatRupeesCompact(12000)).toBe('₹12k')
+    expect(formatRupeesCompact(950)).toBe('₹950')
+    expect(formatRupeesCompact(0)).toBe('₹0')
+  })
+
+  it('moves up a unit when rounding would reach the next one', () => {
+    expect(formatRupeesCompact(99960)).toBe('₹1L')
+    expect(formatRupeesCompact(9999000)).toBe('₹1Cr')
+  })
+
+  it('keeps the minus on a negative figure', () => {
+    expect(formatRupeesCompact(-150000)).toBe('−₹1.5L')
+  })
+})
+
 describe('<Percent>', () => {
   it('renders a fraction as a whole percentage when privacy mode is off', () => {
     renderWithPrivacy(<Percent value={0.314} />)
@@ -170,6 +227,7 @@ describe('useMoney', () => {
     const { result } = renderHook(() => useMoney(), { wrapper })
     expect(result.current.money(2500, { decimals: 0 })).toBe('₹2,500')
     expect(result.current.tick(12000)).toBe('₹12k')
+    expect(result.current.compact(150000)).toBe('₹1.5L')
   })
 
   it('returns a mask and no digits while amounts are hidden', () => {
@@ -177,6 +235,7 @@ describe('useMoney', () => {
     const { result } = renderHook(() => useMoney(), { wrapper })
     expect(result.current.money(2500, { decimals: 0 })).toBe(HIDDEN_FIGURE)
     expect(result.current.tick(12000)).toBe(HIDDEN_FIGURE)
+    expect(result.current.compact(150000)).toBe(HIDDEN_FIGURE)
   })
 })
 

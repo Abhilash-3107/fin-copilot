@@ -88,27 +88,54 @@ function renderRaiser(calls) {
   render(<PrivacyProvider><ToastProvider><Raiser calls={calls} /></ToastProvider></PrivacyProvider>)
 }
 
-describe('one toast at a time', () => {
+describe('toasts stack, at most three', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('replaces the toast on screen instead of stacking another', () => {
+  it('shows a second toast beside the first instead of replacing it', () => {
     renderRaiser([['one', 'First message'], ['two', 'Second message']])
     fireEvent.click(screen.getByText('one'))
     fireEvent.click(screen.getByText('two'))
-    expect(screen.queryByText('First message')).not.toBeInTheDocument()
+    expect(screen.getByText('First message')).toBeInTheDocument()
     expect(screen.getByText('Second message')).toBeInTheDocument()
   })
 
-  it('does not let the replaced toast timer dismiss its successor', () => {
+  it('drops the oldest when a fourth arrives', () => {
+    renderRaiser([['a', 'Msg A'], ['b', 'Msg B'], ['c', 'Msg C'], ['d', 'Msg D']])
+    for (const label of ['a', 'b', 'c', 'd']) fireEvent.click(screen.getByText(label))
+    expect(screen.queryByText('Msg A')).not.toBeInTheDocument()
+    for (const m of ['Msg B', 'Msg C', 'Msg D']) expect(screen.getByText(m)).toBeInTheDocument()
+  })
+
+  it('gives every toast its own timer', () => {
     renderRaiser([['one', 'First message', 'info', 1000], ['two', 'Second message', 'info', 5000]])
     fireEvent.click(screen.getByText('one'))
     act(() => { vi.advanceTimersByTime(500) })
     fireEvent.click(screen.getByText('two'))
-    act(() => { vi.advanceTimersByTime(2000) })
+    act(() => { vi.advanceTimersByTime(600) })
+    expect(screen.queryByText('First message')).not.toBeInTheDocument()
     expect(screen.getByText('Second message')).toBeInTheDocument()
-    act(() => { vi.advanceTimersByTime(3500) })
+    act(() => { vi.advanceTimersByTime(4500) })
     expect(screen.queryByText('Second message')).not.toBeInTheDocument()
+  })
+
+  it('shows the same message once, and starts its timer again', () => {
+    renderRaiser([['go', 'Saved', 'info', 2000]])
+    fireEvent.click(screen.getByText('go'))
+    act(() => { vi.advanceTimersByTime(1500) })
+    fireEvent.click(screen.getByText('go'))
+    expect(screen.getAllByText('Saved')).toHaveLength(1)
+    act(() => { vi.advanceTimersByTime(1500) })
+    expect(screen.getByText('Saved')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(600) })
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument()
+  })
+
+  it('can be dismissed by hand', () => {
+    renderRaiser([['go', 'Saved']])
+    fireEvent.click(screen.getByText('go'))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }))
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument()
   })
 
   it('carries one action: clicking it runs it and closes the toast', () => {
@@ -120,10 +147,11 @@ describe('one toast at a time', () => {
     expect(screen.queryByText('Sorted as Food')).not.toBeInTheDocument()
   })
 
-  it('keeps a toast with an action on screen longer than a plain one', () => {
+  it('keeps a toast with an action on screen longer than a plain one, and an error longer than both', () => {
     renderRaiser([
       ['plain', 'Plain message'],
       ['acting', 'Acting message', 'info', { action: { label: 'Undo', onClick: () => {} } }],
+      ['bad', 'Bad message', 'error'],
     ])
     fireEvent.click(screen.getByText('plain'))
     act(() => { vi.advanceTimersByTime(3000) })
@@ -131,6 +159,11 @@ describe('one toast at a time', () => {
     fireEvent.click(screen.getByText('acting'))
     act(() => { vi.advanceTimersByTime(3000) })
     expect(screen.getByText('Acting message')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('bad'))
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(screen.getByText('Bad message')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(1100) })
+    expect(screen.queryByText('Bad message')).not.toBeInTheDocument()
   })
 
   it('announces errors as alerts and the rest politely', () => {
@@ -141,7 +174,7 @@ describe('one toast at a time', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Fine')
   })
 
-  it('keeps one live region mounted, so a replacement is announced rather than swapped out of the page', () => {
+  it('keeps its live regions mounted, so a new toast is announced rather than swapped out of the page', () => {
     renderRaiser([['one', 'First message'], ['two', 'Second message'], ['bad', 'Broke', 'error']])
     const status = screen.getByRole('status')
     const alert = screen.getByRole('alert')
@@ -150,11 +183,12 @@ describe('one toast at a time', () => {
     fireEvent.click(screen.getByText('one'))
     fireEvent.click(screen.getByText('two'))
     expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('First message')
     expect(status).toHaveTextContent('Second message')
     fireEvent.click(screen.getByText('bad'))
     expect(screen.getByRole('alert')).toBe(alert)
     expect(alert).toHaveTextContent('Broke')
-    expect(status).toBeEmptyDOMElement()
+    expect(status).not.toHaveTextContent('Broke')
   })
 
   it('still takes a duration as the third argument', () => {

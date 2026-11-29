@@ -85,7 +85,7 @@
 
     --hue: #1d5fbf;
 
-    --positive: #1f7a3d;
+    --positive: #1d7439;
     --negative: #c4242a;
     --warning: #8a5a00;
 
@@ -202,6 +202,11 @@ html, body {
   to   { transform: translateX(0); }
 }
 
+@keyframes slideInLeft {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(0); }
+}
+
 /* Opacity only: the tooltip is placed with an inline transform, and an animated
    transform would replace it and push the tooltip off its anchor. */
 @keyframes tooltipIn {
@@ -231,7 +236,20 @@ html, body {
   .animate-slide-in {
     animation: slideIn var(--duration-slow) ease forwards;
   }
+  /* The kit's drawers slide in without a fill, so no transform stays on the panel once it
+     has arrived (a fixed tooltip inside it would otherwise be placed against the panel). */
+  .animate-drawer-right {
+    animation: slideIn var(--duration-slow) ease;
+  }
+  .animate-drawer-left {
+    animation: slideInLeft var(--duration-slow) ease;
+  }
   .animate-tooltip-in {
+    animation: tooltipIn var(--duration-base) ease forwards;
+  }
+  /* The kit's dialogs and toasts fade in. Opacity only: a transform left on a dialog by an
+     animation's fill would make it the containing block of a fixed tooltip inside it. */
+  .animate-fade {
     animation: tooltipIn var(--duration-base) ease forwards;
   }
   .animate-progress-indeterminate {
