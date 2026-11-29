@@ -55,7 +55,10 @@ describe('Chart', () => {
     expect(within(table).getByText('2026-11-02')).toBeInTheDocument()
     expect(within(table).getByText('Rs 2500')).toBeInTheDocument()
     expect(table.parentElement).not.toHaveAttribute('role', 'img')
-    expect(table.className).toContain('sr-only')
+    // overflow does not clip a table box, so the hiding class sits on a div round it: on the
+    // table itself the box kept its width and made the page scroll sideways.
+    expect(table).not.toHaveClass('sr-only')
+    expect(table.parentElement).toHaveClass('sr-only')
   })
 
   it('refuses to render without a summary', () => {
