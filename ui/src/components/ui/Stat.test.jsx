@@ -72,4 +72,22 @@ describe('Stat', () => {
     expect(screen.getByText(/vs October/).querySelector('[data-privacy-mask]')).not.toBeNull()
     expect(screen.getByText('Amount hidden')).toBeInTheDocument()
   })
+
+  it('draws its own panel unless it is bare', () => {
+    const { container, rerender } = wrap(<Stat label="Kept" value="x" />)
+    expect(container.firstChild).toHaveClass('rounded-panel', 'border', 'bg-surface')
+    rerender(<PrivacyProvider><Stat label="Kept" value="x" bare /></PrivacyProvider>)
+    const bare = container.firstChild
+    expect(bare).not.toHaveClass('rounded-panel')
+    expect(bare).not.toHaveClass('border')
+    expect(bare).not.toHaveClass('bg-surface')
+    // Still a tile: it keeps its padding and its content.
+    expect(bare).toHaveClass('p-4')
+    expect(screen.getByText('Kept').tagName).toBe('DT')
+  })
+
+  it('does not pass bare on to the element as an attribute', () => {
+    const { container } = wrap(<Stat label="Kept" value="x" bare />)
+    expect(container.firstChild).not.toHaveAttribute('bare')
+  })
 })
