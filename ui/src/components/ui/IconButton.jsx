@@ -15,7 +15,9 @@ import { cx } from './cx.js'
  * - loading: as on Button; the icon becomes a spinner and clicks are ignored.
  *
  * On a touch screen the hit area grows to 44px through an invisible pseudo-element,
- * so the icon and its square do not change size and neighbours do not move.
+ * so the icon and its square do not change size and neighbours do not move. At `sm`
+ * (28px) that area reaches 8px past each edge, so keep neighbouring controls at least 8px
+ * apart or their touch areas overlap.
  */
 const SIZE = { md: 'size-9', sm: 'size-7' }
 const VARIANT = {

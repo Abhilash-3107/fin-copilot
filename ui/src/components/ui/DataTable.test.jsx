@@ -49,6 +49,23 @@ describe('DataTable structure', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
+  it('is named once: the table by its caption element, the scroll region by that caption', () => {
+    setup()
+    const table = screen.getByRole('table', { name: 'Payments' })
+    const caption = table.querySelector('caption')
+    expect(caption).toHaveTextContent('Payments')
+    expect(table).not.toHaveAttribute('aria-label')
+    const region = screen.getByRole('region', { name: 'Payments' })
+    expect(region).not.toHaveAttribute('aria-label')
+    expect(region).toHaveAttribute('aria-labelledby', caption.id)
+  })
+
+  it('keeps that single name in stack mode, where the table roles are written out', () => {
+    setup({ stackBelow: true })
+    expect(screen.getByRole('table', { name: 'Payments' })).not.toHaveAttribute('aria-label')
+    expect(screen.getByRole('region', { name: 'Payments' })).toBeInTheDocument()
+  })
+
   it('keeps horizontal overflow inside its own wrapper, which can be scrolled from the keyboard', () => {
     setup()
     const region = screen.getByRole('region', { name: 'Payments' })
@@ -120,10 +137,11 @@ describe('DataTable rows that open', () => {
     expect(onRowClick).not.toHaveBeenCalled()
   })
 
-  it('marks the selected row', () => {
+  it('marks the open row as current, not as selected (a row is not a selectable option)', () => {
     setup({ onRowClick: () => {}, selectedKey: 2 })
-    expect(screen.getByRole('row', { name: /Zomato/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('row', { name: /Swiggy/ })).not.toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('row', { name: /Zomato/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('row', { name: /Swiggy/ })).not.toHaveAttribute('aria-current')
+    expect(document.querySelector('[aria-selected]')).toBeNull()
   })
 
   it('ignores a key that is not Enter', () => {
