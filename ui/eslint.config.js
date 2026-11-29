@@ -4,6 +4,80 @@ import react from 'eslint-plugin-react'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 
+// No hex colour in JS or JSX: colours come from the token layer in src/index.css
+// (bg-surface, text-ink, var(--hue)). The selectors match any string or template
+// text that holds a 3, 4, 6 or 8 digit hex colour, so className, style and chart
+// options are all covered. Tests are exempt.
+const HEX = '/#[0-9a-fA-F]{3,8}\\b/'
+const HEX_MESSAGE = 'No hex colour in code. Use a token from src/index.css (a Tailwind utility such as bg-surface or text-ink, or var(--hue)).'
+export const hexBan = [
+  { selector: `Literal[value=${HEX}]`, message: HEX_MESSAGE },
+  { selector: `TemplateElement[value.raw=${HEX}]`, message: HEX_MESSAGE },
+]
+
+// Files that still carry hex from before the token layer. Each screen's part of R5
+// deletes its own lines when it moves the file to tokens, and the last part of R5
+// ships with this list empty. A file here that no longer has a hex fails
+// src/lib/hexBan.test.js, so a cleaned file cannot stay on the list.
+export const legacyHexFiles = [
+  'src/App.jsx',
+  'src/components/AccountFilter.jsx',
+  'src/components/ActionMenu.jsx',
+  'src/components/AnnotationPanel.jsx',
+  'src/components/AnnotationProgress.jsx',
+  'src/components/BooksGrid.jsx',
+  'src/components/CategoryPicker.jsx',
+  'src/components/CategoryPill.jsx',
+  'src/components/CategorySettings.jsx',
+  'src/components/CategoryTypeahead.jsx',
+  'src/components/CommandPalette.jsx',
+  'src/components/ConfirmDialog.jsx',
+  'src/components/DataSettings.jsx',
+  'src/components/Delta.jsx',
+  'src/components/DemoBanner.jsx',
+  'src/components/EmptyState.jsx',
+  'src/components/ErrorBoundary.jsx',
+  'src/components/GroupCard.jsx',
+  'src/components/ImportMapping.jsx',
+  'src/components/InlineError.jsx',
+  'src/components/Layout.jsx',
+  'src/components/Modal.jsx',
+  'src/components/ModelSettings.jsx',
+  'src/components/NameField.jsx',
+  'src/components/OtherInNote.jsx',
+  'src/components/PayeeHeading.jsx',
+  'src/components/PaymentLabel.jsx',
+  'src/components/PeoplePicker.jsx',
+  'src/components/PeriodPicker.jsx',
+  'src/components/PersonNet.jsx',
+  'src/components/ReasoningPanel.jsx',
+  'src/components/RecurringPanel.jsx',
+  'src/components/ReviewPolicies.jsx',
+  'src/components/RunSummary.jsx',
+  'src/components/ShortcutSheet.jsx',
+  'src/components/Sidebar.jsx',
+  'src/components/SortCard.jsx',
+  'src/components/TagInput.jsx',
+  'src/components/TaxonomyHealth.jsx',
+  'src/components/TokenGate.jsx',
+  'src/components/Tooltip.jsx',
+  'src/components/TopBar.jsx',
+  'src/components/TransactionCards.jsx',
+  'src/components/TransactionTable.jsx',
+  'src/components/UserRules.jsx',
+  'src/contexts/ToastContext.jsx',
+  'src/lib/sources.js',
+  'src/pages/Dashboard.jsx',
+  'src/pages/Groups.jsx',
+  'src/pages/Insights.jsx',
+  'src/pages/NotFound.jsx',
+  'src/pages/People.jsx',
+  'src/pages/ReviewQueue.jsx',
+  'src/pages/Settings.jsx',
+  'src/pages/Transactions.jsx',
+  'src/pages/Upload.jsx',
+]
+
 export default [
   { ignores: ['dist', 'node_modules'] },
   {
@@ -42,6 +116,13 @@ export default [
       'react-refresh/only-export-components': 'off',
     },
   },
+  {
+    files: ['src/**/*.{js,jsx}'],
+    ignores: ['src/**/*.test.{js,jsx}', 'src/test/**'],
+    rules: { 'no-restricted-syntax': ['error', ...hexBan] },
+  },
+  // (ESLint rejects an empty files list, so the block exists only while the list does.)
+  ...(legacyHexFiles.length ? [{ files: legacyHexFiles, rules: { 'no-restricted-syntax': 'off' } }] : []),
   // Test files run under vitest globals and jsdom.
   {
     files: ['**/*.test.{js,jsx}', 'src/test/**'],
