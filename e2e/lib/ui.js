@@ -207,13 +207,12 @@ export async function skipToPayment(page, pattern) {
 }
 
 /**
- * Open a row's "More" menu. The menu closes when the page scrolls under it, and it takes
- * focus while still drawn below the window (R5 follow-up: ActionMenu should focus with
- * preventScroll), so a button near the bottom edge would close its own menu. The button is
- * centred first and the scroll's own events are let through before the click.
+ * Open a row's "More" menu. The menu closes when the page scrolls under it, so a button
+ * that Playwright has to scroll into view is brought into view first and the scroll's own
+ * events are let through before the click.
  */
 export async function openMenu(menuButton) {
-  await menuButton.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await menuButton.scrollIntoViewIfNeeded()
   await menuButton.page().evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await menuButton.click()
 }

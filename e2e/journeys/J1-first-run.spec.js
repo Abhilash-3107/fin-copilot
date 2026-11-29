@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open, openMenu, openSettingsTab } from '../lib/ui.js'
+import { figureNear, open, openSettingsTab } from '../lib/ui.js'
 
 // The words no screen may use: the list the UI and the server guards read too.
 const WORDS = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui/src/lib/bannedWords.json', import.meta.url)), 'utf8'))
@@ -180,7 +180,7 @@ test.describe('J1 first run', () => {
 
     // The statement menu and a dialog it opens.
     await open(page, '/upload')
-    await openMenu(page.getByRole('button', { name: /^More for / }).first())
+    await page.getByRole('button', { name: /^More for / }).first().click()
     await expect(page.getByRole('menu')).toBeVisible()
     await check('the statement menu')
     await page.getByRole('menuitem', { name: 'Start over' }).click()
