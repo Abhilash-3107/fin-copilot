@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -6,11 +6,17 @@ import CategoryPicker from './CategoryPicker.jsx'
 import { Button, Card, EmptyState, Field, IconButton, InlineError, Input, Pill, Skeleton, Switch } from './ui'
 import { cx } from './ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
+import { useBusyId } from '../lib/useBusyId.js'
 import { formatRupees } from './Amount.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
 const EMPTY = { max_amount: '500', category: '', subcategory: '' }
+
+// A policy is named by where it sorts to, which is what tells two rows apart.
+function policyName(p) {
+  return p.subcategory ? `${p.category} › ${p.subcategory}` : p.category
+}
 
 function sortedMessage(resolved) {
   return resolved
@@ -26,7 +32,20 @@ export default function ReviewPolicies() {
   const policies = data ?? []
   const [draft, setDraft] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
-  const [busyId, setBusyId] = useState(null)
+  const { busyId, run } = useBusyId()
+  const listRef = useRef(null)
+  const limitRef = useRef(null)
+  // Where focus goes once a removed policy's row is gone: the next policy's switch,
+  // or the add form when none is left. Never the page.
+  const focusAfterRemove = useRef(null)
+
+  useEffect(() => {
+    const target = focusAfterRemove.current
+    if (!target) return
+    focusAfterRemove.current = null
+    const next = target.id && listRef.current?.querySelector(`[data-policy-switch="${target.id}"]`)
+    ;(next || limitRef.current)?.focus()
+  }, [data])
 
   const amount = Number(draft.max_amount)
   const ready = draft.category && amount > 0
@@ -49,41 +68,38 @@ export default function ReviewPolicies() {
     }
   }
 
-  async function toggle(p) {
-    setBusyId(p.id)
+  const toggle = p => run(p.id, async () => {
     try {
       const updated = await api.patch(`/policies/${p.id}`, { enabled: !p.enabled })
       setPolicies(ps => ps.map(x => (x.id === p.id ? updated : x)))
       if (updated.enabled) toast(`Policy resumed.${sortedMessage(updated.resolved)}`, 'success')
     } catch (err) {
       toast(couldnt('update policy', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
-  async function saveLimit(p, value) {
+  const saveLimit = (p, value) => {
     const amount = Number(value)
-    if (!(amount > 0) || amount === p.max_amount) return
-    setBusyId(p.id)
-    try {
-      const updated = await api.patch(`/policies/${p.id}`, { max_amount: amount })
-      setPolicies(ps => ps.map(x => (x.id === p.id ? updated : x)))
-      // A policy limit is a rule setting, not a money figure, so it stays
-      // visible in privacy mode like the field it came from. A message that is
-      // not a string is shown as written (see ToastContext).
-      toast(<>{`Limit set to ${formatRupees(amount, { decimals: 0 })}.${sortedMessage(updated.resolved)}`}</>, 'success')
-    } catch (err) {
-      toast(couldnt('update policy', err), 'error')
-    } finally {
-      setBusyId(null)
-    }
+    if (!(amount > 0) || amount === p.max_amount) return undefined
+    return run(p.id, async () => {
+      try {
+        const updated = await api.patch(`/policies/${p.id}`, { max_amount: amount })
+        setPolicies(ps => ps.map(x => (x.id === p.id ? updated : x)))
+        // A policy limit is a rule setting, not a money figure, so it stays
+        // visible in privacy mode like the field it came from. A message that is
+        // not a string is shown as written (see ToastContext).
+        toast(<>{`Limit set to ${formatRupees(amount, { decimals: 0 })}.${sortedMessage(updated.resolved)}`}</>, 'success')
+      } catch (err) {
+        toast(couldnt('update policy', err), 'error')
+      }
+    })
   }
 
-  async function remove(p) {
-    setBusyId(p.id)
+  const remove = p => run(p.id, async () => {
     try {
       const { returned_to_review: back } = await api.delete(`/policies/${p.id}`)
+      const at = policies.findIndex(x => x.id === p.id)
+      focusAfterRemove.current = { id: (policies[at + 1] ?? policies[at - 1])?.id }
       setPolicies(ps => ps.filter(x => x.id !== p.id))
       toast(
         back
@@ -93,10 +109,8 @@ export default function ReviewPolicies() {
       )
     } catch (err) {
       toast(couldnt('remove policy', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
   return (
     <section aria-labelledby="policies-title">
@@ -112,6 +126,7 @@ export default function ReviewPolicies() {
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Payments to people up to (₹)" required className="content-start">
             <Input
+              ref={limitRef}
               type="number"
               min="1"
               inputMode="numeric"
@@ -140,7 +155,7 @@ export default function ReviewPolicies() {
         <EmptyState title="No policies yet" />
       ) : (
         <Card padded={false} className="overflow-hidden">
-          <ul className="divide-y divide-rule">
+          <ul ref={listRef} className="divide-y divide-rule">
             {policies.map(p => (
               <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm">
                 <label className={cx('flex items-center gap-2', p.enabled ? 'text-ink' : 'text-muted')}>
@@ -150,10 +165,10 @@ export default function ReviewPolicies() {
                       type="number"
                       min="1"
                       defaultValue={p.max_amount}
-                      aria-label="Amount limit"
-                      disabled={busyId === p.id}
+                      aria-label={`Amount limit for ${policyName(p)}`}
+                      aria-busy={busyId === p.id || undefined}
                       onBlur={e => saveLimit(p, e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && e.currentTarget.blur()}
+                      onKeyDown={e => e.key === 'Enter' && saveLimit(p, e.currentTarget.value)}
                     />
                   </span>
                 </label>
@@ -164,18 +179,19 @@ export default function ReviewPolicies() {
                 <div className="ml-auto flex items-center gap-3">
                   {!p.enabled && <Pill>Paused</Pill>}
                   <Switch
-                    aria-label="Use this policy"
+                    aria-label={`Use the ${policyName(p)} policy`}
                     checked={p.enabled}
                     onChange={() => toggle(p)}
-                    disabled={busyId === p.id}
+                    data-policy-switch={p.id}
+                    aria-busy={busyId === p.id || undefined}
                   />
                   <IconButton
                     size="sm"
                     variant="danger"
                     icon={X}
-                    label="Remove policy"
+                    label={`Remove the ${policyName(p)} policy`}
                     onClick={() => remove(p)}
-                    disabled={busyId === p.id}
+                    loading={busyId === p.id}
                   />
                 </div>
               </li>

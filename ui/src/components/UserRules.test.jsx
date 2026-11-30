@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 const { mockApi } = vi.hoisted(() => ({
   mockApi: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -99,5 +100,64 @@ describe('UserRules', () => {
     expect(screen.getByText('Paused')).toBeInTheDocument()
     // The apply button names the rule too, since the list has one per row.
     expect(screen.getByRole('button', { name: 'Apply rule "zepto" to existing payments' })).toBeDisabled()
+  })
+
+  it('keeps focus on the switch while a pause is in flight, and ignores a second press', async () => {
+    mockApi.get.mockImplementation(path => Promise.resolve(path === '/categories' ? TREE : [RULE]))
+    let finish
+    mockApi.patch.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ ...RULE, enabled: false }) }))
+    const user = userEvent.setup()
+    renderRules()
+    const toggle = await screen.findByRole('switch', { name: 'Use rule "zepto"' })
+    toggle.focus()
+    await user.keyboard(' ')
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalledTimes(1))
+    // In flight: still enabled, still focused, and saying it is busy.
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveFocus()
+    expect(toggle).toHaveAttribute('aria-busy', 'true')
+    await user.keyboard(' ')
+    expect(mockApi.patch).toHaveBeenCalledTimes(1)
+    finish()
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(toggle).toHaveFocus()
+    expect(toggle).not.toHaveAttribute('aria-busy')
+  })
+
+  it('keeps the apply and remove buttons focusable while they work', async () => {
+    mockApi.get.mockImplementation(path => Promise.resolve(path === '/categories' ? TREE : [RULE]))
+    let finish
+    mockApi.post.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ relabeled: 1, labeled: 0 }) }))
+    const user = userEvent.setup()
+    renderRules()
+    const apply = await screen.findByRole('button', { name: 'Apply rule "zepto" to existing payments' })
+    apply.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1))
+    expect(apply).toBeEnabled()
+    expect(apply).toHaveFocus()
+    expect(apply).toHaveAttribute('aria-busy', 'true')
+    await user.keyboard('{Enter}')
+    expect(mockApi.post).toHaveBeenCalledTimes(1)
+    finish()
+    await waitFor(() => expect(apply).not.toHaveAttribute('aria-busy'))
+  })
+
+  it('moves focus to the next rule after removing one, and to the form after removing the last', async () => {
+    const two = [RULE, { ...RULE, id: 'r2', pattern: 'swiggy' }]
+    mockApi.get.mockImplementation(path => Promise.resolve(path === '/categories' ? TREE : two))
+    mockApi.delete.mockResolvedValue(null)
+    const user = userEvent.setup()
+    renderRules()
+    const first = await screen.findByRole('button', { name: 'Remove rule "zepto"' })
+    first.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('switch', { name: 'Use rule "swiggy"' })).toHaveFocus()
+    expect(screen.queryByRole('switch', { name: 'Use rule "zepto"' })).not.toBeInTheDocument()
+
+    screen.getByRole('button', { name: 'Remove rule "swiggy"' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Use rule "swiggy"' })).not.toBeInTheDocument())
+    expect(screen.getByLabelText(/When the payment mentions/)).toHaveFocus()
   })
 })

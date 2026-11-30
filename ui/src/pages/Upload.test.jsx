@@ -193,12 +193,16 @@ describe('Upload', () => {
     expect(await screen.findByText(/still has sample data/)).toBeInTheDocument()
     // One remove action per screen: the bar's. The notice only explains.
     expect(screen.queryByRole('button', { name: 'Remove sample data' })).not.toBeInTheDocument()
-    // The dropzone is disabled for assistive tech, and its words are not dimmed
-    // (a faded line fails contrast): only the frame goes quiet.
-    const zone = screen.getByText(/Drop your bank statements here/).closest('[aria-disabled]')
-    expect(zone).toHaveAttribute('aria-disabled', 'true')
+    // The zone says why it is off, in readable words, and looks off: a muted ground and
+    // frame from tokens. The label carries no aria-disabled (the disabled input does that).
+    const words = screen.getByText(/Remove the sample data to add your own statements/)
+    expect(screen.queryByText(/Drop your bank statements here/)).not.toBeInTheDocument()
+    const zone = words.closest('label')
+    expect(zone).not.toHaveAttribute('aria-disabled')
+    expect(zone.className).toMatch(/bg-raised/)
+    expect(zone.className).toMatch(/cursor-not-allowed/)
     expect(zone.className).not.toMatch(/opacity-/)
-    expect(zone.querySelector('span').className).not.toMatch(/opacity-/)
+    expect(words.className).not.toMatch(/opacity-/)
     const picker = container.querySelector('input[type="file"]')
     expect(picker).toBeDisabled()
     const open = vi.spyOn(picker, 'click')
@@ -417,6 +421,14 @@ describe('Upload', () => {
       renderUpload()
       await screen.findByText(/No statements yet/)
       expect(screen.queryByText('Your books')).not.toBeInTheDocument()
+    })
+
+    it('draws the empty statements list inside its card with one frame, not a second dashed one', async () => {
+      renderUpload()
+      await screen.findByText(/No statements yet/)
+      const card = screen.getByRole('region', { name: 'Your statements' })
+      expect(card.querySelector('.border-dashed')).toBeNull()
+      expect(within(card).getByText(/Drop one above to get started/)).toBeInTheDocument()
     })
 
     it('offers Move to account only when there is another account or something to split out', async () => {
