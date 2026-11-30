@@ -76,10 +76,14 @@ export default function TransactionTable({
           />
         </span>
       ),
-      // On a phone the checkbox moves into the payee cell, beside the title.
-      cell: txn => (stacked ? null : <span className="flex h-5 items-center">{selectBox(txn)}</span>),
+      // On a phone the checkbox is a 44px target at the card's top-left corner, level with the title's first
+      // line, and the title is indented to clear it. It stays a cell of its own, so the payee's name is the
+      // payee's alone.
+      cell: txn => (stacked
+        ? <label className="flex size-11 cursor-pointer items-center justify-center">{selectBox(txn)}</label>
+        : <span className="flex h-5 items-center">{selectBox(txn)}</span>),
       valign: 'top',
-      stackHidden: true,
+      stackRole: 'lead',
       className: 'sm:w-10',
     },
     {
@@ -109,17 +113,7 @@ export default function TransactionTable({
             )}
           </>
         )
-        if (!(stacked && selectable)) return label
-        // The label wraps the box, so the whole 44px square toggles it. It reaches up and left
-        // over the row's padding to centre on the title line (10px of padding, a 20px line).
-        return (
-          <div className="flex items-start">
-            <label className="-ml-3 -mt-3 flex size-11 shrink-0 cursor-pointer items-center justify-center">
-              {selectBox(txn)}
-            </label>
-            <div className="min-w-0 flex-1">{label}</div>
-          </div>
-        )
+        return label
       },
     },
     showAccount && !compact && {

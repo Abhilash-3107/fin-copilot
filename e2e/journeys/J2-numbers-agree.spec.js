@@ -21,11 +21,11 @@ async function readRow(item) {
 }
 
 /**
- * The Ledger rows whose payee reads `name` (the payee is the row header). A row's accessible name holds every cell,
+ * The Ledger rows whose payee reads `name` (the payee starts the row header's name: the select checkbox is a cell of its own). A row's accessible name holds every cell,
  * so a name like "Rent" would also match the "Housing > Rent" subcategory of other rows.
  */
 const rowsPaidTo = (page, name) =>
-  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^(Select payment )?${name}(\\s|$)`) }) })
+  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
 /** The Money Map breakdown card and its top-level rows, one per category or reconciling line. */
 async function breakdownRows(page) {

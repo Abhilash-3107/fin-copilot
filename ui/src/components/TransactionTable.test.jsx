@@ -251,16 +251,26 @@ describe('TransactionTable on a phone', () => {
     expect(within(first).queryByText('15 Jan 26', { exact: true })).toBeNull()
   })
 
-  it('puts the checkbox on the payee line, with a 44px target, and prints no Select line', () => {
+  it('puts the checkbox at the card corner as a cell of its own, with a 44px target, and prints no Select line', () => {
     const first = renderPhone()
-    const title = within(first).getByRole('rowheader')
-    const box = within(title).getByRole('checkbox', { name: 'Select payment' })
+    const box = within(first).getByRole('checkbox', { name: 'Select payment' })
     expect(box.closest('label')).toHaveClass('size-11')
-    // Only the one checkbox is in the row, and its cell is not a labelled line.
+    // The cell is the lead of the stack: over the title's left edge, not a labelled line, and not the payee's cell.
+    const cell = box.closest('td')
+    expect(cell).toHaveAttribute('data-stack', 'lead')
+    expect(cell.className).toMatch(/max-sm:absolute/)
+    expect(cell.className).not.toMatch(/before:content/)
+    expect(within(within(first).getByRole('rowheader')).queryByRole('checkbox')).toBeNull()
+    expect(within(first).getByRole('rowheader').className).toMatch(/max-sm:pl-8/)
     expect(within(first).getAllByRole('checkbox')).toHaveLength(1)
-    for (const cell of within(first).getAllByRole('cell')) {
-      if (cell.getAttribute('data-label') === 'Select') expect(cell.className).toMatch(/max-sm:hidden/)
+  })
+
+  it('names the row header by the payee, not by the checkbox beside it', () => {
+    renderPhone()
+    for (const payee of ['Chai Wala Corner', 'Rent', 'SOME BANK LINE 123']) {
+      expect(screen.getByRole('rowheader', { name: new RegExp(`^${payee}(\\s|$)`) })).toBeInTheDocument()
     }
+    expect(screen.queryByRole('rowheader', { name: /Select payment/ })).toBeNull()
   })
 
   it('keeps select all in the header', () => {

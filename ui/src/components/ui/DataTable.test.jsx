@@ -187,6 +187,21 @@ describe('DataTable stackBelow', () => {
     expect(end.className).not.toMatch(/before:content/)
   })
 
+  it('puts a lead control in a cell of its own at the card corner and indents the title, so the title keeps its name', () => {
+    const withLead = [
+      { key: 'pick', header: <input type="checkbox" aria-label="Select all" />, label: 'Select', stackRole: 'lead', cell: r => <input type="checkbox" aria-label={`Select ${r.id}`} /> },
+      ...columns,
+    ]
+    render(<DataTable caption="Payments" columns={withLead} rows={rows} rowKey={r => r.id} stackBelow />)
+    const lead = screen.getByRole('checkbox', { name: 'Select 1' }).closest('td')
+    expect(lead).toHaveAttribute('data-stack', 'lead')
+    expect(lead.className).toMatch(/max-sm:absolute/)
+    expect(lead.className).not.toMatch(/before:content/)
+    const title = screen.getByRole('rowheader', { name: 'Swiggy' })
+    expect(title.className).toMatch(/max-sm:pl-8/)
+    expect(title.closest('tr').className).toMatch(/max-sm:relative/)
+  })
+
   it('labels a cell from `label` when the header is a node, never "[object Object]"', () => {
     const withNode = [
       { key: 'pick', header: <input type="checkbox" aria-label="Select all" />, label: 'Select', cell: () => <input type="checkbox" aria-label="Select one" /> },
