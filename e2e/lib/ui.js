@@ -153,6 +153,8 @@ export async function moneyLeaks(page, allow = {}) {
         if (!value) continue
         const name = nameOf(el)
         if (fields.some((f) => name.startsWith(f))) continue
+        // A field the page has blurred as a hidden figure is masked, as a figure in the text is.
+        if (el.closest('[data-privacy-mask]') && getComputedStyle(el).filter.includes('blur')) continue
         if (el.type === 'number' || /₹\s*[-−]?\d/.test(value)) fieldLeaks.push(`field "${name || el.type}": ${value}`)
       }
 

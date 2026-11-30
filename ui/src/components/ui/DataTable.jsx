@@ -15,8 +15,8 @@ import { cx } from './cx.js'
  *     stackBelow empty={<EmptyState ... />}
  *   />
  *
- * Column: { key, header, label?, cell?(row), align?: 'right', sortable?, rowHeader?,
- *   stackRole?: 'title' | 'amount', className? }
+ * Column: { key, header, label?, cell?(row), align?: 'right', valign?: 'top', sortable?, rowHeader?,
+ *   stackRole?: 'title' | 'amount', stackHidden?, className? }
  * - `header` is text, or a node such as a select-all checkbox. A node needs a `label` (text) too:
  *   it is what the stacked layout prints before the value, and the attribute cannot hold a node.
  * - `cell` draws the cell; without it the value is row[key].
@@ -24,6 +24,8 @@ import { cx } from './cx.js'
  *   a column of amounts lines up wherever it is.
  * - `sortable` needs `onSort`; the header becomes a button and the th says aria-sort.
  *   The caller sorts the rows: the table only reports the click.
+ * - `valign: 'top'` aligns a cell to the top of the row, for a control that must sit on the first
+ *   text line (a checkbox); every other cell is aligned on the baseline of its first line.
  * - `rowHeader` makes that cell the row's th, the name a screen reader gives the row.
  *
  * Rows: with `onRowClick` a row is focusable and Enter or a click opens it. A click
@@ -33,7 +35,9 @@ import { cx } from './cx.js'
  * `stackBelow`: under 640px each row becomes a labelled stack, a card of its own
  * (CSS only, the same DOM). The `stackRole: 'title'` cell and the `stackRole:
  * 'amount'` cell share the first line, always shown; every other cell is a
- * "Label  value" line below. The table roles are written out so the restyled table
+ * "Label  value" line below, unless it is `stackHidden`: its column header stays (a screen
+ * reader still has it, and a sortable one still sorts) and its cell is left out of the stack,
+ * for a value the caller has moved into the title cell. The table roles are written out so the restyled table
  * is still a table to a screen reader.
  *
  * Overflow: a table wider than its container scrolls inside its own wrapper, which
@@ -143,14 +147,16 @@ export default function DataTable({
                       data-label={stackBelow ? (typeof col.header === 'string' ? col.header : col.label) : undefined}
                       data-stack={stackBelow && (title || amount) ? col.stackRole : undefined}
                       className={cx(
-                        'num border-b border-rule px-3 py-2.5 align-baseline text-ink',
+                        'num border-b border-rule px-3 py-2.5 text-ink',
+                        col.valign === 'top' ? 'align-top' : 'align-baseline',
                         col.rowHeader ? 'text-left font-medium' : 'font-normal',
                         col.align === 'right' && 'text-right',
                         stack(cx(
                           'max-sm:border-b-0 max-sm:p-0',
                           title && 'max-sm:col-start-1 max-sm:row-start-1',
                           amount && 'max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right',
-                          !title && !amount && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
+                          col.stackHidden && 'max-sm:hidden',
+                          !title && !amount && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
                         )),
                         col.className,
                       )}
