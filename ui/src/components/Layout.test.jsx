@@ -70,3 +70,14 @@ describe('Layout skip link', () => {
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main')
   })
 })
+
+describe('Layout grounds', () => {
+  it('sits the shell and the page region on the ground token, so light theme shows no dark shell', () => {
+    statementCtx.error = null
+    const { container } = renderAt('/dashboard')
+    expect(container.firstChild).toHaveClass('bg-ground', 'text-ink')
+    expect(screen.getByRole('main')).toHaveClass('bg-ground')
+    // No raw colour anywhere in the shell: tokens only.
+    expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b|bg-\[|text-\[#|\b(slate|gray|zinc|neutral)-\d/i)
+  })
+})
