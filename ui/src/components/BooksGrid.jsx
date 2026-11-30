@@ -187,7 +187,7 @@ export default function BooksGrid({ books, selected, onShowStatements, onRename 
         </p>
       </div>
       <div className="relative">
-        <div ref={scroller} className="overflow-x-auto">
+        <div ref={scroller} className="overflow-x-auto pr-4">
           {/* Fills the width when there are many months, but a month never grows wider than
               MONTH_MAX_REM, so one or two months still read as cells and not as banners. */}
           <table
