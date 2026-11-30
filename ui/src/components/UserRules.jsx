@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -9,6 +9,7 @@ import CategoryPicker from './CategoryPicker.jsx'
 import { Button, Card, Checkbox, EmptyState, Field, IconButton, InlineError, Input, Pill, Skeleton, Switch } from './ui'
 import { cx } from './ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
+import { useBusyId } from '../lib/useBusyId.js'
 import { couldnt } from '../lib/errors.js'
 
 const EMPTY = { pattern: '', category: '', subcategory: '', merchant: '' }
@@ -55,7 +56,20 @@ export default function UserRules() {
   const [preview, setPreview] = useState(null)
   const [applyNow, setApplyNow] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [busyId, setBusyId] = useState(null)
+  const { busyId, run } = useBusyId()
+  const listRef = useRef(null)
+  const patternRef = useRef(null)
+  // Where focus goes once a removed rule's row is gone: the next rule's switch, or
+  // the add form when none is left. Never the page.
+  const focusAfterRemove = useRef(null)
+
+  useEffect(() => {
+    const target = focusAfterRemove.current
+    if (!target) return
+    focusAfterRemove.current = null
+    const next = target.id && listRef.current?.querySelector(`[data-rule-switch="${target.id}"]`)
+    ;(next || patternRef.current)?.focus()
+  }, [data])
 
   // Live preview while typing, debounced so each keystroke isn't a scan.
   const ready = draft.pattern.trim() && draft.category
@@ -100,43 +114,36 @@ export default function UserRules() {
     }
   }
 
-  async function toggle(rule) {
-    setBusyId(rule.id)
+  const toggle = rule => run(rule.id, async () => {
     try {
       const updated = await api.patch(`/rules/${rule.id}`, { enabled: !rule.enabled })
       setRules(rs => rs.map(r => (r.id === rule.id ? updated : r)))
     } catch (err) {
       toast(couldnt('update rule', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
-  async function applyExisting(rule) {
-    setBusyId(rule.id)
+  const applyExisting = rule => run(rule.id, async () => {
     try {
       const r = await api.post(`/rules/${rule.id}/apply`)
       const n = r.relabeled + r.labeled
       toast(n ? `Sorted ${count(n, 'payment')} with "${rule.pattern}"` : 'Nothing to change - matching payments already agree', n ? 'success' : 'info')
     } catch (err) {
       toast(couldnt('apply rule', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
-  async function remove(rule) {
-    setBusyId(rule.id)
+  const remove = rule => run(rule.id, async () => {
     try {
       await api.delete(`/rules/${rule.id}`)
+      const at = rules.findIndex(r => r.id === rule.id)
+      focusAfterRemove.current = { id: (rules[at + 1] ?? rules[at - 1])?.id }
       setRules(rs => rs.filter(r => r.id !== rule.id))
       toast(`Removed "${rule.pattern}". Payments it already sorted keep their category.`, 'info')
     } catch (err) {
       toast(couldnt('remove rule', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
   return (
     <section aria-labelledby="rules-title">
@@ -152,6 +159,7 @@ export default function UserRules() {
           <div className="space-y-3">
             <Field label="When the payment mentions" required>
               <Input
+                ref={patternRef}
                 value={draft.pattern}
                 onChange={e => setDraft(d => ({ ...d, pattern: e.target.value }))}
                 placeholder="e.g. zepto, landlord, cult fit"
@@ -197,7 +205,7 @@ export default function UserRules() {
         <EmptyState title="No rules yet" description="Add one above." />
       ) : (
         <Card padded={false} className="overflow-hidden">
-          <ul className="divide-y divide-rule">
+          <ul ref={listRef} className="divide-y divide-rule">
             {rules.map(r => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm">
                 <span className={cx('min-w-0 break-all font-mono', r.enabled ? 'text-ink' : 'text-muted')}>"{r.pattern}"</span>
@@ -212,7 +220,8 @@ export default function UserRules() {
                     size="sm"
                     variant="ghost"
                     onClick={() => applyExisting(r)}
-                    disabled={busyId === r.id || !r.enabled}
+                    loading={busyId === r.id}
+                    disabled={!r.enabled}
                     aria-label={`Apply rule "${r.pattern}" to existing payments`}
                   >
                     Apply to existing
@@ -221,7 +230,8 @@ export default function UserRules() {
                     aria-label={`Use rule "${r.pattern}"`}
                     checked={r.enabled}
                     onChange={() => toggle(r)}
-                    disabled={busyId === r.id}
+                    data-rule-switch={r.id}
+                    aria-busy={busyId === r.id || undefined}
                   />
                   <IconButton
                     size="sm"
@@ -229,7 +239,7 @@ export default function UserRules() {
                     icon={X}
                     label={`Remove rule "${r.pattern}"`}
                     onClick={() => remove(r)}
-                    disabled={busyId === r.id}
+                    loading={busyId === r.id}
                   />
                 </div>
               </li>

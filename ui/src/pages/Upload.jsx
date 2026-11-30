@@ -14,7 +14,7 @@ import Modal from '../components/Modal.jsx'
 import BooksGrid from '../components/BooksGrid.jsx'
 import NameField, { isFieldEnter } from '../components/NameField.jsx'
 import {
-  Button, Card, CardHeader, DataTable, EmptyState, IconButton, InlineError, Input, Page, PageHeader, Pill, Skeleton, Tooltip,
+  Button, Card, CardHeader, DataTable, IconButton, InlineError, Input, Page, PageHeader, Pill, Skeleton, Tooltip,
 } from '../components/ui'
 import { cx } from '../components/ui/cx.js'
 import { formatStoredTime, statementSpan } from '../lib/dates.js'
@@ -725,22 +725,28 @@ export default function Upload() {
         onDragOver={e => { e.preventDefault(); if (!removable) setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}
         onDrop={e => { if (removable) e.preventDefault(); else onDrop(e) }}
-        // While sample data is in the ledger a statement can't be added. The
-        // frame goes quiet but the words stay readable, so it can still say why.
-        aria-disabled={removable || undefined}
+        // While sample data is in the ledger a statement can't be added. The zone
+        // says why in readable words and sits on the quiet ground; the disabled
+        // input inside it is what assistive tech reads as off.
         className={cx(
           'relative flex flex-col items-center rounded-panel border-2 border-dashed px-6 py-10 text-center transition-colors duration-base',
           'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hue',
           removable
-            ? 'cursor-not-allowed border-border'
+            ? 'cursor-not-allowed border-border bg-raised'
             : dragOver
               ? 'cursor-pointer border-ink bg-raised'
               : 'cursor-pointer border-control hover:bg-raised',
         )}
       >
-        <UploadIcon size={32} aria-hidden="true" className="mb-3 text-muted" />
-        <span className="text-sm text-ink">Drop your bank statements here, or click to browse</span>
-        <span className="mt-1 text-xs text-muted">PDF, CSV, XLSX or XLS. You can add several at once.</span>
+        <UploadIcon size={32} aria-hidden="true" className={cx('mb-3', removable ? 'text-faint' : 'text-muted')} />
+        {removable ? (
+          <span className="text-sm text-muted">Remove the sample data to add your own statements</span>
+        ) : (
+          <>
+            <span className="text-sm text-ink">Drop your bank statements here, or click to browse</span>
+            <span className="mt-1 text-xs text-muted">PDF, CSV, XLSX or XLS. You can add several at once.</span>
+          </>
+        )}
         <input
           ref={dropRef}
           type="file"
@@ -827,7 +833,7 @@ export default function Upload() {
       )}
 
       {finished && (
-        <Card padded={false} role="status" className="space-y-3 px-4 py-3">
+        <Card role="status" className="space-y-3">
           <p className="text-sm text-ink">{`Finished: ${sortedText(finished.sorted, finished.needYou)}`}</p>
           {finished.needYou > 0 ? (
             <Button as={Link} to="/review" variant={addWaiting ? 'secondary' : 'primary'}>
@@ -912,18 +918,23 @@ export default function Upload() {
         ) : !listState.loaded ? (
           <div className="px-5 pb-5"><Skeleton lines={3} label="Loading your statements" /></div>
         ) : (
-          <DataTable
-            caption="Statements"
-            columns={statementColumns}
-            rows={shownStatements}
-            rowKey={s => s.id}
-            stackBelow
-            empty={(
-              <div className="px-5 pb-5">
-                <EmptyState title="No statements yet" description="Drop one above to get started." />
-              </div>
-            )}
-          />
+          // The table's cells carry 12px of their own, so 8px here lines the header
+          // cells up with the card heading (20px) and the books grid above.
+          <div className="px-2">
+            <DataTable
+              caption="Statements"
+              columns={statementColumns}
+              rows={shownStatements}
+              rowKey={s => s.id}
+              stackBelow
+              empty={(
+                <div className="px-3 pb-6 pt-2 text-center">
+                  <p className="text-sm font-medium text-ink">No statements yet</p>
+                  <p className="mt-1 text-sm text-muted">Drop one above to get started.</p>
+                </div>
+              )}
+            />
+          </div>
         )}
       </Card>
 

@@ -83,7 +83,7 @@ function RememberedPayees() {
       header: 'Remove',
       align: 'right',
       stackRole: 'amount',
-            cell: r => (
+      cell: r => (
         <IconButton
           size="sm"
           variant="danger"

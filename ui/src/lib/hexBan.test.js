@@ -79,6 +79,10 @@ describe('hex ban', () => {
   })
 })
 
+// These lint real files in-process; on a busy machine (the whole suite runs in parallel)
+// that outlasts the 5s default and fails a correct tree.
+const LINT_TIMEOUT = 60_000
+
 describe('legacyHexFiles', () => {
   it('is sorted and has no duplicates', () => {
     expect(legacyHexFiles).toEqual([...new Set(legacyHexFiles)].sort())
@@ -97,11 +101,11 @@ describe('legacyHexFiles', () => {
       if (!res.messages.some(m => hexRule(m.ruleId))) stale.push(file)
     }
     expect(stale).toEqual([])
-  })
+  }, LINT_TIMEOUT)
 
   it('covers every file with a hex colour, so lint passes today', async () => {
     const results = await eslint.lintFiles(['src'])
     const offenders = results.filter(r => r.messages.some(m => hexRule(m.ruleId))).map(r => path.relative(root, r.filePath))
     expect(offenders).toEqual([])
-  })
+  }, LINT_TIMEOUT)
 })
