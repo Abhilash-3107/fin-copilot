@@ -16,7 +16,7 @@ import { cx } from './cx.js'
  *   />
  *
  * Column: { key, header, label?, cell?(row), align?: 'right', valign?: 'top', sortable?, rowHeader?,
- *   stackRole?: 'title' | 'amount' | 'end', stackHidden?, className? }
+ *   stackRole?: 'title' | 'amount' | 'end' | 'lead', stackHidden?, className? }
  * - `header` is text, or a node such as a select-all checkbox. A node needs a `label` (text) too:
  *   it is what the stacked layout prints before the value, and the attribute cannot hold a node.
  * - `cell` draws the cell; without it the value is row[key].
@@ -38,7 +38,10 @@ import { cx } from './cx.js'
  * trails a row that has none (its actions, a remove button). Every other cell is a
  * "Label  value" line below, unless it is `stackHidden`: its column header stays (a screen
  * reader still has it, and a sortable one still sorts) and its cell is left out of the stack,
- * for a value the caller has moved into the title cell. The table roles are written out so the restyled table
+ * for a value the caller has moved into the title cell. `stackRole: 'lead'` is a control that sits over the
+ * left edge of the title line (a row's checkbox): its cell is placed at the card's top-left corner, a 44px
+ * square, and the title is indented to clear it, so the control is a cell of its own and not part of the
+ * title's name. The table roles are written out so the restyled table
  * is still a table to a screen reader.
  *
  * Overflow: a table wider than its container scrolls inside its own wrapper, which
@@ -59,6 +62,7 @@ export default function DataTable({
   if (!rows.length && empty) return empty
 
   const roles = stackBelow
+  const hasLead = columns.some(col => col.stackRole === 'lead')
   const stack = (yes, no = '') => (stackBelow ? yes : no)
 
   function openRow(event, row) {
@@ -131,7 +135,7 @@ export default function DataTable({
                 className={cx(
                   'aria-[current=true]:bg-active',
                   onRowClick && 'cursor-pointer focus-visible:outline-offset-[-2px]',
-                  stack('max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-rule max-sm:px-3 max-sm:py-2.5'),
+                  stack('max-sm:relative max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-rule max-sm:px-3 max-sm:py-2.5'),
                   'last:[&>*]:border-b-0',
                 )}
               >
@@ -139,6 +143,7 @@ export default function DataTable({
                   const content = col.cell ? col.cell(row) : row[col.key]
                   const Cell = col.rowHeader ? 'th' : 'td'
                   const title = col.stackRole === 'title'
+                  const lead = col.stackRole === 'lead'
                   // An amount and a trailing action sit in the same slot; the role names which it is.
                   const end = col.stackRole === 'amount' || col.stackRole === 'end'
                   return (
@@ -147,7 +152,7 @@ export default function DataTable({
                       scope={col.rowHeader ? 'row' : undefined}
                       role={roles ? (col.rowHeader ? 'rowheader' : 'cell') : undefined}
                       data-label={stackBelow ? (typeof col.header === 'string' ? col.header : col.label) : undefined}
-                      data-stack={stackBelow && (title || end) ? col.stackRole : undefined}
+                      data-stack={stackBelow && (title || end || lead) ? col.stackRole : undefined}
                       className={cx(
                         'num border-b border-rule px-3 py-2.5 text-ink',
                         col.valign === 'top' ? 'align-top' : 'align-baseline',
@@ -156,9 +161,11 @@ export default function DataTable({
                         stack(cx(
                           'max-sm:border-b-0 max-sm:p-0',
                           title && 'max-sm:col-start-1 max-sm:row-start-1',
+                          title && hasLead && 'max-sm:pl-8',
+                          lead && 'max-sm:absolute max-sm:-top-0.5 max-sm:left-0',
                           end && 'max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right',
                           col.stackHidden && 'max-sm:hidden',
-                          !title && !end && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
+                          !title && !end && !lead && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
                         )),
                         col.className,
                       )}
