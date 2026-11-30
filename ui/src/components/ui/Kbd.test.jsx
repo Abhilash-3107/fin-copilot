@@ -8,6 +8,12 @@ describe('Kbd', () => {
     expect(screen.getByText('Esc').tagName).toBe('KBD')
   })
 
+  it('has the 4px corner of a key, not the 6px of a control', () => {
+    render(<Kbd>K</Kbd>)
+    expect(screen.getByText('K').className).toMatch(/\brounded-sm\b/)
+    expect(screen.getByText('K').className).not.toMatch(/rounded-control/)
+  })
+
   it('is hidden on a touch screen, where there is no keyboard to press it on', () => {
     render(<Kbd>K</Kbd>)
     expect(screen.getByText('K').className).toMatch(/pointer-coarse:hidden/)
