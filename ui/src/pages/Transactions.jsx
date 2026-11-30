@@ -775,7 +775,7 @@ export default function Transactions() {
   )
 
   return (
-    <Page width="full">
+    <Page>
       <PageHeader title="Transactions" subtitle={summaryLine} />
 
       {/* Filter bar. Below lg the amount range, the sources and the categories move into a sheet. */}

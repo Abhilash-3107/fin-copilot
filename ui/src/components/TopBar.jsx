@@ -2,7 +2,8 @@ import { Eye, EyeOff, Keyboard, Menu, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { modKeyLabel, openPalette, openShortcuts } from '../lib/shortcuts.js'
-import { Button, IconButton, Kbd, Tooltip } from './ui'
+import { Button, COLUMN, IconButton, Kbd, Tooltip } from './ui'
+import { cx } from './ui/cx.js'
 
 export default function TopBar({ onMenu }) {
   const { hidden, toggle } = usePrivacy()
@@ -10,8 +11,8 @@ export default function TopBar({ onMenu }) {
 
   return (
     <header className="h-12 shrink-0 border-b border-border bg-ground pointer-coarse:h-14">
-      {/* The same width and gutters as Page, so the bar lines up with the title under it. */}
-      <div className="mx-auto flex h-full w-full max-w-6xl items-center gap-2 px-4 sm:px-8">
+      {/* The same column as every Page, so the bar lines up with the title and the blocks under it. */}
+      <div className={cx(COLUMN, 'flex h-full items-center gap-2')}>
         <IconButton icon={Menu} label="Open menu" onClick={onMenu} className="-ml-2 lg:hidden" />
         {/* The rail carries the name from lg up; below that it lives here. Without the
             Mark: its ledger rules read as a second hamburger next to the menu button. */}

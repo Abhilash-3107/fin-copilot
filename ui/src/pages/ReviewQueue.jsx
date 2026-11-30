@@ -746,9 +746,9 @@ export default function ReviewQueue() {
 
   if (loading) {
     return (
-      <Page width="narrow">
+      <Page>
         <PageHeader title="Teach Me" />
-        <p role="status" className="py-10 text-center text-sm text-muted">Getting your review list ready…</p>
+        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your review list ready…</p>
       </Page>
     )
   }
@@ -764,11 +764,12 @@ export default function ReviewQueue() {
 
   if (outOfCards && loadError) {
     return (
-      <Page width="narrow">
+      <Page>
         <PageHeader title="Teach Me" />
         <InlineError
           what="your review list"
           error={loadError}
+          className="max-w-3xl"
           retrying={retrying}
           onRetry={async () => {
             setRetrying(true)
@@ -782,10 +783,10 @@ export default function ReviewQueue() {
 
   if (outOfCards && !verified) {
     return (
-      <Page width="narrow">
+      <Page>
         {propagateDialog}
         <PageHeader title="Teach Me" />
-        <p role="status" className="py-10 text-center text-sm text-muted">Checking for anything left…</p>
+        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Checking for anything left…</p>
       </Page>
     )
   }
@@ -802,10 +803,10 @@ export default function ReviewQueue() {
       )
     )
     return (
-      <Page width="narrow">
+      <Page>
         {propagateDialog}
         <PageHeader title="Teach Me" />
-        <Card className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+        <Card className="flex max-w-3xl flex-col items-center gap-3 px-6 py-10 text-center">
           {!hasTransactions ? (
             <>
               <h2 className="text-base font-medium text-ink">Nothing to sort yet</h2>
@@ -874,120 +875,123 @@ export default function ReviewQueue() {
   const suggestionKeys = Math.min(current.suggestions?.length ?? 0, 3)
 
   return (
-    <Page width="narrow">
+    <Page>
       {propagateDialog}
       <PageHeader title="Teach Me" subtitle="Each answer teaches the next statement." />
-      {sideFailures.length > 0 && (
-        <div className="mb-4">
-          <InlineError
-            what={joinWords(sideFailures.map(f => f.what))}
-            error={sideFailures[0].error}
-            onRetry={loadSide}
-          />
-        </div>
-      )}
-      {/* Progress */}
-      <div className="mb-5">
-        <div className="mb-1.5 flex justify-between text-xs text-muted">
-          <span>Progress</span>
-          <span className="num">{handled} / {total}</span>
-        </div>
-        <div
-          role="progressbar"
-          aria-label="Teach Me progress"
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={handled}
-          className="h-1.5 overflow-hidden rounded-full bg-active"
-        >
+      {/* Teach Me reads one card at a time, so the working column is narrower than the page and keeps its left edge. */}
+      <div className="max-w-3xl">
+        {sideFailures.length > 0 && (
+          <div className="mb-4">
+            <InlineError
+              what={joinWords(sideFailures.map(f => f.what))}
+              error={sideFailures[0].error}
+              onRetry={loadSide}
+            />
+          </div>
+        )}
+        {/* Progress */}
+        <div className="mb-5">
+          <div className="mb-1.5 flex justify-between text-xs text-muted">
+            <span>Progress</span>
+            <span className="num">{handled} / {total}</span>
+          </div>
           <div
-            className="h-full rounded-full bg-primary transition-all"
-            style={{ width: `${(handled / total) * 100}%` }}
-          />
+            role="progressbar"
+            aria-label="Teach Me progress"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={handled}
+            className="h-1.5 overflow-hidden rounded-full bg-active"
+          >
+            <div
+              className="h-full rounded-full bg-primary transition-all"
+              style={{ width: `${(handled / total) * 100}%` }}
+            />
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            {statsLine(stats)}
+            {payeesLeft > 0 && ` · ${payeesLeft} payee${payeesLeft === 1 ? '' : 's'} left`}
+            {waiting > queue.length && ` · showing the first ${queue.length} of ${waiting} waiting`}
+          </p>
         </div>
-        <p className="mt-1 text-xs text-muted">
-          {statsLine(stats)}
-          {payeesLeft > 0 && ` · ${payeesLeft} payee${payeesLeft === 1 ? '' : 's'} left`}
-          {waiting > queue.length && ` · showing the first ${queue.length} of ${waiting} waiting`}
+
+        {unannotatedLeft > 0 && (
+          <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+            <p className="min-w-48 flex-1 text-sm text-ink">
+              {job != null || sorting
+                ? 'Automatic sorting is running. Payments it settles will leave this list.'
+                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'payment has' : 'payments have'} no guess yet. Pick a category for ${unannotatedLeft === 1 ? 'it' : 'each'} below${canSort ? ', or run automatic sorting.' : '.'}`}
+            </p>
+            {canSort && job == null && !sorting && (
+              <Button size="sm" icon={Sparkles} onClick={sortAutomatically}>Sort payments</Button>
+            )}
+          </Card>
+        )}
+
+        {policySuggestion && (
+          <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
+            <p className="min-w-48 flex-1 text-sm text-ink">
+              Sort small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
+              <span className="font-medium">
+                {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
+              </span>{' '}
+              automatically?
+              {policySuggestion.matches > 0 && (
+                <span className="text-muted">
+                  {' '}It would sort {count(policySuggestion.matches, 'waiting payment')} now.
+                </span>
+              )}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={createPolicy}>Yes, always</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}>Not now</Button>
+            </div>
+          </Card>
+        )}
+
+        <SortCard
+          item={current}
+          form={form}
+          setForm={setForm}
+          tree={tree}
+          chosen={chosen}
+          needsPick={needsPick}
+          saving={saving}
+          canUndo={undoCount > 0}
+          devMode={devMode}
+          groupSize={groupSize}
+          applyToGroup={applyToGroup}
+          onApplyToGroup={setApplyToGroup}
+          onChoose={choose}
+          onCreateCategory={handleCreateCategory}
+          onConfirm={() => (isDirty ? saveEdit() : confirm())}
+          onSkip={skip}
+          onUndo={undoLast}
+          cardRef={cardRef}
+          typeaheadRef={typeaheadRef}
+        />
+
+        <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted pointer-coarse:hidden">
+          Keyboard:
+          {suggestionKeys > 0 && (
+            <>
+              {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
+              choose ·
+            </>
+          )}
+          {!needsPick && (
+            <>
+              <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
+            </>
+          )}
+          <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
+          <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
+          <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
+          {groupSize > 1 && (
+            <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
+          )}
         </p>
       </div>
-
-      {unannotatedLeft > 0 && (
-        <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
-          <p className="min-w-48 flex-1 text-sm text-ink">
-            {job != null || sorting
-              ? 'Automatic sorting is running. Payments it settles will leave this list.'
-              : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'payment has' : 'payments have'} no guess yet. Pick a category for ${unannotatedLeft === 1 ? 'it' : 'each'} below${canSort ? ', or run automatic sorting.' : '.'}`}
-          </p>
-          {canSort && job == null && !sorting && (
-            <Button size="sm" icon={Sparkles} onClick={sortAutomatically}>Sort payments</Button>
-          )}
-        </Card>
-      )}
-
-      {policySuggestion && (
-        <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
-          <p className="min-w-48 flex-1 text-sm text-ink">
-            Sort small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
-            <span className="font-medium">
-              {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
-            </span>{' '}
-            automatically?
-            {policySuggestion.matches > 0 && (
-              <span className="text-muted">
-                {' '}It would sort {count(policySuggestion.matches, 'waiting payment')} now.
-              </span>
-            )}
-          </p>
-          <div className="flex items-center gap-2">
-            <Button size="sm" onClick={createPolicy}>Yes, always</Button>
-            <Button size="sm" variant="ghost" onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}>Not now</Button>
-          </div>
-        </Card>
-      )}
-
-      <SortCard
-        item={current}
-        form={form}
-        setForm={setForm}
-        tree={tree}
-        chosen={chosen}
-        needsPick={needsPick}
-        saving={saving}
-        canUndo={undoCount > 0}
-        devMode={devMode}
-        groupSize={groupSize}
-        applyToGroup={applyToGroup}
-        onApplyToGroup={setApplyToGroup}
-        onChoose={choose}
-        onCreateCategory={handleCreateCategory}
-        onConfirm={() => (isDirty ? saveEdit() : confirm())}
-        onSkip={skip}
-        onUndo={undoLast}
-        cardRef={cardRef}
-        typeaheadRef={typeaheadRef}
-      />
-
-      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted pointer-coarse:hidden">
-        Keyboard:
-        {suggestionKeys > 0 && (
-          <>
-            {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
-            choose ·
-          </>
-        )}
-        {!needsPick && (
-          <>
-            <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
-          </>
-        )}
-        <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
-        <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
-        <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
-        {groupSize > 1 && (
-          <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
-        )}
-      </p>
     </Page>
   )
 }

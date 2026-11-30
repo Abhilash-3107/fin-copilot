@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { Page, PageHeader } from './Page.jsx'
+import { Page, PageHeader, COLUMN } from './Page.jsx'
 
 afterEach(() => { document.title = 'Finance Copilot' })
 
@@ -44,8 +44,13 @@ describe('Page', () => {
     expect(screen.getByText('Body')).toBeInTheDocument()
   })
 
-  it('has a narrow width for forms', () => {
+  // One column for every screen, so the top bar (which draws the same COLUMN) and every
+  // block of a page share their edges. A reading width belongs to the one block that
+  // needs it, never to a page.
+  it('is the shell column, and takes no width of its own', () => {
     render(<Page width="narrow" data-testid="p">x</Page>)
-    expect(screen.getByTestId('p').className).toMatch(/max-w-3xl/)
+    const classes = screen.getByTestId('p').className
+    for (const name of COLUMN.split(' ')) expect(classes).toContain(name)
+    expect(classes).not.toMatch(/max-w-3xl/)
   })
 })

@@ -5,7 +5,7 @@ import * as kit from './index.js'
 // so this list is the contract.
 const NAMES = [
   'Button', 'IconButton', 'Field', 'Input', 'Select', 'Checkbox', 'Switch', 'SearchInput',
-  'Card', 'CardHeader', 'Section', 'Pill', 'DataTable', 'Stat', 'Page', 'PageHeader',
+  'Card', 'CardHeader', 'Section', 'Pill', 'DataTable', 'Stat', 'Page', 'PageHeader', 'COLUMN',
   'EmptyState', 'InlineError', 'Skeleton', 'Dialog', 'Drawer', 'ToastStack', 'Tooltip', 'Kbd',
   'Mark',
 ]
