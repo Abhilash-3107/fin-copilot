@@ -207,6 +207,21 @@ test.describe('J2 numbers agree', () => {
     await expect(page.getByRole('main')).toContainText(PERIOD_WORDS, { useInnerText: true })
   })
 
+  // A visually hidden table (the chart's numbers) must not give the page a width of its own:
+  // main would scroll sideways at every size.
+  for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) {
+    for (const [route, name] of [['/dashboard', 'Dashboard'], ['/insights', 'Money Map']]) {
+      test(`${name} does not scroll sideways at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height })
+        await open(page, route)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        const main = page.getByRole('main')
+        await expect.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
+      })
+    }
+  }
+
   test('a group says what its figure is, and does not call gross outflow "net"', async ({ page, app }) => {
     const [group] = await app.api.get('/groups')
     await open(page, '/groups')
