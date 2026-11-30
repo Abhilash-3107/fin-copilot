@@ -16,7 +16,7 @@ import { cx } from './cx.js'
  *   />
  *
  * Column: { key, header, label?, cell?(row), align?: 'right', valign?: 'top', sortable?, rowHeader?,
- *   stackRole?: 'title' | 'amount', stackHidden?, className? }
+ *   stackRole?: 'title' | 'amount' | 'end', stackHidden?, className? }
  * - `header` is text, or a node such as a select-all checkbox. A node needs a `label` (text) too:
  *   it is what the stacked layout prints before the value, and the attribute cannot hold a node.
  * - `cell` draws the cell; without it the value is row[key].
@@ -33,8 +33,9 @@ import { cx } from './cx.js'
  * does not open the row.
  *
  * `stackBelow`: under 640px each row becomes a labelled stack, a card of its own
- * (CSS only, the same DOM). The `stackRole: 'title'` cell and the `stackRole:
- * 'amount'` cell share the first line, always shown; every other cell is a
+ * (CSS only, the same DOM). The `stackRole: 'title'` cell and the cell at the end of that
+ * line share the first line, always shown: `stackRole: 'amount'` for an amount, `'end'` for what
+ * trails a row that has none (its actions, a remove button). Every other cell is a
  * "Label  value" line below, unless it is `stackHidden`: its column header stays (a screen
  * reader still has it, and a sortable one still sorts) and its cell is left out of the stack,
  * for a value the caller has moved into the title cell. The table roles are written out so the restyled table
@@ -138,14 +139,15 @@ export default function DataTable({
                   const content = col.cell ? col.cell(row) : row[col.key]
                   const Cell = col.rowHeader ? 'th' : 'td'
                   const title = col.stackRole === 'title'
-                  const amount = col.stackRole === 'amount'
+                  // An amount and a trailing action sit in the same slot; the role names which it is.
+                  const end = col.stackRole === 'amount' || col.stackRole === 'end'
                   return (
                     <Cell
                       key={col.key}
                       scope={col.rowHeader ? 'row' : undefined}
                       role={roles ? (col.rowHeader ? 'rowheader' : 'cell') : undefined}
                       data-label={stackBelow ? (typeof col.header === 'string' ? col.header : col.label) : undefined}
-                      data-stack={stackBelow && (title || amount) ? col.stackRole : undefined}
+                      data-stack={stackBelow && (title || end) ? col.stackRole : undefined}
                       className={cx(
                         'num border-b border-rule px-3 py-2.5 text-ink',
                         col.valign === 'top' ? 'align-top' : 'align-baseline',
@@ -154,9 +156,9 @@ export default function DataTable({
                         stack(cx(
                           'max-sm:border-b-0 max-sm:p-0',
                           title && 'max-sm:col-start-1 max-sm:row-start-1',
-                          amount && 'max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right',
+                          end && 'max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right',
                           col.stackHidden && 'max-sm:hidden',
-                          !title && !amount && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
+                          !title && !end && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
                         )),
                         col.className,
                       )}

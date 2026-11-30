@@ -651,7 +651,7 @@ export default function Upload() {
       key: 'actions',
       header: 'Actions',
       align: 'right',
-      stackRole: 'amount',
+      stackRole: 'end',
       cell: s => (
         <div className="flex items-center justify-end gap-2">
           <Tooltip content="Sort this statement again, for example after connecting a model">
