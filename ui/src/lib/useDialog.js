@@ -33,12 +33,14 @@ const changed = () => listeners.forEach(listener => listener())
 export const isDialogOpen = () => stack.length > 0
 
 // The topmost open dialog element, or null. Things that must stay usable above a modal
-// dialog (the toast stack) are drawn inside it, because a modal makes everything outside
-// it inert.
+// dialog (the toast stack, the command palette) are drawn inside it, because a modal makes
+// everything outside it inert.
+export const topDialog = () => stack[stack.length - 1]?.el ?? null
+
 export function useTopDialog() {
   return useSyncExternalStore(
     listener => { listeners.add(listener); return () => listeners.delete(listener) },
-    () => stack[stack.length - 1]?.el ?? null,
+    topDialog,
   )
 }
 

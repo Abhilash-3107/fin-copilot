@@ -481,6 +481,38 @@ test.describe('J4 the keyboard outside Teach Me', () => {
     await expect(box).toHaveValue('swig')
   })
 
+  test('the search opens over an open payment, takes the typed text, and Escape closes it first and the payment second', async ({ page }) => {
+    await open(page, '/transactions')
+    await waitForRows(page)
+    await page.getByRole('row').nth(1).click()
+    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    await expect(panel).toBeVisible()
+    await page.getByRole('button', { name: /^(Edit|Add) note$/ }).click()
+    const note = page.getByRole('textbox', { name: 'Your note' })
+    await expect(note).toBeFocused()
+    const typed = await note.inputValue()
+
+    await page.keyboard.press('ControlOrMeta+k')
+    const search = page.getByRole('dialog', { name: 'Search' })
+    const box = search.getByRole('combobox', { name: 'Search' })
+    // The open payment is a modal dialog, which makes the page behind it inert: the search
+    // is drawn inside it, so it is not left unreachable behind it.
+    await expect(box).toBeFocused()
+    expect(await panel.evaluate((el, s) => el.contains(s), await search.elementHandle())).toBe(true)
+    await page.keyboard.type('swig')
+    await expect(box).toHaveValue('swig')
+    await expect(note).toHaveValue(typed)
+
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveCount(0)
+    await expect(panel).toBeVisible()
+    await expect(note).toBeFocused()
+    // Back in the note's field: the next Escape leaves the field, the one after closes the payment.
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+  })
+
   test('a group can be renamed from the keyboard, and a duplicate is refused where you typed it', async ({ page, app, tolerate }) => {
     // The refusals are 409s the page is expected to show.
     tolerate(/\/api\/groups/, 409)

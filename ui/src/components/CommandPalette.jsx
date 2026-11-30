@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Search, LayoutDashboard, List, ClipboardCheck, Layers,
@@ -9,7 +10,7 @@ import { api } from '../lib/api.js'
 import Amount from './Amount.jsx'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { useLedger } from '../contexts/LedgerContext.jsx'
-import { useDialog } from '../lib/useDialog.js'
+import { topDialog, useDialog } from '../lib/useDialog.js'
 import { ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { OPEN_PALETTE_EVENT, PALETTE_KEY } from '../lib/shortcuts.js'
 import { Kbd } from './ui'
@@ -81,6 +82,10 @@ function Palette({ onClose }) {
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const dialog = useDialog({ onCancel: onClose })
+  // Opened over a modal dialog (a payment's drawer), the page behind is inert and so is
+  // anything drawn there: the palette goes inside that dialog, and Escape closes it first.
+  // Taken once, before this palette registers itself as the top dialog.
+  const [host] = useState(topDialog)
 
   // Debounced fetch across payments, people and groups.
   useEffect(() => {
@@ -177,7 +182,7 @@ function Palette({ onClose }) {
   const optionId = i => `${listId}-${i}`
   let lastKind = null
 
-  return (
+  const overlay = (
     <div className="fixed inset-0 z-modal flex items-start justify-center bg-black/60 px-4 pt-[12vh]" onClick={onClose}>
       <div
         {...dialog}
@@ -259,4 +264,5 @@ function Palette({ onClose }) {
       </div>
     </div>
   )
+  return host ? createPortal(overlay, host) : overlay
 }
