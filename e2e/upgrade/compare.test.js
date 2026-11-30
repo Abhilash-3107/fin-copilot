@@ -1,6 +1,7 @@
 // The comparison of J15 has to fail on a damaged upgrade, not only pass on a
 // good one. This builds a small ledger as 0.1.2 leaves it, applies to it exactly
-// what the release declares in expected-changes.json, checks the comparison is silent,
+// what the 0.1.2 -> 0.3.0 release declared (expected-0.3.0.json, kept as it was when 0.3.0 shipped, so
+// the comparison keeps being tested against a real, long list), checks the comparison is silent,
 // and then breaks the result in one way at a time. Each break is a regression
 // that once passed the journey because the expected changes were too permissive.
 import assert from 'node:assert/strict'
@@ -8,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compareSnapshots } from './compare.js'
 
-const expected = JSON.parse(readFileSync(new URL('./expected-changes.json', import.meta.url), 'utf8'))
+const expected = JSON.parse(readFileSync(new URL('./expected-0.3.0.json', import.meta.url), 'utf8'))
 const BANK_LINE = 'UPI/RAVI KUMAR SHA/120777386275/self'
 const TYPED = 'Chai/Stall/Koramangala'
 const planted = {
@@ -223,6 +224,34 @@ function upgrade(before) {
 }
 
 const compare = (before, after) => compareSnapshots(before, after, expected, { planted }).problems
+
+// A release with no schema change ("ledger": "sample"): the ledger is the sample data and nothing is
+// declared, so every stored fact and every figure has to come out the same.
+const none = { version: '0.4.0', from: '0.3.0', ledger: 'sample', changes: [] }
+// The fixture is a ledger of the old shape, whose figures do not agree with each other on purpose, so
+// the figure checks are not read here: what is held is that no difference goes unexplained.
+const sameSchema = (before, after) =>
+  compareSnapshots(before, after, none, { planted: { ids: {}, typedMerchant: null }, sameSchema: true }).problems.filter((p) => p.startsWith('unexpected'))
+
+test('with no schema change, an unchanged ledger has no difference', () => {
+  const before = ledgerBefore()
+  assert.deepEqual(sameSchema(before, structuredClone(before)), [])
+})
+
+for (const [name, damage, message] of [
+  ['a payment loses its category', (a) => { a.facts.transactions[0].category = null }, /transactions\[R1\]\.category/],
+  ['a stored amount moves', (a) => { a.facts.transactions[0].amount += 1 }, /transactions\[R1\]\.amount/],
+  ['a month figure moves', (a) => { a.figures.months['2026-10'].kept += 1 }, /months\.2026-10\.kept/],
+  ['a person is lost', (a) => { a.figures.people = [] }, /people/],
+]) {
+  test(`with no schema change, ${name}, and the comparison fails`, () => {
+    const before = ledgerBefore()
+    const after = structuredClone(before)
+    damage(after)
+    const problems = sameSchema(before, after)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}
 
 test('the ledger before and the ledger after the release agree on every figure the release keeps', () => {
   const before = ledgerBefore()

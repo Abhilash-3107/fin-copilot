@@ -138,6 +138,39 @@ async function buildLedger(api) {
   }
 }
 
+/**
+ * The ledger of a release that already has accounts and refuses to mix sample data with statements
+ * (expected-changes.json says "ledger": "sample"): the sample data, then what a user does to it by hand.
+ * There is nothing for a migration to repair here, because the release under test changes no schema,
+ * so nothing is planted and the list of expected changes is normally empty.
+ */
+async function buildSampleLedger(api) {
+  const seeded = await api.get('/transactions?limit=1000')
+  if (!seeded.some((t) => t.txn_date === DEMO_DAY && t.raw_description === 'POS/GLENS BAKEHOUSE KORAMANGALA')) {
+    throw new Error(`The previous release's demo has no payment dated ${DEMO_DAY}: it was not seeded on that day.`)
+  }
+  const queue = await api.get('/annotations/review-queue')
+  if (queue.length < 3) throw new Error(`Expected a review queue of at least 3, got ${queue.length}`)
+  const rows = await api.get('/transactions?include=annotation&limit=1000')
+
+  // Sorting: a relabel, an answer for the first card in Teach Me, a skip for the second.
+  const confident = rows.find((t) => t.annotation_id && !queue.some((q) => q.annotation_id === t.annotation_id))
+  await api.patch(`/annotations/${confident.annotation_id}`, { category: 'Shopping', subcategory: 'General Retail' })
+  await api.post('/annotations', { transaction_id: queue[0].transaction_id, category: 'Food & Dining', subcategory: 'Restaurants', source: 'manual', confidence: 1 })
+  await api.post('/annotations/review-queue/skip', { transaction_id: queue[1].transaction_id })
+
+  // An account named by hand, a person, a rule, and a group member.
+  const [account] = await api.get('/accounts')
+  await api.patch(`/accounts/${account.id}`, { name: RENAMED_BANK })
+  const person = await api.post('/people', { name: 'Upgrade Friend', upi: 'upgrade.friend@upi', relationship: 'friend' })
+  const rule = await api.post('/rules', { pattern: 'bookstore', category: 'Shopping', subcategory: 'General Retail' })
+  await api.post(`/rules/${rule.id}/apply`)
+  const group = await api.post('/groups', { name: 'Upgrade dinner', note: 'Split two ways' })
+  const debit = rows.find((t) => t.debit_credit === 'debit')
+  await api.post(`/groups/${group.id}/members`, { transaction_id: debit.id, people: [person.id], txn_type: 'split' })
+  return { planted: { ids: {}, typedMerchant: null } }
+}
+
 async function snapshot(api, version) {
   const [facts, figures, accounts] = await Promise.all([storedFacts(api, { version }), derivedFigures(api, { version }), paymentAccounts(api)])
   // Not compared between the releases (it is each statement's account read through the row): checked against the statements.
@@ -183,10 +216,13 @@ export async function main() {
     console.log(`Starting finance-copilot ${expected.from} from PyPI on ${dataDir}`)
     seedPreviousDemo(expected.from, dataDir)
     server = await startPrevious()
-    const { planted } = await buildLedger(makeApi(server.url))
+    const sample = expected.ledger === 'sample'
+    const { planted } = await (sample ? buildSampleLedger : buildLedger)(makeApi(server.url))
     await killTree(server.child)
     // Rows the previous release's API cannot make, written with it stopped, then it reads them back.
-    plantLegacyRows(dataDir, { closingBalanceRow: planted.ids.closingBalanceRow, duplicateOf: planted.duplicateOf, duplicateId: DUPLICATE_SUBCATEGORY })
+    if (!sample) {
+      plantLegacyRows(dataDir, { closingBalanceRow: planted.ids.closingBalanceRow, duplicateOf: planted.duplicateOf, duplicateId: DUPLICATE_SUBCATEGORY })
+    }
     server = await startPrevious()
     const before = await snapshot(makeApi(server.url), expected.from)
     await killTree(server.child)
@@ -217,7 +253,7 @@ export async function main() {
     for (const [name, value] of Object.entries({ before, after, context: { day: today, planted } })) {
       writeFileSync(path.join(reportDir, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`)
     }
-    const { problems, report } = compareSnapshots(before, after, expected, { planted })
+    const { problems, report } = compareSnapshots(before, after, expected, { planted, sameSchema: expected.ledger === 'sample' })
     writeFileSync(path.join(reportDir, 'report.txt'), `${report.join('\n')}\n`)
     console.log(report.join('\n'))
     if (/Traceback|ERROR/.test(startupLog)) problems.push('the new release logged an error while opening the old ledger')

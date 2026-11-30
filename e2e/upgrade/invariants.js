@@ -606,6 +606,23 @@ function noSpreadsheetLayoutIsRememberedOnUpgrade(before, after) {
   return layouts ? [`${layouts} remembered spreadsheet layouts after the upgrade, the user added no spreadsheet`] : []
 }
 
+/**
+ * What a release with no schema change still has to keep: the figures agree with each other, a
+ * comparison is only made where it is fair, and the queue holds only payments not yet sorted. The
+ * rest of checkInvariants is about what a migration did to a ledger of an older release (it reads
+ * the old release's all-time figures and counters), and means nothing when the ledger is already in
+ * the new shape and every stored fact must come out the same.
+ * @returns {string[]}
+ */
+export function checkFigureInvariants(before, after) {
+  return [
+    ...unsortedOnlyGrows(before, after),
+    ...figuresAgreeWithEachOther(before, after),
+    ...comparisonsAreHonest(before, after),
+    ...queueOnlyGainsUnsortedPayments(before, after),
+  ]
+}
+
 /** @returns {string[]} */
 export function checkInvariants(before, after) {
   return [

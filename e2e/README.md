@@ -103,6 +103,10 @@ The verdict and the report are the same on the 15th, the 30th, the 1st, a 31-day
 Run it on another day to check that: `FC_UPGRADE_TODAY=2027-02-28 npm run upgrade`.
 
 For a new release, set `version` and `from` at the top of `expected-changes.json` and review every entry: the file describes one release.
+A release that changes no schema, coming from a release that already has accounts (0.4.0 from 0.3.0), says `"ledger": "sample"` and lists no changes.
+That release refuses to add a statement to a ledger that holds the sample data, so the journey builds only the sample data and what a user does to it by hand (a relabel, an answer and a skip in Teach Me, a named account, a person, a rule, a group member).
+Nothing is planted and the checks about a migration's work are left out: every stored fact and every figure must come out the same, and the figure checks (`checkFigureInvariants`) still run.
+`upgrade/expected-0.3.0.json` is the list of the 0.1.2 to 0.3.0 release, kept as a fixture for `compare.test.js`, so the comparison keeps being tested against a long list.
 A release candidate (`0.3.0rc1`) runs the file of the release it leads to (`0.3.0`): the journey compares base versions, and still checks that the server reports the wheel's exact version.
 `npm run test:lib` unit-tests the comparison and the damage it must catch, and the helper that keeps a Mac awake during a run.
 J15 runs in the Release workflow, between the build and the publish, and not on every push, because it depends on PyPI.
