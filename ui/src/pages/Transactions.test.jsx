@@ -364,9 +364,40 @@ describe('Transactions', () => {
     renderPage()
     await screen.findAllByText('Mystery') // let the page settle before the test ends
     const box = screen.getByRole('searchbox')
-    expect(box).toHaveAttribute('placeholder', 'Search payee, note or amount…')
+    // Short enough to read whole beside the Filters button on a phone.
+    expect(box).toHaveAttribute('placeholder', 'Search this list')
     // The kit's search box fills its container, so the container carries the width.
     expect(box.parentElement.parentElement.className).toMatch(/\bsm:w-(64|72|80)\b/)
+  })
+})
+
+describe('Transactions with amounts hidden', () => {
+  const range = () => [screen.getAllByLabelText('Minimum amount')[0], screen.getAllByLabelText('Maximum amount')[0]]
+
+  it('blurs the amount range fields, which stay editable and keep their value', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    renderPage()
+    await rowsSettled()
+    const user = userEvent.setup()
+    const [min, max] = range()
+    await user.type(min, '500')
+    await user.type(max, '900')
+    for (const field of [min, max]) {
+      expect(field).toHaveAttribute('data-privacy-mask')
+      expect(field.className).toMatch(/blur-/)
+      expect(field).toBeEnabled()
+    }
+    expect(min).toHaveValue(500)
+    expect(max).toHaveValue(900)
+  })
+
+  it('shows the fields plainly while amounts are shown', async () => {
+    renderPage()
+    await rowsSettled()
+    for (const field of range()) {
+      expect(field).not.toHaveAttribute('data-privacy-mask')
+      expect(field.className).not.toMatch(/blur-/)
+    }
   })
 })
 
@@ -531,6 +562,40 @@ describe('Transactions opened for one payment', () => {
     })
     // The month in the list is the payment's, so its row is on the page.
     expect((await screen.findAllByText('Old Shop')).length).toBeGreaterThan(1)
+  })
+
+  // A link (the palette) opens the panel with nothing in the page focused, so closing it has no
+  // opener to hand focus back to: it goes to the payment's row, or to the search box.
+  describe('when its panel closes', () => {
+    const OCT_ROW = { ...OCT, account_id: 'acc_k', account_label: 'Kotak savings' }
+    function serve(rows) {
+      const base = mockApi.get.getMockImplementation()
+      mockApi.get.mockImplementation(path => {
+        if (path === '/transactions/t9') return Promise.resolve(OCT_ROW)
+        if (path.startsWith('/transactions?') && path.includes('month=2026-10')) return Promise.resolve(rows)
+        return base(path)
+      })
+    }
+
+    it('puts focus on the payment\'s row', async () => {
+      const user = userEvent.setup()
+      serve([OCT_ROW])
+      renderPage(['/transactions?txn=t9'])
+      await screen.findByText('As printed on the statement')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByText('As printed on the statement')).not.toBeInTheDocument())
+      expect(screen.getByRole('row', { name: /Old Shop/ })).toHaveFocus()
+    })
+
+    it('puts focus on the search box when the payment is not in the list', async () => {
+      const user = userEvent.setup()
+      serve([])
+      renderPage(['/transactions?txn=t9'])
+      await screen.findByText('As printed on the statement')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByText('As printed on the statement')).not.toBeInTheDocument())
+      expect(screen.getByRole('searchbox')).toHaveFocus()
+    })
   })
 
   it('asks for its list once, already in the payment\'s month and account, not for another month first', async () => {
@@ -917,5 +982,39 @@ describe('Transactions layout and filter sheet', () => {
     await user.click((await rowsSettled())[0])
     expect(screen.getByRole('combobox', { name: 'Set category' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  })
+
+  // The bulk bar leaves the page when the selection empties; focus must not fall to the page body.
+  async function selectOne(user) {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path === '/categories'
+        ? Promise.resolve([{ id: 1, name: 'Food & Dining', parent_id: null }, { id: 2, name: 'Food Delivery', parent_id: 1 }])
+        : base(path)
+    ))
+    renderPage()
+    await user.click((await rowsSettled())[0])
+  }
+
+  it('sorts the selected payments in bulk, and puts focus on Select all when the bar goes', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ updated: 1, skipped: [] })
+    await selectOne(user)
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Set category' }), 'Food & Dining › Food Delivery')
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-category', {
+      transaction_ids: ['t1'], category: 'Food & Dining', subcategory: 'Food Delivery',
+    })
+    expect(toastSpy).toHaveBeenCalledWith('Sorted 1 payment', 'success')
+    await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument())
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveFocus()
+  })
+
+  it('puts focus on Select all when Clear empties the selection', async () => {
+    const user = userEvent.setup()
+    await selectOne(user)
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveFocus()
   })
 })

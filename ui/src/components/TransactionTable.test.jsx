@@ -209,17 +209,85 @@ describe('TransactionTable from the keyboard and a screen reader', () => {
     const first = within(screen.getByRole('row', { name: /Rent/ })).getAllByRole('cell')[0]
     expect(first).toHaveAttribute('data-label', 'Select')
   })
+
+  it('aligns the row checkbox with the first text line, at the top of its cell', () => {
+    renderTable({ selectable: true, selected: new Set(), onToggle: () => {}, onToggleAll: () => {} })
+    const cell = within(screen.getByRole('row', { name: /Rent/ })).getAllByRole('cell')[0]
+    expect(cell).toHaveClass('align-top')
+    expect(cell.className).not.toMatch(/align-middle/)
+    expect(within(cell).getByRole('checkbox').closest('span.h-5')).not.toBeNull()
+  })
+})
+
+// A matchMedia that answers each breakpoint on its own: `max` is the widest query that matches.
+function atWidth(width) {
+  window.matchMedia = vi.fn(query => {
+    const max = /max-width:\s*(\d+)px/.exec(query)
+    const min = /min-width:\s*(\d+)px/.exec(query)
+    const matches = (!max || width <= Number(max[1])) && (!min || width >= Number(min[1]))
+    return { matches, addEventListener: () => {}, removeEventListener: () => {} }
+  })
+}
+
+describe('TransactionTable on a phone', () => {
+  afterEach(() => { delete window.matchMedia })
+  const props = { selectable: true, selected: new Set(), onToggle: () => {}, onToggleAll: () => {}, showAccount: true, showBalance: true }
+  const rows = ROWS.map(r => ({ ...r, account_label: 'Kotak savings' }))
+  const annotationMap = { t1: { category: 'Food', subcategory: 'Cafe', source: 'llm', confidence: 0.9 } }
+
+  function renderPhone(extra = {}) {
+    atWidth(390)
+    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} {...props} {...extra} /></PrivacyProvider>)
+    return screen.getByRole('row', { name: /Chai Wala Corner/ })
+  }
+
+  it('prints the date in the line under the payee, not as a labelled line of its own', () => {
+    const first = renderPhone()
+    expect(within(first).getByText('15 Jan 26 · chai and samosa · UPI')).toBeInTheDocument()
+    // The date's own cell is empty and left out of the stack.
+    const cell = within(first).getAllByRole('cell').find(c => c.getAttribute('data-label') === 'Date')
+    expect(cell).toHaveClass('max-sm:hidden')
+    expect(cell).toBeEmptyDOMElement()
+    expect(within(first).queryByText('15 Jan 26', { exact: true })).toBeNull()
+  })
+
+  it('puts the checkbox on the payee line, with a 44px target, and prints no Select line', () => {
+    const first = renderPhone()
+    const title = within(first).getByRole('rowheader')
+    const box = within(title).getByRole('checkbox', { name: 'Select payment' })
+    expect(box.closest('label')).toHaveClass('size-11')
+    // Only the one checkbox is in the row, and its cell is not a labelled line.
+    expect(within(first).getAllByRole('checkbox')).toHaveLength(1)
+    for (const cell of within(first).getAllByRole('cell')) {
+      if (cell.getAttribute('data-label') === 'Select') expect(cell.className).toMatch(/max-sm:hidden/)
+    }
+  })
+
+  it('keeps select all in the header', () => {
+    renderPhone()
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeInTheDocument()
+  })
+
+  it('reads category and account on one line under the payee, and keeps the amount first', () => {
+    const first = renderPhone()
+    const title = within(first).getByRole('rowheader')
+    expect(within(title).getByText('Food › Cafe')).toBeInTheDocument()
+    expect(within(title).getByText('Kotak savings')).toBeInTheDocument()
+    expect(within(first).getByText('−₹250.00')).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['', 'Date', 'Payee', 'Amount'])
+  })
 })
 
 describe('TransactionTable on a mid-width screen', () => {
   afterEach(() => { delete window.matchMedia })
 
   it('keeps the amount in view by moving category and account under the payee', () => {
-    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    atWidth(800)
     const annotationMap = { t1: { category: 'Food', subcategory: 'Cafe', source: 'llm', confidence: 0.9 } }
     const rows = ROWS.map(r => ({ ...r, account_label: 'Kotak savings' }))
     render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} showAccount showBalance onSelect={() => {}} /></PrivacyProvider>)
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Date', 'Payee', 'Amount'])
+    expect(screen.queryByText(/15 Jan 26 ·/)).toBeNull() // the date is its own column here
     const first = screen.getByRole('row', { name: /Chai Wala Corner/ })
     expect(within(first).getByText('Food › Cafe')).toBeInTheDocument()
     expect(within(first).getByText('Kotak savings')).toBeInTheDocument()

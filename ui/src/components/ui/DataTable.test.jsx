@@ -184,8 +184,27 @@ describe('DataTable stackBelow', () => {
     expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeInTheDocument()
   })
 
+  it('leaves a stackHidden column out of the stack, with no label line of its own', () => {
+    const cols = columns.map(c => (c.key === 'date' ? { ...c, stackHidden: true } : c))
+    render(<DataTable caption="Payments" columns={cols} rows={rows} rowKey={r => r.id} stackBelow />)
+    const cell = screen.getByRole('cell', { name: '12 Nov' })
+    expect(cell.className).toMatch(/max-sm:hidden/)
+    expect(cell.className).not.toMatch(/max-sm:flex/)
+  })
+
   it('adds no stack markup when not asked', () => {
     setup()
     expect(screen.getByRole('cell', { name: '12 Nov' })).not.toHaveAttribute('data-label')
+  })
+})
+
+describe('DataTable vertical alignment', () => {
+  it('aligns cells to the first text line, and a column can ask for the top instead', () => {
+    const cols = columns.map(c => (c.key === 'date' ? { ...c, valign: 'top' } : c))
+    render(<DataTable caption="Payments" columns={cols} rows={rows} rowKey={r => r.id} />)
+    const date = screen.getByRole('cell', { name: '12 Nov' })
+    expect(date).toHaveClass('align-top')
+    expect(date).not.toHaveClass('align-baseline')
+    expect(screen.getByRole('rowheader', { name: 'Swiggy' })).toHaveClass('align-baseline')
   })
 })

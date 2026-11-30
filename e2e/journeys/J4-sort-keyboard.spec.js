@@ -4,7 +4,7 @@
 // no real guess cannot be confirmed with Enter, and the finish says what the
 // session achieved.
 import { test, expect } from '../fixtures.js'
-import { open, waitForRows } from '../lib/ui.js'
+import { open, skipToPayment, waitForRows } from '../lib/ui.js'
 
 const progress = (page) => page.getByText(/^\d+ \/ \d+$/)
 const card = (page) => page.getByRole('group', { name: /^Payment to / })
@@ -280,6 +280,71 @@ test.describe('J4 the keyboard outside Teach Me', () => {
     await app.loadDemo()
   })
 
+  // After a correction, Teach Me offers the same label to similar payments the AI sorted. The
+  // similar list is stubbed (the stub model has no neighbours to find); the answer and the apply
+  // are the real server's.
+  for (const answer of ['Escape', 'Enter']) test(`the similar-payments question takes ${answer}, and keeps every other key from the card behind it`, async ({ page, app }) => {
+    const others = (await app.api.get('/transactions?limit=500&include=annotation')).filter((t) => t.annotation_id && t.category !== 'Housing')
+    const similar = others.slice(0, 2).map((t) => ({
+      transaction_id: t.id, payee: t.payee, txn_date: t.txn_date, amount: t.amount, debit_credit: t.debit_credit,
+      category: t.category, differs: true, similarity: 0.9,
+    }))
+    await page.route(/\/api\/annotations\/[^/]+\/similar$/, (route) => route.fulfill({ json: similar }))
+    const applied = []
+    page.on('request', (r) => { if (r.method() === 'POST' && /apply-to-similar$/.test(r.url())) applied.push(r.url()) })
+
+    await open(page, '/review')
+    // A card with a guess, so the answer has an annotation to compare neighbours with.
+    await skipToPayment(page, /Urban Company/)
+    await page.keyboard.press('/')
+    await page.keyboard.type('groc')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    const ask = page.getByRole('dialog', { name: /to similar payments\?/ })
+    await expect(ask).toBeVisible()
+    await expect(ask).toBeFocused()
+
+    // Keys that mean something on the card do nothing behind the dialog.
+    const where = await progress(page).innerText()
+    for (const key of ['s', 'z', '1', '/', 'Shift+P']) await page.keyboard.press(key)
+    await expect(ask).toBeVisible()
+    await expect(progress(page)).toHaveText(where)
+    await expect(page.getByRole('button', { name: 'Hide amounts' })).toBeVisible()
+
+    // Escape is "No thanks": nothing is applied. Enter applies to the ticked payments.
+    await page.keyboard.press(answer)
+    await expect(ask).toHaveCount(0)
+    if (answer === 'Escape') expect(applied, 'apply-to-similar after Escape').toEqual([])
+    else await expect.poll(() => applied.length, 'apply-to-similar after Enter').toBe(1)
+    await expect(card(page)).toBeFocused()
+  })
+
+  test('focus never falls to the page: not after a bulk sort, not after a payment opened from the search closes', async ({ page, app }) => {
+    const onBody = () => page.evaluate(() => document.activeElement === document.body)
+    await open(page, '/transactions?category=Uncategorized')
+    await waitForRows(page)
+    const before = (await app.api.get('/transactions?category=Uncategorized&limit=500')).length
+    await page.getByRole('checkbox', { name: 'Select payment' }).first().check()
+    await page.getByRole('combobox', { name: 'Set category' }).selectOption({ index: 1 })
+    await page.getByRole('button', { name: 'Apply' }).click()
+    await expect(page.getByText(/^Sorted 1 payment/)).toBeVisible()
+    await expect(page.getByText('1 selected')).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { name: 'Select all' })).toBeFocused()
+    expect((await app.api.get('/transactions?category=Uncategorized&limit=500')).length).toBe(before - 1)
+
+    await open(page, '/dashboard')
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByPlaceholder(/Search payments/).fill('swiggy')
+    await page.getByRole('option', { name: /Swiggy/ }).filter({ hasNotText: 'all payments' }).first().click()
+    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    await expect(panel).toBeVisible()
+    await panel.getByRole('button', { name: 'Cancel' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(panel).toHaveCount(0)
+    expect(await onBody(), 'focus on the page body after the payment closed').toBe(false)
+    await expect(page.getByRole('row').filter({ hasText: 'Swiggy' }).first()).toBeFocused()
+  })
+
   test('? lists every shortcut by scope, Escape closes it, and it stays out of text fields', async ({ page }) => {
     await open(page, '/transactions')
     await page.getByRole('searchbox').click()
@@ -393,8 +458,12 @@ test.describe('J4 the keyboard outside Teach Me', () => {
       expect(await panel.evaluate((el) => el.contains(document.activeElement)), 'focus left the open payment').toBe(true)
     }
 
-    // Escape leaves a text field first, so it can take a second press.
-    for (let i = 0; i < 2 && (await panel.count()) > 0; i++) await page.keyboard.press('Escape')
+    // From a control that is not a text field (a button), one Escape closes the panel and
+    // hands focus back to the row. (A text field takes a first Escape to leave it: below.)
+    const onButton = () => page.evaluate(() => document.activeElement?.closest('button, [role="button"]') !== null)
+    for (let i = 0; i < 25 && !(await onButton()); i++) await page.keyboard.press('Tab')
+    expect(await onButton(), 'focus on a button to press Escape from').toBe(true)
+    await page.keyboard.press('Escape')
     await expect(panel).toHaveCount(0)
     await expect(row).toBeFocused()
     expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)

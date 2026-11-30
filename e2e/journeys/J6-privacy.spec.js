@@ -204,6 +204,31 @@ test.describe('J6 privacy mode', () => {
     await expectNoLeaks(page, 'the toast')
   })
 
+  // The amount range on Transactions takes figures the user types, so with amounts hidden they
+  // are blurred like any other figure, in the bar on a wide screen and in the filter sheet on a phone.
+  test('an amount typed in the range filter is blurred in the bar and in the sheet, and stays editable', async ({ page }) => {
+    await open(page, '/transactions')
+    await figuresLoaded(page)
+    const min = page.getByLabel('Minimum amount')
+    await min.fill('500')
+    // Shown: the check sees the typed amount, so it can catch it hidden.
+    expect((await moneyLeaks(page)).length, 'the range field with amounts shown').toBeGreaterThan(0)
+    await hideWithButton(page)
+    await expectNoLeaks(page, 'the amount range in the filter bar')
+    await expect(min).toHaveValue('500')
+    await min.fill('600')
+    await expect(min).toHaveValue('600')
+    await expectNoLeaks(page, 'the amount range after typing')
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    const sheet = page.getByRole('dialog', { name: 'Filters' })
+    const max = sheet.getByLabel('Maximum amount')
+    await max.fill('900')
+    await expectNoLeaks(page, 'the amount range in the filter sheet')
+    await expect(max).toHaveValue('900')
+  })
+
   test('the toggle tooltip stays inside the window and in one piece', async ({ page }) => {
     await open(page, '/dashboard')
     const button = page.getByRole('button', { name: 'Hide amounts' })

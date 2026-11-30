@@ -10,6 +10,7 @@ import AccountFilter from '../components/AccountFilter.jsx'
 import TransactionTable from '../components/TransactionTable.jsx'
 import AnnotationPanel from '../components/AnnotationPanel.jsx'
 import Amount from '../components/Amount.jsx'
+import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import {
   Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select, Skeleton,
 } from '../components/ui'
@@ -146,6 +147,7 @@ function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
 
 export default function Transactions() {
   const toast = useToast()
+  const { hidden: amountsHidden } = usePrivacy()
   const { accounts, multiple, accountId, setAccountId, loading: ledgerLoading } = useLedger()
   const { month: periodMonth, setMonth, ready: periodReady } = usePeriod()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -317,6 +319,23 @@ export default function Transactions() {
   const [bulkCategory, setBulkCategory] = useState('')
   const [bulkApplying, setBulkApplying] = useState(false)
 
+  // The bulk bar leaves the page when its Clear or Apply empties the selection, and focus
+  // with it. Once the list has settled, focus lands on Select all, or on the search box when
+  // the sorted rows have left the filtered list and there is no table.
+  const selectAllRef = useRef(null)
+  const searchRef = useRef(null)
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!refocus.current || selected.size > 0 || loading) return
+    refocus.current = false
+    ;(selectAllRef.current ?? searchRef.current)?.focus()
+  }, [selected, loading])
+
+  function clearSelection() {
+    refocus.current = true
+    setSelected(new Set())
+  }
+
   async function applyBulkCategory() {
     const [category, subcategory] = bulkCategory.includes(' › ')
       ? bulkCategory.split(' › ')
@@ -331,6 +350,7 @@ export default function Transactions() {
         ? ` · ${skipped.length} skipped (no longer exist${skipped.length === 1 ? 's' : ''})`
         : ''
       toast(`Sorted ${count(updated, 'payment')}${gone}`, skipped.length ? 'info' : 'success')
+      refocus.current = true
       setSelected(new Set())
       setBulkCategory('')
       loadTransactions()
@@ -516,6 +536,26 @@ export default function Transactions() {
     }
   }
 
+  // A panel opened from a row hands focus back to that row when it closes. One opened by a
+  // link (the palette) has nothing to hand it back to, so focus lands on the payment's row,
+  // or on the search box when the payment is not in the list.
+  const closedId = useRef(null)
+  function closePanel() {
+    closedId.current = activeTxn?.id ?? null
+    setActiveTxn(null)
+    setActiveAnnotation(null)
+    setDetailError(null)
+    scrollTarget.current = null
+  }
+  useEffect(() => {
+    if (activeTxn || closedId.current === null) return
+    const id = closedId.current
+    closedId.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const row = document.querySelector(`[data-txn-id="${id}"]`)?.closest('tr')
+    ;(row ?? searchRef.current)?.focus()
+  }, [activeTxn])
+
   // A link to one payment (the palette): show the month it is in, drop an account
   // filter that would hide it, and open it.
   function openLinkedPayment(id) {
@@ -699,26 +739,31 @@ export default function Transactions() {
     <span>{`${transactions.length}${hasMore ? '+' : ''} ${transactions.length === 1 ? 'payment' : 'payments'}`}</span>
   )
 
-  // The amount range: two fields, always labelled, in the bar and in the sheet.
+  // The amount range: two fields, always labelled, in the bar and in the sheet. A figure the
+  // user types is as private as one the page shows, so with amounts hidden the fields are
+  // blurred the way a figure is: still editable, their value unreadable.
+  const mask = amountsHidden ? { className: 'blur-[5px]', 'data-privacy-mask': true } : {}
   const amountRange = (
     <div className="flex items-center gap-2">
-      <div className="w-24">
+      <div className="w-24 grow">
         <Input
           type="number"
           value={minAmount}
           onChange={e => setMinAmount(e.target.value)}
           placeholder="Min ₹"
           aria-label="Minimum amount"
+          {...mask}
         />
       </div>
       <span aria-hidden="true" className="text-xs text-muted">to</span>
-      <div className="w-24">
+      <div className="w-24 grow">
         <Input
           type="number"
           value={maxAmount}
           onChange={e => setMaxAmount(e.target.value)}
           placeholder="Max ₹"
           aria-label="Maximum amount"
+          {...mask}
         />
       </div>
     </div>
@@ -732,10 +777,11 @@ export default function Transactions() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="min-w-48 flex-1 sm:w-72 sm:flex-none">
           <SearchInput
+            ref={searchRef}
             value={search}
             onChange={e => setSearch(e.target.value)}
             onClear={() => setSearch('')}
-            placeholder="Search payee, note or amount…"
+            placeholder="Search this list"
           />
         </div>
 
@@ -783,7 +829,7 @@ export default function Transactions() {
       {selected.size > 0 && (
         <div className="sticky top-0 z-sticky mb-3 flex flex-wrap items-center gap-3 rounded-panel border border-border bg-raised px-4 py-2.5">
           <span className="text-sm font-medium text-ink">{selected.size} selected</span>
-          <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+          <Button size="sm" variant="ghost" onClick={clearSelection}>
             Clear
           </Button>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -844,6 +890,7 @@ export default function Transactions() {
               selected={selected}
               onToggle={toggleSelect}
               onToggleAll={toggleSelectAll}
+              selectAllRef={selectAllRef}
               sort={sort}
               order={order}
               onSort={toggleSort}
@@ -867,7 +914,7 @@ export default function Transactions() {
         <AnnotationPanel
           txn={activeTxn}
           annotation={activeAnnotation}
-          onClose={() => { setActiveTxn(null); setActiveAnnotation(null); setDetailError(null); scrollTarget.current = null }}
+          onClose={closePanel}
           onSaved={applySavedAnnotation}
           onRenamed={applyRename}
           onNoted={updated => applyRename(updated, 'payment')}
