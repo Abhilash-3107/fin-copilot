@@ -2,7 +2,7 @@
 // see sorting start by itself, and follow the way on to Teach Me.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { open, openMenu, skipToPayment } from '../lib/ui.js'
+import { open, skipToPayment } from '../lib/ui.js'
 import {
   FIXTURE_PDF, FIXTURE_PDF_NOV, FIXTURE_PDF_OTHER_BANK, FIXTURE_PDF_OVERLAP, FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT,
 } from '../lib/statement.js'
@@ -52,7 +52,7 @@ test.describe('J3 add a statement', () => {
     const row = statementRows(page).first()
     await expect(row.getByRole('button', { name: /Sort again/ })).toBeVisible()
     await expect(page.getByText(/memory|rebuild/i)).toHaveCount(0)
-    await openMenu(row.getByRole('button', { name: /^More for / }))
+    await row.getByRole('button', { name: /^More for / }).click()
     await expect(page.getByRole('menuitem')).toHaveText(['Name this account', 'Start over', 'Delete'])
     // The keys work: Escape closes the menu and puts focus back on its button.
     await page.keyboard.press('Escape')
@@ -335,7 +335,7 @@ test.describe('J3 accounts', () => {
     await expect(fileRow(page, 'sample_statement_nov.pdf')).toContainText('Added to Bank ··0000')
     expect(await app.api.get('/accounts')).toHaveLength(1)
 
-    await openMenu(page.getByRole('button', { name: 'More for Bank ··0000 - 1 Nov to 8 Nov' }))
+    await page.getByRole('button', { name: 'More for Bank ··0000 - 1 Nov to 8 Nov' }).click()
     await page.getByRole('menuitem', { name: 'Move to account…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Move to account' })
     await expect(dialog.getByText('A new account', { exact: true })).toBeVisible()
@@ -410,7 +410,7 @@ test.describe('J3 accounts', () => {
     expect([other.period_start, other.period_end]).toEqual(['2026-10-02', '2026-10-12'])
 
     // Move the other bank's statement into the first account: the emptied account goes away.
-    await openMenu(accountRows(page).filter({ hasText: 'HDFC ··4321' }).getByRole('button', { name: /^More for / }))
+    await accountRows(page).filter({ hasText: 'HDFC ··4321' }).getByRole('button', { name: /^More for / }).click()
     await page.getByRole('menuitem', { name: 'Move to account…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Move to account' })
     await expect(dialog.getByRole('button', { name: 'HDFC ··4321' })).toHaveCount(0)
@@ -490,7 +490,7 @@ test.describe('J3 overlapping statements', () => {
     await drop(page, FIXTURE_PDF_OVERLAP)
     await expect(fileRow(page, 'sample_statement_overlap.pdf')).toContainText('7 new payments, 8 already in your ledger')
 
-    await openMenu(accountRows(page).filter({ hasText: '5 Oct to 15 Nov' }).getByRole('button', { name: /^More for / }))
+    await accountRows(page).filter({ hasText: '5 Oct to 15 Nov' }).getByRole('button', { name: /^More for / }).click()
     await page.getByRole('menuitem', { name: 'Move to account…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Move to account' })
     await dialog.getByRole('button', { name: 'Bank ··0000' }).first().click()
