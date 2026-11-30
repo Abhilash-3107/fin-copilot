@@ -18,6 +18,12 @@ describe('Button', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 
+  it('draws a disabled button on the active fill, which shows on the ground, a panel and a dialog', () => {
+    render(<Button disabled>Save</Button>)
+    expect(screen.getByRole('button', { name: 'Save' }).className).toMatch(/disabled:bg-active/)
+    expect(screen.getByRole('button', { name: 'Save' }).className).not.toMatch(/disabled:bg-raised/)
+  })
+
   it('runs onClick, and not when disabled', async () => {
     const user = userEvent.setup()
     const onClick = vi.fn()

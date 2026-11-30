@@ -35,7 +35,8 @@ const ratio = (a, b) => {
 
 const TEXT_PAIRS = [
   ['danger button', 'on-primary', 'negative'],
-  ['neutral pill and a disabled button', 'muted', 'raised'],
+  ['neutral pill', 'muted', 'raised'],
+  ['disabled button', 'muted', 'active'],
   ['hue pill', 'hue', 'raised'],
   ['positive pill', 'positive', 'raised'],
   ['warning pill', 'warning', 'raised'],
@@ -53,6 +54,12 @@ const TEXT_PAIRS = [
 describe.each([['dark', dark], ['light', light]])('kit contrast, %s', (_name, t) => {
   it.each(TEXT_PAIRS)('%s: %s on %s holds 4.5:1', (_what, fg, bg) => {
     expect(ratio(t[fg], t[bg])).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // A disabled button is exempt from text contrast, but it must still be seen as a button
+  // on the page, on a panel and in a dialog: bg-raised on the ground was invisible.
+  it.each(['ground', 'surface', 'raised'])('a disabled button fill is visible on %s', bg => {
+    expect(ratio(t.active, t[bg])).toBeGreaterThanOrEqual(1.1)
   })
 
   it('a switch track and a checkbox border hold 3:1 on the surface and on a dialog', () => {
