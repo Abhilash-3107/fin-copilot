@@ -62,6 +62,15 @@ describe('TopBar menu', () => {
   })
 })
 
+describe('TopBar ground', () => {
+  it('sits on the ground token with a token border, so it is right in both themes', () => {
+    const { container } = renderBar()
+    const header = container.querySelector('header')
+    expect(header).toHaveClass('bg-ground', 'border-border')
+    expect(container.innerHTML.match(/#[0-9a-f]{3,8}\b|bg-\[|\b(slate|gray|zinc|neutral)-\d/i)).toBeNull()
+  })
+})
+
 describe('TopBar tooltips', () => {
   it('describes the privacy button through the kit tooltip, on focus', () => {
     renderBar()
