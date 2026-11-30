@@ -173,6 +173,20 @@ describe('DataTable stackBelow', () => {
     expect(screen.getByRole('rowheader', { name: 'Swiggy' })).toHaveAttribute('data-stack', 'title')
   })
 
+  it('puts a trailing action cell in the end slot of the stack, named for what it is', () => {
+    const withActions = [
+      { key: 'payee', header: 'Payee', rowHeader: true, stackRole: 'title' },
+      { key: 'actions', header: 'Actions', align: 'right', stackRole: 'end', cell: () => <button type="button">Remove</button> },
+    ]
+    render(<DataTable caption="Payments" columns={withActions} rows={rows} rowKey={r => r.id} stackBelow />)
+    const end = screen.getAllByRole('cell')[0]
+    expect(end).toHaveAttribute('data-stack', 'end')
+    // The same slot an amount takes, beside the title and never in a labelled line below.
+    expect(end.className).toMatch(/max-sm:col-start-2/)
+    expect(end.className).toMatch(/max-sm:row-start-1/)
+    expect(end.className).not.toMatch(/before:content/)
+  })
+
   it('labels a cell from `label` when the header is a node, never "[object Object]"', () => {
     const withNode = [
       { key: 'pick', header: <input type="checkbox" aria-label="Select all" />, label: 'Select', cell: () => <input type="checkbox" aria-label="Select one" /> },
