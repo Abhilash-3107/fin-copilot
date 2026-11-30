@@ -523,6 +523,7 @@ export default function Transactions() {
   }
 
   async function openAnnotationPanel(txn) {
+    openedByLink.current = false
     setActiveTxn(txn)
     setActiveAnnotation(undefined) // sentinel: loading
     setDetailError(null)
@@ -540,6 +541,7 @@ export default function Transactions() {
   // link (the palette) has nothing to hand it back to, so focus lands on the payment's row,
   // or on the search box when the payment is not in the list.
   const closedId = useRef(null)
+  const openedByLink = useRef(false)
   function closePanel() {
     closedId.current = activeTxn?.id ?? null
     setActiveTxn(null)
@@ -551,7 +553,9 @@ export default function Transactions() {
     if (activeTxn || closedId.current === null) return
     const id = closedId.current
     closedId.current = null
-    if (document.activeElement && document.activeElement !== document.body) return
+    // The opener of a linked payment is whatever the search left focus on (its own button, the
+    // page), never the row, so a link's panel always lands on the row.
+    if (!openedByLink.current && document.activeElement && document.activeElement !== document.body) return
     const row = document.querySelector(`[data-txn-id="${id}"]`)?.closest('tr')
     ;(row ?? searchRef.current)?.focus()
   }, [activeTxn])
@@ -570,6 +574,7 @@ export default function Transactions() {
         setLinkPending(false)
         scrollTarget.current = full.id
         setDetailError(null)
+        openedByLink.current = true
         setActiveTxn(full)
         showRecord(full)
       })

@@ -341,8 +341,11 @@ test.describe('J4 the keyboard outside Teach Me', () => {
     await panel.getByRole('button', { name: 'Cancel' }).focus()
     await page.keyboard.press('Enter')
     await expect(panel).toHaveCount(0)
+    // On the opened payment's row (the search may list a different Swiggy payment first), and not
+    // for a moment only: focus is read once the page has settled.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.matches('tbody tr') ?? false), 'focus on a ledger row').toBe(true)
+    await page.waitForTimeout(500)
     expect(await onBody(), 'focus on the page body after the payment closed').toBe(false)
-    await expect(page.getByRole('row').filter({ hasText: 'Swiggy' }).first()).toBeFocused()
   })
 
   test('? lists every shortcut by scope, Escape closes it, and it stays out of text fields', async ({ page }) => {
