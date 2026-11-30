@@ -724,12 +724,19 @@ test.describe('J3 the books', () => {
     await open(page, '/transactions')
     await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings'))
     // One account's payments carry one running balance; several do not. The columns are there from
-    // 1024px; below that the account moves into the payee's cell and the balance is left out.
-    if (page.viewportSize().width >= 1024) {
-      await expect(page.getByRole('columnheader', { name: 'Balance' })).toBeVisible()
-      await withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'All accounts' }))
+    // 1024px; below that there is no Balance, and the account moves into the payee's cell.
+    const wide = page.viewportSize().width >= 1024
+    if (wide) await expect(page.getByRole('columnheader', { name: 'Balance' })).toBeVisible()
+    await withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'All accounts' }))
+    await expect(page.getByRole('columnheader', { name: 'Balance' })).toHaveCount(0)
+    if (wide) {
       await expect(page.getByRole('columnheader', { name: 'Account' })).toBeVisible()
-      await expect(page.getByRole('columnheader', { name: 'Balance' })).toHaveCount(0)
+    } else {
+      await expect(page.getByRole('columnheader', { name: 'Account' })).toHaveCount(0)
+      const payees = page.getByRole('table', { name: 'Transactions' }).getByRole('rowheader')
+      for (const account of ['Kotak savings', 'SBI savings']) {
+        await expect(payees.filter({ hasText: account }).first(), `a payee's cell names ${account}`).toBeVisible()
+      }
     }
   })
 })
