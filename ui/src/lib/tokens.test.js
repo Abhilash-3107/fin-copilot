@@ -44,7 +44,7 @@ function ratio(a, b) {
 }
 
 const COLOUR_TOKENS = [
-  'ground', 'surface', 'raised', 'active', 'border', 'rule', 'control', 'ink', 'muted', 'faint',
+  'ground', 'surface', 'raised', 'active', 'border', 'rule', 'control', 'border-strong', 'ink', 'muted', 'faint',
   'primary', 'on-primary', 'hue', 'positive', 'negative', 'warning',
   'chart-1', 'chart-2', 'chart-muted', 'grid', 'axis',
 ]
