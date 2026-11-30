@@ -2,7 +2,7 @@
 // a percentage of money: not in the text, a tooltip, a toast, the command
 // palette, a chart, a field, the accessibility tree, or a title or aria-label.
 import { test, expect } from '../fixtures.js'
-import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsTab } from '../lib/ui.js'
+import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsTab, withFilters } from '../lib/ui.js'
 
 const hideWithButton = async (page) => {
   await page.getByRole('button', { name: 'Hide amounts' }).click()
@@ -150,6 +150,8 @@ test.describe('J6 privacy mode', () => {
     })
     const drawn = () => page.evaluate(() => window.__canvasText)
     const hover = async () => {
+      // On a phone the chart is below the fold, where a mouse move reaches nothing.
+      await page.locator('canvas').first().scrollIntoViewIfNeeded()
       const box = await page.locator('canvas').first().boundingBox()
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
       await page.mouse.move(box.x + box.width / 2 + 5, box.y + box.height / 2)
@@ -205,28 +207,29 @@ test.describe('J6 privacy mode', () => {
   })
 
   // The amount range on Transactions takes figures the user types, so with amounts hidden they
-  // are blurred like any other figure, in the bar on a wide screen and in the filter sheet on a phone.
-  test('an amount typed in the range filter is blurred in the bar and in the sheet, and stays editable', async ({ page }) => {
+  // are blurred like any other figure. The range sits in the bar from 1024px and in the filter
+  // sheet below that, so the journey meets whichever the width gives it.
+  test('an amount typed in the range filter is blurred, and stays editable', async ({ page }) => {
     await open(page, '/transactions')
     await figuresLoaded(page)
-    const min = page.getByLabel('Minimum amount')
-    await min.fill('500')
-    // Shown: the check sees the typed amount, so it can catch it hidden.
-    expect((await moneyLeaks(page)).length, 'the range field with amounts shown').toBeGreaterThan(0)
+    await withFilters(page, async (where) => {
+      await where.getByLabel('Minimum amount').fill('500')
+      // Shown: the check sees the typed amount, so it can catch it hidden.
+      expect((await moneyLeaks(page)).length, 'the range field with amounts shown').toBeGreaterThan(0)
+    })
     await hideWithButton(page)
-    await expectNoLeaks(page, 'the amount range in the filter bar')
-    await expect(min).toHaveValue('500')
-    await min.fill('600')
-    await expect(min).toHaveValue('600')
-    await expectNoLeaks(page, 'the amount range after typing')
-
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.getByRole('button', { name: /^Filters/ }).click()
-    const sheet = page.getByRole('dialog', { name: 'Filters' })
-    const max = sheet.getByLabel('Maximum amount')
-    await max.fill('900')
-    await expectNoLeaks(page, 'the amount range in the filter sheet')
-    await expect(max).toHaveValue('900')
+    await withFilters(page, async (where) => {
+      const min = where.getByLabel('Minimum amount')
+      await expectNoLeaks(page, 'the amount range')
+      await expect(min).toHaveValue('500')
+      await min.fill('600')
+      await expect(min).toHaveValue('600')
+      await expectNoLeaks(page, 'the amount range after typing')
+      const max = where.getByLabel('Maximum amount')
+      await max.fill('900')
+      await expectNoLeaks(page, 'the other end of the amount range')
+      await expect(max).toHaveValue('900')
+    })
   })
 
   test('the toggle tooltip stays inside the window and in one piece', async ({ page }) => {
