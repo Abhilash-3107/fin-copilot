@@ -73,8 +73,8 @@ describe('hex ban', () => {
     expect(await hexMessages('export const x = "#ffffff"\n', 'src/lib/fresh.test.js')).toHaveLength(0)
   })
 
-  it('does not apply to a legacy file', async () => {
-    expect(legacyHexFiles.length).toBeGreaterThan(0)
+  // The list is empty once every screen is on tokens; the exemption is only checkable while it has a file.
+  it.skipIf(legacyHexFiles.length === 0)('does not apply to a legacy file', async () => {
     expect(await hexMessages('export const x = "#ffffff"\n', legacyHexFiles[0])).toHaveLength(0)
   })
 })
