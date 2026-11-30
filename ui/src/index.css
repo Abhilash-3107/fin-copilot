@@ -101,7 +101,7 @@
   }
 }
 
-/* Fonts, radii and the old names. Geist is self-hosted (main.jsx imports it): the
+/* Fonts and radii. Geist is self-hosted (main.jsx imports it): the
    app never calls a font CDN. */
 @theme {
   --font-sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -134,14 +134,6 @@
   --color-chart-muted: var(--chart-muted);
   --color-grid: var(--grid);
   --color-axis: var(--axis);
-
-  /* The names this file used before the token layer. Nothing reads them yet; they
-     are deleted in the last part of R5. */
-  --color-bg: var(--ground);
-  --color-elevated: var(--raised);
-  --color-text-primary: var(--ink);
-  --color-text-secondary: var(--muted);
-  --color-accent: var(--hue);
 }
 
 /* z-index, motion and elevation are plain variables with a utility each:

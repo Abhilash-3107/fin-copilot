@@ -130,10 +130,10 @@ describe('token layer wiring', () => {
     for (const key of COLOUR_TOKENS) expect(exposed[`color-${key}`], `--color-${key}`).toBe(`var(--${key})`)
   })
 
-  it('keeps the old theme names alive on the new variables', () => {
+  it('has dropped the names this file used before the token layer', () => {
     const exposed = variables(block(css, '@theme inline {'))
     for (const old of ['bg', 'elevated', 'text-primary', 'text-secondary', 'accent']) {
-      expect(exposed[`color-${old}`], `--color-${old}`).toMatch(/^var\(--[\w-]+\)$/)
+      expect(exposed, `--color-${old}`).not.toHaveProperty(`color-${old}`)
     }
   })
 
