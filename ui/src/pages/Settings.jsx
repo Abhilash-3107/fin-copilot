@@ -308,7 +308,7 @@ export default function Settings() {
   }
 
   return (
-    <Page width="narrow">
+    <Page>
       <PageHeader title="Settings" subtitle="Choose how payments get sorted, and look after your data." />
 
       <Tabs active={tab} onSelect={setTab} />

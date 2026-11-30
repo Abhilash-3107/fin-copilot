@@ -705,10 +705,6 @@ export default function Upload() {
     <Page className="space-y-6">
       <PageHeader title="Add Statement" subtitle="Add your bank statements to your ledger." className="mb-0" />
 
-      {/* The drop zone, what happened to each file, and the lines about what works stay a
-          readable width; the books and the statements below use the whole page. */}
-      <div className="max-w-4xl space-y-6">
-
       {removable && (
         <div className="flex items-start gap-3 rounded-panel border border-warning bg-surface px-4 py-3">
           <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />
@@ -890,8 +886,6 @@ export default function Upload() {
           )}
         </Card>
       )}
-
-      </div>
 
       <BooksGrid
         books={books}

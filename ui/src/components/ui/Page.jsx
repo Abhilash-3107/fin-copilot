@@ -2,9 +2,12 @@ import { useEffect } from 'react'
 import { cx } from './cx.js'
 
 /**
- * Page: the container a screen's content sits in (padding, a readable maximum
- * width, centred). width: 'default' (about 1150px), 'narrow' (about 770px, for
- * forms and settings) or 'full'. It is not the <main> landmark: the app shell owns that.
+ * Page: the container a screen's content sits in. Every screen has the same one
+ * (COLUMN: centred, 1152px with its gutters, so 1088px of content on a wide screen), and the
+ * top bar draws the same COLUMN, so the bar's edges and every block of a page share their
+ * left and right edges. A page has no width of its own. A block that needs a reading width
+ * (Teach Me's card) narrows itself and stays on the left edge. It is not the <main>
+ * landmark: the app shell owns that.
  *
  * PageHeader: the screen's one h1, a subtitle, and the actions on the right.
  * It also names the browser tab "<title> - Finance Copilot" while it is on screen,
@@ -12,11 +15,11 @@ import { cx } from './cx.js'
  * `documentTitle` names the tab differently when the visible title is a greeting or
  * carries a figure. The tab name goes back when the header leaves.
  */
-const WIDTH = { default: 'max-w-6xl', narrow: 'max-w-3xl', full: '' }
+export const COLUMN = 'mx-auto w-full max-w-6xl px-4 sm:px-8'
 
-export function Page({ width = 'default', className, children, ...rest }) {
+export function Page({ className, children, ...rest }) {
   return (
-    <div {...rest} className={cx('mx-auto w-full px-4 py-6 sm:px-8', WIDTH[width], className)}>
+    <div {...rest} className={cx(COLUMN, 'py-6', className)}>
       {children}
     </div>
   )

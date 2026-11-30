@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from '../test/router.jsx'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import TopBar from './TopBar.jsx'
+import { COLUMN } from './ui/Page.jsx'
 import { OPEN_PALETTE_EVENT } from '../lib/shortcuts.js'
 
 // The top bar carries a link home (below md, where the rail's brand is not there).
@@ -59,6 +60,14 @@ describe('TopBar menu', () => {
     expect(button).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(button)
     expect(screen.getByRole('button', { name: 'Show amounts' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('TopBar width', () => {
+  it('sits in the same column as a page, so their edges line up on every screen', () => {
+    const { container } = renderBar()
+    const inner = container.querySelector('header').firstElementChild
+    for (const name of COLUMN.split(' ')) expect(inner.className).toContain(name)
   })
 })
 
