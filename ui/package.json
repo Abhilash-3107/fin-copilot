@@ -12,6 +12,7 @@
     "lint": "eslint . --max-warnings 0"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "~5.2.9",
     "chart.js": "^4.4.4",
     "dayjs": "^1.11.13",
     "lucide-react": "^0.439.0",

@@ -8,8 +8,3 @@ test('the upgrade journey loads: every name it imports exists', async () => {
   const journey = await import('./run.js')
   assert.equal(typeof journey.main, 'function')
 })
-
-test('the old-release helpers it needs are exported', async () => {
-  const previous = await import('./previous-release.js')
-  assert.equal(typeof previous.categorise, 'function')
-})

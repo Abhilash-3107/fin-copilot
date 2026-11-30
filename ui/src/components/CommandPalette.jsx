@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Search, LayoutDashboard, List, ClipboardCheck, Layers,
@@ -9,9 +10,10 @@ import { api } from '../lib/api.js'
 import Amount from './Amount.jsx'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { useLedger } from '../contexts/LedgerContext.jsx'
-import { useDialog } from '../lib/useDialog.js'
+import { topDialog, useDialog } from '../lib/useDialog.js'
 import { ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { OPEN_PALETTE_EVENT, PALETTE_KEY } from '../lib/shortcuts.js'
+import { Kbd } from './ui'
 
 // Static destinations, always searchable by label.
 const PAGES = [
@@ -80,6 +82,10 @@ function Palette({ onClose }) {
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const dialog = useDialog({ onCancel: onClose })
+  // Opened over a modal dialog (a payment's drawer), the page behind is inert and so is
+  // anything drawn there: the palette goes inside that dialog, and Escape closes it first.
+  // Taken once, before this palette registers itself as the top dialog.
+  const [host] = useState(topDialog)
 
   // Debounced fetch across payments, people and groups.
   useEffect(() => {
@@ -176,18 +182,18 @@ function Palette({ onClose }) {
   const optionId = i => `${listId}-${i}`
   let lastKind = null
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-start justify-center pt-[12vh] bg-black/50" onClick={onClose}>
+  const overlay = (
+    <div className="fixed inset-0 z-modal flex items-start justify-center bg-black/60 px-4 pt-[12vh]" onClick={onClose}>
       <div
         {...dialog}
         role="dialog"
         aria-modal="true"
         aria-label="Search"
-        className="w-[36rem] max-w-[92vw] bg-[#13151f] border border-[#2d3148] rounded-xl shadow-2xl overflow-hidden outline-none"
+        className="w-[36rem] max-w-full overflow-hidden rounded-panel border border-border bg-raised shadow-dialog outline-none"
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-[#2d3148]">
-          <Search size={16} className="text-[#94a3b8]" />
+        <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+          <Search size={16} aria-hidden="true" className="text-muted" />
           <input
             data-autofocus
             value={query}
@@ -200,19 +206,19 @@ function Palette({ onClose }) {
             aria-autocomplete="list"
             aria-activedescendant={items.length ? optionId(Math.min(active, items.length - 1)) : undefined}
             aria-label="Search"
-            className="flex-1 bg-transparent outline-none text-sm text-[#e2e8f0] placeholder:text-[#94a3b8]"
+            className="flex-1 bg-transparent text-sm text-ink outline-none"
           />
-          <kbd className="text-[10px] text-[#94a3b8] border border-[#2d3148] rounded px-1.5 py-0.5">esc</kbd>
+          <Kbd>Esc</Kbd>
         </div>
 
         <div id={listId} role="listbox" aria-label="Results" className="max-h-[52vh] overflow-y-auto py-1">
           {failed && (
-            <p className="flex items-center justify-center gap-2 px-4 py-3 text-xs text-[#fca5a5]" role="status">
+            <p className="flex items-center justify-center gap-2 px-4 py-3 text-xs text-negative" role="status">
               Couldn't search just now.
               <button
                 type="button"
                 onClick={() => setAttempt(n => n + 1)}
-                className="underline underline-offset-2 hover:text-white"
+                className="rounded-control underline underline-offset-2 hover:text-ink"
               >
                 Retry
               </button>
@@ -220,7 +226,7 @@ function Palette({ onClose }) {
           )}
           {items.length === 0 ? (
             !failed && (
-              <p className="px-4 py-6 text-sm text-[#94a3b8] text-center">
+              <p className="px-4 py-6 text-center text-sm text-muted">
                 {query.trim() ? 'No matches.' : 'Type to search.'}
               </p>
             )
@@ -232,7 +238,7 @@ function Palette({ onClose }) {
               return (
                 <div key={item.key} role="presentation">
                   {showHeader && (
-                    <p role="presentation" className="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
+                    <p role="presentation" className="px-4 pb-1 pt-2 text-xs text-muted">
                       {GROUP_TITLES[item.kind]}
                     </p>
                   )}
@@ -242,13 +248,13 @@ function Palette({ onClose }) {
                     aria-selected={i === active}
                     onClick={() => runItem(item)}
                     onMouseEnter={() => setActive(i)}
-                    className={`w-full flex items-center gap-3 px-4 py-2 text-left cursor-pointer transition-colors ${
-                      i === active ? 'bg-[#1e2440]' : 'hover:bg-[#1a1d27]'
+                    className={`flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left transition-colors duration-fast ${
+                      i === active ? 'bg-active' : ''
                     }`}
                   >
-                    <Icon size={15} className="text-[#94a3b8] shrink-0" />
-                    <span className="text-sm text-[#e2e8f0] flex-1 truncate">{item.label}</span>
-                    {item.meta && <span className="text-xs text-[#94a3b8] shrink-0 tabular-nums">{item.meta}</span>}
+                    <Icon size={16} aria-hidden="true" className="shrink-0 text-muted" />
+                    <span className="flex-1 truncate text-sm text-ink">{item.label}</span>
+                    {item.meta && <span className="num shrink-0 text-xs text-muted">{item.meta}</span>}
                   </div>
                 </div>
               )
@@ -258,4 +264,5 @@ function Palette({ onClose }) {
       </div>
     </div>
   )
+  return host ? createPortal(overlay, host) : overlay
 }

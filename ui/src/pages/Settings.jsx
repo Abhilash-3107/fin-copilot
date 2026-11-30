@@ -9,30 +9,13 @@ import DataSettings from '../components/DataSettings.jsx'
 import CategorySettings from '../components/CategorySettings.jsx'
 import UserRules from '../components/UserRules.jsx'
 import ReviewPolicies from '../components/ReviewPolicies.jsx'
-import InlineError from '../components/InlineError.jsx'
+import {
+  Button, Card, DataTable, EmptyState, IconButton, InlineError, Page, PageHeader, Skeleton, Switch,
+} from '../components/ui'
+import { cx } from '../components/ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { couldnt } from '../lib/errors.js'
-
-function Toggle({ checked, disabled, onChange }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
-        checked ? 'bg-[#6366f1]' : 'bg-[#2d3148]'
-      }`}
-    >
-      <span
-        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-6' : 'translate-x-1'
-        }`}
-      />
-    </button>
-  )
-}
 
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
@@ -61,75 +44,83 @@ function RememberedPayees() {
     }
   }
 
+  const columns = [
+    {
+      key: 'payee',
+      header: 'Payee',
+      stackRole: 'title',
+      cell: r => (
+        <span>
+          <Link to={txnFilterPath({ payeeKeys: [r.counterparty_key] })} className="rounded-control hover:underline">
+            {r.payee}
+          </Link>
+          {r.direction === 'credit' && <span className="ml-2 text-xs text-muted">money in</span>}
+        </span>
+      ),
+    },
+    {
+      key: 'category',
+      header: 'Category',
+      className: 'whitespace-nowrap',
+      // One element, so a phone's stacked row keeps "Housing › Rent" together.
+      cell: r => (
+        <span>
+          {r.category}
+          {r.subcategory && <span className="text-muted"> › {r.subcategory}</span>}
+        </span>
+      ),
+    },
+    {
+      key: 'support',
+      header: 'Sorted this way',
+      align: 'right',
+      className: 'whitespace-nowrap text-muted',
+      cell: r => `${r.support} of ${r.total} ${r.total === 1 ? 'time' : 'times'}`,
+    },
+    {
+      // Beside the payee on a phone's stacked row.
+      key: 'remove',
+      header: 'Remove',
+      align: 'right',
+      stackRole: 'end',
+      cell: r => (
+        <IconButton
+          size="sm"
+          variant="danger"
+          icon={X}
+          label={`Stop sorting ${r.payee} on its own`}
+          onClick={() => dismiss(r)}
+          disabled={dismissing === ruleId(r)}
+        />
+      ),
+    },
+  ]
+
   return (
-    <div>
-      <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Remembered payees</h2>
-      <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+    <section aria-labelledby="remembered-title">
+      <h2 id="remembered-title" className="mb-1 text-base font-medium text-ink">Remembered payees</h2>
+      <p className="mb-3 max-w-xl text-sm text-muted">
         When you sort a payee the same way enough times, Finance Copilot sorts its
         payments for you, no AI needed. This list follows your sorting: sort a payee
         differently to change one. Remove (×) one to stop it - useful once you've added
         that person to People and they're handled there.
       </p>
 
-      <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-hidden">
-        {error ? (
-          <InlineError what="your remembered payees" error={error} onRetry={reload} className="m-3" />
-        ) : data == null ? (
-          <p className="px-5 py-4 text-sm text-[#94a3b8]">Loading…</p>
-        ) : rules.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-[#94a3b8]">
-            No remembered payees yet. As you sort payments in Teach Me, payees you sort
-            the same way again and again will show up here.
-          </p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-[#94a3b8] border-b border-[#2d3148]">
-                <th className="font-medium px-5 py-2.5">Payee</th>
-                <th className="font-medium px-5 py-2.5">Category</th>
-                <th className="font-medium px-5 py-2.5 text-right">Sorted this way</th>
-                <th className="font-medium px-5 py-2.5 w-10"><span className="sr-only">Remove</span></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#2d3148]">
-              {rules.map(r => (
-                <tr key={ruleId(r)}>
-                  <td className="px-5 py-3 text-[#e2e8f0]">
-                    <Link
-                      to={txnFilterPath({ payeeKeys: [r.counterparty_key] })}
-                      className="hover:text-[#a5b4fc] transition-colors"
-                    >
-                      {r.payee}
-                    </Link>
-                    {r.direction === 'credit' && (
-                      <span className="text-[#94a3b8] ml-2 text-xs">money in</span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3 text-[#cbd5e1] whitespace-nowrap">
-                    {r.category}
-                    {r.subcategory && <span className="text-[#94a3b8]"> › {r.subcategory}</span>}
-                  </td>
-                  <td className="px-5 py-3 text-right text-[#94a3b8] tabular-nums whitespace-nowrap">
-                    {r.support} of {r.total} {r.total === 1 ? 'time' : 'times'}
-                  </td>
-                  <td className="px-2 py-3 text-right">
-                    <button
-                      onClick={() => dismiss(r)}
-                      disabled={dismissing === ruleId(r)}
-                      title="Stop sorting this payee on its own"
-                      aria-label={`Stop sorting ${r.payee} on its own`}
-                      className="text-[#94a3b8] hover:text-[#f87171] transition-colors disabled:opacity-40"
-                    >
-                      <X size={15} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </div>
+      {error ? (
+        <InlineError what="your remembered payees" error={error} onRetry={reload} />
+      ) : data == null ? (
+        <Skeleton lines={3} label="Loading your remembered payees" />
+      ) : rules.length === 0 ? (
+        <EmptyState
+          title="No remembered payees yet"
+          description="As you sort payments in Teach Me, payees you sort the same way again and again will show up here."
+        />
+      ) : (
+        <Card padded={false} className="overflow-hidden">
+          <DataTable caption="Remembered payees" columns={columns} rows={rules} rowKey={ruleId} stackBelow />
+        </Card>
+      )}
+    </section>
   )
 }
 
@@ -157,46 +148,42 @@ function WhenToAskYou({ devMode, threshold, onSave }) {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">When to ask you</h2>
-        <p className="text-xs text-[#94a3b8] mb-4 leading-relaxed max-w-xl">
+      <section aria-labelledby="ask-title">
+        <h2 id="ask-title" className="mb-1 text-base font-medium text-ink">When to ask you</h2>
+        <p className="mb-4 max-w-xl text-sm text-muted">
           When a guess is less sure than this, the payment waits for you in Teach Me.
           Guesses at or above it are accepted on their own. Raise it to be asked more
           often, lower it to be asked less.
         </p>
-        <div className="bg-[#13151f] border border-[#2d3148] rounded-xl px-5 py-5">
-          <div className="flex items-center gap-4">
+        <Card>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <input
               type="range"
               min="0.5" max="0.99" step="0.01"
               value={value}
               onChange={e => setValue(parseFloat(e.target.value))}
               aria-label="Ask you about guesses less sure than this"
-              className="flex-1 accent-[#6366f1]"
+              className="min-w-48 flex-1 accent-primary"
             />
-            <span className="w-24 text-right tabular-nums text-lg font-semibold text-[#e2e8f0]">
+            <span className="num w-24 text-right text-base font-medium text-ink">
               {Math.round(value * 100)}% sure
             </span>
-            <button
-              onClick={save}
-              disabled={!dirty || saving}
-              className="bg-[#4f46e5] text-white px-4 py-1.5 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
-            >
+            <Button variant="primary" onClick={save} disabled={!dirty || saving}>
               {saving ? 'Saving…' : 'Save'}
-            </button>
+            </Button>
           </div>
           {dirty && (
-            <p className="text-[11px] text-[#f59e0b] mt-2">
+            <p className="mt-2 text-xs text-warning">
               {devMode ? `Preview below reflects ${Math.round(value * 100)}% - not saved yet.` : 'Not saved yet.'}
             </p>
           )}
-        </div>
-      </div>
+        </Card>
+      </section>
 
       {devMode ? (
         <DeveloperInsights threshold={value} />
       ) : (
-        <p className="text-xs text-[#94a3b8] max-w-xl">
+        <p className="max-w-xl text-sm text-muted">
           Turn on Developer mode (General tab) to preview which payments this setting
           would ask you about.
         </p>
@@ -216,6 +203,49 @@ const TABS = [
   { id: 'rules', label: 'Rules', icon: BookOpen },
   { id: 'data', label: 'Data', icon: Database },
 ]
+
+// The tab row is a tablist: one tab stop (the selected tab), the arrow keys move between
+// the tabs, Home and End jump to the ends, and Enter or Space opens the one with focus.
+// A tab that fetches is not opened by passing over it, so the arrows only move focus.
+function Tabs({ active, onSelect }) {
+  const refs = useRef({})
+  function onKeyDown(event) {
+    const at = TABS.findIndex(t => t.id === document.activeElement?.dataset.tab)
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[event.key]
+    if (to === undefined || at < 0) return
+    event.preventDefault()
+    refs.current[TABS[(to + TABS.length) % TABS.length].id]?.focus()
+  }
+  return (
+    <div role="tablist" aria-label="Settings" onKeyDown={onKeyDown} className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
+      {TABS.map(t => {
+        const Icon = t.icon
+        const selected = active === t.id
+        return (
+          <button
+            key={t.id}
+            ref={node => { refs.current[t.id] = node }}
+            type="button"
+            role="tab"
+            id={`settings-tab-${t.id}`}
+            data-tab={t.id}
+            aria-selected={selected}
+            aria-controls="settings-panel"
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onSelect(t.id)}
+            className={cx(
+              '-mb-px inline-flex items-center gap-1.5 whitespace-nowrap rounded-t-control border-b-2 px-3 py-2 text-sm transition-colors duration-base pointer-coarse:min-h-11',
+              selected ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
+            )}
+          >
+            <Icon size={16} aria-hidden="true" />
+            {t.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
 export default function Settings() {
   const toast = useToast()
@@ -278,77 +308,64 @@ export default function Settings() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto w-full px-4 py-6">
-      <h1 className="text-lg font-semibold text-[#e2e8f0] mb-1">Settings</h1>
-      <p className="text-sm text-[#94a3b8] mb-5">Choose how payments get sorted, and look after your data.</p>
+    <Page>
+      <PageHeader title="Settings" subtitle="Choose how payments get sorted, and look after your data." />
 
-      {/* Tabs */}
-      <div className="flex gap-1 border-b border-[#2d3148] mb-6 overflow-x-auto">
-        {TABS.map(t => {
-          const Icon = t.icon
-          const active = tab === t.id
-          return (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`flex items-center gap-1.5 px-3 py-2 text-sm border-b-2 -mb-px transition-colors whitespace-nowrap ${
-                active
-                  ? 'border-[#6366f1] text-[#e2e8f0]'
-                  : 'border-transparent text-[#94a3b8] hover:text-[#e2e8f0]'
-              }`}
-            >
-              <Icon size={14} />
-              {t.label}
-            </button>
-          )
-        })}
-      </div>
+      <Tabs active={tab} onSelect={setTab} />
 
-      {loading ? (
-        <p className="text-sm text-[#94a3b8]">Loading…</p>
-      ) : (
-        <>
-          {tab === 'general' && configError && configFailed}
-          {tab === 'general' && !configError && (
-            <div className="bg-[#13151f] border border-[#2d3148] rounded-xl divide-y divide-[#2d3148]">
-              <div className="flex items-center justify-between gap-6 px-5 py-4">
-                <div>
-                  <p className="text-sm font-medium text-[#e2e8f0]">Developer mode</p>
-                  <p className="text-xs text-[#94a3b8] mt-0.5 leading-relaxed">
-                    Show how each payment was sorted - the similar payments it was compared
-                    with, the scores, the model's explanation, and a summary of recent runs
-                    in the Teach Me tab. This is always recorded, so turning it on also
-                    explains payments sorted earlier.
-                  </p>
+      <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${tab}`}>
+        {loading ? (
+          <Skeleton lines={3} label="Loading your settings" />
+        ) : (
+          <>
+            {tab === 'general' && configError && configFailed}
+            {tab === 'general' && !configError && (
+              <Card>
+                <div className="flex items-start justify-between gap-6">
+                  <div>
+                    <h2 id="dev-title" className="text-sm font-medium text-ink">Developer mode</h2>
+                    <p id="dev-description" className="mt-1 text-sm text-muted">
+                      Show how each payment was sorted - the similar payments it was compared
+                      with, the scores, the model's explanation, and a summary of recent runs
+                      in the Teach Me tab. This is always recorded, so turning it on also
+                      explains payments sorted earlier.
+                    </p>
+                  </div>
+                  <Switch
+                    aria-labelledby="dev-title"
+                    aria-describedby="dev-description"
+                    checked={devMode}
+                    disabled={saving}
+                    onChange={event => setDev(event.target.checked)}
+                  />
                 </div>
-                <Toggle checked={devMode} disabled={saving} onChange={setDev} />
+              </Card>
+            )}
+
+            {tab === 'ai' && <ModelSettings />}
+
+            {tab === 'teach' && configError && configFailed}
+            {tab === 'teach' && !configError && (
+              <WhenToAskYou devMode={devMode} threshold={threshold} onSave={saveThreshold} />
+            )}
+
+            {tab === 'categories' && <CategorySettings />}
+
+            {tab === 'rules' && (
+              <div className="space-y-8">
+                <UserRules />
+                <ReviewPolicies />
+                <RememberedPayees />
               </div>
-            </div>
-          )}
+            )}
 
-          {tab === 'ai' && <ModelSettings />}
-
-          {tab === 'teach' && configError && configFailed}
-          {tab === 'teach' && !configError && (
-            <WhenToAskYou devMode={devMode} threshold={threshold} onSave={saveThreshold} />
-          )}
-
-          {tab === 'categories' && <CategorySettings />}
-
-          {tab === 'rules' && (
-            <div className="space-y-8">
-              <UserRules />
-              <ReviewPolicies />
-              <RememberedPayees />
-            </div>
-          )}
-
-          {tab === 'data' && <DataSettings />}
-        </>
-      )}
+            {tab === 'data' && <DataSettings />}
+          </>
+        )}
+      </div>
       {version && (
-        <p className="mt-8 text-xs text-[#94a3b8]">Finance Copilot v{version}</p>
+        <p className="mt-8 text-xs text-muted">Finance Copilot v{version}</p>
       )}
-    </div>
+    </Page>
   )
 }

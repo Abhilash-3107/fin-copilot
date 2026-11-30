@@ -1,40 +1,36 @@
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  Chart as ChartJS, CategoryScale, LinearScale,
-  PointElement, LineElement, Tooltip as ChartTooltip, Filler,
-} from 'chart.js'
-import { Line } from 'react-chartjs-2'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
-import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
 import PeriodPicker from '../components/PeriodPicker.jsx'
 import AccountFilter from '../components/AccountFilter.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
-import InlineError from '../components/InlineError.jsx'
 import { useLoad } from '../lib/useLoad.js'
-import Amount, { Percent, useMoney } from '../components/Amount.jsx'
+import Amount, { Percent } from '../components/Amount.jsx'
+import BalanceChart from '../components/BalanceChart.jsx'
+import Block from '../components/Block.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
-import Tooltip from '../components/Tooltip.jsx'
-import Delta, { tileDelta } from '../components/Delta.jsx'
+import {
+  Button, Card, EmptyState, InlineError, Page, PageHeader, Pill, Section, Skeleton, Stat, Tooltip,
+} from '../components/ui'
+import { cx } from '../components/ui/cx.js'
+import { tileDelta } from '../lib/tileDelta.js'
 import { coverageLabel, isInProgress, comparisonLabel, comparisonNoteLabel, insightsPath, shortAccountsLabel } from '../lib/period.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { annotationSummary, summaryDuration } from '../lib/annotationSummary.js'
 import { count } from '../lib/plural.js'
 import {
   FilePlus2, TrendingUp, HelpCircle,
-  CheckCircle2, CalendarClock, ArrowRight, Sparkles,
+  CheckCircle2, ArrowRight, Sparkles,
 } from 'lucide-react'
 import { couldnt } from '../lib/errors.js'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ChartTooltip, Filler)
-
-const card = 'bg-[#13151f] border border-[#2d3148] rounded-xl'
-const cardTitle = 'text-xs font-semibold uppercase tracking-wider text-[#94a3b8]'
+// A row that goes somewhere: the whole row is the link, so it reads and acts as one.
+const ROW_LINK = 'flex items-center gap-3 px-5 py-3 transition-colors duration-base hover:bg-raised'
 
 function ordinal(n) {
   const rest = n % 100
@@ -43,7 +39,7 @@ function ordinal(n) {
 }
 
 // The one sentence the page exists for: how the month went, in plain words.
-// Tone (color + verb) carries the judgment so no chart-reading is needed.
+// Tone (colour + verb) carries the judgment so no chart-reading is needed.
 // "Kept" is the server's verdict.kept (In - Out - Invested), the same figure
 // as the Kept tile and Money Map; what was invested is said next to it.
 function VerdictHero({ verdict, period }) {
@@ -51,51 +47,53 @@ function VerdictHero({ verdict, period }) {
   const monthName = dayjs(period.month).format('MMMM')
   const when = isInProgress(period) ? `${monthName} so far` : monthName
   const tone = rate == null
-    ? { color: '#94a3b8' }
+    ? 'text-muted'
     : rate >= 0.2
-      ? { color: '#34d399' }
+      ? 'text-positive'
       : rate >= 0
-        ? { color: '#fbbf24' }
-        : { color: '#f87171' }
+        ? 'text-warning'
+        : 'text-negative'
+  const figure = 'font-bold'
   const investedNote = invested > 0 && (
     <>
       {', and invested '}
-      <Amount value={invested} decimals={0} className="font-semibold tabular-nums" />
+      <Amount value={invested} decimals={0} className={figure} />
     </>
   )
-  return (
-    <div className={`${card} relative overflow-hidden p-6`}>
-      <div
-        className="absolute inset-x-0 top-0 h-1"
-        style={{ background: `linear-gradient(90deg, #6366f1, ${tone.color})` }}
-      />
-      {verdict.money_in <= 0 ? (
-        <p className="text-xl text-[#e2e8f0]">
-          No money came in during {when} - here is where it went.
-        </p>
-      ) : kept >= 0 ? (
-        <p className="text-xl leading-relaxed text-[#e2e8f0]">
-          In {when}, you kept{' '}
-          <Amount value={kept} decimals={0} className="font-semibold tabular-nums" />
-          {rate != null && (
-            <>
-              {' '}-{' '}
-              <Percent value={rate} className="font-semibold" style={{ color: tone.color }} />
-              {' of what came in'}
-            </>
-          )}
-          {investedNote}.
-        </p>
-      ) : (
-        <p className="text-xl leading-relaxed text-[#e2e8f0]">
-          In {when}, you spent{' '}
-          <Amount value={Math.abs(kept)} decimals={0} className="font-semibold tabular-nums" />
-          {' more than came in'}
-          {investedNote}.
-        </p>
+  return verdict.money_in <= 0 ? (
+    <p className="text-base">
+      No money came in during {when} - here is where it went.
+    </p>
+  ) : kept >= 0 ? (
+    <p className="text-base">
+      In {when}, you kept{' '}
+      <Amount value={kept} decimals={0} className={figure} />
+      {rate != null && (
+        <>
+          {' '}-{' '}
+          <Percent value={rate} className={cx(figure, tone)} />
+          {' of what came in'}
+        </>
       )}
-    </div>
+      {investedNote}.
+    </p>
+  ) : (
+    <p className="text-base">
+      In {when}, you spent{' '}
+      <Amount value={Math.abs(kept)} decimals={0} className={figure} />
+      {' more than came in'}
+      {investedNote}.
+    </p>
   )
+}
+
+// A tile that is also the way into Money Map. The sections of a verdict strip are cells
+// of one container: the hairlines come from its 1px gaps, so a tile is bare (no edge of its own) and only paints the ground the hairlines show round.
+const CELL = 'bg-surface transition-colors duration-base hover:bg-raised'
+
+function StatCell({ hint, ...stat }) {
+  const tile = <Stat as={Link} to="/insights" bare className={CELL} {...stat} />
+  return hint ? <Tooltip content={hint} className="block h-full w-full">{tile}</Tooltip> : tile
 }
 
 // A freshly imported month has no annotations, so every insight the page
@@ -107,60 +105,25 @@ function SetupStage({ annotation, verdict, month, annotating, onSort }) {
   const many = annotation.total !== 1
   return (
     <>
-      <div className={`${card} relative overflow-hidden p-6`}>
-        <div
-          className="absolute inset-x-0 top-0 h-1"
-          style={{ background: 'linear-gradient(90deg, #6366f1, #a78bfa)' }}
-        />
-        <p className="text-xl leading-relaxed text-[#e2e8f0]">
+      <Card>
+        <p className="text-base">
           {count(annotation.total, 'payment')} from {dayjs(month).format('MMMM')} {many ? 'are' : 'is'} in.
         </p>
-        <p className="mt-1 text-sm text-[#94a3b8]">
+        <p className="mt-1 text-sm text-muted">
           They aren't sorted yet - sort them to see the full picture.
         </p>
-        <button
-          onClick={onSort}
-          disabled={annotating}
-          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#7c3aed] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#6d28d9] disabled:cursor-default disabled:opacity-60"
-        >
-          <Sparkles size={15} /> {annotating ? 'Sorting…' : 'Sort payments'}
-        </button>
-      </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {[['In', verdict.money_in], ['Out', verdict.money_out]].map(([label, value]) => (
-          <div key={label} className={`${card} p-4`}>
-            <p className={cardTitle}>{label}</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-[#e2e8f0]">
-              <Amount value={value} decimals={0} />
-            </p>
-          </div>
-        ))}
-      </div>
+        <Button variant="primary" icon={Sparkles} loading={annotating} onClick={onSort} className="mt-4">
+          {annotating ? 'Sorting…' : 'Sort payments'}
+        </Button>
+      </Card>
+      <Card padded={false} className="overflow-hidden">
+        <div className="grid grid-cols-1 gap-px bg-rule sm:grid-cols-2">
+          {[['In', verdict.money_in], ['Out', verdict.money_out]].map(([label, value]) => (
+            <Stat key={label} label={label} value={<Amount value={value} decimals={0} />} bare className="bg-surface" />
+          ))}
+        </div>
+      </Card>
     </>
-  )
-}
-
-function StatTile({ label, value, delta, vs, goodWhenDown, sub, hint }) {
-  const body = (
-    <Link to="/insights" className={`${card} group block h-full p-4 transition-colors hover:border-[#6366f1]`}>
-      <p className={cardTitle}>{label}</p>
-      <p className="mt-1 text-xl font-semibold tabular-nums text-[#e2e8f0]">
-        <Amount value={value} decimals={0} />
-      </p>
-      {delta != null && (
-        <p className="mt-1 text-xs">
-          <Delta delta={delta} label={vs} goodWhenDown={goodWhenDown} />
-        </p>
-      )}
-      {sub && <p className="mt-0.5 text-xs text-[#94a3b8]">{sub}</p>}
-    </Link>
-  )
-  return hint ? (
-    <Tooltip content={hint} className="block h-full w-full">
-      {body}
-    </Tooltip>
-  ) : (
-    body
   )
 }
 
@@ -169,43 +132,34 @@ function StatTile({ label, value, delta, vs, goodWhenDown, sub, hint }) {
 // reward ("all caught up"), not blank space.
 function AttentionList({ items, countsError, onRetryCounts }) {
   return (
-    <div className={`${card} overflow-hidden`}>
-      <p className={`${cardTitle} px-4 py-3 border-b border-[#2d3148]`}>Needs your attention</p>
+    <Block title="Needs your attention" className="h-full">
       {countsError && (
         <InlineError
           what="the guesses waiting in Teach Me" error={countsError} onRetry={onRetryCounts}
-          className="m-3"
+          className="m-4"
         />
       )}
       {items.length === 0 && countsError ? null : items.length === 0 ? (
-        <div className="flex items-center gap-3 px-4 py-6">
-          <CheckCircle2 size={20} className="shrink-0 text-emerald-400" />
-          <p className="text-sm text-[#94a3b8]">All caught up - nothing needs you right now.</p>
+        <div className="flex items-center gap-3 px-5 pb-5 pt-2">
+          <CheckCircle2 size={20} aria-hidden="true" className="shrink-0 text-positive" />
+          <p className="text-sm text-muted">All caught up - nothing needs you right now.</p>
         </div>
       ) : (
         <ul>
           {items.map(item => (
-            <li key={item.key} className="border-b border-[#1a1d27] last:border-0">
-              <Link
-                to={item.to}
-                className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#1a1d27]"
-              >
-                <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                  style={{ backgroundColor: `${item.color}1f`, color: item.color }}
-                >
-                  <item.icon size={16} />
-                </span>
-                <span className="min-w-0 flex-1 text-sm text-[#e2e8f0]">{item.text}</span>
-                <span className="hidden shrink-0 items-center gap-1 text-xs text-[#818cf8] group-hover:text-[#a5b4fc] sm:flex">
-                  {item.cta} <ArrowRight size={13} />
+            <li key={item.key} className="border-t border-rule">
+              <Link to={item.to} className={cx(ROW_LINK, 'group')}>
+                <item.icon size={16} aria-hidden="true" className="shrink-0 text-muted" />
+                <span className="min-w-0 flex-1 text-sm text-ink">{item.text}</span>
+                <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-ink sm:flex">
+                  {item.cta} <ArrowRight size={14} aria-hidden="true" />
                 </span>
               </Link>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </Block>
   )
 }
 
@@ -213,83 +167,25 @@ function AttentionList({ items, countsError, onRetryCounts }) {
 // shows across all months, narrowed here to how the balance moved through this
 // one. The full multi-month view lives on Money Map.
 function BalanceCard({ balance, month }) {
-  const { hidden } = usePrivacy()
   const { multiple, accountId } = useLedger()
-  const { money, tick } = useMoney()
   const start = dayjs(month).startOf('month').format('YYYY-MM-DD')
   const end = dayjs(month).endOf('month').format('YYYY-MM-DD')
   const points = balance.series.filter(p => p.date >= start && p.date <= end)
-  const data = {
-    labels: points.map(p => p.date),
-    datasets: [{
-      data: points.map(p => p.balance),
-      borderColor: '#6366f1',
-      backgroundColor: 'rgba(99,102,241,0.12)',
-      fill: true,
-      tension: 0.3,
-      pointRadius: 0,
-      pointHitRadius: 12,
-      borderWidth: 2,
-    }],
-  }
-  const options = {
-    responsive: true,
-    maintainAspectRatio: false,
-    interaction: { mode: 'index', intersect: false },
-    plugins: {
-      tooltip: {
-        backgroundColor: '#1e2235', titleColor: '#e2e8f0', bodyColor: '#94a3b8',
-        borderColor: '#2d3148', borderWidth: 1, displayColors: false,
-        callbacks: {
-          title: items => dayjs(items[0].label).format('D MMM YYYY'),
-          label: item => money(item.raw, { decimals: 0 }),
-        },
-      },
-    },
-    scales: {
-      x: {
-        ticks: {
-          color: '#94a3b8', font: { size: 11 }, maxTicksLimit: 6,
-          callback(value) {
-            return dayjs(this.getLabelForValue(value)).format('D MMM')
-          },
-        },
-        grid: { display: false },
-      },
-      y: {
-        ticks: {
-          color: '#94a3b8', font: { size: 11 }, maxTicksLimit: 5,
-          callback: tick,
-        },
-        grid: { color: '#1e2235' },
-      },
-    },
-  }
+  const empty = balance.no_balances
+    ? 'These statements have no running balance to chart.'
+    : balance.account
+      ? `${points.length === 1 ? 'Only one balance reading for' : 'No balance for'} ${balance.account} in ${dayjs(month).format('MMMM YYYY')}`
+      : 'Balance history appears once statements are imported'
   return (
-    <Link to="/insights" className={`${card} group flex flex-col p-4 transition-colors hover:border-[#6366f1]`}>
-      <div className="flex items-baseline justify-between mb-3">
-        <p className={cardTitle}>Balance over time</p>
-        {balance.account && (
-          <span className="text-xs text-[#94a3b8]">
-            {/* With every account selected the line is still one account's, never a sum. */}
-            {multiple && !accountId ? `Showing ${balance.account}` : balance.account}
-          </span>
-        )}
-      </div>
-      <div className={`h-52 flex-1 ${hidden ? 'blur-[6px] select-none' : ''}`}>
-        {points.length > 1 ? (
-          <Line data={data} options={options} />
-        ) : (
-          <div className="flex h-full min-h-52 items-center justify-center px-4 text-center text-sm text-[#94a3b8]">
-            {balance.no_balances
-              ? 'These statements have no running balance to chart.'
-              : balance.account
-                ? `${points.length === 1 ? 'Only one balance reading for' : 'No balance for'} ${balance.account} in ${dayjs(month).format('MMMM YYYY')}`
-                : 'Balance history appears once statements are imported'}
-          </div>
-        )}
-      </div>
-    </Link>
+    <Section
+      className="h-full"
+      title="Balance over time"
+      // With every account selected the line is still one account's, never a sum.
+      meta={balance.account && (multiple && !accountId ? `Showing ${balance.account}` : balance.account)}
+      actions={<Link to="/insights" className="text-sm font-medium text-ink underline-offset-4 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">Money Map</Link>}
+    >
+      <BalanceChart points={points} account={balance.account} axis="day" empty={empty} className="h-44" />
+    </Section>
   )
 }
 
@@ -312,17 +208,13 @@ function CommittedCard({ recurring, summary }) {
   const shown = committed.slice(0, 5)
   const rest = committed.slice(5)
   return (
-    <div className={`${card} overflow-hidden`}>
-      <div className="flex items-baseline justify-between px-4 py-3 border-b border-[#2d3148]">
-        <p className={cardTitle}>Spoken for each month</p>
-        {committed.length > 0 && (
-          <p className="text-sm font-semibold tabular-nums text-[#e2e8f0]">
-            <Amount value={summary.monthly_total} decimals={0} />
-          </p>
-        )}
-      </div>
+    <Block
+      title="Spoken for each month"
+      meta={committed.length > 0 && <Amount value={summary.monthly_total} decimals={0} className="font-medium text-ink" />}
+      className="flex h-full flex-col"
+    >
       {committed.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-[#94a3b8]">
+        <p className="px-5 pb-4 text-sm text-muted">
           No monthly commitments spotted yet - they show up after a few months of statements.
         </p>
       ) : (
@@ -330,39 +222,34 @@ function CommittedCard({ recurring, summary }) {
           {shown.map(r => (
             <li
               key={`${r.name}-${r.amount}`}
-              className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm border-b border-[#1a1d27] last:border-0"
+              className="flex items-baseline justify-between gap-3 border-t border-rule px-5 py-2.5 text-sm"
             >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <CalendarClock size={14} className="shrink-0 text-[#94a3b8]" />
-                <span className="truncate text-[#e2e8f0]">{r.name}</span>
-                <span className="hidden text-xs text-[#94a3b8] sm:inline">
+              <span className="min-w-0">
+                <span className="block truncate text-ink">{r.name}</span>
+                <span className="block text-xs text-muted">
                   {r.units > 1
                     ? `${r.units} ${r.category === 'Investments' ? 'SIPs' : 'charges'}`
                     : `around the ${ordinal(dayjs(r.last_date).date())}`}
                 </span>
-              </div>
-              <span className="tabular-nums text-[#94a3b8]">
-                <Amount value={r.amount} decimals={0} />
               </span>
+              <Amount value={r.amount} decimals={0} className="text-ink" />
             </li>
           ))}
           {rest.length > 0 && (
-            <li className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-              <span className="text-[#94a3b8]">and {rest.length} more</span>
-              <span className="tabular-nums text-[#94a3b8]">
-                <Amount value={rest.reduce((sum, r) => sum + r.amount, 0)} decimals={0} />
-              </span>
+            <li className="flex items-baseline justify-between gap-3 border-t border-rule px-5 py-2.5 text-sm text-muted">
+              <span>and {rest.length} more</span>
+              <Amount value={rest.reduce((sum, r) => sum + r.amount, 0)} decimals={0} />
             </li>
           )}
         </ul>
       )}
       <Link
         to="/insights"
-        className="block border-t border-[#2d3148] px-4 py-2.5 text-xs text-[#818cf8] hover:text-[#a5b4fc]"
+        className="mt-auto block border-t border-border px-5 py-3 text-sm font-medium text-ink transition-colors duration-base hover:bg-raised"
       >
         All subscriptions and SIPs on Money Map →
       </Link>
-    </div>
+    </Block>
   )
 }
 
@@ -376,51 +263,44 @@ function TopSpendingCard({ categories, breakdown, month }) {
   const rest = [...categories.slice(3).map(c => c.net), ...breakdown.extras.map(e => e.total)]
   const maxNet = Math.max(1, ...top.map(c => c.net))
   return (
-    <div className={`${card} overflow-hidden`}>
-      <p className={`${cardTitle} px-4 py-3 border-b border-[#2d3148]`}>
-        Where {dayjs(month).format('MMMM')}'s money went
-      </p>
+    <Block title={`Where ${dayjs(month).format('MMMM')}'s money went`} className="flex h-full flex-col">
       {top.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-[#94a3b8]">No spending recorded this month.</p>
+        <p className="px-5 pb-4 text-sm text-muted">No spending recorded this month.</p>
       ) : (
-        <ul className="px-4 py-2">
+        <ul>
           {top.map(c => (
-            <li key={c.category}>
+            <li key={c.category} className="border-t border-rule">
               <Link
                 to={txnFilterPath({ category: c.category, month, account })}
-                className="group -mx-1 grid grid-cols-[minmax(7rem,1fr)_2fr_5rem] items-center gap-3 rounded-md px-1 py-2 text-sm transition-colors hover:bg-[#1a1d27]"
+                className="grid grid-cols-[minmax(6rem,1fr)_2fr_5rem] items-center gap-3 px-5 py-3 text-sm transition-colors duration-base hover:bg-raised"
               >
-                <span className="truncate text-[#e2e8f0] group-hover:text-[#a5b4fc]">{c.category}</span>
-                <span className="h-2 overflow-hidden rounded bg-[#1e2235]">
+                <span className="truncate text-ink">{c.category}</span>
+                <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-raised">
                   <span
-                    className="block h-full rounded bg-[#6366f1]"
+                    className="block h-full rounded-full bg-hue"
                     style={{ width: `${Math.min(100, (Math.max(c.net, 0) / maxNet) * 100)}%` }}
                   />
                 </span>
-                <span className="text-right tabular-nums text-[#e2e8f0]">
-                  <Amount value={c.net} decimals={0} />
-                </span>
+                <Amount value={c.net} decimals={0} className="text-right text-ink" />
               </Link>
             </li>
           ))}
           {rest.length > 0 && (
-            <li className="-mx-1 grid grid-cols-[minmax(7rem,1fr)_2fr_5rem] items-center gap-3 px-1 py-2 text-sm">
-              <span className="text-[#94a3b8]">and {rest.length} more</span>
+            <li className="grid grid-cols-[minmax(6rem,1fr)_2fr_5rem] items-center gap-3 border-t border-rule px-5 py-3 text-sm text-muted">
+              <span>and {rest.length} more</span>
               <span />
-              <span className="text-right tabular-nums text-[#94a3b8]">
-                <Amount value={rest.reduce((sum, v) => sum + v, 0)} decimals={0} />
-              </span>
+              <Amount value={rest.reduce((sum, v) => sum + v, 0)} decimals={0} className="text-right" />
             </li>
           )}
         </ul>
       )}
       <Link
         to="/insights"
-        className="block border-t border-[#2d3148] px-4 py-2.5 text-xs text-[#818cf8] hover:text-[#a5b4fc]"
+        className="mt-auto block border-t border-border px-5 py-3 text-sm font-medium text-ink transition-colors duration-base hover:bg-raised"
       >
         See the full picture on Money Map →
       </Link>
-    </div>
+    </Block>
   )
 }
 
@@ -431,38 +311,31 @@ function TopSpendingCard({ categories, breakdown, month }) {
 function AccuracyCard({ rows, error, onRetry }) {
   const weak = rows.slice(0, 4)
   return (
-    <div className={`${card} overflow-hidden`}>
-      <p className={`${cardTitle} px-4 py-3 border-b border-[#2d3148]`}>
-        Where your help matters most
-      </p>
+    <Block title="Where your help matters most">
       {error ? (
-        <InlineError what="the accuracy figures" error={error} onRetry={onRetry} className="m-3" />
+        <InlineError what="the accuracy figures" error={error} onRetry={onRetry} className="m-4" />
       ) : weak.length === 0 ? (
-        <p className="px-4 py-4 text-sm text-[#94a3b8] leading-relaxed">
+        <p className="px-5 pb-4 text-sm text-muted">
           Not enough answers yet to spot weak categories. Answer a few in Teach Me
           and the ones that need your help most will show up here.
         </p>
       ) : (
-        <ul className="px-4 py-2">
+        <ul>
           {weak.map(r => {
             const pct = Math.round(r.accuracy * 100)
-            const good = pct >= 80
             return (
-              <li key={r.category}>
+              <li key={r.category} className="border-t border-rule">
                 <Link
                   to={txnFilterPath({ category: r.category })}
-                  className="group -mx-1 grid grid-cols-[minmax(7rem,1fr)_2fr_4rem] items-center gap-3 rounded-md px-1 py-2 text-sm transition-colors hover:bg-[#1a1d27]"
+                  className="grid grid-cols-[minmax(6rem,1fr)_2fr_4.5rem] items-center gap-3 px-5 py-3 text-sm transition-colors duration-base hover:bg-raised"
                 >
-                  <span className="truncate text-[#e2e8f0] group-hover:text-[#a5b4fc]">{r.category}</span>
-                  <span className="h-2 overflow-hidden rounded bg-[#1e2235]" title={`${r.confirmed} kept, ${r.changed} changed`}>
-                    <span
-                      className={`block h-full rounded ${good ? 'bg-emerald-500' : pct >= 50 ? 'bg-amber-500' : 'bg-red-500'}`}
-                      style={{ width: `${pct}%` }}
-                    />
+                  <span className="truncate text-ink">{r.category}</span>
+                  <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-raised" title={`${r.confirmed} kept, ${r.changed} changed`}>
+                    <span className="block h-full rounded-full bg-chart-2" style={{ width: `${pct}%` }} />
                   </span>
-                  <span className="text-right tabular-nums text-[#94a3b8]">
-                    {pct}%
-                    <span className="block text-[10px] text-[#94a3b8]">{count(r.reviewed, 'answer')}</span>
+                  <span className="num text-right text-muted">
+                    <span className={pct < 50 ? 'text-warning' : ''}>{pct}%</span>
+                    <span className="block text-xs">{count(r.reviewed, 'answer')}</span>
                   </span>
                 </Link>
               </li>
@@ -470,7 +343,7 @@ function AccuracyCard({ rows, error, onRetry }) {
           })}
         </ul>
       )}
-    </div>
+    </Block>
   )
 }
 
@@ -547,7 +420,7 @@ export default function Dashboard() {
     const unsorted = data.unexplained.count
     if (unsorted > 0) {
       attention.push({
-        key: 'unsorted', icon: HelpCircle, color: '#fbbf24', to: '/review',
+        key: 'unsorted', icon: HelpCircle, to: '/review',
         text: (
           <>
             {unsorted} {unsorted === 1 ? 'payment' : 'payments'} in {dayjs(data.month).format('MMMM')}{' '}
@@ -559,7 +432,7 @@ export default function Dashboard() {
     }
     if (guessCount > 0) {
       attention.push({
-        key: 'guesses', icon: Sparkles, color: '#a78bfa', to: '/review',
+        key: 'guesses', icon: Sparkles, to: '/review',
         text: `${guessCount} ${guessCount === 1 ? 'guess' : 'guesses'} to check, across all months`,
         cta: 'Check them',
       })
@@ -571,7 +444,7 @@ export default function Dashboard() {
     if (latestDataMonth < expected) {
       const missing = dayjs(expected).format('MMMM')
       attention.push({
-        key: 'freshness', icon: FilePlus2, color: '#38bdf8', to: '/upload',
+        key: 'freshness', icon: FilePlus2, to: '/upload',
         text: `Your newest statement is ${dayjs(latestDataMonth).format('MMMM')} - add ${missing}'s to stay current`,
         cta: 'Add statement',
       })
@@ -582,7 +455,7 @@ export default function Dashboard() {
     )
     if (spike) {
       attention.push({
-        key: 'spike', icon: TrendingUp, color: '#fb7185',
+        key: 'spike', icon: TrendingUp,
         to: txnFilterPath({ category: spike.category, month: data.month, account: accountId }),
         text: (
           <>
@@ -595,76 +468,65 @@ export default function Dashboard() {
     }
   }
 
+  // One primary button on screen: where the page body has its own next step (sort the payments,
+  // add the first statement), it takes the primary and Add statement steps back.
+  const ownPrimary = !loading && !summaryLoad.error && (
+    !data?.month || (data.annotation?.total > 0 && data.annotation.annotated === 0)
+  )
+
   return (
-    <div className="px-6 py-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-base font-semibold text-[#e2e8f0]">
-          Your money at a glance
-          {data?.month && (
-            <span className="text-sm font-normal text-[#94a3b8]"> · {dayjs(data.month).format('MMMM YYYY')}</span>
-          )}
-          {coverage && (
-            <span className="ml-2 rounded-full bg-[#2a2310] px-2 py-0.5 text-xs font-normal text-[#fbbf24]">
-              {coverage}
-            </span>
-          )}
-        </h1>
-        <div className="flex items-center gap-3">
-          <AccountFilter />
-          <PeriodPicker allowAll={false} shown={data?.month} months={data?.months} />
-          <Link
-            to="/upload"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#7c3aed] px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-[#6d28d9]"
-          >
-            <FilePlus2 size={15} /> Add statement
-          </Link>
-        </div>
-      </div>
+    <Page className="space-y-4">
+      <PageHeader
+        title="Your money at a glance"
+        documentTitle="Dashboard"
+        subtitle={(data?.month || coverage) && (
+          <>
+            {data?.month && dayjs(data.month).format('MMMM YYYY')}
+            {coverage && <Pill tone="warning" className="ml-2 align-middle">{coverage}</Pill>}
+          </>
+        )}
+        actions={(
+          <>
+            <AccountFilter />
+            <PeriodPicker allowAll={false} shown={data?.month} months={data?.months} />
+            <Button as={Link} to="/upload" variant={ownPrimary ? 'secondary' : 'primary'} icon={FilePlus2}>Add statement</Button>
+          </>
+        )}
+      />
 
       {behind && (
-        <p className="-mt-2 text-xs text-[#fbbf24]">Not every account is covered to the end of the month: {behind}.</p>
+        <p className="-mt-2 text-sm text-warning">Not every account is covered to the end of the month: {behind}.</p>
       )}
-      {noComparison && <p className="-mt-2 text-xs text-[#94a3b8]">{noComparison}</p>}
+      {noComparison && <p className="-mt-2 text-sm text-muted">{noComparison}</p>}
 
       {loading ? (
-        <p className="text-sm text-[#94a3b8]">Pulling it together…</p>
+        <Skeleton label="Pulling it together…" lines={4} />
       ) : summaryLoad.error ? (
         <InlineError what="your dashboard" error={summaryLoad.error} onRetry={reloadAll} />
       ) : !data?.month ? (
-        <div className={`${card} p-8 text-center`}>
-          <p className="text-lg text-[#e2e8f0]">Welcome! Let's get your money on the map.</p>
-          <p className="mt-2 text-sm text-[#94a3b8]">
-            Add a bank statement and every payment gets sorted for you.
-          </p>
-          <div className="mt-4 flex items-center justify-center gap-3">
-            <Link
-              to="/upload"
-              className="inline-block rounded-lg bg-[#7c3aed] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#6d28d9]"
-            >
-              Add your first statement
-            </Link>
-            <button
-              onClick={loadDemoData}
-              disabled={seedingDemo}
-              className="inline-block rounded-lg border border-[#2d3148] px-4 py-2 text-sm font-semibold text-[#cbd5e1] transition-colors hover:border-[#6366f1] hover:text-[#e2e8f0] disabled:opacity-50"
-            >
-              {seedingDemo ? 'Loading…' : 'Load demo data'}
-            </button>
-          </div>
-          <p className="mt-3 text-xs text-[#94a3b8]">
+        <>
+          <EmptyState
+            title="Welcome! Let's get your money on the map."
+            description="Add a bank statement and every payment gets sorted for you."
+            action={(
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Button as={Link} to="/upload" variant="primary">Add your first statement</Button>
+                <Button onClick={loadDemoData} loading={seedingDemo}>
+                  {seedingDemo ? 'Loading…' : 'Load demo data'}
+                </Button>
+              </div>
+            )}
+          />
+          <p className="text-center text-sm text-muted">
             No statement handy? The demo fills four months of realistic sample data - remove it
             anytime from the banner or Settings › Data.
           </p>
-        </div>
+        </>
       ) : multiple && accountId && data.annotation?.total === 0 ? (
-        <div className={`${card} p-8 text-center`}>
-          <p className="text-lg text-[#e2e8f0]">
-            {data.account?.label ?? 'This account'} has no payments in {dayjs(data.month).format('MMMM YYYY')}.
-          </p>
-          <p className="mt-2 text-sm text-[#94a3b8]">
-            Pick another month, or add its statement for that month on the Add Statement page.
-          </p>
-        </div>
+        <EmptyState
+          title={`${data.account?.label ?? 'This account'} has no payments in ${dayjs(data.month).format('MMMM YYYY')}.`}
+          description="Pick another month, or add its statement for that month on the Add Statement page."
+        />
       ) : data.annotation?.total > 0 && data.annotation.annotated === 0 ? (
         <SetupStage
           annotation={data.annotation}
@@ -675,34 +537,37 @@ export default function Dashboard() {
         />
       ) : (
         <>
-          <VerdictHero verdict={data.verdict} period={data.period} />
+          <Card padded={false} className="overflow-hidden">
+            <div className="border-b border-rule px-5 py-4">
+              <VerdictHero verdict={data.verdict} period={data.period} />
+            </div>
+            <div className="grid grid-cols-2 gap-px bg-rule xl:grid-cols-4">
+              <StatCell
+                label="Kept" lead value={<Amount value={data.verdict.kept} decimals={0} />}
+                delta={tileDelta(data.verdict, 'kept')} deltaLabel={vs}
+                hint="In - Out - Invested"
+              />
+              <StatCell
+                label="In" value={<Amount value={data.verdict.money_in} decimals={0} />}
+                delta={tileDelta(data.verdict, 'money_in')} deltaLabel={vs}
+                sub={
+                  data.verdict.other_in > 0 || data.verdict.unsorted_in > 0
+                    ? <OtherInNote amount={data.verdict.other_in} unsorted={data.verdict.unsorted_in} className="" />
+                    : null
+                }
+              />
+              <StatCell
+                label="Out" goodWhen="down" value={<Amount value={data.verdict.money_out} decimals={0} />}
+                delta={tileDelta(data.verdict, 'money_out')} deltaLabel={vs}
+              />
+              <StatCell
+                label="Invested" value={<Amount value={data.verdict.invested} decimals={0} />}
+                delta={tileDelta(data.verdict, 'invested')} deltaLabel={vs}
+              />
+            </div>
+          </Card>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatTile
-              label="In" value={data.verdict.money_in}
-              delta={tileDelta(data.verdict, 'money_in')} vs={vs}
-              sub={
-                data.verdict.other_in > 0 || data.verdict.unsorted_in > 0
-                  ? <OtherInNote amount={data.verdict.other_in} unsorted={data.verdict.unsorted_in} className="" />
-                  : null
-              }
-            />
-            <StatTile
-              label="Out" value={data.verdict.money_out} goodWhenDown
-              delta={tileDelta(data.verdict, 'money_out')} vs={vs}
-            />
-            <StatTile
-              label="Invested" value={data.verdict.invested}
-              delta={tileDelta(data.verdict, 'invested')} vs={vs}
-            />
-            <StatTile
-              label="Kept" value={data.verdict.kept}
-              delta={tileDelta(data.verdict, 'kept')} vs={vs}
-              hint="In - Out - Invested"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-5">
             <div className="lg:col-span-3">
               <AttentionList items={attention.slice(0, 4)} countsError={countsLoad.error} onRetryCounts={countsLoad.reload} />
             </div>
@@ -711,7 +576,7 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
             <CommittedCard recurring={data.recurring} summary={data.recurring_summary} />
             <TopSpendingCard categories={data.categories} breakdown={data.breakdown} month={data.month} />
           </div>
@@ -719,6 +584,6 @@ export default function Dashboard() {
           <AccuracyCard rows={accuracy} error={accuracyLoad.error} onRetry={accuracyLoad.reload} />
         </>
       )}
-    </div>
+    </Page>
   )
 }

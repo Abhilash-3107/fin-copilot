@@ -1,50 +1,11 @@
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { RefreshCw } from 'lucide-react'
 import Amount from './Amount.jsx'
+import Block from './Block.jsx'
+import { DataTable, Pill } from './ui'
+import { cx } from './ui/cx.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { useLedger } from '../contexts/LedgerContext.jsx'
-
-function Row({ item, onOpen }) {
-  return (
-    <tr
-      onClick={() => onOpen(item)}
-      className={`border-b border-[#1a1d27] cursor-pointer hover:bg-[#1a1d27] transition-colors ${
-        item.active ? '' : 'opacity-50'
-      }`}
-    >
-      <td className="px-4 py-2.5">
-        <span className="text-[#e2e8f0]">{item.name}</span>
-      </td>
-      <td className="px-4 py-2.5">
-        {item.category && (
-          <span className="bg-[#1e1b4b] text-[#a5b4fc] text-xs px-2 py-0.5 rounded-full whitespace-nowrap">
-            {item.category}
-          </span>
-        )}
-      </td>
-      <td className="px-4 py-2.5 text-xs text-[#94a3b8] whitespace-nowrap">
-        {item.cadence === 'monthly' ? 'Monthly' : `${item.months_seen}× seen`}
-      </td>
-      <td className="px-4 py-2.5 text-xs text-[#94a3b8] whitespace-nowrap">
-        last {dayjs(item.last_date).format('DD MMM')}
-      </td>
-      <td className="px-4 py-2.5 text-right text-[#cbd5e1] tabular-nums whitespace-nowrap">
-        <Amount value={item.amount} decimals={0} />
-      </td>
-    </tr>
-  )
-}
-
-function Subheading({ children }) {
-  return (
-    <tr>
-      <td colSpan={5} className="px-4 pt-3 pb-1 text-xs text-[#94a3b8] border-b border-[#1a1d27]">
-        {children}
-      </td>
-    </tr>
-  )
-}
 
 // The committed-money panel on Money Map. Fed by the server's recurrence
 // detection (insights.recurring): charges of the same amount from the same
@@ -62,43 +23,64 @@ export default function RecurringPanel({ items = [], summary = { monthly_total: 
   const irregular = items.filter(i => i.active && i.cadence !== 'monthly')
   const stopped = items.filter(i => !i.active)
 
-  return (
-    <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2d3148]">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] flex items-center gap-1.5">
-          <RefreshCw size={12} /> Recurring and subscriptions
-        </p>
-        {summary.count > 0 && (
-          <p className="text-xs text-[#94a3b8]">
-            <Amount value={summary.monthly_total} decimals={0} className="text-[#e2e8f0] font-semibold" />
-            <span className="text-[#94a3b8]">/mo across {summary.count}</span>
-          </p>
-        )}
-      </div>
+  // A stopped charge reads quieter than a running one.
+  const quiet = item => cx(!item.active && 'text-muted')
+  const columns = [
+    { key: 'name', header: 'Payee', rowHeader: true, stackRole: 'title', cell: item => <span className={quiet(item)}>{item.name}</span> },
+    { key: 'category', header: 'Category', cell: item => item.category && <Pill>{item.category}</Pill> },
+    {
+      key: 'cadence', header: 'How often',
+      cell: item => <span className="text-muted">{item.cadence === 'monthly' ? 'Monthly' : `${item.months_seen}× seen`}</span>,
+    },
+    { key: 'last', header: 'Last paid', cell: item => <span className="whitespace-nowrap text-muted">last {dayjs(item.last_date).format('DD MMM')}</span> },
+    {
+      key: 'amount', header: 'Amount', align: 'right', stackRole: 'amount',
+      cell: item => <Amount value={item.amount} decimals={0} className={quiet(item)} />,
+    },
+  ]
+  const table = (caption, rows) => (
+    <DataTable
+      caption={caption}
+      columns={columns}
+      rows={rows}
+      rowKey={item => `${item.keys[0]}-${item.amount}`}
+      onRowClick={open}
+      stackBelow
+    />
+  )
+  const subheading = text => <h3 className="px-5 pb-1 pt-4 text-sm text-muted">{text}</h3>
 
+  return (
+    <Block
+      title="Recurring and subscriptions"
+      meta={summary.count > 0 && (
+        <span>
+          <Amount value={summary.monthly_total} decimals={0} className="font-medium text-ink" />
+          <span>/mo across {summary.count}</span>
+        </span>
+      )}
+    >
       {items.length === 0 ? (
-        <p className="px-4 py-4 text-sm text-[#94a3b8]">
+        <p className="px-5 pb-4 text-sm text-muted">
           No recurring charges detected yet - they surface once a payee bills you across a few months.
         </p>
       ) : (
-        <table className="w-full text-sm">
-          <tbody>
-            {monthly.map(item => <Row key={`${item.keys[0]}-${item.amount}`} item={item} onOpen={open} />)}
-            {irregular.length > 0 && (
-              <>
-                <Subheading>Regular but not monthly - not in the monthly total</Subheading>
-                {irregular.map(item => <Row key={`${item.keys[0]}-${item.amount}`} item={item} onOpen={open} />)}
-              </>
-            )}
-            {stopped.length > 0 && (
-              <>
-                <Subheading>Stopped</Subheading>
-                {stopped.map(item => <Row key={`${item.keys[0]}-${item.amount}`} item={item} onOpen={open} />)}
-              </>
-            )}
-          </tbody>
-        </table>
+        <>
+          {monthly.length > 0 && table('Monthly charges', monthly)}
+          {irregular.length > 0 && (
+            <>
+              {subheading('Regular but not monthly - not in the monthly total')}
+              {table('Regular but not monthly', irregular)}
+            </>
+          )}
+          {stopped.length > 0 && (
+            <>
+              {subheading('Stopped')}
+              {table('Stopped charges', stopped)}
+            </>
+          )}
+        </>
       )}
-    </div>
+    </Block>
   )
 }

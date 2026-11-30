@@ -181,7 +181,6 @@ describe('GroupCard', () => {
     })
     renderCard(GROUP)
     fireEvent.click(screen.getByText('Goa Trip'))
-    // jsdom renders both the desktop table and the phone cards.
     await waitFor(() => expect(screen.getAllByText('DINNER').length).toBeGreaterThan(0))
     expect(screen.getByText('Settle up')).toBeInTheDocument()
     // Alice appears both in the members' People cell and in settle-up.
@@ -202,10 +201,9 @@ describe('GroupCard', () => {
     mockApi.patch.mockResolvedValue({})
     renderCard(GROUP)
     fireEvent.click(screen.getByText('Goa Trip'))
-    // jsdom renders both the desktop table and the phone cards.
     await waitFor(() => expect(screen.getAllByText('DINNER').length).toBeGreaterThan(0))
-    // Name, never the id: People cell (table + phone card) and the settle-up chip.
-    expect(screen.getAllByText('Alice')).toHaveLength(3)
+    // Name, never the id: the member's People cell and the settle-up chip.
+    expect(screen.getAllByText('Alice')).toHaveLength(2)
     expect(screen.queryByText('p1')).not.toBeInTheDocument()
 
     fireEvent.focus(screen.getAllByLabelText('Search people')[0])
@@ -237,7 +235,6 @@ describe('GroupCard', () => {
     })
     renderCard(GROUP)
     fireEvent.click(screen.getByText('Goa Trip'))
-    // jsdom renders both the desktop table and the phone cards.
     await waitFor(() => expect(screen.getAllByText('DINNER').length).toBeGreaterThan(0))
     expect(screen.queryByText('Settle up')).not.toBeInTheDocument()
   })
@@ -252,7 +249,6 @@ describe('GroupCard', () => {
     })
     renderCard(GROUP)
     fireEvent.click(screen.getByText('Goa Trip'))
-    // jsdom renders both the desktop table and the phone cards.
     await waitFor(() => expect(screen.getAllByText('DINNER').length).toBeGreaterThan(0))
     expect(screen.queryByText('Role')).not.toBeInTheDocument()
   })
@@ -363,5 +359,51 @@ describe('GroupCard editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit Goa Trip' }))
     fireEvent.change(screen.getByLabelText('Group name'), { target: { value: '  ' } })
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+})
+
+describe('GroupCard controls', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('names every icon button, so edit and delete are not hover-only', () => {
+    renderCard(GROUP)
+    expect(screen.getByRole('button', { name: 'Expand Goa Trip' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Edit Goa Trip' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete group Goa Trip' })).toBeInTheDocument()
+  })
+
+  it('hands the group to onDelete from the delete button', () => {
+    const onDelete = vi.fn()
+    render(<PrivacyProvider><GroupCard group={GROUP} onDelete={onDelete} /></PrivacyProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete group Goa Trip' }))
+    expect(onDelete).toHaveBeenCalledWith(GROUP)
+  })
+
+  it('names the remove button and the type select of each member', async () => {
+    mockDetail({
+      ...GROUP,
+      members: [
+        { transaction_id: 't1', txn_date: '2026-01-05', amount: 300, debit_credit: 'debit', raw_description: 'DINNER', payee: 'DINNER', people: [], txn_type: 'split' },
+      ],
+    })
+    renderCard(GROUP)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Goa Trip' }))
+    expect(await screen.findByRole('button', { name: 'Remove DINNER from group' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Type for DINNER' })).toHaveValue('split')
+    expect(screen.getByRole('button', { name: 'Collapse Goa Trip' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('says what the types mean in words on the page, not in a tooltip', async () => {
+    mockDetail({
+      ...GROUP,
+      members: [
+        { transaction_id: 't1', txn_date: '2026-01-05', amount: 300, debit_credit: 'debit', raw_description: 'DINNER', payee: 'DINNER', people: [], txn_type: null },
+      ],
+    })
+    renderCard(GROUP)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Goa Trip' }))
+    await screen.findByText('DINNER')
+    expect(screen.getByText('What the types mean')).toBeInTheDocument()
+    expect(screen.getByText(/split \/ event \/ blank = shared cost/)).toBeInTheDocument()
   })
 })

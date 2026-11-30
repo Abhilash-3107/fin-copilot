@@ -3,6 +3,7 @@ import { Download, Database, Trash2, Upload } from 'lucide-react'
 import { api, downloadFile } from '../lib/api.js'
 import { reloadWithToast, useToast } from '../contexts/ToastContext.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
+import { Button } from './ui'
 import RemoveSampleData from './RemoveSampleData.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
 import { couldnt } from '../lib/errors.js'
@@ -71,57 +72,55 @@ export default function DataSettings() {
     }
   }
 
-  const btn = 'flex items-center gap-1.5 bg-[#13151f] border border-[#2d3148] text-[#cbd5e1] px-4 py-2 rounded-md text-sm hover:border-[#6366f1] hover:text-[#e2e8f0] disabled:opacity-50 transition-colors'
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {removable && (
-        <div>
-          <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Sample data</h2>
-          <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+        <section aria-labelledby="sample-title">
+          <h2 id="sample-title" className="mb-1 text-base font-medium text-ink">Sample data</h2>
+          <p className="mb-3 max-w-xl text-sm text-muted">
             {mixed
               ? 'Your ledger still holds the bundled sample payments next to your own statements. '
               : 'Your ledger holds the bundled sample data, not your own. '}
             Removing it deletes the sample payments, people, groups and rule and
             nothing else.
           </p>
-          <RemoveSampleData className={btn} />
-        </div>
+          <RemoveSampleData />
+        </section>
       )}
 
-      <div>
-        <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Export</h2>
-        <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+      <section aria-labelledby="export-title">
+        <h2 id="export-title" className="mb-1 text-base font-medium text-ink">Export</h2>
+        <p className="mb-3 max-w-xl text-sm text-muted">
           Download your payments with their current categories as a CSV or JSON file -
           your data stays yours and portable.
         </p>
-        <div className="flex gap-3">
-          <button className={btn} disabled={busy === 'csv'}
+        <div className="flex flex-wrap gap-3">
+          <Button icon={Download} disabled={busy === 'csv'}
             onClick={() => download('csv', '/transactions/export?format=csv', 'transactions.csv')}>
-            <Download size={14} /> {busy === 'csv' ? 'Preparing…' : 'Export CSV'}
-          </button>
-          <button className={btn} disabled={busy === 'json'}
+            {busy === 'csv' ? 'Preparing…' : 'Export CSV'}
+          </Button>
+          <Button icon={Download} disabled={busy === 'json'}
             onClick={() => download('json', '/transactions/export?format=json', 'transactions.json')}>
-            <Download size={14} /> {busy === 'json' ? 'Preparing…' : 'Export JSON'}
-          </button>
+            {busy === 'json' ? 'Preparing…' : 'Export JSON'}
+          </Button>
         </div>
-      </div>
+      </section>
 
-      <div>
-        <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Backup</h2>
-        <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+      <section aria-labelledby="backup-title">
+        <h2 id="backup-title" className="mb-1 text-base font-medium text-ink">Backup</h2>
+        <p className="mb-3 max-w-xl text-sm text-muted">
           Download a complete snapshot of your database - payments, categories,
           remembered payees, and settings - as a single file you can keep or restore. Your AI
           provider's API key is left out, so the file is safe to share.
         </p>
-        <div className="flex gap-3">
-          <button className={btn} disabled={busy === 'backup'}
+        <div className="flex flex-wrap gap-3">
+          <Button icon={Database} disabled={busy === 'backup'}
             onClick={() => download('backup', '/data/backup', 'finance-copilot-backup.db')}>
-            <Database size={14} /> {busy === 'backup' ? 'Preparing…' : 'Download backup'}
-          </button>
-          <button className={btn} disabled={busy === 'restore'} onClick={() => fileInput.current?.click()}>
-            <Upload size={14} /> {busy === 'restore' ? 'Restoring…' : 'Restore from backup'}
-          </button>
+            {busy === 'backup' ? 'Preparing…' : 'Download backup'}
+          </Button>
+          <Button icon={Upload} disabled={busy === 'restore'} onClick={() => fileInput.current?.click()}>
+            {busy === 'restore' ? 'Restoring…' : 'Restore from backup'}
+          </Button>
           <input
             ref={fileInput}
             type="file"
@@ -131,24 +130,20 @@ export default function DataSettings() {
             onChange={pickRestoreFile}
           />
         </div>
-      </div>
+      </section>
 
-      <div>
-        <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Delete everything</h2>
-        <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+      <section aria-labelledby="delete-title">
+        <h2 id="delete-title" className="mb-1 text-base font-medium text-ink">Delete everything</h2>
+        <p className="mb-3 max-w-xl text-sm text-muted">
           Permanently remove all statements, payments, categories you've assigned,
           people, groups, remembered payees, and your settings (AI model and API key, when
           to ask you, developer mode, your rules and dismissed ones). The category list itself is kept. This cannot be
           undone - back up first if you're unsure.
         </p>
-        <button
-          onClick={() => setConfirmDelete(true)}
-          disabled={busy === 'delete'}
-          className="flex items-center gap-1.5 bg-[#2a1518] border border-[#5b2731] text-[#f87171] px-4 py-2 rounded-md text-sm hover:bg-[#3a1a1e] disabled:opacity-50 transition-colors"
-        >
-          <Trash2 size={14} /> {busy === 'delete' ? 'Deleting…' : 'Delete all data'}
-        </button>
-      </div>
+        <Button variant="danger" icon={Trash2} onClick={() => setConfirmDelete(true)} disabled={busy === 'delete'}>
+          {busy === 'delete' ? 'Deleting…' : 'Delete all data'}
+        </Button>
+      </section>
 
       <ConfirmDialog
         open={restoreFile !== null}

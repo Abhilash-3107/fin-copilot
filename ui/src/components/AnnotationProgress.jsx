@@ -34,29 +34,38 @@ export default function AnnotationProgress({ job }) {
   return createPortal(
     <Link
       to={to}
-      className="group fixed bottom-5 right-5 z-50 block w-80 bg-[#13151f] border border-[#2d3148] rounded-xl shadow-2xl shadow-black/40 px-4 py-3.5 transition-colors hover:border-[#7c3aed]/70"
+      className="group fixed bottom-5 right-4 z-dropdown block w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-border bg-raised px-4 py-3.5 shadow-popover transition-colors duration-base hover:border-control"
     >
-      <div className="flex items-center gap-2 mb-2.5">
-        <Sparkles size={15} className="text-[#a78bfa] shrink-0" />
-        <span className="text-sm font-medium text-[#e2e8f0]">{title}</span>
+      <div className="mb-2.5 flex items-center gap-2">
+        <Sparkles size={16} aria-hidden="true" className="shrink-0 text-muted" />
+        <span className="text-sm font-medium text-ink">{title}</span>
         <ArrowRight
-          size={14}
-          className="ml-auto shrink-0 text-[#94a3b8] opacity-0 transition-opacity group-hover:opacity-100"
+          size={16}
+          aria-hidden="true"
+          className="ml-auto shrink-0 text-muted opacity-0 transition-opacity duration-base group-hover:opacity-100 group-focus-visible:opacity-100"
         />
       </div>
 
-      <div className="h-1.5 bg-[#1e2235] rounded-full overflow-hidden">
+      {/* The bar is a progress bar to a screen reader; with the batch not yet counted it has no value to read. */}
+      <div
+        role="progressbar"
+        aria-label={title}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={indeterminate ? undefined : pct}
+        className="h-1.5 overflow-hidden rounded-full bg-active"
+      >
         {indeterminate ? (
-          <div className="h-full w-1/3 bg-[#7c3aed] rounded-full animate-progress-indeterminate" />
+          <div className="h-full w-1/3 animate-progress-indeterminate rounded-full bg-primary" />
         ) : (
           <div
-            className="h-full bg-[#7c3aed] rounded-full transition-[width] duration-500 ease-out"
+            className="h-full rounded-full bg-primary transition-[width] duration-slow ease-out"
             style={{ width: `${pct}%` }}
           />
         )}
       </div>
 
-      <div className="flex justify-between mt-2 text-xs text-[#94a3b8] tabular-nums">
+      <div className="num mt-2 flex justify-between text-xs text-muted">
         <span>
           {indeterminate
             ? 'Getting started…'

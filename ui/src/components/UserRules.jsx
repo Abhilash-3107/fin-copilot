@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -6,18 +6,18 @@ import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import Amount from './Amount.jsx'
 import CategoryPicker from './CategoryPicker.jsx'
-import InlineError from './InlineError.jsx'
+import { Button, Card, Checkbox, EmptyState, Field, IconButton, InlineError, Input, Pill, Skeleton, Switch } from './ui'
+import { cx } from './ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
+import { useBusyId } from '../lib/useBusyId.js'
 import { couldnt } from '../lib/errors.js'
 
-const field = 'w-full bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] placeholder:text-[#94a3b8] transition-colors'
-const label = 'block text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5'
 const EMPTY = { pattern: '', category: '', subcategory: '', merchant: '' }
 
 // What saving + applying this rule would do, from POST /rules/preview.
 function PreviewSummary({ preview }) {
   if (preview.matches === 0) {
-    return <p className="text-xs text-[#94a3b8]">No payments match yet - the rule will catch future ones.</p>
+    return <p className="text-sm text-muted">No payments match yet - the rule will catch future ones.</p>
   }
   const parts = [
     preview.relabel && `${preview.relabel} would change category`,
@@ -27,18 +27,18 @@ function PreviewSummary({ preview }) {
   ].filter(Boolean)
   return (
     <div>
-      <p className="text-xs text-[#94a3b8]">
+      <p className="text-sm text-muted">
         Matches {count(preview.matches, 'payment')}: {parts.join(' · ')}
       </p>
       <ul className="mt-2 space-y-1">
         {preview.sample.map(t => (
           <li key={t.id} className="flex items-center gap-3 text-xs">
-            <span className="text-[#94a3b8] w-16 shrink-0">{dayjs(t.txn_date).format('DD MMM YY')}</span>
-            <span className="text-[#cbd5e1] truncate flex-1 min-w-0">{t.raw_description}</span>
-            <span className="text-[#94a3b8] shrink-0 truncate max-w-[45%]">
+            <span className="num w-20 shrink-0 text-muted">{dayjs(t.txn_date).format('DD MMM YY')}</span>
+            <span className="min-w-0 flex-1 truncate text-ink">{t.raw_description}</span>
+            <span className="max-w-[45%] shrink-0 truncate text-muted">
               {t.category ? `${t.category}${t.subcategory ? ` › ${t.subcategory}` : ''}` : 'unsorted'}
             </span>
-            <span className="tabular-nums shrink-0 w-24 text-right text-[#94a3b8]">
+            <span className="num w-24 shrink-0 text-right">
               <Amount value={t.amount} debitCredit={t.debit_credit} />
             </span>
           </li>
@@ -56,7 +56,20 @@ export default function UserRules() {
   const [preview, setPreview] = useState(null)
   const [applyNow, setApplyNow] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [busyId, setBusyId] = useState(null)
+  const { busyId, run } = useBusyId()
+  const listRef = useRef(null)
+  const patternRef = useRef(null)
+  // Where focus goes once a removed rule's row is gone: the next rule's switch, or
+  // the add form when none is left. Never the page.
+  const focusAfterRemove = useRef(null)
+
+  useEffect(() => {
+    const target = focusAfterRemove.current
+    if (!target) return
+    focusAfterRemove.current = null
+    const next = target.id && listRef.current?.querySelector(`[data-rule-switch="${target.id}"]`)
+    ;(next || patternRef.current)?.focus()
+  }, [data])
 
   // Live preview while typing, debounced so each keystroke isn't a scan.
   const ready = draft.pattern.trim() && draft.category
@@ -101,78 +114,64 @@ export default function UserRules() {
     }
   }
 
-  async function toggle(rule) {
-    setBusyId(rule.id)
+  const toggle = rule => run(rule.id, async () => {
     try {
       const updated = await api.patch(`/rules/${rule.id}`, { enabled: !rule.enabled })
       setRules(rs => rs.map(r => (r.id === rule.id ? updated : r)))
     } catch (err) {
       toast(couldnt('update rule', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
-  async function applyExisting(rule) {
-    setBusyId(rule.id)
+  const applyExisting = rule => run(rule.id, async () => {
     try {
       const r = await api.post(`/rules/${rule.id}/apply`)
       const n = r.relabeled + r.labeled
       toast(n ? `Sorted ${count(n, 'payment')} with "${rule.pattern}"` : 'Nothing to change - matching payments already agree', n ? 'success' : 'info')
     } catch (err) {
       toast(couldnt('apply rule', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
-  async function remove(rule) {
-    setBusyId(rule.id)
+  const remove = rule => run(rule.id, async () => {
     try {
       await api.delete(`/rules/${rule.id}`)
+      const at = rules.findIndex(r => r.id === rule.id)
+      focusAfterRemove.current = { id: (rules[at + 1] ?? rules[at - 1])?.id }
       setRules(rs => rs.filter(r => r.id !== rule.id))
       toast(`Removed "${rule.pattern}". Payments it already sorted keep their category.`, 'info')
     } catch (err) {
       toast(couldnt('remove rule', err), 'error')
-    } finally {
-      setBusyId(null)
     }
-  }
+  })
 
   return (
-    <div>
-      <h2 className="text-sm font-semibold text-[#e2e8f0] mb-1">Your rules</h2>
-      <p className="text-xs text-[#94a3b8] mb-3 leading-relaxed max-w-xl">
+    <section aria-labelledby="rules-title">
+      <h2 id="rules-title" className="mb-1 text-base font-medium text-ink">Your rules</h2>
+      <p className="mb-3 max-w-xl text-sm text-muted">
         Sort every payment that mentions a word or phrase into a category. Your rules run
         first, ahead of the built-in ones and your remembered payees, and match whole
         words in the description or your note.
       </p>
 
-      <form onSubmit={save} className="bg-[#13151f] border border-[#2d3148] rounded-xl p-4 mb-4 space-y-4">
+      <form onSubmit={save} className="mb-4 space-y-4 rounded-panel border border-border bg-surface p-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-3">
-            <div>
-              <label className={label} htmlFor="rule-pattern">
-                When the payment mentions <span className="text-red-400">*</span>
-              </label>
-              <input
-                id="rule-pattern"
+            <Field label="When the payment mentions" required>
+              <Input
+                ref={patternRef}
                 value={draft.pattern}
                 onChange={e => setDraft(d => ({ ...d, pattern: e.target.value }))}
                 placeholder="e.g. zepto, landlord, cult fit"
-                className={field}
               />
-            </div>
-            <div>
-              <label className={label} htmlFor="rule-merchant">Payee name (optional)</label>
-              <input
-                id="rule-merchant"
+            </Field>
+            <Field label="Payee name (optional)">
+              <Input
                 value={draft.merchant}
                 onChange={e => setDraft(d => ({ ...d, merchant: e.target.value }))}
                 placeholder="How it should be shown"
-                className={field}
               />
-            </div>
+            </Field>
           </div>
           <CategoryPicker
             category={draft.category}
@@ -185,76 +184,69 @@ export default function UserRules() {
 
         <div className="flex flex-wrap items-center justify-end gap-3">
           {applicable > 0 && (
-            <label className="flex items-center gap-2 text-xs text-[#cbd5e1] mr-auto">
-              <input
-                type="checkbox"
-                checked={applyNow}
-                onChange={e => setApplyNow(e.target.checked)}
-                className="accent-[#6366f1]"
-              />
-              Also sort the {count(applicable, 'existing match', 'existing matches')} now
-            </label>
+            <Checkbox
+              className="mr-auto"
+              checked={applyNow}
+              onChange={e => setApplyNow(e.target.checked)}
+              label={`Also sort the ${count(applicable, 'existing match', 'existing matches')} now`}
+            />
           )}
-          <button
-            type="submit"
-            disabled={!ready || saving}
-            className="flex items-center gap-1.5 bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm hover:bg-[#5558e3] disabled:opacity-40 transition-colors"
-          >
-            <Plus size={14} /> {saving ? 'Adding…' : 'Add rule'}
-          </button>
+          <Button type="submit" variant="primary" icon={Plus} disabled={!ready || saving}>
+            {saving ? 'Adding…' : 'Add rule'}
+          </Button>
         </div>
       </form>
 
-      <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-hidden">
-        {error ? (
-          <InlineError what="your rules" error={error} onRetry={reload} className="m-3" />
-        ) : data == null ? (
-          <p className="px-5 py-4 text-sm text-[#94a3b8]">Loading…</p>
-        ) : rules.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-[#94a3b8]">No rules yet. Add one above.</p>
-        ) : (
-          <ul className="divide-y divide-[#2d3148]">
+      {error ? (
+        <InlineError what="your rules" error={error} onRetry={reload} />
+      ) : data == null ? (
+        <Skeleton lines={2} label="Loading your rules" />
+      ) : rules.length === 0 ? (
+        <EmptyState title="No rules yet" description="Add one above." />
+      ) : (
+        <Card padded={false} className="overflow-hidden">
+          <ul ref={listRef} className="divide-y divide-rule">
             {rules.map(r => (
-              <li key={r.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm ${r.enabled ? '' : 'opacity-50'}`}>
-                <span className="font-mono text-[#e2e8f0] min-w-0 break-all">"{r.pattern}"</span>
-                <span className="text-[#cbd5e1] flex-1 min-w-[10rem]">
+              <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm">
+                <span className={cx('min-w-0 break-all font-mono', r.enabled ? 'text-ink' : 'text-muted')}>"{r.pattern}"</span>
+                <span className={cx('min-w-40 flex-1', r.enabled ? 'text-ink' : 'text-muted')}>
                   → {r.category}
-                  {r.subcategory && <span className="text-[#94a3b8]"> › {r.subcategory}</span>}
-                  {r.merchant && <span className="text-[#94a3b8] ml-2 text-xs">as {r.merchant}</span>}
+                  {r.subcategory && <span className="text-muted"> › {r.subcategory}</span>}
+                  {r.merchant && <span className="ml-2 text-xs text-muted">as {r.merchant}</span>}
                 </span>
-                <div className="flex items-center gap-3 ml-auto">
-                  <button
+                <div className="ml-auto flex items-center gap-3">
+                  {!r.enabled && <Pill>Paused</Pill>}
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     onClick={() => applyExisting(r)}
-                    disabled={busyId === r.id || !r.enabled}
-                    className="text-xs text-[#a5b4fc] hover:text-white disabled:opacity-40 transition-colors"
+                    loading={busyId === r.id}
+                    disabled={!r.enabled}
+                    aria-label={`Apply rule "${r.pattern}" to existing payments`}
                   >
                     Apply to existing
-                  </button>
-                  <button
-                    role="switch"
-                    aria-checked={r.enabled}
-                    aria-label={`${r.enabled ? 'Pause' : 'Resume'} rule "${r.pattern}"`}
-                    onClick={() => toggle(r)}
-                    disabled={busyId === r.id}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${r.enabled ? 'bg-[#6366f1]' : 'bg-[#2d3148]'}`}
-                  >
-                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${r.enabled ? 'translate-x-[18px]' : 'translate-x-[3px]'}`} />
-                  </button>
-                  <button
+                  </Button>
+                  <Switch
+                    aria-label={`Use rule "${r.pattern}"`}
+                    checked={r.enabled}
+                    onChange={() => toggle(r)}
+                    data-rule-switch={r.id}
+                    aria-busy={busyId === r.id || undefined}
+                  />
+                  <IconButton
+                    size="sm"
+                    variant="danger"
+                    icon={X}
+                    label={`Remove rule "${r.pattern}"`}
                     onClick={() => remove(r)}
-                    disabled={busyId === r.id}
-                    aria-label={`Remove rule "${r.pattern}"`}
-                    title="Remove rule"
-                    className="text-[#94a3b8] hover:text-[#f87171] transition-colors disabled:opacity-40"
-                  >
-                    <X size={15} />
-                  </button>
+                    loading={busyId === r.id}
+                  />
                 </div>
               </li>
             ))}
           </ul>
-        )}
-      </div>
-    </div>
+        </Card>
+      )}
+    </section>
   )
 }

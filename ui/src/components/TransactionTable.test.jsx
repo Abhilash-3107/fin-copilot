@@ -1,9 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import TransactionTable from './TransactionTable.jsx'
-import TransactionCards from './TransactionCards.jsx'
 
 const BASE = {
   txn_date: '2026-01-15', amount: 250, debit_credit: 'debit', upi_meta: null,
@@ -23,7 +22,8 @@ function renderTable(props = {}, Component = TransactionTable) {
   )
 }
 
-describe.each([['TransactionTable', TransactionTable], ['TransactionCards', TransactionCards]])('%s rows', (_name, Component) => {
+describe('TransactionTable rows', () => {
+  const Component = TransactionTable
   const row = text => screen.getByText(text).closest('tr, li')
 
   it('leads with the payee and puts the note and channel beneath', () => {
@@ -55,7 +55,7 @@ describe.each([['TransactionTable', TransactionTable], ['TransactionCards', Tran
     const debit = within(row('Rent')).getByText('−₹250.00')
     const credit = within(row('SOME BANK LINE 123')).getByText('+₹250.00')
     expect(debit.className).not.toMatch(/red/)
-    expect(credit).toHaveClass('text-green-400')
+    expect(credit).toHaveClass('text-positive')
   })
 
   it('opens the row on click', async () => {
@@ -66,7 +66,8 @@ describe.each([['TransactionTable', TransactionTable], ['TransactionCards', Tran
   })
 })
 
-describe.each([['TransactionTable', TransactionTable], ['TransactionCards', TransactionCards]])('%s paired rows', (_name, Component) => {
+describe('TransactionTable paired rows', () => {
+  const Component = TransactionTable
   const PAIRED = [
     {
       ...BASE, id: 'p1', raw_description: 'IMPS/P2P/TRANSFER/TO OWN SBI SAVINGS', payee: 'To Own Sbi Savings',
@@ -98,7 +99,8 @@ describe.each([['TransactionTable', TransactionTable], ['TransactionCards', Tran
   })
 })
 
-describe.each([['TransactionTable', TransactionTable], ['TransactionCards', TransactionCards]])('%s rows waiting on a pair', (_name, Component) => {
+describe('TransactionTable rows waiting on a pair', () => {
+  const Component = TransactionTable
   const WAITING = [
     { ...BASE, id: 'w1', raw_description: 'NEFT/N123456789/ABHI B', payee: 'Abhi B', channel: 'NEFT', waiting_on_pair: true },
     { ...BASE, id: 'w2', raw_description: 'UPI/SWIGGY/1/UPI', payee: 'Swiggy', channel: 'UPI', waiting_on_pair: false },
@@ -139,5 +141,166 @@ describe('TransactionTable header', () => {
   it('names the first column Payee', () => {
     renderTable()
     expect(screen.getByRole('columnheader', { name: 'Payee' })).toBeInTheDocument()
+  })
+})
+
+describe('TransactionTable from the keyboard and a screen reader', () => {
+  it('opens a row with Enter, and a checkbox in the row is its own', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onToggle = vi.fn()
+    renderTable({ onSelect, selectable: true, selected: new Set(), onToggle, onToggleAll: () => {} })
+    const row = screen.getByRole('row', { name: /Chai Wala Corner/ })
+    row.focus()
+    await user.keyboard('{Enter}')
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }))
+
+    onSelect.mockClear()
+    await user.click(within(row).getByRole('checkbox', { name: 'Select payment' }))
+    expect(onToggle).toHaveBeenCalledWith('t1')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('marks the open payment as the current row', () => {
+    renderTable({ activeId: 't2' })
+    expect(screen.getByRole('row', { name: /Rent/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('row', { name: /Chai Wala Corner/ })).not.toHaveAttribute('aria-current')
+  })
+
+  it('says which column it is sorted by, and sorts from the header button', async () => {
+    const user = userEvent.setup()
+    const onSort = vi.fn()
+    renderTable({ sort: 'amount', order: 'desc', onSort })
+    expect(screen.getByRole('columnheader', { name: /Amount/ })).toHaveAttribute('aria-sort', 'descending')
+    expect(screen.getByRole('columnheader', { name: /Date/ })).toHaveAttribute('aria-sort', 'none')
+    await user.click(within(screen.getByRole('columnheader', { name: /Date/ })).getByRole('button'))
+    expect(onSort).toHaveBeenCalledWith('date')
+  })
+
+  it('shows a mixed selection on Select all as indeterminate', () => {
+    renderTable({ selectable: true, selected: new Set(['t1']), onToggle: () => {}, onToggleAll: () => {} })
+    const all = screen.getByRole('checkbox', { name: 'Select all' })
+    expect(all.indeterminate).toBe(true)
+    expect(all).not.toBeChecked()
+  })
+
+  it('tells how sure a guess was in words and in the right tone, and nothing for a hand label', () => {
+    const rows = [
+      { ...BASE, id: 'a', payee: 'Alpha' }, { ...BASE, id: 'b', payee: 'Beta' },
+      { ...BASE, id: 'c', payee: 'Gamma' }, { ...BASE, id: 'd', payee: 'Delta' },
+    ]
+    const annotationMap = {
+      a: { category: 'Food', source: 'llm', confidence: 0.9 },
+      b: { category: 'Food', source: 'llm', confidence: 0.6 },
+      c: { category: 'Food', source: 'llm', confidence: 0.3 },
+      d: { category: 'Food', source: 'manual', confidence: 1 },
+    }
+    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider>)
+    const sure = name => within(screen.getByText(name).closest('tr')).queryByText(/^\d+%$/)
+    expect(sure('Alpha')).toHaveClass('text-muted')
+    expect(sure('Beta')).toHaveClass('text-warning')
+    expect(sure('Gamma')).toHaveClass('text-negative')
+    expect(sure('Delta')).toBeNull()
+    expect(within(screen.getByText('Delta').closest('tr')).getByText('you')).toBeInTheDocument()
+  })
+
+  it('labels the checkbox column for the stacked layout instead of printing an object', () => {
+    renderTable({ selectable: true, selected: new Set(), onToggle: () => {}, onToggleAll: () => {} })
+    const first = within(screen.getByRole('row', { name: /Rent/ })).getAllByRole('cell')[0]
+    expect(first).toHaveAttribute('data-label', 'Select')
+  })
+
+  it('aligns the row checkbox with the first text line, at the top of its cell', () => {
+    renderTable({ selectable: true, selected: new Set(), onToggle: () => {}, onToggleAll: () => {} })
+    const cell = within(screen.getByRole('row', { name: /Rent/ })).getAllByRole('cell')[0]
+    expect(cell).toHaveClass('align-top')
+    expect(cell.className).not.toMatch(/align-middle/)
+    expect(within(cell).getByRole('checkbox').closest('span.h-5')).not.toBeNull()
+  })
+})
+
+// A matchMedia that answers each breakpoint on its own: `max` is the widest query that matches.
+function atWidth(width) {
+  window.matchMedia = vi.fn(query => {
+    const max = /max-width:\s*(\d+)px/.exec(query)
+    const min = /min-width:\s*(\d+)px/.exec(query)
+    const matches = (!max || width <= Number(max[1])) && (!min || width >= Number(min[1]))
+    return { matches, addEventListener: () => {}, removeEventListener: () => {} }
+  })
+}
+
+describe('TransactionTable on a phone', () => {
+  afterEach(() => { delete window.matchMedia })
+  const props = { selectable: true, selected: new Set(), onToggle: () => {}, onToggleAll: () => {}, showAccount: true, showBalance: true }
+  const rows = ROWS.map(r => ({ ...r, account_label: 'Kotak savings' }))
+  const annotationMap = { t1: { category: 'Food', subcategory: 'Cafe', source: 'llm', confidence: 0.9 } }
+
+  function renderPhone(extra = {}) {
+    atWidth(390)
+    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} {...props} {...extra} /></PrivacyProvider>)
+    return screen.getByRole('row', { name: /Chai Wala Corner/ })
+  }
+
+  it('prints the date in the line under the payee, not as a labelled line of its own', () => {
+    const first = renderPhone()
+    expect(within(first).getByText('15 Jan 26 · chai and samosa · UPI')).toBeInTheDocument()
+    // The date's own cell is empty and left out of the stack.
+    const cell = within(first).getAllByRole('cell').find(c => c.getAttribute('data-label') === 'Date')
+    expect(cell).toHaveClass('max-sm:hidden')
+    expect(cell).toBeEmptyDOMElement()
+    expect(within(first).queryByText('15 Jan 26', { exact: true })).toBeNull()
+  })
+
+  it('puts the checkbox at the card corner as a cell of its own, with a 44px target, and prints no Select line', () => {
+    const first = renderPhone()
+    const box = within(first).getByRole('checkbox', { name: 'Select payment' })
+    expect(box.closest('label')).toHaveClass('size-11')
+    // The cell is the lead of the stack: over the title's left edge, not a labelled line, and not the payee's cell.
+    const cell = box.closest('td')
+    expect(cell).toHaveAttribute('data-stack', 'lead')
+    expect(cell.className).toMatch(/max-sm:absolute/)
+    expect(cell.className).not.toMatch(/before:content/)
+    expect(within(within(first).getByRole('rowheader')).queryByRole('checkbox')).toBeNull()
+    expect(within(first).getByRole('rowheader').className).toMatch(/max-sm:pl-8/)
+    expect(within(first).getAllByRole('checkbox')).toHaveLength(1)
+  })
+
+  it('names the row header by the payee, not by the checkbox beside it', () => {
+    renderPhone()
+    for (const payee of ['Chai Wala Corner', 'Rent', 'SOME BANK LINE 123']) {
+      expect(screen.getByRole('rowheader', { name: new RegExp(`^${payee}(\\s|$)`) })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('rowheader', { name: /Select payment/ })).toBeNull()
+  })
+
+  it('keeps select all in the header', () => {
+    renderPhone()
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeInTheDocument()
+  })
+
+  it('reads category and account on one line under the payee, and keeps the amount first', () => {
+    const first = renderPhone()
+    const title = within(first).getByRole('rowheader')
+    expect(within(title).getByText('Food › Cafe')).toBeInTheDocument()
+    expect(within(title).getByText('Kotak savings')).toBeInTheDocument()
+    expect(within(first).getByText('−₹250.00')).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['', 'Date', 'Payee', 'Amount'])
+  })
+})
+
+describe('TransactionTable on a mid-width screen', () => {
+  afterEach(() => { delete window.matchMedia })
+
+  it('keeps the amount in view by moving category and account under the payee', () => {
+    atWidth(800)
+    const annotationMap = { t1: { category: 'Food', subcategory: 'Cafe', source: 'llm', confidence: 0.9 } }
+    const rows = ROWS.map(r => ({ ...r, account_label: 'Kotak savings' }))
+    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} showAccount showBalance onSelect={() => {}} /></PrivacyProvider>)
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Date', 'Payee', 'Amount'])
+    expect(screen.queryByText(/15 Jan 26 ·/)).toBeNull() // the date is its own column here
+    const first = screen.getByRole('row', { name: /Chai Wala Corner/ })
+    expect(within(first).getByText('Food › Cafe')).toBeInTheDocument()
+    expect(within(first).getByText('Kotak savings')).toBeInTheDocument()
+    expect(within(first).getByText('−₹250.00')).toBeInTheDocument()
   })
 })

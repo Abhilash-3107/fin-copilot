@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { keepAwake } from './lib/keep-awake.js'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -57,6 +58,7 @@ export function installWheel(wheel = wheelPath()) {
 }
 
 export default async function globalSetup() {
+  keepAwake()
   removeStaleTempFolders()
   if (serverMode() === 'source') {
     if (!existsSync(path.join(repoRoot, 'ui', 'dist', 'index.html'))) {

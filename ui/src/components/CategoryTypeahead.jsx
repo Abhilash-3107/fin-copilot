@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react'
 import { categoryOptions, labelOf, matchCategories } from '../lib/categoryOptions.js'
+import { Input, Kbd } from './ui'
 
 // A filter over every category and subcategory. Typing narrows the list, the
 // arrow keys move through it, Enter picks and Escape gives the keyboard back.
@@ -66,7 +67,7 @@ export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCrea
 
   return (
     <div className="relative">
-      <input
+      <Input
         ref={inputRef}
         role="combobox"
         aria-label="Another category"
@@ -83,15 +84,15 @@ export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCrea
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onKeyDown={onKeyDown}
-        className="w-full bg-[#0f1117] border border-[#2d3148] text-[#e2e8f0] pl-3 pr-9 py-2 rounded-lg text-sm focus:outline-none focus:border-[#6366f1] placeholder:text-[#94a3b8]"
+        className="pr-9"
       />
-      <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#94a3b8] bg-[#1e2235] px-1.5 py-0.5 rounded">/</kbd>
+      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"><Kbd>/</Kbd></span>
       {open && (
         <ul
           id={listId}
           role="listbox"
           aria-label="Matching categories"
-          className="absolute z-20 left-0 right-0 mt-1 max-h-64 overflow-y-auto rounded-lg border border-[#2d3148] bg-[#13151f] py-1 shadow-xl"
+          className="absolute z-dropdown left-0 right-0 mt-1 max-h-64 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
         >
           {choices.map((choice, i) => (
             <li
@@ -102,9 +103,7 @@ export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCrea
               // Keep the input focused through the click, so a pick does not blur it first.
               onMouseDown={e => e.preventDefault()}
               onClick={() => choose(choice)}
-              className={`cursor-pointer px-3 py-1.5 text-sm ${
-                i === current ? 'bg-[#1e1b4b] text-[#e0e7ff]' : 'text-[#cbd5e1] hover:bg-[#1e2235]'
-              } ${choice.kind === 'pick' ? '' : 'text-[#a5b4fc]'}`}
+              className={`cursor-pointer px-3 py-1.5 text-sm text-ink ${i === current ? 'bg-active' : 'hover:bg-active'} ${choice.kind === 'pick' ? '' : 'font-medium'}`}
             >
               {choice.label}
             </li>

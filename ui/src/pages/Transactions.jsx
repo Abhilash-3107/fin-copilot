@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { LEDGER_KEYS } from '../lib/shortcuts.js'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
-import { RefreshCw, ChevronDown, X } from 'lucide-react'
+import { RefreshCw, ChevronDown, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
@@ -9,20 +8,24 @@ import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
 import PeriodPicker from '../components/PeriodPicker.jsx'
 import AccountFilter from '../components/AccountFilter.jsx'
 import TransactionTable from '../components/TransactionTable.jsx'
-import TransactionCards from '../components/TransactionCards.jsx'
 import AnnotationPanel from '../components/AnnotationPanel.jsx'
-import EmptyState from '../components/EmptyState.jsx'
 import Amount from '../components/Amount.jsx'
-import InlineError from '../components/InlineError.jsx'
+import { usePrivacy } from '../contexts/PrivacyContext.jsx'
+import {
+  Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select, Skeleton,
+} from '../components/ui'
 import { sourceFilterOptions } from '../lib/sources.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
 const PAGE_SIZE = 500
 
-function MultiFilter({ label, options, selected, onChange }) {
+// A filter that takes several values: a button that opens a checklist, or (`inline`, in the
+// filter sheet, where a popover would be clipped) the checklist itself under its name.
+function MultiFilter({ label, options, selected, onChange, inline = false }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
+  const listId = useId()
 
   useEffect(() => {
     function handler(e) {
@@ -33,53 +36,68 @@ function MultiFilter({ label, options, selected, onChange }) {
   }, [])
 
   const count = selected.size
-  return (
-    <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(v => !v)}
-        className={`flex items-center gap-1.5 bg-[#13151f] border px-2.5 py-1.5 rounded-md text-sm transition-colors ${
-          count > 0 ? 'border-[#6366f1] text-[#a5b4fc]' : 'border-[#2d3148] text-[#94a3b8] hover:text-[#e2e8f0]'
-        }`}
-      >
-        <span>{label}{count > 0 ? ` (${count})` : ''}</span>
-        {count > 0 && (
-          <X
-            size={12}
-            className="opacity-60 hover:opacity-100"
-            onClick={e => { e.stopPropagation(); onChange(new Set()) }}
+  const checklist = (
+    <>
+      {options.map(opt => {
+        // An option may stand for several raw values that share one label
+        // (e.g. rag_direct + rag_prompted -> "from history"); they toggle
+        // as a unit.
+        const values = opt.values ?? [opt.value]
+        return (
+          <Checkbox
+            key={opt.label}
+            label={opt.label}
+            checked={values.every(v => selected.has(v))}
+            onChange={e => {
+              const next = new Set(selected)
+              for (const v of values) {
+                if (e.target.checked) next.add(v)
+                else next.delete(v)
+              }
+              onChange(next)
+            }}
+            className="w-full px-3 py-1.5 hover:bg-active pointer-coarse:min-h-11"
           />
-        )}
-        <ChevronDown size={13} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+        )
+      })}
+    </>
+  )
+
+  if (inline) {
+    return (
+      <fieldset className="grid gap-1.5">
+        <legend className="mb-1.5 text-sm font-medium text-ink">{label}{count > 0 ? ` (${count})` : ''}</legend>
+        <div className="max-h-48 overflow-y-auto rounded-control border border-control bg-surface py-1">
+          {options.length ? checklist : <p className="px-3 py-1.5 text-sm text-muted">Nothing to pick from yet.</p>}
+        </div>
+      </fieldset>
+    )
+  }
+
+  return (
+    <div className="relative flex items-center gap-2" ref={ref}>
+      <Button
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={() => setOpen(v => !v)}
+        onKeyDown={e => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false) } }}
+      >
+        {label}{count > 0 ? ` (${count})` : ''}
+        <ChevronDown size={14} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+      </Button>
+      {count > 0 && (
+        <IconButton size="sm" icon={X} label={`Clear ${label.toLowerCase()} filter`} onClick={() => onChange(new Set())} />
+      )}
       {open && (
-        <div className="absolute top-full left-0 mt-1 z-30 bg-[#13151f] border border-[#2d3148] rounded-lg shadow-lg py-1 min-w-[160px]">
-          {options.map(opt => {
-            // An option may stand for several raw values that share one label
-            // (e.g. rag_direct + rag_prompted → "from history"); they toggle
-            // as a unit.
-            const values = opt.values ?? [opt.value]
-            return (
-              <label
-                key={opt.label}
-                className="flex items-center gap-2.5 px-3 py-1.5 text-sm cursor-pointer hover:bg-[#1e2235] text-[#cbd5e1]"
-              >
-                <input
-                  type="checkbox"
-                  checked={values.every(v => selected.has(v))}
-                  onChange={e => {
-                    const next = new Set(selected)
-                    for (const v of values) {
-                      if (e.target.checked) next.add(v)
-                      else next.delete(v)
-                    }
-                    onChange(next)
-                  }}
-                  className="accent-[#6366f1]"
-                />
-                {opt.label}
-              </label>
-            )
-          })}
+        <div
+          id={listId}
+          role="group"
+          aria-label={label}
+          onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }}
+          className="absolute left-0 top-full z-dropdown mt-1 max-h-72 min-w-44 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
+        >
+          {options.length ? checklist : <p className="px-3 py-1.5 text-sm text-muted">Nothing to pick from yet.</p>}
         </div>
       )}
     </div>
@@ -129,6 +147,7 @@ function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
 
 export default function Transactions() {
   const toast = useToast()
+  const { hidden: amountsHidden } = usePrivacy()
   const { accounts, multiple, accountId, setAccountId, loading: ledgerLoading } = useLedger()
   const { month: periodMonth, setMonth, ready: periodReady } = usePeriod()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -300,6 +319,23 @@ export default function Transactions() {
   const [bulkCategory, setBulkCategory] = useState('')
   const [bulkApplying, setBulkApplying] = useState(false)
 
+  // The bulk bar leaves the page when its Clear or Apply empties the selection, and focus
+  // with it. Once the list has settled, focus lands on Select all, or on the search box when
+  // the sorted rows have left the filtered list and there is no table.
+  const selectAllRef = useRef(null)
+  const searchRef = useRef(null)
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!refocus.current || selected.size > 0 || loading) return
+    refocus.current = false
+    ;(selectAllRef.current ?? searchRef.current)?.focus()
+  }, [selected, loading])
+
+  function clearSelection() {
+    refocus.current = true
+    setSelected(new Set())
+  }
+
   async function applyBulkCategory() {
     const [category, subcategory] = bulkCategory.includes(' › ')
       ? bulkCategory.split(' › ')
@@ -314,6 +350,7 @@ export default function Transactions() {
         ? ` · ${skipped.length} skipped (no longer exist${skipped.length === 1 ? 's' : ''})`
         : ''
       toast(`Sorted ${count(updated, 'payment')}${gone}`, skipped.length ? 'info' : 'success')
+      refocus.current = true
       setSelected(new Set())
       setBulkCategory('')
       loadTransactions()
@@ -465,21 +502,6 @@ export default function Transactions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, search])
 
-  // Escape closes the open payment. While the user is typing in it, the first
-  // Escape only leaves the field, so a half-typed edit is not thrown away.
-  const panelOpen = activeTxn != null
-  useEffect(() => {
-    function handler(e) {
-      if (e.key !== LEDGER_KEYS.closePanel || e.defaultPrevented) return
-      const t = e.target
-      const typing = t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.tagName === 'SELECT' || t?.isContentEditable
-      if (typing && panelOpen) { t.blur?.(); return }
-      setActiveTxn(null)
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [panelOpen])
-
   // The payment's own record decides what the panel shows: its annotation, if any.
   function showRecord(full) {
     setActiveTxn(prev => (prev?.id === full.id ? { ...prev, ...nameFields(full) } : prev))
@@ -501,6 +523,7 @@ export default function Transactions() {
   }
 
   async function openAnnotationPanel(txn) {
+    openedByLink.current = false
     setActiveTxn(txn)
     setActiveAnnotation(undefined) // sentinel: loading
     setDetailError(null)
@@ -513,6 +536,29 @@ export default function Transactions() {
       setDetailError(e)
     }
   }
+
+  // A panel opened from a row hands focus back to that row when it closes. One opened by a
+  // link (the palette) has nothing to hand it back to, so focus lands on the payment's row,
+  // or on the search box when the payment is not in the list.
+  const closedId = useRef(null)
+  const openedByLink = useRef(false)
+  function closePanel() {
+    closedId.current = activeTxn?.id ?? null
+    setActiveTxn(null)
+    setActiveAnnotation(null)
+    setDetailError(null)
+    scrollTarget.current = null
+  }
+  useEffect(() => {
+    if (activeTxn || closedId.current === null) return
+    const id = closedId.current
+    closedId.current = null
+    // The opener of a linked payment is whatever the search left focus on (its own button, the
+    // page), never the row, so a link's panel always lands on the row.
+    if (!openedByLink.current && document.activeElement && document.activeElement !== document.body) return
+    const row = document.querySelector(`[data-txn-id="${id}"]`)?.closest('tr')
+    ;(row ?? searchRef.current)?.focus()
+  }, [activeTxn])
 
   // A link to one payment (the palette): show the month it is in, drop an account
   // filter that would hide it, and open it.
@@ -528,6 +574,7 @@ export default function Transactions() {
         setLinkPending(false)
         scrollTarget.current = full.id
         setDetailError(null)
+        openedByLink.current = true
         setActiveTxn(full)
         showRecord(full)
       })
@@ -675,234 +722,209 @@ export default function Transactions() {
     debouncedSearch || sourceFilter.size || categoryFilter.size || merchantFilter || payeeFilter || personFilter
   )
 
-  return (
-    <div className="flex flex-col h-full">
-      {/* Filter bar */}
-      <div className="sticky top-0 z-20 bg-[#0f1117] border-b border-[#2d3148] px-5 py-3 flex items-center gap-3 flex-wrap">
-        <AccountFilter />
+  // Below xl some of the filters live in a sheet (all of them below lg); this says how many are set.
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const sheetFilters = (sourceFilter.size ? 1 : 0) + (categoryFilter.size ? 1 : 0) + (minAmount !== '' ? 1 : 0) + (maxAmount !== '' ? 1 : 0) + (accountId ? 1 : 0)
 
-        <PeriodPicker />
+  function clearSheetFilters() {
+    setSourceFilter(new Set())
+    setCategoryFilter(new Set())
+    setMinAmount('')
+    setMaxAmount('')
+    setAccountId('')
+  }
 
-        <input
-          type="search"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Search payee, note or amount…"
-          className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-1.5 rounded-md text-sm focus:outline-none focus:border-[#6366f1] w-64 placeholder:text-[#94a3b8]"
+  const summaryLine = busy ? 'Loading…' : loadError ? null : summary ? (
+    <span>
+      {count(summary.count, 'payment')}
+      {' · '}<Amount value={summary.money_out} decimals={0} /> out
+      {' · '}<Amount value={summary.money_in} decimals={0} /> in
+    </span>
+  ) : (
+    <span>{`${transactions.length}${hasMore ? '+' : ''} ${transactions.length === 1 ? 'payment' : 'payments'}`}</span>
+  )
+
+  // The amount range: two fields, always labelled, in the bar and in the sheet. A figure the
+  // user types is as private as one the page shows, so with amounts hidden the fields are
+  // blurred the way a figure is: still editable, their value unreadable.
+  const mask = amountsHidden ? { className: 'blur-[5px]', 'data-privacy-mask': true } : {}
+  const amountRange = (
+    <div className="flex items-center gap-2">
+      <div className="w-24 grow xl:w-20 xl:grow-0">
+        <Input
+          type="number"
+          value={minAmount}
+          onChange={e => setMinAmount(e.target.value)}
+          placeholder="Min ₹"
+          aria-label="Minimum amount"
+          {...mask}
         />
+      </div>
+      <span aria-hidden="true" className="text-xs text-muted">to</span>
+      <div className="w-24 grow xl:w-20 xl:grow-0">
+        <Input
+          type="number"
+          value={maxAmount}
+          onChange={e => setMaxAmount(e.target.value)}
+          placeholder="Max ₹"
+          aria-label="Maximum amount"
+          {...mask}
+        />
+      </div>
+    </div>
+  )
 
-        <div className="flex items-center gap-1">
-          <input
-            type="number"
-            value={minAmount}
-            onChange={e => setMinAmount(e.target.value)}
-            placeholder="Min ₹"
-            className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2 py-1.5 rounded-md text-sm focus:outline-none focus:border-[#6366f1] w-24 placeholder:text-[#94a3b8]"
-          />
-          <span className="text-[#94a3b8] text-xs">–</span>
-          <input
-            type="number"
-            value={maxAmount}
-            onChange={e => setMaxAmount(e.target.value)}
-            placeholder="Max ₹"
-            className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2 py-1.5 rounded-md text-sm focus:outline-none focus:border-[#6366f1] w-24 placeholder:text-[#94a3b8]"
+  return (
+    <Page>
+      <PageHeader title="Transactions" subtitle={summaryLine} />
+
+      {/* Filter bar. From xl (1280px) it is one row of everything. From lg to xl there is no room for
+          the amount range, the sources and the categories as well, so they join the sheet a tablet
+          has, and the bar keeps the search, the account and the period. Below lg the account and
+          the period go into the sheet too. */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="min-w-48 flex-1 sm:w-72 sm:flex-none lg:flex-1 xl:w-44 xl:flex-none">
+          <SearchInput
+            ref={searchRef}
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            onClear={() => setSearch('')}
+            placeholder="Search this list"
           />
         </div>
 
-        <MultiFilter
-          label="Source"
-          options={sourceOptions}
-          selected={sourceFilter}
-          onChange={setSourceFilter}
-        />
+        <div className="hidden items-center gap-2 lg:contents">
+          <AccountFilter className="w-40 max-w-full" />
+          <PeriodPicker className="w-32 max-w-full" />
+        </div>
+        <div className="hidden items-center gap-2 xl:contents">
+          {amountRange}
+          <MultiFilter label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />
+          <MultiFilter label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
+        </div>
 
-        <MultiFilter
-          label="Category"
-          options={categoryOptions}
-          selected={categoryFilter}
-          onChange={setCategoryFilter}
-        />
+        <Button className="xl:hidden" icon={SlidersHorizontal} onClick={() => setSheetOpen(true)}>
+          Filters{sheetFilters > 0 ? ` (${sheetFilters})` : ''}
+        </Button>
+
+        {/* Refresh sits in the bar, so it never wraps onto a line of its own. */}
+        <IconButton icon={RefreshCw} label="Refresh" onClick={loadTransactions} loading={busy} className="ml-auto" />
 
         {facetsError && (
           <InlineError what="the filter options" error={facetsError} onRetry={loadFacets} compact />
         )}
-
-        {merchantFilter && (
-          <button
-            onClick={() => setMerchantFilter('')}
-            className="flex items-center gap-1.5 bg-[#13151f] border border-[#6366f1] text-[#a5b4fc] px-2.5 py-1.5 rounded-md text-sm transition-colors"
-          >
-            <span>{merchantFilter}</span>
-            <X size={12} className="opacity-60 hover:opacity-100" />
-          </button>
-        )}
-
-        {payeeFilter && (
-          <button
-            onClick={() => setPayeeFilter(null)}
-            className="flex items-center gap-1.5 bg-[#13151f] border border-[#6366f1] text-[#a5b4fc] px-2.5 py-1.5 rounded-md text-sm transition-colors"
-          >
-            <span>Payee: {payeeFilter.name ?? transactions.find(t => t.payee_all)?.payee_all ?? payeeFilter.keys[0]}</span>
-            <X size={12} className="opacity-60 hover:opacity-100" />
-          </button>
-        )}
-
-        {personFilter && (
-          <button
-            onClick={() => setPersonFilter(null)}
-            className="flex items-center gap-1.5 bg-[#13151f] border border-[#6366f1] text-[#a5b4fc] px-2.5 py-1.5 rounded-md text-sm transition-colors"
-          >
-            <span>Person: {personFilter.name}</span>
-            <X size={12} className="opacity-60 hover:opacity-100" />
-          </button>
-        )}
-
-        <span className="text-xs text-[#94a3b8] ml-auto">
-          {busy ? 'Loading…' : loadError ? null : summary ? (
-            <>
-              {count(summary.count, 'payment')}
-              {' · '}<Amount value={summary.money_out} decimals={0} /> out
-              {' · '}<Amount value={summary.money_in} decimals={0} /> in
-            </>
-          ) : (
-            `${transactions.length}${hasMore ? '+' : ''} ${transactions.length === 1 ? 'payment' : 'payments'}`
-          )}
-        </span>
-
-        <button
-          onClick={loadTransactions}
-          disabled={busy}
-          className="text-[#94a3b8] hover:text-[#e2e8f0] disabled:opacity-50"
-          title="Refresh"
-        >
-          <RefreshCw size={15} className={busy ? 'animate-spin' : ''} />
-        </button>
-
       </div>
+
+      {(merchantFilter || payeeFilter || personFilter) && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          {merchantFilter && (
+            <Button size="sm" icon={X} onClick={() => setMerchantFilter('')} className="flex-row-reverse">
+              {merchantFilter}
+            </Button>
+          )}
+          {payeeFilter && (
+            <Button size="sm" icon={X} onClick={() => setPayeeFilter(null)} className="flex-row-reverse">
+              Payee: {payeeFilter.name ?? transactions.find(t => t.payee_all)?.payee_all ?? payeeFilter.keys[0]}
+            </Button>
+          )}
+          {personFilter && (
+            <Button size="sm" icon={X} onClick={() => setPersonFilter(null)} className="flex-row-reverse">
+              Person: {personFilter.name}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Bulk action bar (4.12) */}
       {selected.size > 0 && (
-        <div className="sticky top-0 z-20 bg-[#1e1b4b] border-b border-[#3730a3] px-5 py-2.5 flex items-center gap-3 flex-wrap">
-          <span className="text-sm text-[#c7d2fe] font-medium">
-            {selected.size} selected
-          </span>
-          <button
-            onClick={() => setSelected(new Set())}
-            className="text-xs text-[#a5b4fc] hover:text-[#e0e7ff]"
-          >
+        <div className="sticky top-0 z-sticky mb-3 flex flex-wrap items-center gap-3 rounded-panel border border-border bg-raised px-4 py-2.5">
+          <span className="text-sm font-medium text-ink">{selected.size} selected</span>
+          <Button size="sm" variant="ghost" onClick={clearSelection}>
             Clear
-          </button>
-          <div className="flex items-center gap-2 ml-auto">
+          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {categoriesError && (
-              <InlineError what="the categories" error={categoriesError} onRetry={loadCategories} compact className="text-[#fecaca]" />
+              <InlineError what="the categories" error={categoriesError} onRetry={loadCategories} compact />
             )}
-            <select
-              value={bulkCategory}
-              onChange={e => setBulkCategory(e.target.value)}
-              className="bg-[#13151f] border border-[#4338ca] text-[#e2e8f0] px-2.5 py-1.5 rounded-md text-sm focus:outline-none max-w-[220px]"
-            >
-              <option value="">Set category…</option>
-              {bulkOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-            </select>
-            <button
-              onClick={applyBulkCategory}
-              disabled={!bulkCategory || bulkApplying}
-              className="bg-[#4f46e5] text-white px-3 py-1.5 rounded-md text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
-            >
+            <div className="w-56 max-w-full">
+              <Select value={bulkCategory} onChange={e => setBulkCategory(e.target.value)} aria-label="Set category">
+                <option value="">Set category…</option>
+                {bulkOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+              </Select>
+            </div>
+            <Button variant="primary" onClick={applyBulkCategory} disabled={!bulkCategory} loading={bulkApplying}>
               {bulkApplying ? 'Applying…' : 'Apply'}
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Table */}
-      <div className="flex-1 overflow-auto">
-        {unknownAccount && (
-          <p className="m-4 rounded-xl border border-[#78350f] bg-[#2a1d0a] px-4 py-3 text-sm text-[#fcd34d]">
-            That account isn't in your ledger, so this shows every account.
-          </p>
-        )}
-        {linkError && (
-          <p role="alert" className="m-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-[#7f1d1d] bg-[#2a1215] px-4 py-3 text-sm text-[#fecaca]">
-            {linkError.status === 404 ? (
-              <span>Couldn't find that payment. It may have been removed.</span>
-            ) : (
-              <>
-                <span>Couldn't open this payment.</span>
-                <button
-                  type="button"
-                  onClick={() => openLinkedPayment(linkError.id)}
-                  className="shrink-0 rounded-md border border-[#7f1d1d] px-3 py-1.5 text-xs font-medium text-[#fecaca] transition-colors hover:bg-[#3b1a1e]"
-                >
-                  Retry
-                </button>
-              </>
-            )}
-          </p>
-        )}
-        {loadError ? (
-          <InlineError what="your payments" error={loadError} onRetry={loadTransactions} retrying={loading} className="m-4" />
-        ) : !busy && transactions.length === 0 ? (
-          <EmptyState
-            title="No payments"
-            description={filtersActive ? 'No payments match the current filters.' : 'Add a statement to get started.'}
-          />
-        ) : (
-          <>
-            {/* Table on md+, card-per-row below md (4.1). */}
-            <div className="hidden md:block">
-              <TransactionTable
-                transactions={transactions}
-                annotationMap={annotationMap}
-                activeId={activeTxn?.id}
-                onSelect={openAnnotationPanel}
-                showAccount={multiple && !accountId}
-                showBalance={oneAccount}
-                selectable
-                selected={selected}
-                onToggle={toggleSelect}
-                onToggleAll={toggleSelectAll}
-                sort={sort}
-                order={order}
-                onSort={toggleSort}
-              />
+      {unknownAccount && (
+        <p role="status" className="mb-3 rounded-panel border border-warning bg-surface px-4 py-3 text-sm text-ink">
+          That account isn't in your ledger, so this shows every account.
+        </p>
+      )}
+      {linkError && (
+        <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-negative bg-surface px-4 py-3 text-sm text-ink">
+          {linkError.status === 404 ? (
+            <span>Couldn't find that payment. It may have been removed.</span>
+          ) : (
+            <>
+              <span>Couldn't open this payment.</span>
+              <Button size="sm" onClick={() => openLinkedPayment(linkError.id)}>Retry</Button>
+            </>
+          )}
+        </p>
+      )}
+
+      {loadError ? (
+        <InlineError what="your payments" error={loadError} onRetry={loadTransactions} retrying={loading} />
+      ) : busy && transactions.length === 0 ? (
+        <Skeleton lines={6} label="Loading payments" />
+      ) : transactions.length === 0 ? (
+        <EmptyState
+          title="No payments"
+          description={filtersActive ? 'No payments match the current filters.' : 'Add a statement to get started.'}
+        />
+      ) : (
+        <>
+          <div className="overflow-hidden rounded-panel border border-border bg-surface">
+            <TransactionTable
+              transactions={transactions}
+              annotationMap={annotationMap}
+              activeId={activeTxn?.id}
+              onSelect={openAnnotationPanel}
+              showAccount={multiple && !accountId}
+              showBalance={oneAccount}
+              selectable
+              selected={selected}
+              onToggle={toggleSelect}
+              onToggleAll={toggleSelectAll}
+              selectAllRef={selectAllRef}
+              sort={sort}
+              order={order}
+              onSort={toggleSort}
+            />
+          </div>
+          {moreError && (
+            <InlineError what="more payments" error={moreError} onRetry={loadMore} retrying={loadingMore} className="mt-3" />
+          )}
+          {hasMore && (
+            <div className="flex justify-center py-4">
+              <Button onClick={loadMore} loading={loadingMore}>
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </Button>
             </div>
-            <div className="md:hidden">
-              <TransactionCards
-                transactions={transactions}
-                annotationMap={annotationMap}
-                activeId={activeTxn?.id}
-                onSelect={openAnnotationPanel}
-                showAccount={multiple && !accountId}
-                selectable
-                selected={selected}
-                onToggle={toggleSelect}
-              />
-            </div>
-            {moreError && (
-              <InlineError what="more payments" error={moreError} onRetry={loadMore} retrying={loadingMore} className="mx-4 mt-3" />
-            )}
-            {hasMore && (
-              <div className="flex justify-center py-4">
-                <button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                  className="bg-[#13151f] border border-[#2d3148] text-[#94a3b8] px-4 py-1.5 rounded-md text-xs hover:text-[#e2e8f0] disabled:opacity-50 transition-colors"
-                >
-                  {loadingMore ? 'Loading…' : 'Load more'}
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </div>
+          )}
+        </>
+      )}
 
       {/* Annotation panel */}
       {activeTxn && (
         <AnnotationPanel
           txn={activeTxn}
           annotation={activeAnnotation}
-          onClose={() => { setActiveTxn(null); setActiveAnnotation(null); setDetailError(null); scrollTarget.current = null }}
+          onClose={closePanel}
           onSaved={applySavedAnnotation}
           onRenamed={applyRename}
           onNoted={updated => applyRename(updated, 'payment')}
@@ -911,6 +933,29 @@ export default function Transactions() {
           onRetryLoad={() => openAnnotationPanel(activeTxn)}
         />
       )}
-    </div>
+
+      <Drawer
+        open={sheetOpen}
+        title="Filters"
+        onClose={() => setSheetOpen(false)}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={clearSheetFilters} disabled={sheetFilters === 0}>Clear filters</Button>
+            <Button variant="primary" onClick={() => setSheetOpen(false)}>Done</Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          {multiple && <Field label="Account"><AccountFilter className="w-full" /></Field>}
+          <Field label="Period"><PeriodPicker className="w-full" /></Field>
+          <fieldset className="grid gap-1.5">
+            <legend className="mb-1.5 text-sm font-medium text-ink">Amount</legend>
+            {amountRange}
+          </fieldset>
+          <MultiFilter inline label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />
+          <MultiFilter inline label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
+        </div>
+      </Drawer>
+    </Page>
   )
 }

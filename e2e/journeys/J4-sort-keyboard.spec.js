@@ -4,7 +4,7 @@
 // no real guess cannot be confirmed with Enter, and the finish says what the
 // session achieved.
 import { test, expect } from '../fixtures.js'
-import { open } from '../lib/ui.js'
+import { open, skipToPayment, waitForRows } from '../lib/ui.js'
 
 const progress = (page) => page.getByText(/^\d+ \/ \d+$/)
 const card = (page) => page.getByRole('group', { name: /^Payment to / })
@@ -49,6 +49,25 @@ async function sortWithKeys(page) {
   await expect(page.getByRole('button', { name: /^Confirm/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await movedOn(page, before)
+}
+
+
+/** Press Tab until `target` has focus. Throws if Tab never gets there: the control is not in the tab order. */
+async function tabTo(page, target, max = 40) {
+  for (let i = 0; i < max; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error(`Tab never reached ${target}`)
+}
+
+/** Count every click that came from a pointer. A key that activates a button also fires "click", with detail 0. */
+async function watchPointerClicks(page) {
+  await page.evaluate(() => {
+    window.__pointerClicks = 0
+    document.addEventListener('click', (e) => { if (e.detail > 0) window.__pointerClicks += 1 }, true)
+  })
+  return () => page.evaluate(() => window.__pointerClicks)
 }
 
 test.describe('J4 sort from the keyboard', () => {
@@ -132,6 +151,59 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(page.getByRole('link', { name: 'Back to the Dashboard' })).toBeVisible()
   })
 
+  test('a payment is sorted with Tab, Space and Enter alone: reaching Teach Me, choosing, confirming and moving on, with no pointer click at all', async ({ page, app }) => {
+    const waiting = (await app.api.get('/annotations/review-queue')).length
+    await open(page, '/dashboard')
+    const pointerClicks = await watchPointerClicks(page)
+
+    // From the Dashboard, Tab to the Teach Me link in the navigation and follow it with Enter.
+    // Below 1024px the navigation is a drawer: Tab to Open menu and open it with Enter first.
+    const menu = page.getByRole('button', { name: 'Open menu' })
+    if (await menu.isVisible()) {
+      await tabTo(page, menu)
+      await page.keyboard.press('Enter')
+    }
+    const queue = page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue'))
+    await tabTo(page, page.getByRole('link', { name: /^Teach Me/ }).first())
+    await page.keyboard.press('Enter')
+    await queue
+    await expect(card(page)).toBeFocused()
+    await expect(progress(page)).toHaveText(`0 / ${waiting}`)
+
+    // The first card has no guess. Tab to the category field, type, pick, and Tab to Confirm.
+    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
+    await tabTo(page, page.getByRole('combobox', { name: 'Another category' }))
+    await page.keyboard.type('groc')
+    await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
+    await tabTo(page, page.getByRole('button', { name: /^Confirm/ }))
+    await page.keyboard.press('Enter')
+    await expect(progress(page)).toHaveText(`1 / ${waiting}`)
+
+    // The next card takes the keyboard, so nothing is left to reach for.
+    await expect(card(page)).toBeFocused()
+
+    // Skip until a card with a suggestion comes up, then choose it with Space and answer it with Enter.
+    for (let i = 0; i < waiting && !(await page.getByText('Which is it?').isVisible()); i++) {
+      const label = await card(page).getAttribute('aria-label')
+      await tabTo(page, page.getByRole('button', { name: /^Skip/ }))
+      await page.keyboard.press('Enter')
+      await expect(card(page)).not.toHaveAttribute('aria-label', label)
+    }
+    const suggestion = card(page).locator('button[aria-pressed]').first()
+    await tabTo(page, suggestion)
+    await page.keyboard.press('Space')
+    await expect(suggestion).toHaveAttribute('aria-pressed', 'true')
+    await expect(card(page).locator('button[aria-pressed="true"]')).toHaveCount(1)
+    await tabTo(page, page.getByRole('button', { name: /^Confirm/ }))
+    const answered = page.waitForResponse((r) => answers.test(r.url()) && r.request().method() === 'POST')
+    await page.keyboard.press('Enter')
+    expect((await answered).ok()).toBe(true)
+    await expect(card(page)).toBeFocused()
+    expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)
+  })
+
   test('a card with no real guess cannot be confirmed with Enter', async ({ page, app }) => {
     // Leave only the payment whose guess is Uncategorized waiting.
     const queue = await app.api.get('/annotations/review-queue')
@@ -212,6 +284,74 @@ test.describe('J4 sort from the keyboard', () => {
 test.describe('J4 the keyboard outside Teach Me', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
+  })
+
+  // After a correction, Teach Me offers the same label to similar payments the AI sorted. The
+  // similar list is stubbed (the stub model has no neighbours to find); the answer and the apply
+  // are the real server's.
+  for (const answer of ['Escape', 'Enter']) test(`the similar-payments question takes ${answer}, and keeps every other key from the card behind it`, async ({ page, app }) => {
+    const others = (await app.api.get('/transactions?limit=500&include=annotation')).filter((t) => t.annotation_id && t.category !== 'Housing')
+    const similar = others.slice(0, 2).map((t) => ({
+      transaction_id: t.id, payee: t.payee, txn_date: t.txn_date, amount: t.amount, debit_credit: t.debit_credit,
+      category: t.category, differs: true, similarity: 0.9,
+    }))
+    await page.route(/\/api\/annotations\/[^/]+\/similar$/, (route) => route.fulfill({ json: similar }))
+    const applied = []
+    page.on('request', (r) => { if (r.method() === 'POST' && /apply-to-similar$/.test(r.url())) applied.push(r.url()) })
+
+    await open(page, '/review')
+    // A card with a guess, so the answer has an annotation to compare neighbours with.
+    await skipToPayment(page, /Urban Company/)
+    await page.keyboard.press('/')
+    await page.keyboard.type('groc')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    const ask = page.getByRole('dialog', { name: /to similar payments\?/ })
+    await expect(ask).toBeVisible()
+    await expect(ask).toBeFocused()
+
+    // Keys that mean something on the card do nothing behind the dialog.
+    const where = await progress(page).innerText()
+    for (const key of ['s', 'z', '1', '/', 'Shift+P']) await page.keyboard.press(key)
+    await expect(ask).toBeVisible()
+    await expect(progress(page)).toHaveText(where)
+    await expect(page.getByRole('button', { name: 'Hide amounts' })).toBeVisible()
+
+    // Escape is "No thanks": nothing is applied. Enter applies to the ticked payments.
+    await page.keyboard.press(answer)
+    await expect(ask).toHaveCount(0)
+    if (answer === 'Escape') expect(applied, 'apply-to-similar after Escape').toEqual([])
+    else await expect.poll(() => applied.length, 'apply-to-similar after Enter').toBe(1)
+    await expect(card(page)).toBeFocused()
+  })
+
+  test('focus never falls to the page: not after a bulk sort, not after a payment opened from the search closes', async ({ page, app }) => {
+    const onBody = () => page.evaluate(() => document.activeElement === document.body)
+    await open(page, '/transactions?category=Uncategorized')
+    await waitForRows(page)
+    const before = (await app.api.get('/transactions?category=Uncategorized&limit=500')).length
+    await page.getByRole('checkbox', { name: 'Select payment' }).first().check()
+    await page.getByRole('combobox', { name: 'Set category' }).selectOption({ index: 1 })
+    await page.getByRole('button', { name: 'Apply' }).click()
+    await expect(page.getByText(/^Sorted 1 payment/)).toBeVisible()
+    await expect(page.getByText('1 selected')).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { name: 'Select all' })).toBeFocused()
+    expect((await app.api.get('/transactions?category=Uncategorized&limit=500')).length).toBe(before - 1)
+
+    await open(page, '/dashboard')
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByPlaceholder(/Search payments/).fill('swiggy')
+    await page.getByRole('option', { name: /Swiggy/ }).filter({ hasNotText: 'all payments' }).first().click()
+    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    await expect(panel).toBeVisible()
+    await panel.getByRole('button', { name: 'Cancel' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(panel).toHaveCount(0)
+    // On the opened payment's row (the search may list a different Swiggy payment first), and not
+    // for a moment only: focus is read once the page has settled.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.matches('tbody tr') ?? false), 'focus on a ledger row').toBe(true)
+    await page.waitForTimeout(500)
+    expect(await onBody(), 'focus on the page body after the payment closed').toBe(false)
   })
 
   test('? lists every shortcut by scope, Escape closes it, and it stays out of text fields', async ({ page }) => {
@@ -310,6 +450,34 @@ test.describe('J4 the keyboard outside Teach Me', () => {
     await expect(card(page)).toHaveAttribute('aria-label', first)
   })
 
+  test('a payment in the ledger opens from its row with Enter, its panel keeps the keyboard, and Escape hands it back to the row', async ({ page }) => {
+    await open(page, '/transactions')
+    await waitForRows(page)
+    const pointerClicks = await watchPointerClicks(page)
+
+    const row = page.getByRole('row').nth(1)
+    await tabTo(page, row)
+    await page.keyboard.press('Enter')
+    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    await expect(panel).toBeVisible()
+
+    // Tab stays inside the panel, however long the walk is.
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press('Tab')
+      expect(await panel.evaluate((el) => el.contains(document.activeElement)), 'focus left the open payment').toBe(true)
+    }
+
+    // From a control that is not a text field (a button), one Escape closes the panel and
+    // hands focus back to the row. (A text field takes a first Escape to leave it: below.)
+    const onButton = () => page.evaluate(() => document.activeElement?.closest('button, [role="button"]') !== null)
+    for (let i = 0; i < 25 && !(await onButton()); i++) await page.keyboard.press('Tab')
+    expect(await onButton(), 'focus on a button to press Escape from').toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(row).toBeFocused()
+    expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)
+  })
+
   test('the search opens with the cursor in its field, so typing works at once', async ({ page }) => {
     await open(page, '/dashboard')
     await page.getByRole('button', { name: 'Search' }).click()
@@ -317,6 +485,38 @@ test.describe('J4 the keyboard outside Teach Me', () => {
     await expect(box).toBeFocused()
     await page.keyboard.type('swig')
     await expect(box).toHaveValue('swig')
+  })
+
+  test('the search opens over an open payment, takes the typed text, and Escape closes it first and the payment second', async ({ page }) => {
+    await open(page, '/transactions')
+    await waitForRows(page)
+    await page.getByRole('row').nth(1).click()
+    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    await expect(panel).toBeVisible()
+    await page.getByRole('button', { name: /^(Edit|Add) note$/ }).click()
+    const note = page.getByRole('textbox', { name: 'Your note' })
+    await expect(note).toBeFocused()
+    const typed = await note.inputValue()
+
+    await page.keyboard.press('ControlOrMeta+k')
+    const search = page.getByRole('dialog', { name: 'Search' })
+    const box = search.getByRole('combobox', { name: 'Search' })
+    // The open payment is a modal dialog, which makes the page behind it inert: the search
+    // is drawn inside it, so it is not left unreachable behind it.
+    await expect(box).toBeFocused()
+    expect(await panel.evaluate((el, s) => el.contains(s), await search.elementHandle())).toBe(true)
+    await page.keyboard.type('swig')
+    await expect(box).toHaveValue('swig')
+    await expect(note).toHaveValue(typed)
+
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveCount(0)
+    await expect(panel).toBeVisible()
+    await expect(note).toBeFocused()
+    // Back in the note's field: the next Escape leaves the field, the one after closes the payment.
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
   })
 
   test('a group can be renamed from the keyboard, and a duplicate is refused where you typed it', async ({ page, app, tolerate }) => {

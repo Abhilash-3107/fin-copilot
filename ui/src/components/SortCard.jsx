@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle, ChevronDown, ChevronUp, SkipForward, Tag, Undo2 } from 'lucide-react'
+import { Check, CheckCircle, ChevronDown, ChevronUp, SkipForward, Tag, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import Amount from './Amount.jsx'
 import CategoryTypeahead from './CategoryTypeahead.jsx'
 import PayeeHeading, { groupName, payeeName } from './PayeeHeading.jsx'
 import ReasoningPanel from './ReasoningPanel.jsx'
 import TagInput from './TagInput.jsx'
+import { Button, Checkbox, Kbd } from './ui'
 import { labelOf } from '../lib/categoryOptions.js'
 import { count } from '../lib/plural.js'
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
 
-const KBD = 'bg-[#1e2235] px-1.5 py-0.5 rounded text-[10px] text-[#94a3b8]'
+// What the suggestion rows and the picked row look like: a bordered row, with a strong
+// outline once chosen (an outline, so choosing moves nothing).
+const ROW = 'flex min-h-12 w-full items-center gap-3 rounded-control border px-3 py-2 text-left transition-colors'
+const CHOSEN = 'border-ink bg-raised ring-1 ring-ink'
 
 // A suggestion that pairs this payment with another (pair_with) is a different answer from the
 // same category chosen plainly, so the two never look chosen together.
@@ -43,75 +47,72 @@ export default function SortCard({
       tabIndex={-1}
       role="group"
       aria-label={`Payment to ${payeeName(item)}`}
-      className="max-w-3xl mx-auto w-full bg-[#13151f] border border-[#2d3148] rounded-xl focus:outline-none"
+      className="mx-auto w-full max-w-3xl rounded-panel border border-border bg-surface focus:outline-none"
     >
-      <div className="px-6 pt-5 pb-4 border-b border-[#2d3148]">
+      <div className="border-b border-border px-6 pb-4 pt-5">
         <div className="flex items-start justify-between gap-4">
           <PayeeHeading item={item} />
-          <Amount value={item.amount} debitCredit={item.debit_credit} className="text-xl font-bold tabular-nums whitespace-nowrap text-[#e2e8f0]" />
+          <Amount value={item.amount} debitCredit={item.debit_credit} className="whitespace-nowrap text-2xl font-medium text-ink" />
         </div>
-        <div className="mt-2 flex items-center gap-3 text-xs text-[#94a3b8]">
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           <span>{dayjs(item.txn_date).format('DD MMM YYYY')}</span>
           {multiple && item.account_label && <span>{item.account_label}</span>}
           {/* The printed line is the heading when no payee could be read from it. */}
           {item.payee && (
             <button
+              type="button"
               onClick={() => setShowPrinted(v => !v)}
               aria-expanded={showPrinted}
-              className="inline-flex items-center gap-1 hover:text-[#e2e8f0] transition-colors"
+              className="inline-flex items-center gap-1 rounded-control underline-offset-2 hover:text-ink hover:underline pointer-coarse:min-h-11"
             >
-              As printed on the statement {showPrinted ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+              As printed on the statement {showPrinted ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
             </button>
           )}
         </div>
-        {showPrinted && item.payee && <p className="mt-2 text-xs text-[#94a3b8] break-all">{item.raw_description}</p>}
+        {showPrinted && item.payee && <p className="mt-2 break-all text-xs text-muted">{item.raw_description}</p>}
         {/* A pair answers for this payment alone: the group box has nothing to say then. */}
         {groupSize > 1 && !chosen?.pairWith && (
-          <label className="mt-3 flex items-center gap-2 text-xs text-[#94a3b8] cursor-pointer select-none">
-            <input
-              type="checkbox"
+          <div className="mt-3 flex items-center gap-2 text-xs text-muted">
+            <Checkbox
               checked={applyToGroup}
               onChange={e => onApplyToGroup(e.target.checked)}
-              className="accent-[#6366f1]"
+              label={<>Do the same for all {count(groupSize, 'payment')} to <span className="text-ink">{groupName(item)}</span></>}
+              className="text-xs text-muted"
             />
-            <span>
-              Do the same for all {count(groupSize, 'payment')} to <span className="text-[#cbd5e1]">{groupName(item)}</span>
-            </span>
-            <kbd className={KBD}>{keyLabel(TEACH_ME_KEYS.group)}</kbd>
-          </label>
+            <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd>
+          </div>
         )}
       </div>
 
       {devMode && <ReasoningPanel reasoning={item.reasoning} />}
 
-      <div className="px-6 py-4 border-b border-[#2d3148]">
-        {heading && <p className="text-xs text-[#94a3b8] mb-2">{heading}</p>}
+      <div className="border-b border-border px-6 py-4">
+        {heading && <p className="mb-2 text-sm text-muted">{heading}</p>}
         <div className="grid gap-2">
           {suggestions.map((s, i) => {
             const pressed = isChosen(s, chosen)
             return (
               <button
                 key={s.pair_with ?? labelOf(s)}
+                type="button"
                 aria-pressed={pressed}
                 onClick={e => onChoose(s, e)}
-                className={`flex items-center gap-3 text-left rounded-lg border px-3 py-2 min-h-12 transition-colors ${
-                  pressed ? 'border-[#e2e8f0] bg-[#1e2235]' : 'border-[#2d3148] hover:bg-[#1a1d2c]'
-                }`}
+                className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-raised'}`}
               >
-                <kbd className={KBD}>{keyLabel(TEACH_ME_KEYS.choose[i] ?? String(i + 1))}</kbd>
+                <Kbd>{keyLabel(TEACH_ME_KEYS.choose[i] ?? String(i + 1))}</Kbd>
                 <span className="min-w-0">
-                  <span className="block text-sm font-medium text-[#e2e8f0]">{s.title ?? labelOf(s)}</span>
-                  <span className="block text-xs text-[#94a3b8]">{s.reason}</span>
+                  <span className="block text-sm font-medium text-ink">{s.title ?? labelOf(s)}</span>
+                  <span className="block text-xs text-muted">{s.reason}</span>
                 </span>
               </button>
             )
           })}
           {chosen && !pickedFromList && (
-            <div className="flex items-center gap-3 rounded-lg border border-[#e2e8f0] bg-[#1e2235] px-3 py-2 min-h-12" aria-label="Your pick">
-              <CheckCircle size={14} className="text-[#94a3b8]" />
+            <div className={`${ROW} ${CHOSEN}`} role="group" aria-label="Your pick">
+              <Check size={16} aria-hidden="true" className="shrink-0 text-ink" />
               <span className="min-w-0">
-                <span className="block text-sm font-medium text-[#e2e8f0]">{labelOf(chosen)}</span>
-                <span className="block text-xs text-[#94a3b8]">Your pick</span>
+                <span className="block text-sm font-medium text-ink">{labelOf(chosen)}</span>
+                <span className="block text-xs text-muted">Your pick</span>
               </span>
             </div>
           )}
@@ -128,57 +129,42 @@ export default function SortCard({
           />
         </div>
 
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={Tag}
           onClick={() => setShowTags(v => !v)}
           aria-expanded={showTags}
-          className="mt-3 flex items-center gap-1 text-[11px] text-[#94a3b8] hover:text-[#e2e8f0] transition-colors"
+          className="mt-3 -ml-2.5"
         >
-          <Tag size={11} />
           {showTags ? 'Hide' : 'Edit'} tags
-          {showTags ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-        </button>
+          {showTags ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+        </Button>
         {showTags && (
           <div className="mt-3">
-            <div>
-              <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5">Tags</span>
-              <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} />
-            </div>
+            <span className="mb-1.5 block text-sm font-medium text-ink">Tags</span>
+            <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
           </div>
         )}
       </div>
 
-      <div className="px-6 py-4 flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
         {needsPick ? (
-          <button
-            type="button"
-            aria-disabled="true"
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#2d3148] bg-[#1e2235] text-sm font-medium text-[#94a3b8] cursor-not-allowed"
-          >
+          <Button aria-disabled="true" className="cursor-not-allowed text-muted">
             Pick a category
-          </button>
+          </Button>
         ) : (
-          <button
-            onClick={onConfirm}
-            disabled={saving}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#4f46e5] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            <CheckCircle size={16} /> {saving ? 'Saving…' : 'Confirm'} <kbd className="text-[10px]">{keyLabel(TEACH_ME_KEYS.confirm)}</kbd>
-          </button>
+          <Button variant="primary" icon={CheckCircle} onClick={onConfirm} disabled={saving}>
+            {saving ? 'Saving…' : 'Confirm'} <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd>
+          </Button>
         )}
-        <button
-          onClick={onSkip}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#2d3148] text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors"
-        >
-          <SkipForward size={16} /> Skip <kbd className="text-[10px]">{keyLabel(TEACH_ME_KEYS.skip)}</kbd>
-        </button>
+        <Button icon={SkipForward} onClick={onSkip}>
+          Skip <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
+        </Button>
         <span className="flex-1" />
-        <button
-          onClick={onUndo}
-          disabled={!canUndo}
-          className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-[#94a3b8] hover:text-[#e2e8f0] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          <Undo2 size={15} /> Undo <kbd className="text-[10px]">{keyLabel(TEACH_ME_KEYS.undo)}</kbd>
-        </button>
+        <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo}>
+          Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
+        </Button>
       </div>
     </div>
   )

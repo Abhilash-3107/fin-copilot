@@ -13,14 +13,10 @@ export default function CategoryPill({ txn, ann }) {
   if (txn.waiting_on_pair) {
     return (
       <span className="inline-flex flex-col items-start gap-0.5">
-        <span className="bg-[#78350f] text-[#fcd34d] text-xs px-2 py-0.5 rounded-full">{WAITING_WORDS}</span>
-        <span className="text-[11px] text-[#94a3b8]">Guess was {categoryText(ann)}</span>
+        <span className="text-sm font-medium text-warning">{WAITING_WORDS}</span>
+        <span className="text-xs text-muted">Guess was {categoryText(ann)}</span>
       </span>
     )
   }
-  return (
-    <span className="bg-[#1e1b4b] text-[#a5b4fc] text-xs px-2 py-0.5 rounded-full whitespace-nowrap">
-      {categoryText(ann)}
-    </span>
-  )
+  return <span className="text-sm text-ink">{categoryText(ann)}</span>
 }

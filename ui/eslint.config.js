@@ -4,6 +4,21 @@ import react from 'eslint-plugin-react'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 
+// No colour literal in JS or JSX: colours come from the token layer in src/index.css
+// (bg-surface, text-ink, var(--hue)). The selectors match any string or template text
+// that holds a hex colour (3, 4, 6 or 8 digits: 5 and 7 digit runs are not colours) or
+// an rgb(, rgba(, hsl( or hsla( colour function, so className, style and chart options
+// are all covered. Every source file is held to it; tests are exempt.
+// A short word that happens to be valid hex, such as "#123" or "#add" in prose, still
+// matches. That is accepted: write it in plain words ("number 123") instead.
+const HEX = '/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\b/'
+const COLOUR_FUNCTION = '/\\b(?:rgba?|hsla?)\\(/'
+const MESSAGE = 'No colour literal in code. Use a token from src/index.css (a Tailwind utility such as bg-surface or text-ink, or var(--hue)).'
+export const hexBan = [HEX, COLOUR_FUNCTION].flatMap(pattern => [
+  { selector: `Literal[value=${pattern}]`, message: MESSAGE },
+  { selector: `TemplateElement[value.raw=${pattern}]`, message: MESSAGE },
+])
+
 export default [
   { ignores: ['dist', 'node_modules'] },
   {
@@ -41,6 +56,11 @@ export default [
       // correctness cost, and the noise was drowning real exhaustive-deps signal.
       'react-refresh/only-export-components': 'off',
     },
+  },
+  {
+    files: ['src/**/*.{js,jsx}'],
+    ignores: ['src/**/*.test.{js,jsx}', 'src/test/**'],
+    rules: { 'no-restricted-syntax': ['error', ...hexBan] },
   },
   // Test files run under vitest globals and jsdom.
   {

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Upload as UploadIcon, FileText, Zap, Check, X, AlertTriangle, ArrowRight } from 'lucide-react'
+import { Upload as UploadIcon, FileText, Zap, Check, X, AlertTriangle, AlertCircle, ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api, pollAnnotationJob } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
-import InlineError from '../components/InlineError.jsx'
 import ImportMapping from '../components/ImportMapping.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
@@ -14,47 +13,48 @@ import { useLedger } from '../contexts/LedgerContext.jsx'
 import Modal from '../components/Modal.jsx'
 import BooksGrid from '../components/BooksGrid.jsx'
 import NameField, { isFieldEnter } from '../components/NameField.jsx'
-import Tooltip from '../components/Tooltip.jsx'
+import {
+  Button, Card, CardHeader, DataTable, IconButton, InlineError, Input, Page, PageHeader, Pill, Skeleton, Tooltip,
+} from '../components/ui'
+import { cx } from '../components/ui/cx.js'
 import { formatStoredTime, statementSpan } from '../lib/dates.js'
 import { annotationSummary, sortedText, summaryDuration } from '../lib/annotationSummary.js'
 import { count } from '../lib/plural.js'
 import { couldnt, errorReason } from '../lib/errors.js'
 
+// A link inside a sentence: underlined, so it does not lean on colour to be found.
+const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
+
 // Running-balance reconciliation badge (4.20): turns the parser's balance-chain
-// rigor into visible trust. Green check when every consecutive pair reconciles,
-// amber warning when any break is found; nothing when there's no chain to check.
+// rigor into visible trust. A check when every consecutive pair reconciles, a
+// warning when any break is found; nothing when there's no chain to check. A
+// healthy statement is quiet (neutral), so the one that needs a look stands out.
 function BalancedBadge({ check }) {
-  if (!check || check.checked === 0) return <span className="text-xs text-[#94a3b8]">-</span>
+  if (!check || check.checked === 0) return <span className="text-xs text-muted">-</span>
   const ok = check.balanced
   return (
     <Tooltip content={ok
       ? 'Every running-balance step reconciles with its amount - the parse is internally consistent.'
       : "Some rows don't reconcile against the running balance; this statement may have been parsed imperfectly."}>
-      <span className={`inline-flex items-center gap-1 whitespace-nowrap text-xs px-2 py-0.5 rounded-full font-medium ${
-        ok ? 'bg-[#14532d] text-[#86efac]' : 'bg-[#451a03] text-[#fdba74]'
-      }`}>
-        {ok ? <Check size={12} /> : <AlertTriangle size={12} />}
+      <Pill tone={ok ? 'neutral' : 'warning'} icon={ok ? Check : AlertTriangle}>
+        <span className="sr-only">{ok ? 'Balanced' : 'Not balanced'}: </span>
         {check.consistent}/{check.checked}
-      </span>
+      </Pill>
     </Tooltip>
   )
 }
 
-// Coverage badge: full (green), partial (amber), none (grey).
+// Coverage badge: how much of the statement is sorted. Full and none are quiet; partial
+// is the one that asks for a look.
 function CoverageBadge({ done, total }) {
-  if (!total) return <span className="text-xs text-[#94a3b8]">-</span>
+  if (!total) return <span className="text-xs text-muted">-</span>
   const full = done >= total
   const none = done === 0
-  const cls = full
-    ? 'bg-[#14532d] text-[#86efac]'
-    : none
-      ? 'bg-[#1e2235] text-[#94a3b8]'
-      : 'bg-[#451a03] text-[#fdba74]'
   const label = full ? 'Full' : none ? 'None' : 'Partial'
   return (
-    <span className={`whitespace-nowrap text-xs px-2 py-0.5 rounded-full font-medium ${cls}`}>
+    <Pill tone={full || none ? 'neutral' : 'warning'}>
       {label} · {done}/{total}
-    </span>
+    </Pill>
   )
 }
 
@@ -112,30 +112,26 @@ function NewAccountForm({ onMove }) {
   const [name, setName] = useState('')
   const ready = name.trim() !== ''
   return (
-    <div className="mt-4 pt-4 border-t border-[#2d3148]">
-      <p className="text-sm font-medium text-[#e2e8f0] mb-2">A new account</p>
-      <div className="flex items-center gap-2">
-        <input
-          aria-label="Name for the new account"
-          aria-describedby="new-account-hint"
-          placeholder="Name"
-          required
-          value={name}
-          maxLength={60}
-          onChange={e => setName(e.target.value)}
-          onKeyDown={e => { if (isFieldEnter(e) && ready) onMove(name) }}
-          className="flex-1 bg-[#1e2235] border border-[#2d3148] focus:border-[#6366f1] text-[#e2e8f0] px-2 py-1.5 rounded text-sm focus:outline-none placeholder:text-[#94a3b8]"
-        />
-        <button
-          type="button"
-          onClick={() => onMove(name)}
-          disabled={!ready}
-          className="px-3 py-1.5 rounded-md bg-[#4f46e5] text-sm font-medium text-white hover:opacity-90 transition-opacity disabled:opacity-50 disabled:hover:opacity-50 disabled:cursor-not-allowed"
-        >
+    <div className="mt-4 border-t border-border pt-4">
+      <h3 className="mb-2 text-sm font-medium text-ink">A new account</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-40 flex-1">
+          <Input
+            aria-label="Name for the new account"
+            aria-describedby="new-account-hint"
+            placeholder="Name"
+            required
+            value={name}
+            maxLength={60}
+            onChange={e => setName(e.target.value)}
+            onKeyDown={e => { if (isFieldEnter(e) && ready) onMove(name) }}
+          />
+        </div>
+        <Button variant="primary" onClick={() => onMove(name)} disabled={!ready}>
           Move to a new account
-        </button>
+        </Button>
       </div>
-      <p id="new-account-hint" className="text-xs text-[#94a3b8] mt-1.5">
+      <p id="new-account-hint" className="mt-1.5 text-xs text-muted">
         Give it a name, so you can tell the two accounts apart.
       </p>
     </div>
@@ -161,8 +157,8 @@ function AccountLine({ statement, label, onName, accountNamed }) {
   }, [naming])
 
   // Moved since it was added: the line says where it is now.
-  if (statement.account_moved) return <p className="text-xs text-[#94a3b8] mt-0.5">Moved to {label}</p>
-  if (!statement.account_is_new) return <p className="text-xs text-[#94a3b8] mt-0.5">Added to {label}</p>
+  if (statement.account_moved) return <p className="mt-0.5 text-xs text-muted">Moved to {label}</p>
+  if (!statement.account_is_new) return <p className="mt-0.5 text-xs text-muted">Added to {label}</p>
   if (naming) {
     return (
       <div className="mt-1">
@@ -182,13 +178,13 @@ function AccountLine({ statement, label, onName, accountNamed }) {
     )
   }
   return (
-    <p ref={lineRef} tabIndex={-1} className="text-xs text-[#94a3b8] mt-0.5 outline-none">
+    <p ref={lineRef} tabIndex={-1} className="mt-0.5 text-xs text-muted outline-none">
       Added to a new account, {label}.
       {/* Named here, in the column form, or from the statement list: nothing left to offer. */}
       {!named && !accountNamed && label === statement.account_label && (
         <>
           {' '}
-          <button ref={nameItRef} type="button" onClick={() => setNaming(true)} className="text-[#818cf8] hover:underline">
+          <button ref={nameItRef} type="button" onClick={() => setNaming(true)} className={LINK}>
             Name it
           </button>
         </>
@@ -219,14 +215,14 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
     <li
       ref={rowRef}
       tabIndex={-1}
-      className="flex items-start gap-3 px-4 py-3 border-b border-[#1a1d27] last:border-b-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#818cf8]"
+      className="flex items-start gap-3 px-3 py-3 outline-none sm:px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-hue"
     >
-      <FileText size={14} className="text-[#818cf8] shrink-0 mt-0.5" />
+      <FileText size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted max-sm:hidden" />
       <div className="min-w-0 flex-1">
-        <span className="text-sm text-[#e2e8f0] break-all">{file.name}</span>
-        {status === 'ready' && <p className="text-xs text-[#94a3b8] mt-0.5">Ready to add</p>}
-        {status === 'uploading' && !entry.ask && <p className="text-xs text-[#94a3b8] mt-0.5">Reading the statement…</p>}
-        {status === 'failed' && <p className="text-xs text-[#fca5a5] mt-0.5">{entry.message}</p>}
+        <span className="break-all text-sm text-ink">{file.name}</span>
+        {status === 'ready' && <p className="mt-0.5 text-xs text-muted">Ready to add</p>}
+        {status === 'uploading' && !entry.ask && <p className="mt-0.5 text-xs text-muted">Reading the statement…</p>}
+        {status === 'failed' && <p className="mt-0.5 text-xs text-negative">{entry.message}</p>}
         {entry.ask && (status === 'needs' || status === 'uploading') && (
           <ImportMapping
             key={entry.ask.detail + entry.ask.needs.join()}
@@ -238,7 +234,7 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
             onCancel={() => onAnswer(entry, null)}
           />
         )}
-        {added && <p className="text-xs text-[#94a3b8] mt-0.5">{added}</p>}
+        {added && <p className="mt-0.5 text-xs text-muted">{added}</p>}
         {statement?.account_id && (
           <AccountLine
             statement={statement}
@@ -248,27 +244,19 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
           />
         )}
         {statement?.transfers_paired > 0 && (
-          <p className="text-xs text-[#94a3b8] mt-0.5">
+          <p className="mt-0.5 text-xs text-muted">
             {count(statement.transfers_paired, 'transfer')} paired with your other accounts
           </p>
         )}
         {/* Warnings belong to the file they came from, so they sit on its row instead of in a toast. */}
-        {statement?.warnings?.map(w => <p key={w} className="text-xs text-[#fdba74] mt-0.5">{w}</p>)}
+        {statement?.warnings?.map(w => <p key={w} className="mt-0.5 text-xs text-warning">{w}</p>)}
         {['sorting', 'sorted', 'sortFailed'].includes(status) && (
-          <p className={`text-xs mt-0.5 ${status === 'sortFailed' ? 'text-[#fdba74]' : 'text-[#e2e8f0]'}`}>
+          <p className={cx('mt-0.5 text-xs', status === 'sortFailed' ? 'text-warning' : 'text-ink')}>
             {sortLine(entry)}
           </p>
         )}
       </div>
-      {onRemove && (
-        <button
-          onClick={onRemove}
-          aria-label={`Remove ${file.name}`}
-          className="text-[#94a3b8] hover:text-[#e2e8f0] transition-colors"
-        >
-          <X size={14} />
-        </button>
-      )}
+      {onRemove && <IconButton size="sm" icon={X} label={`Remove ${file.name}`} onClick={onRemove} />}
     </li>
   )
 }
@@ -307,9 +295,8 @@ export default function Upload() {
   const [moveTarget, setMoveTarget] = useState(null)
   // Each row's More button, to hand focus back to after a rename.
   const moreButtons = useRef({})
-  const fileRef = useRef(null)
   // Where focus goes when a file row is taken away (Escape on its form, Leave it out,
-  // Remove): the next row, or the drop zone. Never the page.
+  // Remove): the next row, or the drop zone's file picker. Never the page.
   const dropRef = useRef(null)
   const rowRefs = useRef({})
   const focusAfterRemoval = useRef(null)
@@ -629,69 +616,155 @@ export default function Upload() {
       }
     : null
 
-  return (
-    <div className="px-6 py-5 space-y-6">
-      <h1 className="text-base font-semibold text-[#e2e8f0]">Add Statement</h1>
+  // The one primary action of the screen is adding what is waiting; once nothing is
+  // waiting, the way on (Teach Me) takes it.
+  const addWaiting = entries.some(e => ['ready', 'failed', 'uploading'].includes(e.status))
 
-      {/* The drop zone, what happened to each file, and the lines about what works stay a
-          readable width; the books and the statements below use the whole page. */}
-      <div className="space-y-6 max-w-5xl">
+  const statementColumns = [
+    {
+      key: 'account',
+      header: 'Account',
+      stackRole: 'title',
+      className: 'min-w-36',
+      cell: s => (editingId === s.id ? (
+        <NameField
+          initial={s.account_label}
+          onSave={name => saveEditName(s, name)}
+          onCancel={() => endEditName(s.id)}
+        />
+      ) : s.account_label),
+    },
+    { key: 'period', header: 'Period', className: 'whitespace-nowrap text-muted', cell: s => statementSpan(s) },
+    { key: 'balanced', header: 'Balanced', cell: s => <BalancedBadge check={s.balance_check} /> },
+    {
+      key: 'sorted',
+      header: 'Sorted',
+      cell: s => (
+        <Tooltip content="Payments sorted without needing you. The rest are waiting for you in Teach Me.">
+          <CoverageBadge done={s.sorted_count} total={s.txn_count} />
+        </Tooltip>
+      ),
+    },
+    { key: 'added', header: 'Added', className: 'whitespace-nowrap text-muted', cell: s => formatStoredTime(s.uploaded_at) },
+    {
+      // The second slot of a phone's stacked row, beside the account.
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      stackRole: 'end',
+      cell: s => (
+        <div className="flex items-center justify-end gap-2">
+          <Tooltip content="Sort this statement again, for example after connecting a model">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={Zap}
+              onClick={() => autoAnnotate(s)}
+              disabled={annotatingId === s.id || job != null}
+            >
+              {annotatingId === s.id ? 'Sorting…' : 'Sort again'}
+            </Button>
+          </Tooltip>
+          <ActionMenu
+            label={`More for ${s.account_label} - ${statementSpan(s)}`}
+            triggerRef={node => { moreButtons.current[s.id] = node }}
+            items={[
+              { label: 'Name this account', onSelect: () => setEditingId(s.id) },
+              // Only when there is somewhere else to put it.
+              ...(canMove(s)
+                ? [{ label: 'Move to account…', onSelect: () => setMoveTarget(s) }]
+                : []),
+              { label: 'Start over', onSelect: () => setResetTarget(s) },
+              { label: 'Delete', onSelect: () => setDeleteTarget(s), danger: true },
+            ]}
+          />
+        </div>
+      ),
+    },
+  ]
+
+  // What sorting did, in the words of the server's counts. Only the ones that ask for the
+  // person's attention get a tone; the rest are neutral, so the row reads as a list and not a rainbow.
+  const resultPills = lastResult && [
+    { label: 'Processed', value: lastResult.total_processed },
+    { label: 'Matched by rules', value: lastResult.rule_matched },
+    { label: 'Matched from history', value: (lastResult.rag_direct_annotated ?? 0) + (lastResult.rag_prompted_annotated ?? 0) },
+    // With no AI configured the LLM stage never ran: the remainder is
+    // "waiting for you", not "couldn't figure out".
+    ...(lastResult.ai_active === false
+      ? [{ label: 'Waiting for you', value: lastResult.llm_failed, warn: true }]
+      : [
+          { label: 'Figured out by AI', value: lastResult.llm_annotated },
+          { label: 'Couldn\'t figure out', value: lastResult.llm_failed, warn: true },
+        ]),
+    { label: 'Needs you', value: lastResult.low_confidence, warn: true },
+    { label: 'Already done', value: lastResult.already_annotated },
+  ]
+
+  return (
+    <Page className="space-y-6">
+      <PageHeader title="Add Statement" subtitle="Add your bank statements to your ledger." className="mb-0" />
 
       {removable && (
-        <div className="rounded-xl border border-[#451a03] bg-[#1c1208] px-4 py-3">
-          <p className="text-sm text-[#fdba74]">
+        <div className="flex items-start gap-3 rounded-panel border border-warning bg-surface px-4 py-3">
+          <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />
+          <p className="text-sm text-ink">
             Your ledger still has sample data. Use Remove sample data in the bar above first, so it
             doesn&apos;t mix with your own statement.
           </p>
         </div>
       )}
 
-      {/* Drop zone */}
-      <div
-        ref={dropRef}
-        role="button"
-        tabIndex={removable ? -1 : 0}
-        onKeyDown={e => {
-          if (removable || e.target !== e.currentTarget) return
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click() }
-        }}
-        // While sample data is in the ledger a statement can't be added. The
-        // frame goes quiet but the words stay readable, so it can still say why.
-        aria-disabled={removable || undefined}
+      {/* Drop zone: a label around the real file input, so it is a tab stop that opens the
+          picker from the keyboard, and the whole zone takes a click or a drop. */}
+      <label
         onDragOver={e => { e.preventDefault(); if (!removable) setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}
         onDrop={e => { if (removable) e.preventDefault(); else onDrop(e) }}
-        onClick={() => { if (!removable) fileRef.current?.click() }}
-        className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors ${
+        // While sample data is in the ledger a statement can't be added. The zone
+        // says why in readable words and sits on the quiet ground; the disabled
+        // input inside it is what assistive tech reads as off.
+        className={cx(
+          'relative flex flex-col items-center rounded-panel border-2 border-dashed px-6 py-10 text-center transition-colors duration-base',
+          'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hue',
           removable
-            ? 'cursor-not-allowed border-[#1e2235]'
+            ? 'cursor-not-allowed border-border bg-raised'
             : dragOver
-              ? 'cursor-pointer border-[#6366f1] bg-[#1e2440]'
-              : 'cursor-pointer border-[#2d3148] hover:border-[#3d4158] hover:bg-[#13151f]'
-        }`}
+              ? 'cursor-pointer border-ink bg-raised'
+              : 'cursor-pointer border-control hover:bg-raised',
+        )}
       >
-        <UploadIcon size={32} className="mx-auto mb-3 text-[#94a3b8]" />
-        <p className="text-sm text-[#94a3b8]">Drop your bank statements here, or click to browse</p>
-        <p className="text-xs text-[#94a3b8] mt-1">PDF, CSV, XLSX or XLS. You can add several at once.</p>
+        <UploadIcon size={32} aria-hidden="true" className={cx('mb-3', removable ? 'text-faint' : 'text-muted')} />
+        {removable ? (
+          <span className="text-sm text-muted">Remove the sample data to add your own statements</span>
+        ) : (
+          <>
+            <span className="text-sm text-ink">Drop your bank statements here, or click to browse</span>
+            <span className="mt-1 text-xs text-muted">PDF, CSV, XLSX or XLS. You can add several at once.</span>
+          </>
+        )}
         <input
-          ref={fileRef}
+          ref={dropRef}
           type="file"
           accept=".pdf,.csv,.xlsx,.xls,application/pdf,text/csv"
           multiple
           onChange={onFileChange}
           disabled={removable}
-          className="hidden"
+          className="sr-only"
         />
-      </div>
+      </label>
 
       {refused.length > 0 && (
-        <div role="alert" className="rounded-xl border border-[#450a0a] bg-[#1c0f0f] px-4 py-3 space-y-1">
-          {refused.map(m => <p key={m} className="text-sm text-[#fca5a5]">{m}</p>)}
+        <div role="alert" className="flex items-start gap-3 rounded-panel border border-negative bg-surface px-4 py-3">
+          <AlertCircle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-negative" />
+          <div className="space-y-1">
+            {refused.map(m => <p key={m} className="text-sm text-ink">{m}</p>)}
+          </div>
         </div>
       )}
 
       {entries.length === 0 && !hosted && !removable && (
-        <ul className="space-y-1.5 text-sm text-[#94a3b8] list-disc pl-5 marker:text-[#94a3b8]">
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted marker:text-faint">
           <li>
             Works with Kotak statements, and with other banks when the statement has a
             running-balance column.
@@ -718,8 +791,8 @@ export default function Upload() {
       )}
 
       {entries.length > 0 && (
-        <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-hidden">
-          <ul>
+        <Card padded={false} className="overflow-hidden">
+          <ul className="divide-y divide-rule">
             {entries.map(entry => (
               <FileRow
                 key={entry.id}
@@ -735,103 +808,84 @@ export default function Upload() {
               />
             ))}
           </ul>
-        </div>
+        </Card>
       )}
 
-      {entries.some(e => ['ready', 'failed', 'uploading'].includes(e.status)) && (
-        <div className="flex items-center gap-3">
-          <input
-            type="password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            placeholder="Password (if a PDF is locked)"
-            className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-3 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] placeholder:text-[#94a3b8] w-64"
-          />
-          <button
-            onClick={handleUpload}
-            disabled={uploading}
-            className="flex items-center gap-2 bg-[#4f46e5] text-white px-5 py-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            <UploadIcon size={14} />
+      {addWaiting && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="w-64 max-w-full">
+            <Input
+              type="password"
+              aria-label="Password (if a PDF is locked)"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder="Password (if a PDF is locked)"
+            />
+          </div>
+          <Button variant="primary" icon={UploadIcon} onClick={handleUpload} disabled={uploading}>
             {uploading ? 'Adding…' : todoCount > 1 ? `Add ${todoCount} statements` : 'Add statement'}
-          </button>
+          </Button>
         </div>
       )}
 
       {finished && (
-        <div role="status" className="bg-[#13151f] border border-[#2d3148] rounded-xl px-4 py-3 space-y-2">
-          <p className="text-sm text-[#e2e8f0]">{`Finished: ${sortedText(finished.sorted, finished.needYou)}`}</p>
+        <Card role="status" className="space-y-3">
+          <p className="text-sm text-ink">{`Finished: ${sortedText(finished.sorted, finished.needYou)}`}</p>
           {finished.needYou > 0 ? (
-            <Link to="/review" className="inline-flex items-center gap-1 text-sm text-[#818cf8] hover:underline">
-              Go to Teach Me to sort the rest <ArrowRight size={13} />
-            </Link>
+            <Button as={Link} to="/review" variant={addWaiting ? 'secondary' : 'primary'}>
+              Go to Teach Me to sort the rest <ArrowRight size={16} aria-hidden="true" />
+            </Button>
           ) : (
-            <Link to="/transactions" className="inline-flex items-center gap-1 text-sm text-[#818cf8] hover:underline">
-              See your payments <ArrowRight size={13} />
-            </Link>
+            <Button as={Link} to="/transactions" variant={addWaiting ? 'secondary' : 'primary'}>
+              See your payments <ArrowRight size={16} aria-hidden="true" />
+            </Button>
           )}
           {finished.modelError && (
-            <p className="text-xs text-[#fdba74]">
+            <p className="text-xs text-warning">
               Your AI model stopped answering, so what it hadn&apos;t reached was left for you.
               Check it in{' '}
-              <Link to="/settings?tab=ai" className="text-[#818cf8] hover:underline">Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
               and use Sort again to try the rest.
             </p>
           )}
           {finished.noModel && (
-            <p className="text-xs text-[#94a3b8]">
+            <p className="text-xs text-muted">
               No model is connected, so only your rules and remembered payees were used. Connect one in{' '}
-              <Link to="/settings?tab=ai" className="text-[#818cf8] hover:underline">Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
               and use Sort again to try the rest.
             </p>
           )}
-        </div>
+        </Card>
       )}
 
       {/* Pipeline result */}
       {lastResult && (
-        <div className="bg-[#13151f] border border-[#2d3148] rounded-xl p-4">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] mb-3">Sort results</p>
+        <Card>
+          <CardHeader title="Sort results" />
           <div className="flex flex-wrap gap-2">
-            {[
-              { label: 'Processed', value: lastResult.total_processed, color: 'bg-[#1e2235] text-[#94a3b8]' },
-              { label: 'Matched by rules', value: lastResult.rule_matched, color: 'bg-[#1e3a5f] text-[#7dd3fc]' },
-              { label: 'Matched from history', value: (lastResult.rag_direct_annotated ?? 0) + (lastResult.rag_prompted_annotated ?? 0), color: 'bg-[#164e63] text-[#67e8f9]' },
-              // With no AI configured the LLM stage never ran: the remainder is
-              // "waiting for you", not "couldn't figure out".
-              ...(lastResult.ai_active === false
-                ? [{ label: 'Waiting for you', value: lastResult.llm_failed, color: 'bg-[#451a03] text-[#fdba74]' }]
-                : [
-                    { label: 'Figured out by AI', value: lastResult.llm_annotated, color: 'bg-[#3b1f5e] text-[#c4b5fd]' },
-                    { label: 'Couldn\'t figure out', value: lastResult.llm_failed, color: 'bg-[#450a0a] text-[#fca5a5]' },
-                  ]),
-              { label: 'Needs you', value: lastResult.low_confidence, color: 'bg-[#451a03] text-[#fdba74]' },
-              { label: 'Already done', value: lastResult.already_annotated, color: 'bg-[#14532d] text-[#86efac]' },
-            ].map(({ label, value, color }) => (
-              <span key={label} className={`text-xs px-3 py-1 rounded-full font-medium ${color}`}>
+            {resultPills.map(({ label, value, warn }) => (
+              <Pill key={label} tone={warn && value > 0 ? 'warning' : 'neutral'}>
                 {label}: {value ?? 0}
-              </span>
+              </Pill>
             ))}
           </div>
           {lastResult.llm_error && (
-            <p className="text-xs text-[#fca5a5] mt-3">
+            <p className="mt-3 text-xs text-warning">
               Your AI model stopped answering, so this run stopped using it.
               Check it in{' '}
-              <Link to="/settings?tab=ai" className="text-[#818cf8] hover:underline">Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
               and use Sort again for what&apos;s left.
             </p>
           )}
           {lastResult.ai_active === false && (
-            <p className="text-xs text-[#94a3b8] mt-3">
+            <p className="mt-3 text-xs text-muted">
               No AI model is connected, so only your rules and remembered payees did the work above. Connect one in{' '}
-              <Link to="/settings?tab=ai" className="text-[#818cf8] hover:underline">Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
               to sort the rest automatically.
             </p>
           )}
-        </div>
+        </Card>
       )}
-
-      </div>
 
       <BooksGrid
         books={books}
@@ -843,107 +897,52 @@ export default function Upload() {
       />
 
       {/* Statement history */}
-      <div className="bg-[#13151f] border border-[#2d3148] rounded-xl overflow-x-auto">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] px-4 py-3 border-b border-[#2d3148]">
-          Your statements
-        </p>
+      <Card as="section" aria-labelledby="statements-title" padded={false} className="overflow-hidden">
+        <div className="px-5 pt-4">
+          <CardHeader id="statements-title" title="Your statements" />
+        </div>
         {shownCell && (
-          <p className="flex items-center gap-3 px-4 py-2 text-xs text-[#94a3b8] border-b border-[#2d3148]">
+          <p className="flex flex-wrap items-center gap-x-3 border-b border-border px-5 pb-3 text-sm text-muted">
             <span>Showing the statements in {shownCell.label}, {dayjs(shownCell.month).format('MMMM YYYY')}</span>
-            <button type="button" onClick={() => setDetail(null)} className="text-[#818cf8] hover:underline">Show all</button>
+            <Button size="sm" variant="ghost" onClick={() => setDetail(null)}>Show all</Button>
           </p>
         )}
         {listState.error ? (
           <InlineError what="your statements" error={listState.error} onRetry={loadStatements} className="m-3" />
         ) : !listState.loaded ? (
-          <p className="px-4 py-5 text-sm text-[#94a3b8]">Loading…</p>
-        ) : statements.length === 0 ? (
-          <p className="px-4 py-5 text-sm text-[#94a3b8]">No statements yet - drop one above to get started</p>
+          <div className="px-5 pb-5"><Skeleton lines={3} label="Loading your statements" /></div>
         ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                {['Account', 'Period', 'Balanced', 'Sorted', 'Added'].map(h => (
-                  <th key={h} className="px-4 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] border-b border-[#1e2235]">{h}</th>
-                ))}
-                <th className="px-4 py-2.5 border-b border-[#1e2235]"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {shownStatements.map(s => (
-                <tr key={s.id} className="border-b border-[#1a1d27] hover:bg-[#1a1d27] transition-colors">
-                  <td className="px-4 py-3 text-[#e2e8f0] min-w-[16rem]">
-                    {editingId === s.id ? (
-                      <NameField
-                        initial={s.account_label}
-                        onSave={name => saveEditName(s, name)}
-                        onCancel={() => endEditName(s.id)}
-                      />
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <FileText size={14} className="text-[#818cf8] shrink-0" />
-                        <span>{s.account_label}</span>
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-[#94a3b8]">{statementSpan(s)}</td>
-                  <td className="px-4 py-3">
-                    <BalancedBadge check={s.balance_check} />
-                  </td>
-                  <td className="px-4 py-3">
-                    <Tooltip content="Payments sorted without needing you. The rest are waiting for you in Teach Me.">
-                      <CoverageBadge done={s.sorted_count} total={s.txn_count} />
-                    </Tooltip>
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-[#94a3b8]">{formatStoredTime(s.uploaded_at)}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-2">
-                      <Tooltip content="Sort this statement again, for example after connecting a model">
-                        <button
-                          onClick={() => autoAnnotate(s)}
-                          disabled={annotatingId === s.id || job != null}
-                          className="flex items-center gap-1 text-[#94a3b8] hover:text-[#a5b4fc] text-xs disabled:opacity-50 transition-colors"
-                        >
-                          <Zap size={13} />
-                          {annotatingId === s.id ? 'Sorting…' : 'Sort again'}
-                        </button>
-                      </Tooltip>
-                      <ActionMenu
-                        label={`More for ${s.account_label} - ${statementSpan(s)}`}
-                        triggerRef={node => { moreButtons.current[s.id] = node }}
-                        items={[
-                          { label: 'Name this account', onSelect: () => setEditingId(s.id) },
-                          // Only when there is somewhere else to put it.
-                          ...(canMove(s)
-                            ? [{ label: 'Move to account…', onSelect: () => setMoveTarget(s) }]
-                            : []),
-                          { label: 'Start over', onSelect: () => setResetTarget(s) },
-                          { label: 'Delete', onSelect: () => setDeleteTarget(s), danger: true },
-                        ]}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          // The table's cells carry 12px of their own, so 8px here lines the header
+          // cells up with the card heading (20px) and the books grid above.
+          <div className="px-2">
+            <DataTable
+              caption="Statements"
+              columns={statementColumns}
+              rows={shownStatements}
+              rowKey={s => s.id}
+              stackBelow
+              empty={(
+                <div className="px-3 pb-6 pt-2 text-center">
+                  <p className="text-sm font-medium text-ink">No statements yet</p>
+                  <p className="mt-1 text-sm text-muted">Drop one above to get started.</p>
+                </div>
+              )}
+            />
+          </div>
         )}
-      </div>
+      </Card>
 
       <Modal open={!!moveTarget} title="Move to account" onClose={() => setMoveTarget(null)}>
-        <p className="text-sm text-[#94a3b8] mb-4">
+        <p className="mb-4 text-sm text-muted">
           {moveTarget && `${statementSpan(moveTarget)} is in ${moveTarget.account_label}. Move it to:`}
         </p>
         <ul className="space-y-2">
           {moveTarget && accounts.filter(a => a.id !== moveTarget.account_id).map(a => (
             <li key={a.id}>
-              <button
-                type="button"
-                onClick={() => moveStatement(a)}
-                className="w-full text-left px-3 py-2 rounded-md bg-[#1e2235] text-sm text-[#e2e8f0] hover:bg-[#252a40] transition-colors"
-              >
+              <Button className="w-full justify-between" onClick={() => moveStatement(a)}>
                 {a.account_label}
-              </button>
+                <ArrowRight size={16} aria-hidden="true" className="text-muted" />
+              </Button>
             </li>
           ))}
         </ul>
@@ -971,6 +970,6 @@ export default function Upload() {
         onCancel={() => setDeleteTarget(null)}
         danger
       />
-    </div>
+    </Page>
   )
 }

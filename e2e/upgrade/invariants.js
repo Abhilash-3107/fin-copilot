@@ -606,6 +606,45 @@ function noSpreadsheetLayoutIsRememberedOnUpgrade(before, after) {
   return layouts ? [`${layouts} remembered spreadsheet layouts after the upgrade, the user added no spreadsheet`] : []
 }
 
+/**
+ * What a release with no schema change still has to keep: the figures agree with each other, a
+ * comparison is only made where it is fair, and the queue holds only payments not yet sorted. The
+ * rest of checkInvariants is about what a migration did to a ledger of an older release (it reads
+ * the old release's all-time figures and counters), and means nothing when the ledger is already in
+ * the new shape and every stored fact must come out the same.
+ * @returns {string[]}
+ */
+export function checkFigureInvariants(before, after) {
+  return [
+    ...unsortedOnlyGrows(before, after),
+    ...figuresAgreeWithEachOther(before, after),
+    ...comparisonsAreHonest(before, after),
+    ...queueOnlyGainsUnsortedPayments(before, after),
+  ]
+}
+
+/**
+ * What a ledger already in the new shape must hold in itself, whoever made it: the checks that read
+ * only the upgraded ledger (an account's balance is its latest statement's, a group member shows its
+ * payment, a category id names its label). They run for a release that changes no schema as well,
+ * where a fact that came through the upgrade unchanged could still be wrong in itself. Checks that
+ * assume nothing was renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
+ * (statementsKeepTheirPaymentsAndBalance) are about a migration's work and stay out.
+ * @returns {string[]}
+ */
+export function checkLedgerInvariants(before, after) {
+  return [
+    ...accountsHoldEveryStatement(before, after),
+    ...paymentsAreInTheirStatementsAccount(before, after),
+    ...accountsTableMatchesTheList(before, after),
+    ...accountBalancesAreTheirLatestStatements(before, after),
+    ...statementsSayWhereTheirPaymentsAre(before, after),
+    ...groupMembersAgreeWithTheirPayment(before, after),
+    ...learnedRulePayeesAreThePayeesNames(before, after),
+    ...categoryIdsNameTheirLabel(before, after),
+  ]
+}
+
 /** @returns {string[]} */
 export function checkInvariants(before, after) {
   return [

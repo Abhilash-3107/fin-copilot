@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open, openSettingsTab } from '../lib/ui.js'
+import { figureNear, open, openSettingsTab, withFilters } from '../lib/ui.js'
 
 // The words no screen may use: the list the UI and the server guards read too.
 const WORDS = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui/src/lib/bannedWords.json', import.meta.url)), 'utf8'))
@@ -62,7 +62,7 @@ test.describe('J1 first run', () => {
 
     await open(page, '/transactions')
     // The move is on the 28th, which today (the 15th) has not reached: look at every month.
-    await page.getByRole('combobox', { name: 'Period' }).selectOption('all')
+    await withFilters(page, (where) => where.getByRole('combobox', { name: 'Period' }).selectOption('all'))
     await expect(page.getByRole('row').filter({ hasText: 'Moved to SBI savings' }).first()).toBeVisible()
     await open(page, '/upload')
     await expect(page.getByText('Kotak savings').first()).toBeVisible()
@@ -106,7 +106,10 @@ test.describe('J1 first run', () => {
     await expect(page.getByText(payment.raw_description)).toBeVisible()
     // The period followed the payment, and its row is on the page behind the panel.
     await expect(page.locator('select').filter({ has: page.locator('option[value="2026-09"]') })).toHaveValue('2026-09')
-    await expect(page.getByRole('row', { name: /01 Sep 26 Amit Kumar September rent/ })).toBeVisible()
+    // The words of the row, not their order: a phone puts the date after the payee.
+    await expect(
+      page.getByRole('row', { name: /Amit Kumar/ }).filter({ hasText: '01 Sep 26' }).filter({ hasText: 'September rent' }),
+    ).toBeVisible()
     await expect(page).not.toHaveURL(/txn=/)
   })
 
@@ -178,7 +181,8 @@ test.describe('J1 first run', () => {
     await developer.click()
     await expect(page.getByText('Developer mode off')).toBeVisible()
 
-    // The statement menu and a dialog it opens.
+    // The statement menu and a dialog it opens. A plain click: Playwright scrolls the button
+    // into view as it clicks, and the scroll event that follows must not close the menu.
     await open(page, '/upload')
     await page.getByRole('button', { name: /^More for / }).first().click()
     await expect(page.getByRole('menu')).toBeVisible()
