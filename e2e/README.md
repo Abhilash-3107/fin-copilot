@@ -40,7 +40,9 @@ The fixtures start process groups, so they need macOS or Linux.
 - An environment built from an allow-list (PATH, HOME, uv's own settings), not copied from the shell, with every setting that changes behaviour set explicitly.
   `FC_IGNORE_DOTENV=1` keeps a checkout's own `.env` out of source runs.
 - A failure on any console error, page error, failed request, or HTTP response of 400 or more, unless the test lists it with `tolerate(urlPattern, status)`.
-- A 1440 x 900 viewport.
+- A viewport of the project's width: `desktop-1440` (1440 x 900), `tablet-768` (768 x 1024) and `phone-390` (390 x 844, a touch screen).
+  Every journey runs in all three, so a journey that leans on the desktop layout opens the drawer menu or the filter sheet itself (`goTo` and `withFilters` in `lib/ui.js`).
+  Run one width with `npx playwright test --project=phone-390`.
   Screenshots and traces are kept for failures only.
 
 Assert on roles, labels and visible text.
