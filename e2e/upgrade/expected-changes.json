@@ -1,6 +1,6 @@
 {
   "version": "0.4.0",
   "from": "0.3.0",
-  "ledger": "sample",
+  "sameSchema": true,
   "changes": []
 }

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { compareSnapshots } from './compare.js'
+import { compareSnapshots, refuseSameSchema } from './compare.js'
 
 const expected = JSON.parse(readFileSync(new URL('./expected-0.3.0.json', import.meta.url), 'utf8'))
 const BANK_LINE = 'UPI/RAVI KUMAR SHA/120777386275/self'
@@ -225,13 +225,13 @@ function upgrade(before) {
 
 const compare = (before, after) => compareSnapshots(before, after, expected, { planted }).problems
 
-// A release with no schema change ("ledger": "sample"): the ledger is the sample data and nothing is
-// declared, so every stored fact and every figure has to come out the same.
-const none = { version: '0.4.0', from: '0.3.0', ledger: 'sample', changes: [] }
+// A release with no schema change ("sameSchema": true): nothing is declared, no migration runs, so
+// every stored fact and every figure has to come out the same.
+const none = { version: '0.4.0', from: '0.3.0', sameSchema: true, changes: [] }
 // The fixture is a ledger of the old shape, whose figures do not agree with each other on purpose, so
 // the figure checks are not read here: what is held is that no difference goes unexplained.
 const sameSchema = (before, after) =>
-  compareSnapshots(before, after, none, { planted: { ids: {}, typedMerchant: null }, sameSchema: true }).problems.filter((p) => p.startsWith('unexpected'))
+  compareSnapshots(before, after, none, { planted: { ids: {}, typedMerchant: null } }).problems.filter((p) => p.startsWith('unexpected'))
 
 test('with no schema change, an unchanged ledger has no difference', () => {
   const before = ledgerBefore()
@@ -856,3 +856,173 @@ test('no entry depends on the day the journey runs', () => {
     for (const path of [entry.path].flat()) assert.ok(!path.includes('{month}'), `${entry.id} names the month of the run`)
   }
 })
+
+// ---------------------------------------------------------------------------------------------
+// A release with no schema change, on a ledger of statements ("statements" in run.js): the ledger
+// is already in the new shape, so every stored fact has to come out the same, the migrations may
+// not have run, and the checks that read only the upgraded ledger still hold it to account.
+// ---------------------------------------------------------------------------------------------
+
+const txn = (id, over = {}) => ({
+  id, statement_id: 's_oct', txn_date: '2026-10-02', amount: 400, debit_credit: 'debit', raw_description: `UPI/SHOP ${id}/1/UPI`, running_balance: 0,
+  upi_meta: null, counterparty_key: `SHOP ${id}`, review_snoozed_at: null, display_name: null, user_note: null, annotation_id: `a_${id}`,
+  merchant: null, category: 'Food & Dining', subcategory: 'Restaurants', tags: [], confidence: 0.95, source: 'rule', original_source: null,
+  waiting_on_pair: false, payee: `SHOP ${id}`, payee_all: `SHOP ${id}`, payee_name: null, note: null, note_is_yours: false, channel: 'UPI', transfer: null, ...over,
+})
+const labelOf = (t) => ({
+  id: t.annotation_id, transaction_id: t.id, merchant: t.merchant, category: t.category, subcategory: t.subcategory, tags: '[]', confidence: t.confidence,
+  source: t.source, original_source: null, category_id: 'cat_food', subcategory_id: 'cat_food_restaurants', reasoning: null, annotated_at: '2026-11-15 10:00:00',
+})
+const statement = (id, over) => ({
+  id, bank_name: 'generic', statement_month: '2026-10', uploaded_at: '2026-11-15 09:00:00', period_start: '2026-10-01', period_end: '2026-10-31',
+  opening_balance: 1000, closing_balance: 1500, account_id: 'acc_1', printed_start: '2026-10-01', printed_end: '2026-10-31', rows_in_file: 2, rows_added: 2,
+  balance_checked: 2, balance_consistent: 2, txn_count: 2, first_payment: '2026-10-02', last_payment: '2026-10-03', payment_months: ['2026-10'],
+  account_label: 'Salary account', account_ref_last4: '0000', sorted_count: 2, balance_check: { checked: 2, consistent: 2, balanced: true }, shared_with_others: 0, ...over,
+})
+
+/** A ledger as 0.3.0 leaves it after a user added statements, one overlapping the other, and named things by hand. */
+function ledgerOfStatements() {
+  const transactions = [
+    txn('T1', { txn_date: '2026-10-02', display_name: 'Birthday dinner', payee: 'Birthday dinner' }),
+    txn('T2', { txn_date: '2026-10-03', user_note: 'paid back by the office', note: 'paid back by the office', note_is_yours: true }),
+    txn('T3', { statement_id: 's_nov', txn_date: '2026-11-02', counterparty_key: 'GROCER', payee: 'Weekly order', payee_all: 'Weekly order', payee_name: 'Weekly order' }),
+    txn('T4', { statement_id: 's_nov', txn_date: '2026-11-03', counterparty_key: 'GROCER', payee: 'Weekly order', payee_all: 'Weekly order', payee_name: 'Weekly order' }),
+  ]
+  const members = transactions.slice(2, 3).map((t) => ({
+    id: t.id, transaction_id: t.id, upi_meta: t.upi_meta, counterparty_key: t.counterparty_key, merchant: t.merchant, payee: t.payee, payee_all: t.payee_all,
+    channel: t.channel, display_name: t.display_name, payee_name: t.payee_name, note: t.note, user_note: t.user_note, note_is_yours: t.note_is_yours,
+  }))
+  const facts = {
+    statements: [
+      statement('s_oct'),
+      // The second file adds only what is new: it holds four payments, two were already there.
+      statement('s_nov', {
+        statement_month: '2026-11', period_start: '2026-10-20', period_end: '2026-11-30', printed_start: '2026-10-20', printed_end: '2026-11-30',
+        opening_balance: 1500, closing_balance: 1900, rows_in_file: 4, rows_added: 2, first_payment: '2026-11-02', last_payment: '2026-11-03',
+        payment_months: ['2026-11'], balance_checked: 4, balance_consistent: 4, balance_check: { checked: 4, consistent: 4, balanced: true },
+      }),
+    ],
+    accounts: [{
+      id: 'acc_1', account_label: 'Salary account', name: 'Salary account', bank_name: 'generic', account_ref_last4: '0000', statement_count: 2,
+      first_date: '2026-10-02', last_date: '2026-11-03', balance: 1900, balance_as_of: '2026-11-30',
+    }],
+    transactions,
+    people: [{ id: 'p1', name: 'Upgrade Friend' }],
+    groups: [{ id: 'g1', name: 'Upgrade dinner', members }],
+    rules: [{ id: 'r1', pattern: 'bookstore', category: 'Shopping' }],
+    policies: [],
+    categories: [
+      { id: 'cat_food', name: 'Food & Dining', parent_id: null },
+      { id: 'cat_food_restaurants', name: 'Restaurants', parent_id: 'cat_food' },
+    ],
+    annotationRows: transactions.map(labelOf),
+    learnedRules: [{ counterparty_key: 'GROCER', direction: 'debit', category: 'Food & Dining', payee: 'Weekly order' }],
+    tidyUp: { duplicates: [], orphans: [] },
+    reviewQueue: [],
+    reviewCounts: { unsorted: 0, guesses: 0, set_aside: 0, set_aside_unsorted: 0 },
+    settings: { config: { confidence_threshold: 0.85 }, llm: {} },
+    schema: {
+      appliedMigrations: ['044_transfer_pairing', '045_import_layouts'],
+      tableRows: { payee_names: 1, review_undo: 0, accounts: 1, transfer_unpaired: 0, import_layouts: 0 },
+      addedColumns: ['transactions.display_name', 'transactions.user_note'],
+      jobAttempts: [],
+    },
+    snoozedAt: [],
+  }
+  const figure = (over) => ({
+    in: 2000, out: 1000, invested: 500, kept: 500, keptHeadline: 500, otherIn: 0, unsortedIn: 0, comparison: null, comparisonNote: [], whatChanged: [],
+    breakdown: [{ category: 'Food & Dining', net: 900 }], breakdownExtras: [{ key: 'transfers', label: 'Transfers and cash', total: 100, count: 1 }],
+    recurringHeader: 0, committedEachMonth: 0, recurring: [], people: [], unexplained: { count: 0, total: 0 }, topPayees: [{ name: 'Weekly order', total: 800, count: 2 }], ...over,
+  })
+  const figures = {
+    months: {
+      '2026-10': figure({}),
+      '2026-11': figure({ comparison: { in: 2000, out: 1000, invested: 500, kept: 500 }, whatChanged: [{ category: 'Food & Dining', delta: 0, current: 900, previous: 900 }] }),
+    },
+    people: [{ id: 'p1', sent: 0, received: 0, net: 0, count: 0 }],
+    groups: [],
+  }
+  const copies = { paymentAccounts: Object.fromEntries(transactions.map((t) => [t.id, 'acc_1'])) }
+  return { facts, figures, copies }
+}
+
+const planted030 = { ids: {}, typedMerchant: null }
+const compareStatements = (before, after, file = none) => compareSnapshots(before, after, file, { planted: planted030 }).problems
+
+test('with no schema change, an unchanged ledger of statements passes every check', () => {
+  const before = ledgerOfStatements()
+  assert.deepEqual(compareStatements(before, structuredClone(before)), [])
+})
+
+// What a user typed, and what the ledger holds about statements and dedup, may not move or go.
+for (const [name, damage, message] of [
+  ['a payee name changes', (a) => { a.facts.transactions[2].payee_name = 'Weekly orders' }, /transactions\[T3\]\.payee_name: "Weekly order" -> "Weekly orders"/],
+  ['a payee name is lost', (a) => { a.facts.transactions[3].payee_name = null }, /transactions\[T4\]\.payee_name/],
+  ['a payment name changes', (a) => { a.facts.transactions[0].display_name = 'Dinner' }, /transactions\[T1\]\.display_name/],
+  ['a note is lost', (a) => { a.facts.transactions[1].user_note = null }, /transactions\[T2\]\.user_note/],
+  ['a note is made up', (a) => { a.facts.transactions[0].user_note = 'injected' }, /transactions\[T1\]\.user_note/],
+  ['a statement balance moves', (a) => { a.facts.statements[1].closing_balance += 1 }, /statements\[s_nov\]\.closing_balance/],
+  ['an account balance moves', (a) => { a.facts.accounts[0].balance += 1 }, /accounts\[acc_1\]\.balance/],
+  ['a payment that the overlap should not add is added', (a) => { a.facts.transactions.push(txn('T5', { statement_id: 's_nov', txn_date: '2026-10-02' })) }, /transactions\[T5\]: added/],
+  ['a statement says it added more than it did', (a) => { a.facts.statements[1].rows_added += 1 }, /statements\[s_nov\]\.rows_added/],
+  ['a statement loses its payments', (a) => { a.facts.statements[1].txn_count = 0 }, /statements\[s_nov\]\.txn_count/],
+  ['an account loses its name', (a) => { a.facts.accounts[0].name = null }, /accounts\[acc_1\]\.name/],
+  ['a person is lost', (a) => { a.facts.people = [] }, /people/],
+  ['a group member is lost', (a) => { a.facts.groups[0].members = [] }, /groups\[g1\]/],
+  ['a figure moves', (a) => { a.figures.months['2026-11'].kept += 1 }, /months\.2026-11\.kept/],
+]) {
+  test(`with no schema change, on a ledger of statements, ${name}, and the comparison fails`, () => {
+    const before = ledgerOfStatements()
+    const after = structuredClone(before)
+    damage(after)
+    const problems = compareStatements(before, after)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}
+
+// A migration that ran is a schema change, whatever the file says.
+test('with no schema change claimed, a migration that ran on the old ledger fails with the reason', () => {
+  const before = ledgerOfStatements()
+  const after = structuredClone(before)
+  after.facts.schema.appliedMigrations.push('046_a_new_table')
+  const problems = compareStatements(before, after)
+  assert.ok(problems.some((p) => /sameSchema but the migrations differ \(ran: 046_a_new_table; gone: none\)/.test(p)), problems.join('\n'))
+})
+
+test('with no schema change claimed, a migration that vanished fails too', () => {
+  const before = ledgerOfStatements()
+  const after = structuredClone(before)
+  after.facts.schema.appliedMigrations.pop()
+  assert.ok(compareStatements(before, after).some((p) => /migrations differ \(ran: none; gone: 045_import_layouts\)/.test(p)))
+})
+
+test('a release that lists changes cannot claim it changes no schema', () => {
+  const claim = { ...none, changes: [{ id: 'x', scope: 'stored', path: 'transactions[*].category' }] }
+  assert.throws(() => refuseSameSchema(claim), /says sameSchema but lists 1 change/)
+  const before = ledgerOfStatements()
+  assert.ok(compareStatements(before, structuredClone(before), claim).some((p) => /says sameSchema but lists 1 change/.test(p)))
+  assert.doesNotThrow(() => refuseSameSchema(none))
+})
+
+// The checks that read only the upgraded ledger: a fact that comes through the upgrade unchanged can
+// still be wrong in itself, and the list of differences is empty then. Each of these is wrong in the
+// ledger before and after alike, so only the invariant can fail it.
+for (const [name, damage, message] of [
+  ["an account balance is not its latest statement's", (l) => { l.facts.accounts[0].balance = 1800 }, /account acc_1 shows balance 1800 as of 2026-11-30, its latest statement closes at 1900/],
+  ['the accounts table holds a different number of rows than the list', (l) => { l.facts.schema.tableRows.accounts = 2 }, /the accounts table has 2 rows, the API lists 1 accounts/],
+  ['a group member shows another payee name than its payment', (l) => { l.facts.groups[0].members[0].payee_name = 'Someone else' }, /group g1 member T3: payee_name is "Someone else"/],
+  ['a category id names another category than the label', (l) => { l.facts.annotationRows[0].category_id = 'cat_food_restaurants' }, /payment T1 is labelled "Food & Dining" but its category id cat_food_restaurants/],
+  ['a payment sits in another account than its statement', (l) => { l.copies.paymentAccounts.T2 = 'acc_9' }, /payment T2 sits in account acc_9/],
+  ['a statement says its payments are in another month', (l) => { l.facts.statements[1].payment_months = ['2026-12'] }, /statement s_nov says its payments are in \["2026-12"\]/],
+  ['an account holds no statement', (l) => { l.facts.accounts.push({ ...l.facts.accounts[0], id: 'acc_2' }); l.facts.schema.tableRows.accounts = 2 }, /account acc_2 holds no statement/],
+  ['a learned rule shows a payee its payments are not called', (l) => { l.facts.learnedRules[0].payee = 'Another name' }, /the learned rule for GROCER shows "Another name"/],
+  ['the Kept headline is not Kept', (l) => { l.figures.months['2026-10'].keptHeadline = 1 }, /2026-10: the headline says 1 kept/],
+]) {
+  test(`with no schema change, ${name} in the ledger before and after, and the comparison fails`, () => {
+    const before = ledgerOfStatements()
+    damage(before)
+    const after = structuredClone(before)
+    const problems = compareStatements(before, after)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}
