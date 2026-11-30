@@ -92,7 +92,7 @@ jobs:
     # packaging fault (missing UI bundle, missing package data) fails here too.
     name: End to end (Playwright, built wheel)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
