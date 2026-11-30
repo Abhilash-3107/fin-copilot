@@ -11,7 +11,7 @@ Nothing about your ledger changes: no figure moves, and your data is not touched
 
 - Everything has the same look: one typeface (Geist, bundled with the app, nothing is loaded from the internet), one set of buttons, fields, tables and dialogs, and one page width, so the top bar lines up with the title and the blocks under it on every screen.
 - A tablet or a phone gets its own layout.
-  The menu opens from a button below 1024 pixels wide, each payment in Transactions becomes a short card with its amount in view, the filters move into a sheet, and no screen scrolls sideways.
+  The menu opens from a button below 1024 pixels wide, each payment in Transactions becomes a short card with its amount in view, the filters move into a sheet (the search, account and period stay on the bar from 1024), and no screen scrolls sideways.
 - You can use the app from the keyboard alone, from adding a statement to sorting a payment in Teach Me.
   Every control shows where the focus is, every table, dialog and form names itself for a screen reader, the page has a skip link, text meets the contrast standard in both themes, and animations stop if your system asks for less motion.
 - Charts follow the theme and say what they show to a screen reader, with their numbers in a table.
@@ -21,7 +21,7 @@ Nothing about your ledger changes: no figure moves, and your data is not touched
   - Escape closes a tooltip before it closes the dialog under it;
   - the search opens inside an open payment, takes what you type, and Escape closes it before the payment;
   - keyboard focus is no longer lost when you close a payment, or switch a rule or a policy in Settings;
-  - the refresh button stays on the filter row in Transactions;
+  - the filters in Transactions stay on one row, refresh button included, from 1280 pixels wide (between 1024 and 1279 the amount range, sources and categories are in the Filters sheet);
   - a disabled button is visible on every background, and a checkbox looks like a checkbox and not a circle.
 - Amounts you type into the filters are blurred with the rest when amounts are hidden.
 
