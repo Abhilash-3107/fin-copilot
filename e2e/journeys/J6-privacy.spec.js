@@ -207,7 +207,7 @@ test.describe('J6 privacy mode', () => {
   })
 
   // The amount range on Transactions takes figures the user types, so with amounts hidden they
-  // are blurred like any other figure. The range sits in the bar from 1024px and in the filter
+  // are blurred like any other figure. The range sits in the bar from 1280px and in the filter
   // sheet below that, so the journey meets whichever the width gives it.
   test('an amount typed in the range filter is blurred, and stays editable', async ({ page }) => {
     await open(page, '/transactions')

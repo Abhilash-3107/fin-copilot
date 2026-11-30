@@ -224,8 +224,9 @@ export async function goTo(page, name) {
 
 /**
  * Run `fn` with the Transactions filters in reach, and give it where to look for them. From
- * 1024px they sit in the bar above the list, so `fn` gets the page. Below that they sit in the
- * Filters sheet, so the sheet is opened for `fn` and closed again after it: the page behind an
+ * 1280px they sit in the bar above the list, so `fn` gets the page. Below that they sit in the
+ * Filters sheet (the search, account and period stay on the bar from 1024px, and the sheet holds
+ * every filter too), so the sheet is opened for `fn` and closed again after it: the page behind an
  * open sheet is inert, and a journey goes on to read the list.
  */
 export async function withFilters(page, fn) {
