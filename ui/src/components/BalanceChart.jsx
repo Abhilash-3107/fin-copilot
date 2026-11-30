@@ -39,8 +39,11 @@ export default function BalanceChart({ points, account, axis = 'day', empty, cla
     labels: points.map(p => p.date),
     datasets: [{ label: 'Balance', data: balances }],
   }
+  // Labels stay level: Chart.js tilts them when the card is narrow, unless told to skip instead.
+  const level = { maxRotation: 0, minRotation: 0 }
   const xTicks = axis === 'month'
     ? {
+        ...level,
         // One label per month (on its first data point), so a daily series never
         // draws the same month twice.
         autoSkip: false,
@@ -51,6 +54,7 @@ export default function BalanceChart({ points, account, axis = 'day', empty, cla
         },
       }
     : {
+        ...level,
         callback(value) {
           return day(this.getLabelForValue(value))
         },

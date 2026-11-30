@@ -72,6 +72,16 @@ describe('BalanceChart', () => {
     expect([0, 1, 2].map(i => month.call(ctx, i, i))).toEqual(['Oct 2026', undefined, 'Nov 2026'])
   })
 
+  it('never tilts the date labels: a narrow card skips some instead', () => {
+    for (const axis of ['day', 'month']) {
+      const { unmount } = renderChart({ axis })
+      const ticks = chart.props.options.scales.x.ticks
+      expect(ticks.maxRotation, axis).toBe(0)
+      expect(ticks.minRotation, axis).toBe(0)
+      unmount()
+    }
+  })
+
   it('says what is missing rather than drawing under two readings', () => {
     renderChart({ points: [POINTS[0]] })
     expect(screen.getByText('Nothing to draw')).toBeInTheDocument()
