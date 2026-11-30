@@ -293,6 +293,9 @@ describe('Dashboard', () => {
     })
     renderDashboard()
     await screen.findByRole('link', { name: /3 payments in May aren't sorted yet/ })
+    // The rest of the page keeps loading after the attention list: wait for it, so no
+    // update lands after the test (an act warning) and the absence is judged on a settled page.
+    await screen.findByText('Balance over time')
     expect(screen.queryByText(/to check/)).not.toBeInTheDocument()
   })
 
