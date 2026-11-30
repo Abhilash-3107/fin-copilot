@@ -780,7 +780,7 @@ export default function Transactions() {
 
       {/* Filter bar. Below lg the amount range, the sources and the categories move into a sheet. */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="min-w-48 flex-1 sm:w-72 sm:flex-none">
+        <div className="min-w-48 flex-1 sm:w-72 sm:flex-none lg:w-56">
           <SearchInput
             ref={searchRef}
             value={search}
