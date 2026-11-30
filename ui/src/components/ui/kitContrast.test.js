@@ -62,6 +62,11 @@ describe.each([['dark', dark], ['light', light]])('kit contrast, %s', (_name, t)
     expect(ratio(t.active, t[bg])).toBeGreaterThanOrEqual(1.1)
   })
 
+  // The edge is what makes a disabled button read as a button where its fill is only 1.1:1 away.
+  it.each(['ground', 'surface', 'raised'])('a disabled button border holds 1.5:1 on %s', bg => {
+    expect(ratio(t['border-strong'], t[bg])).toBeGreaterThanOrEqual(1.5)
+  })
+
   it('a switch track and a checkbox border hold 3:1 on the surface and on a dialog', () => {
     expect(ratio(t.control, t.surface)).toBeGreaterThanOrEqual(3)
     expect(ratio(t.control, t.raised)).toBeGreaterThanOrEqual(3)
