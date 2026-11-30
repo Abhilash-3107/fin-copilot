@@ -45,6 +45,13 @@ function renderGrid(props = {}) {
   return handlers
 }
 
+describe('the books table', () => {
+  it('is named by its heading, so a screen reader announces which table it is in', () => {
+    renderGrid()
+    expect(screen.getByRole('table', { name: 'Your books' })).toBeInTheDocument()
+  })
+})
+
 describe('coverage and check words', () => {
   it('says full, to a day, from a day, between two days, and how many statements', () => {
     expect(coverageText(cell(), '2026-10')).toBe('Full month')
