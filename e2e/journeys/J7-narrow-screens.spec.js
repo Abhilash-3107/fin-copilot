@@ -156,6 +156,28 @@ test.describe('J7 narrow screens', () => {
     await noSidewaysScroll(page)
   })
 
+  // At the widest layout the filters are one row, with nothing dropped onto a line of its own (the
+  // refresh button once did, when the column was a little narrower than its controls).
+  test('the ledger filters sit on one row at 1440', async ({ page }) => {
+    test.skip(page.viewportSize().width < 1440, 'the filters live in a sheet below 1024 and may wrap between')
+    await open(page, '/transactions')
+    const tops = []
+    for (const control of [
+      page.getByRole('searchbox'),
+      page.getByRole('combobox', { name: 'Account' }),
+      page.getByRole('combobox', { name: 'Period' }),
+      page.getByLabel('Maximum amount'),
+      page.getByRole('button', { name: 'Source' }),
+      page.getByRole('button', { name: 'Category' }),
+      page.getByRole('button', { name: 'Refresh' }),
+    ]) tops.push(Math.round((await control.boundingBox()).y))
+    expect(new Set(tops).size, `the filter controls start at ${tops}`).toBe(1)
+    // Nothing else of the bar hangs below them: the next thing is the table.
+    const bottom = (await page.getByRole('button', { name: 'Category' }).boundingBox())
+    const table = await page.getByRole('table', { name: 'Transactions' }).boundingBox()
+    expect(table.y - (bottom.y + bottom.height), 'space between the filters and the table').toBeLessThan(24)
+  })
+
   // The top bar and the page share one column (Page's COLUMN), so on every screen the bar's last
   // control ends where the page's content ends, and from 1024px the search starts where the title does.
   for (const [name, route] of SCREENS) {
