@@ -19,7 +19,6 @@ export default defineConfig({
   ],
   use: {
     ...devices['Desktop Chrome'],
-    viewport: { width: 1440, height: 900 },
     // Pinned so formatted dates and numbers do not depend on the machine.
     locale: 'en-IN',
     timezoneId: 'Asia/Kolkata',
@@ -30,5 +29,13 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium' }],
+  // Every journey runs at the three widths the app is designed for (guide section 5.2). A journey
+  // that leans on the desktop layout is fixed in the journey (open the drawer below 1024), not
+  // skipped. The phone is a touch screen, so the coarse-pointer rules (44px targets, no key hints)
+  // are what the journeys meet there.
+  projects: [
+    { name: 'desktop-1440', use: { viewport: { width: 1440, height: 900 } } },
+    { name: 'tablet-768', use: { viewport: { width: 768, height: 1024 } } },
+    { name: 'phone-390', use: { viewport: { width: 390, height: 844 }, hasTouch: true } },
+  ],
 })

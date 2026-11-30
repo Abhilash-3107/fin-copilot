@@ -5,7 +5,7 @@
 // and the account filter shows each account's figures, which add up to All accounts.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open } from '../lib/ui.js'
+import { figureNear, open, withFilters } from '../lib/ui.js'
 import { FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT, FIXTURE_PDF_TRANSFER_OUT_LATE } from '../lib/statement.js'
 
 const upload = (name, path) => ({ name, mimeType: 'application/pdf', buffer: readFileSync(path) })
@@ -121,8 +121,8 @@ test.describe('J10 several statements in one month', () => {
 
   test('the account filter shows each account, and the lists add up to all of them', async ({ page, app }) => {
     await open(page, '/transactions')
-    const filter = page.getByRole('combobox', { name: 'Account' })
-    await expect(filter.locator('option')).toHaveText(['All accounts', FIRST, SECOND])
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option')).toHaveText(['All accounts', FIRST, SECOND]))
+    const chooseAccount = (label) => withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label }))
     const summary = page.getByText(/^\d+ payments? · /).first()
 
     /** The one-line summary of the list as the page shows it: count, out, in. */
@@ -133,7 +133,7 @@ test.describe('J10 several statements in one month', () => {
     }
     const seen = {}
     for (const [label, expectedCount] of [['All accounts', 12], [FIRST, 7], [SECOND, 5]]) {
-      await filter.selectOption({ label })
+      await chooseAccount(label)
       await expect(summary).toContainText(`${expectedCount} payments`)
       seen[label] = await read()
     }
@@ -142,7 +142,7 @@ test.describe('J10 several statements in one month', () => {
     expect(seen[FIRST].in + seen[SECOND].in).toBeCloseTo(seen['All accounts'].in, 2)
 
     // Both sides of the pair say so in words, whichever account is chosen.
-    await filter.selectOption({ label: 'All accounts' })
+    await chooseAccount('All accounts')
     await expect(page.getByRole('row').filter({ hasText: `Moved to ${SECOND}` })).toHaveCount(1)
     await expect(page.getByRole('row').filter({ hasText: `Moved from ${FIRST}` })).toHaveCount(1)
 

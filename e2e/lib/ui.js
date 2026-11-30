@@ -208,3 +208,36 @@ export async function skipToPayment(page, pattern) {
   await expect(wanted).toBeVisible()
   return wanted
 }
+
+/**
+ * Follow a link in the main navigation. From 1024px it is a rail that is always there;
+ * below that it is a drawer, so it is opened first (and closes itself on the route change).
+ */
+export async function goTo(page, name) {
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  if (!(await nav.isVisible())) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+    await expect(nav).toBeVisible()
+  }
+  await nav.getByRole('link', { name, exact: true }).click()
+}
+
+/**
+ * Run `fn` with the Transactions filters in reach, and give it where to look for them. From
+ * 1024px they sit in the bar above the list, so `fn` gets the page. Below that they sit in the
+ * Filters sheet, so the sheet is opened for `fn` and closed again after it: the page behind an
+ * open sheet is inert, and a journey goes on to read the list.
+ */
+export async function withFilters(page, fn) {
+  const trigger = page.getByRole('button', { name: /^Filters/ })
+  if (!(await trigger.isVisible())) return fn(page)
+  await trigger.click()
+  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  await expect(sheet).toBeVisible()
+  try {
+    return await fn(sheet)
+  } finally {
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    await expect(sheet).toBeHidden()
+  }
+}

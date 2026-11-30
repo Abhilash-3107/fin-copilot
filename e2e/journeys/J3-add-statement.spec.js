@@ -2,7 +2,7 @@
 // see sorting start by itself, and follow the way on to Teach Me.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { open, skipToPayment } from '../lib/ui.js'
+import { goTo, open, skipToPayment, withFilters } from '../lib/ui.js'
 import {
   FIXTURE_PDF, FIXTURE_PDF_NOV, FIXTURE_PDF_OTHER_BANK, FIXTURE_PDF_OVERLAP, FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT,
 } from '../lib/statement.js'
@@ -295,9 +295,9 @@ test.describe('J3 accounts', () => {
 
     // Move on inside the app, without a reload: with one account there is nothing to filter by,
     // and the statement picker and Sort again are gone from the ledger (Sort again lives on this page).
-    await page.getByRole('link', { name: 'Transactions' }).first().click()
+    await goTo(page, 'Transactions')
     await expect(page.getByRole('searchbox')).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Account' })).toHaveCount(0)
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' })).toHaveCount(0))
     await expect(page.getByRole('button', { name: 'Sort again' })).toHaveCount(0)
   })
 
@@ -471,11 +471,13 @@ test.describe('J3 overlapping statements', () => {
   test('every month a statement runs into is on offer, and the statement can be picked in it', async ({ page }) => {
     await drop(page, FIXTURE_PDF_OVERLAP)
     await expect(summaryOf(page)).toContainText('Finished:')
-    await page.getByRole('link', { name: 'Transactions' }).first().click()
+    await goTo(page, 'Transactions')
     await expect(page.getByRole('searchbox')).toBeVisible()
-    const period = page.getByRole('combobox', { name: 'Period' })
-    await expect(period.locator('option')).toHaveText(['All time', 'Nov 2026', 'Oct 2026'])
-    await period.selectOption('2026-11')
+    await withFilters(page, async (where) => {
+      const period = where.getByRole('combobox', { name: 'Period' })
+      await expect(period.locator('option')).toHaveText(['All time', 'Nov 2026', 'Oct 2026'])
+      await period.selectOption('2026-11')
+    })
     // The month is the unit: the list is the account's November payments, whichever statement brought them.
     await expect(page.getByText(/^11 payments/)).toBeVisible()
   })
@@ -674,8 +676,10 @@ test.describe('J3 the books', () => {
 
     await expect(page).toHaveURL(/#\/transactions/)
     await expect(page.getByRole('searchbox')).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
-    await expect(page.getByRole('combobox', { name: 'Period' }).locator('option:checked')).toHaveText('Oct 2026')
+    await withFilters(page, async (where) => {
+      await expect(where.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
+      await expect(where.getByRole('combobox', { name: 'Period' }).locator('option:checked')).toHaveText('Oct 2026')
+    })
     await expect(page.getByText(new RegExp(`^${counted} payments?`))).toBeVisible()
     const sbi = (await app.api.get('/accounts')).find((a) => a.account_label === 'SBI savings')
     expect(await app.api.get(`/transactions?month=2026-10&account_id=${sbi.id}&limit=1000`)).toHaveLength(counted)
@@ -718,11 +722,14 @@ test.describe('J3 the books', () => {
     await open(page, '/insights')
     await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
     await open(page, '/transactions')
-    await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
-    // One account's payments carry one running balance; several do not.
-    await expect(page.getByRole('columnheader', { name: 'Balance' })).toBeVisible()
-    await page.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'All accounts' })
-    await expect(page.getByRole('columnheader', { name: 'Account' })).toBeVisible()
-    await expect(page.getByRole('columnheader', { name: 'Balance' })).toHaveCount(0)
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings'))
+    // One account's payments carry one running balance; several do not. The columns are there from
+    // 1024px; below that the account moves into the payee's cell and the balance is left out.
+    if (page.viewportSize().width >= 1024) {
+      await expect(page.getByRole('columnheader', { name: 'Balance' })).toBeVisible()
+      await withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'All accounts' }))
+      await expect(page.getByRole('columnheader', { name: 'Account' })).toBeVisible()
+      await expect(page.getByRole('columnheader', { name: 'Balance' })).toHaveCount(0)
+    }
   })
 })

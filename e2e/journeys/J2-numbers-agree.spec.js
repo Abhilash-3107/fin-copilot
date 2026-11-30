@@ -25,7 +25,7 @@ async function readRow(item) {
  * so a name like "Rent" would also match the "Housing > Rent" subcategory of other rows.
  */
 const rowsPaidTo = (page, name) =>
-  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
+  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^(Select payment )?${name}(\\s|$)`) }) })
 
 /** The Money Map breakdown card and its top-level rows, one per category or reconciling line. */
 async function breakdownRows(page) {
@@ -370,7 +370,7 @@ test.describe('J2 renaming', () => {
     const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Your noteZebra crossing party')
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('row', { name: /Swiggy Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
+    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
 
     // The line as printed, the key and the figures are as they were.
     const noted = await app.api.get(`/transactions/${swiggy.id}`)

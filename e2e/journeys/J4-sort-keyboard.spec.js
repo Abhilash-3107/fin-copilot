@@ -157,6 +157,12 @@ test.describe('J4 sort from the keyboard', () => {
     const pointerClicks = await watchPointerClicks(page)
 
     // From the Dashboard, Tab to the Teach Me link in the navigation and follow it with Enter.
+    // Below 1024px the navigation is a drawer: Tab to Open menu and open it with Enter first.
+    const menu = page.getByRole('button', { name: 'Open menu' })
+    if (await menu.isVisible()) {
+      await tabTo(page, menu)
+      await page.keyboard.press('Enter')
+    }
     const queue = page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue'))
     await tabTo(page, page.getByRole('link', { name: /^Teach Me/ }).first())
     await page.keyboard.press('Enter')
