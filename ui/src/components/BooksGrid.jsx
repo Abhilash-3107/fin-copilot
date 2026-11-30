@@ -191,6 +191,7 @@ export default function BooksGrid({ books, selected, onShowStatements, onRename 
           {/* Fills the width when there are many months, but a month never grows wider than
               MONTH_MAX_REM, so one or two months still read as cells and not as banners. */}
           <table
+            aria-labelledby="books-title"
             className="table-fixed border-collapse text-sm"
             style={{
               minWidth: `${ACCOUNT_REM + months.length * MONTH_REM}rem`,
