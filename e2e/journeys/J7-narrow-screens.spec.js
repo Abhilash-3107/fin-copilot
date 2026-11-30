@@ -156,26 +156,62 @@ test.describe('J7 narrow screens', () => {
     await noSidewaysScroll(page)
   })
 
-  // At the widest layout the filters are one row, with nothing dropped onto a line of its own (the
-  // refresh button once did, when the column was a little narrower than its controls).
-  test('the ledger filters sit on one row at 1440', async ({ page }) => {
-    test.skip(page.viewportSize().width < 1440, 'the filters live in a sheet below 1024 and may wrap between')
-    await open(page, '/transactions')
-    const tops = []
-    for (const control of [
-      page.getByRole('searchbox'),
-      page.getByRole('combobox', { name: 'Account' }),
-      page.getByRole('combobox', { name: 'Period' }),
-      page.getByLabel('Maximum amount'),
-      page.getByRole('button', { name: 'Source' }),
-      page.getByRole('button', { name: 'Category' }),
-      page.getByRole('button', { name: 'Refresh' }),
-    ]) tops.push(Math.round((await control.boundingBox()).y))
-    expect(new Set(tops).size, `the filter controls start at ${tops}`).toBe(1)
-    // Nothing else of the bar hangs below them: the next thing is the table.
-    const bottom = (await page.getByRole('button', { name: 'Category' }).boundingBox())
-    const table = await page.getByRole('table', { name: 'Transactions' }).boundingBox()
-    expect(table.y - (bottom.y + bottom.height), 'space between the filters and the table').toBeLessThan(24)
+  // The filters are one row from 1280px up, with nothing dropped onto a line of its own (the
+  // refresh button once did, and at 1280 the category filter did). The desktop project resizes its
+  // window to each width, so the three widths a laptop and a monitor have are all held.
+  const rowOf = async (controls) => Promise.all(controls.map(async (control) => Math.round((await control.boundingBox()).y)))
+
+  test('the ledger filters sit on one row at 1440, 1366 and 1280', async ({ page }) => {
+    test.skip(page.viewportSize().width < 1440, 'the filters live in a sheet below 1024 and the desktop project covers the wide widths')
+    for (const width of [1440, 1366, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/transactions')
+      const controls = [
+        page.getByRole('searchbox'),
+        page.getByRole('combobox', { name: 'Account' }),
+        page.getByRole('combobox', { name: 'Period' }),
+        page.getByLabel('Minimum amount'),
+        page.getByLabel('Maximum amount'),
+        page.getByRole('button', { name: 'Source' }),
+        page.getByRole('button', { name: 'Category' }),
+        page.getByRole('button', { name: 'Refresh' }),
+      ]
+      await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} the filter controls start on one line`).toBe(1)
+      // Nothing else of the bar hangs below them: the next thing is the table.
+      const bottom = await page.getByRole('button', { name: 'Category' }).boundingBox()
+      const table = await page.getByRole('table', { name: 'Transactions' }).boundingBox()
+      expect(table.y - (bottom.y + bottom.height), `at ${width}, space between the filters and the table`).toBeLessThan(24)
+      // And the bar ends inside the page's column, so nothing is pushed out.
+      const refresh = await controls.at(-1).boundingBox()
+      expect(refresh.x + refresh.width, `at ${width} the refresh button ends inside the window`).toBeLessThanOrEqual(width)
+      await noSidewaysScroll(page)
+    }
+  })
+
+  // From 1024 to 1279 the bar has room for the search, the account, the period and a button for the
+  // rest: the amount range, the sources and the categories move into the same sheet a tablet has.
+  test('between 1024 and 1279 the ledger filters keep one row and the rest are in the sheet', async ({ page }) => {
+    test.skip(page.viewportSize().width < 1440, 'the desktop project resizes its window to a laptop width')
+    for (const width of [1024, 1100, 1279]) {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/transactions')
+      const controls = [
+        page.getByRole('searchbox'),
+        page.getByRole('combobox', { name: 'Account' }),
+        page.getByRole('combobox', { name: 'Period' }),
+        page.getByRole('button', { name: /^Filters/ }),
+        page.getByRole('button', { name: 'Refresh' }),
+      ]
+      await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} the bar is one line`).toBe(1)
+      await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
+      await page.getByRole('button', { name: /^Filters/ }).click()
+      const sheet = page.getByRole('dialog', { name: 'Filters' })
+      for (const name of ['Minimum amount', 'Maximum amount']) await expect(sheet.getByLabel(name)).toBeVisible()
+      for (const name of ['Source', 'Category']) await expect(sheet.getByText(name, { exact: true }).first()).toBeVisible()
+      await sheet.getByRole('button', { name: 'Done' }).click()
+      await expect(sheet).toBeHidden()
+      await noSidewaysScroll(page)
+    }
   })
 
   // The top bar and the page share one column (Page's COLUMN), so on every screen the bar's last

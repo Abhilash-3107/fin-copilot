@@ -722,7 +722,7 @@ export default function Transactions() {
     debouncedSearch || sourceFilter.size || categoryFilter.size || merchantFilter || payeeFilter || personFilter
   )
 
-  // Below lg the filters live in a sheet; this says how many of them are set.
+  // Below xl some of the filters live in a sheet (all of them below lg); this says how many are set.
   const [sheetOpen, setSheetOpen] = useState(false)
   const sheetFilters = (sourceFilter.size ? 1 : 0) + (categoryFilter.size ? 1 : 0) + (minAmount !== '' ? 1 : 0) + (maxAmount !== '' ? 1 : 0) + (accountId ? 1 : 0)
 
@@ -750,7 +750,7 @@ export default function Transactions() {
   const mask = amountsHidden ? { className: 'blur-[5px]', 'data-privacy-mask': true } : {}
   const amountRange = (
     <div className="flex items-center gap-2">
-      <div className="w-24 grow">
+      <div className="w-24 grow xl:w-20 xl:grow-0">
         <Input
           type="number"
           value={minAmount}
@@ -761,7 +761,7 @@ export default function Transactions() {
         />
       </div>
       <span aria-hidden="true" className="text-xs text-muted">to</span>
-      <div className="w-24 grow">
+      <div className="w-24 grow xl:w-20 xl:grow-0">
         <Input
           type="number"
           value={maxAmount}
@@ -778,9 +778,12 @@ export default function Transactions() {
     <Page>
       <PageHeader title="Transactions" subtitle={summaryLine} />
 
-      {/* Filter bar. Below lg the amount range, the sources and the categories move into a sheet. */}
+      {/* Filter bar. From xl (1280px) it is one row of everything. From lg to xl there is no room for
+          the amount range, the sources and the categories as well, so they join the sheet a tablet
+          has, and the bar keeps the search, the account and the period. Below lg the account and
+          the period go into the sheet too. */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="min-w-48 flex-1 sm:w-72 sm:flex-none lg:w-56">
+        <div className="min-w-48 flex-1 sm:w-72 sm:flex-none lg:flex-1 xl:w-44 xl:flex-none">
           <SearchInput
             ref={searchRef}
             value={search}
@@ -791,14 +794,16 @@ export default function Transactions() {
         </div>
 
         <div className="hidden items-center gap-2 lg:contents">
-          <AccountFilter className="w-48 max-w-full" />
-          <PeriodPicker className="w-36 max-w-full" />
+          <AccountFilter className="w-40 max-w-full" />
+          <PeriodPicker className="w-32 max-w-full" />
+        </div>
+        <div className="hidden items-center gap-2 xl:contents">
           {amountRange}
           <MultiFilter label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />
           <MultiFilter label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
         </div>
 
-        <Button className="lg:hidden" icon={SlidersHorizontal} onClick={() => setSheetOpen(true)}>
+        <Button className="xl:hidden" icon={SlidersHorizontal} onClick={() => setSheetOpen(true)}>
           Filters{sheetFilters > 0 ? ` (${sheetFilters})` : ''}
         </Button>
 
