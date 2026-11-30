@@ -8,7 +8,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 // (bg-surface, text-ink, var(--hue)). The selectors match any string or template text
 // that holds a hex colour (3, 4, 6 or 8 digits: 5 and 7 digit runs are not colours) or
 // an rgb(, rgba(, hsl( or hsla( colour function, so className, style and chart options
-// are all covered. Tests are exempt.
+// are all covered. Every source file is held to it; tests are exempt.
 // A short word that happens to be valid hex, such as "#123" or "#add" in prose, still
 // matches. That is accepted: write it in plain words ("number 123") instead.
 const HEX = '/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\b/'
@@ -18,12 +18,6 @@ export const hexBan = [HEX, COLOUR_FUNCTION].flatMap(pattern => [
   { selector: `Literal[value=${pattern}]`, message: MESSAGE },
   { selector: `TemplateElement[value.raw=${pattern}]`, message: MESSAGE },
 ])
-
-// Files that still carry hex from before the token layer. Each screen's part of R5
-// deletes its own lines when it moves the file to tokens, and the last part of R5
-// ships with this list empty. A file here that no longer has a hex fails
-// src/lib/hexBan.test.js, so a cleaned file cannot stay on the list.
-export const legacyHexFiles = []
 
 export default [
   { ignores: ['dist', 'node_modules'] },
@@ -68,8 +62,6 @@ export default [
     ignores: ['src/**/*.test.{js,jsx}', 'src/test/**'],
     rules: { 'no-restricted-syntax': ['error', ...hexBan] },
   },
-  // (ESLint rejects an empty files list, so the block exists only while the list does.)
-  ...(legacyHexFiles.length ? [{ files: legacyHexFiles, rules: { 'no-restricted-syntax': 'off' } }] : []),
   // Test files run under vitest globals and jsdom.
   {
     files: ['**/*.test.{js,jsx}', 'src/test/**'],
