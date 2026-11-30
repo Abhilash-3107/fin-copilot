@@ -1,13 +1,10 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import fs from 'node:fs'
 import path from 'node:path'
 import { ESLint } from 'eslint'
-import config, { hexBan, legacyHexFiles } from '../../eslint.config.js'
+import config from '../../eslint.config.js'
 
-// A hex colour in JSX or JS fails lint. The one escape is `legacyHexFiles`: the
-// files that still carry hex from before the token layer. Each screen's part of
-// R5 deletes its own lines, and the final part ships with the list empty.
+// A hex colour in JSX or JS fails lint, in every source file. There is no exemption list.
 
 const root = path.resolve(import.meta.dirname, '../..')
 const eslint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: config })
@@ -72,38 +69,14 @@ describe('hex ban', () => {
   it('does not apply to tests', async () => {
     expect(await hexMessages('export const x = "#ffffff"\n', 'src/lib/fresh.test.js')).toHaveLength(0)
   })
-
-  // The list is empty once every screen is on tokens; the exemption is only checkable while it has a file.
-  it.skipIf(legacyHexFiles.length === 0)('does not apply to a legacy file', async () => {
-    expect(await hexMessages('export const x = "#ffffff"\n', legacyHexFiles[0])).toHaveLength(0)
-  })
 })
 
 // These lint real files in-process; on a busy machine (the whole suite runs in parallel)
 // that outlasts the 5s default and fails a correct tree.
 const LINT_TIMEOUT = 60_000
 
-describe('legacyHexFiles', () => {
-  it('is sorted and has no duplicates', () => {
-    expect(legacyHexFiles).toEqual([...new Set(legacyHexFiles)].sort())
-  })
-
-  it('names only files that still carry a hex colour, so a cleaned file must leave the list', async () => {
-    const strict = new ESLint({
-      cwd: root,
-      overrideConfigFile: true,
-      overrideConfig: [...config, { files: legacyHexFiles, rules: { 'no-restricted-syntax': ['error', ...hexBan] } }],
-    })
-    const stale = []
-    for (const file of legacyHexFiles) {
-      expect(fs.existsSync(path.join(root, file)), `${file} exists`).toBe(true)
-      const [res] = await strict.lintFiles([file])
-      if (!res.messages.some(m => hexRule(m.ruleId))) stale.push(file)
-    }
-    expect(stale).toEqual([])
-  }, LINT_TIMEOUT)
-
-  it('covers every file with a hex colour, so lint passes today', async () => {
+describe('the source tree', () => {
+  it('has no colour literal in any file, so lint passes', async () => {
     const results = await eslint.lintFiles(['src'])
     const offenders = results.filter(r => r.messages.some(m => hexRule(m.ruleId))).map(r => path.relative(root, r.filePath))
     expect(offenders).toEqual([])
