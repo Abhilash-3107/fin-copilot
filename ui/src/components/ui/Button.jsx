@@ -54,7 +54,7 @@ const Button = forwardRef(function Button(
       className={cx(
         'inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-control border font-medium',
         'transition-colors duration-base motion-safe:active:translate-y-px',
-        'disabled:cursor-not-allowed disabled:border-transparent disabled:bg-raised disabled:text-muted',
+        'disabled:cursor-not-allowed disabled:border-border disabled:bg-active disabled:text-muted',
         loading && 'cursor-progress',
         VARIANT[variant],
         SIZE[size],
