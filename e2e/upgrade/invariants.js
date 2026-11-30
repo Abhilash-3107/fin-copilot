@@ -623,6 +623,28 @@ export function checkFigureInvariants(before, after) {
   ]
 }
 
+/**
+ * What a ledger already in the new shape must hold in itself, whoever made it: the checks that read
+ * only the upgraded ledger (an account's balance is its latest statement's, a group member shows its
+ * payment, a category id names its label). They run for a release that changes no schema as well,
+ * where a fact that came through the upgrade unchanged could still be wrong in itself. Checks that
+ * assume nothing was renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
+ * (statementsKeepTheirPaymentsAndBalance) are about a migration's work and stay out.
+ * @returns {string[]}
+ */
+export function checkLedgerInvariants(before, after) {
+  return [
+    ...accountsHoldEveryStatement(before, after),
+    ...paymentsAreInTheirStatementsAccount(before, after),
+    ...accountsTableMatchesTheList(before, after),
+    ...accountBalancesAreTheirLatestStatements(before, after),
+    ...statementsSayWhereTheirPaymentsAre(before, after),
+    ...groupMembersAgreeWithTheirPayment(before, after),
+    ...learnedRulePayeesAreThePayeesNames(before, after),
+    ...categoryIdsNameTheirLabel(before, after),
+  ]
+}
+
 /** @returns {string[]} */
 export function checkInvariants(before, after) {
   return [
