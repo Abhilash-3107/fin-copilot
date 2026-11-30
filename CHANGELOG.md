@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0 - 2026-11-30
+
+A new look, and the app now works on a tablet and a phone.
+Every screen is rebuilt on one set of colours, type and controls.
+It is dark by default, and light when your system is set to light.
+Nothing about your ledger changes: no figure moves, and your data is not touched.
+
+### What you will notice
+
+- Everything has the same look: one typeface (Geist, bundled with the app, nothing is loaded from the internet), one set of buttons, fields, tables and dialogs, and one page width, so the top bar lines up with the title and the blocks under it on every screen.
+- A tablet or a phone gets its own layout.
+  The menu opens from a button below 1024 pixels wide, each payment in Transactions becomes a short card with its amount in view, the filters move into a sheet, and no screen scrolls sideways.
+- You can use the app from the keyboard alone, from adding a statement to sorting a payment in Teach Me.
+  Every control shows where the focus is, every table, dialog and form names itself for a screen reader, the page has a skip link, text meets the contrast standard in both themes, and animations stop if your system asks for less motion.
+- Charts follow the theme and say what they show to a screen reader, with their numbers in a table.
+- Statement menus, notifications and dialogs behave:
+  - the menu on a statement row no longer closes by itself while you reach for it;
+  - a notification that appears over a dialog, such as Undo, can be clicked;
+  - Escape closes a tooltip before it closes the dialog under it;
+  - the search opens inside an open payment, takes what you type, and Escape closes it before the payment;
+  - keyboard focus is no longer lost when you close a payment, or switch a rule or a policy in Settings;
+  - the refresh button stays on the filter row in Transactions;
+  - a disabled button is visible on every background, and a checkbox looks like a checkbox and not a circle.
+- Amounts you type into the filters are blurred with the rest when amounts are hidden.
+
+### Before you upgrade
+
+This release has no migration.
+Your database is opened as it is, so there is nothing to back up for this step (a backup before any upgrade is still a good habit: Settings > Data > Download backup).
+
+### Figures that change in this release
+
+None.
+Every payment, balance, category, person, group, rule and every figure on the Dashboard and Money Map is the same as in 0.3.0.
+The upgrade test opens a ledger made by 0.3.0 in this release and finds no difference.
+
 ## 0.3.0 - 2026-11-29
 
 Several statements make one month.
