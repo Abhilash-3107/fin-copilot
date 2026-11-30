@@ -139,7 +139,7 @@ export const Checkbox = forwardRef(function Checkbox({ label, indeterminate = fa
           ref={ref}
           type="checkbox"
           className={
-            'peer size-4 cursor-pointer appearance-none rounded-control border border-control bg-surface ' +
+            'peer size-4 cursor-pointer appearance-none rounded-sm border border-control bg-surface ' +
             'checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary ' +
             'disabled:cursor-not-allowed disabled:opacity-60'
           }
@@ -147,7 +147,7 @@ export const Checkbox = forwardRef(function Checkbox({ label, indeterminate = fa
         />
         <Check size={12} strokeWidth={3} aria-hidden="true" className="pointer-events-none absolute inset-0 m-auto text-on-primary opacity-0 peer-checked:opacity-100" />
         {/* Drawn over the tick, so a mixed select-all shows a dash whatever `checked` says. */}
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-items-center rounded-control bg-primary text-on-primary opacity-0 peer-indeterminate:opacity-100">
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-items-center rounded-sm bg-primary text-on-primary opacity-0 peer-indeterminate:opacity-100">
           <Minus size={12} strokeWidth={3} />
         </span>
       </span>

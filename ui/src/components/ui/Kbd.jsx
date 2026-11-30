@@ -9,7 +9,7 @@ export default function Kbd({ always = false, className, children }) {
   return (
     <kbd
       className={cx(
-        'inline-block min-w-5 rounded-control border border-b-2 border-control bg-surface px-1 text-center font-sans text-xs font-medium leading-4 text-muted',
+        'inline-block min-w-5 rounded-sm border border-b-2 border-control bg-surface px-1 text-center font-sans text-xs font-medium leading-4 text-muted',
         !always && 'pointer-coarse:hidden',
         className,
       )}

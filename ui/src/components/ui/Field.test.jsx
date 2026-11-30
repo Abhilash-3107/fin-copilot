@@ -73,6 +73,15 @@ describe('Input and Select on their own', () => {
 })
 
 describe('Checkbox', () => {
+  it('has a 4px corner, so a 16px box does not read as a circle', () => {
+    const { container } = render(<Checkbox aria-label="Select row" indeterminate />)
+    const box = screen.getByRole('checkbox', { name: 'Select row' })
+    expect(box.className).toMatch(/\brounded-sm\b/)
+    // The dash drawn over the box has the same corner, or its fill pokes out round the edge.
+    expect(container.querySelector('span[aria-hidden].grid').className).toMatch(/\brounded-sm\b/)
+    expect(container.innerHTML).not.toMatch(/rounded-control/)
+  })
+
   it('is named by its inline label and toggles from the label', async () => {
     const onChange = vi.fn()
     render(<Checkbox label="Apply to all from this payee" onChange={onChange} />)
