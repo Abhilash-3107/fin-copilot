@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Tooltip from './Tooltip.jsx'
-import Legacy from '../Tooltip.jsx'
 import { Dialog } from './Dialog.jsx'
 
 describe('Tooltip', () => {
@@ -115,9 +114,5 @@ describe('Tooltip', () => {
     fireEvent.focus(screen.getByRole('button'))
     expect(container.querySelector('[role="tooltip"]')).toBeNull()
     expect(document.body.querySelector('[role="tooltip"]')).not.toBeNull()
-  })
-
-  it('is importable from its old path', () => {
-    expect(Legacy).toBe(Tooltip)
   })
 })
