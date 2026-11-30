@@ -155,6 +155,8 @@ export default function TransactionTable({
       onRowClick={onSelect}
       selectedKey={activeId}
       stackBelow
+      // From 1024 to 1279 the sidebar leaves 736 to 992px for six columns: tighter cells keep the category in view.
+      className="lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2"
     />
   )
 }

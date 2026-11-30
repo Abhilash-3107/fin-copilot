@@ -204,6 +204,11 @@ test.describe('J7 narrow screens', () => {
       ]
       await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} the bar is one line`).toBe(1)
       await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
+      // The table has room for every column too: it does not scroll inside its own box (the category
+      // column was cut off at the left edge of 1024).
+      const table = page.getByRole('region', { name: 'Transactions' })
+      await expect(table.getByRole('columnheader', { name: 'Category' })).toBeVisible()
+      expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth), `at ${width} the table scrolls inside by`).toBe(0)
       await page.getByRole('button', { name: /^Filters/ }).click()
       const sheet = page.getByRole('dialog', { name: 'Filters' })
       for (const name of ['Minimum amount', 'Maximum amount']) await expect(sheet.getByLabel(name)).toBeVisible()
