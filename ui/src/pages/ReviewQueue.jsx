@@ -238,7 +238,7 @@ export default function ReviewQueue() {
     } catch (e) {
       // Never "done": the server was not asked successfully, so nothing is known.
       // With no card on screen the page itself says so, with Retry; a toast is for a failure behind a card that is still there.
-      if (queueLengthRef.current > 0) toast(couldnt('load the review list', e), 'error')
+      if (queueLengthRef.current > 0) toast(couldnt('load your payments to sort', e), 'error')
       setLoadError(e)
       return e
     }
@@ -824,7 +824,7 @@ export default function ReviewQueue() {
     return (
       <Page>
         <PageHeader title="To sort" />
-        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your review list ready…</p>
+        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your payments to sort…</p>
       </Page>
     )
   }
@@ -843,7 +843,7 @@ export default function ReviewQueue() {
       <Page>
         <PageHeader title="To sort" />
         <InlineError
-          what="your review list"
+          what="your payments to sort"
           error={loadError}
           className="max-w-3xl"
           retrying={retrying}
@@ -874,7 +874,7 @@ export default function ReviewQueue() {
     const setAside = (
       snoozedCount > 0 && (
         <Button variant="ghost" onClick={restoreSnoozed}>
-          Review {snoozedCount === 1 ? 'it' : 'them'} again
+          Sort {snoozedCount === 1 ? 'it' : 'them'} again
         </Button>
       )
     )
@@ -912,7 +912,7 @@ export default function ReviewQueue() {
               <p className="text-sm text-muted">
                 {sortedCount > 0
                   ? `You sorted ${count(sortedCount, 'payment')}.`
-                  : 'Everything is sorted. Nothing to review right now.'}
+                  : 'Everything is sorted. Nothing to sort right now.'}
               </p>
               {newRules > 0 && (
                 <p className="text-sm text-muted">
