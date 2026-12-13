@@ -621,15 +621,23 @@ def test_a_statement_for_the_open_month_still_lands(ledger):
     assert statement.rows_added == 1
 
 
-def test_moving_a_statement_leaves_closed_duplicates_in_place(ledger, client):
+def test_moving_a_statement_that_touches_a_closed_month_is_refused(ledger, client):
+    """Which account a payment sits in decides which payments pair as transfers, so a move
+    would put October's pair inside one account and reopen would never repair it."""
     conn, ids, ann = ledger
     before = snapshot(conn)
-    response = client.patch("/api/statements/s10", json={"account_id": conn.execute(
-        "SELECT account_id FROM statements WHERE id = 'k10'").fetchone()[0]})
-    # the pair in October would sit inside one account: it stays, frozen
-    assert response.status_code == 200, response.text
-    assert [tuple(r) for r in snapshot(conn)[2]] == [tuple(r) for r in before[2]]
-    assert [tuple(r) for r in snapshot(conn)[0]] == [tuple(r) for r in before[0]]
+    kotak = conn.execute("SELECT account_id FROM statements WHERE id = 'k10'").fetchone()[0]
+    response = client.patch("/api/statements/s10", json={"account_id": kotak})
+    assert_refused(response, conn, before)
+    assert response.json()["detail"] == "October 2026 is closed. Reopen it to move this statement."
+    assert conn.execute("SELECT account_id FROM statements WHERE id = 's10'").fetchone()[0] != kotak
+    new = client.patch("/api/statements/s10", json={"new_account": True, "name": "Other"})
+    assert_refused(new, conn, before)
+    # a statement of the open month still moves
+    assert client.patch("/api/statements/s11", json={"account_id": kotak}).status_code == 200
+    # and reopening lets the October one move too
+    assert client.post("/api/months/2026-10/reopen").status_code == 200
+    assert client.patch("/api/statements/s10", json={"account_id": kotak}).status_code == 200
 
 
 # --- starting over and the books -------------------------------------------------------------------------------
