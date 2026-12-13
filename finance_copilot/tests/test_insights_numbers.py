@@ -545,29 +545,3 @@ class TestRecurringSummary:
         # Only Netflix and Spotify are active and monthly.
         assert s["recurring_summary"] == {"monthly_total": 649 + 119, "count": 2}
 
-
-class TestPeopleWindow:
-    def _person(self, conn, name):
-        conn.execute(
-            "INSERT INTO people (id, name, upi, relationship) VALUES (?, ?, ?, 'friend')",
-            (str(ulid.ULID()), name, name),
-        )
-
-    def test_only_transfers_in_the_month_count(self, conn):
-        self._person(conn, "neha")
-        self._person(conn, "rahul")
-        seed_txn(conn, "2026-10-13", 440, "debit", category="Transfers", merchant="neha")
-        seed_txn(conn, "2026-11-04", 3000, "debit", category="Transfers", merchant="rahul")
-        seed_txn(conn, "2026-11-09", 1000, "credit", category="Transfers", merchant="rahul")
-        s = summarize_insights(conn, "2026-11")
-        assert [p["name"] for p in s["people"]["items"]] == ["rahul"]
-        rahul = s["people"]["items"][0]
-        assert (rahul["sent"], rahul["received"], rahul["count"]) == (3000, 1000, 2)
-        octo = summarize_insights(conn, "2026-10")
-        assert [p["name"] for p in octo["people"]["items"]] == ["neha"]
-
-    def test_unmatched_is_windowed_too(self, conn):
-        seed_txn(conn, "2026-10-13", 440, "debit", category="Transfers", merchant="stranger")
-        seed_txn(conn, "2026-11-04", 3000, "debit", category="Transfers", merchant="other")
-        s = summarize_insights(conn, "2026-11")
-        assert s["people"]["unmatched"]["sent"] == 3000
