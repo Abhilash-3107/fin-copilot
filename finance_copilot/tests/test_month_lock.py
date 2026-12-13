@@ -302,18 +302,136 @@ def test_sample_data_run_again_skips_the_closed_months_rows(client):
     init_db(conn)
     seed_demo(conn, today())
     conn.commit()
-    month = next(m for m in client.get("/api/months").json()["months"] if m["state"] == "ready")["month"]
-    assert client.post(f"/api/months/{month}/close").status_code == 200
-    member = conn.execute(
-        "SELECT m.group_id, m.transaction_id FROM transaction_group_members m "
-        "JOIN transactions t ON t.id = m.transaction_id WHERE substr(t.txn_date, 1, 7) = ? LIMIT 1", (month,)
-    ).fetchone()
+    # close the month of one of the sample's own group members (the row is written directly:
+    # whether the sample's month is ready to close is not what this test is about)
+    month = conn.execute(
+        "SELECT substr(t.txn_date, 1, 7) FROM transaction_group_members m "
+        "JOIN transactions t ON t.id = m.transaction_id LIMIT 1"
+    ).fetchone()[0]
+    conn.execute("INSERT INTO month_closes (month, summary) VALUES (?, '{}')", (month,))
+    conn.commit()
     members = conn.execute("SELECT COUNT(*) FROM transaction_group_members").fetchone()[0]
     seed_demo(conn, today())  # must not abort on the closed month
     conn.commit()
     assert conn.execute("SELECT COUNT(*) FROM transaction_group_members").fetchone()[0] == members
-    assert client.get(f"/api/months/{month}").json()["state"] == "closed"
+    assert conn.execute("SELECT 1 FROM month_closes WHERE month = ?", (month,)).fetchone()
     conn.close()
+
+
+# --- a payment in another month cannot change a closed month ---------------------------------------------------
+
+
+def _a_transfers_guess_in_october(conn):
+    """October's last debit, a model's guess in Transfers with no payment to pair with yet, so
+    it counts as sorted when October closes."""
+    from finance_copilot.db.queries.months import reopen_month
+
+    reopen_month(conn, "2026-10")
+    debit = seed(conn, "k10", "2026-10-30", 1234, "debit", category="Transfers", source="llm")
+    conn.commit()
+    assert close_month(conn, "2026-10")["state"] == "closed"
+    return debit
+
+
+def test_a_november_payment_that_could_pair_with_a_closed_one_does_not_change_october(ledger, client):
+    conn, ids, ann = ledger
+    _a_transfers_guess_in_october(conn)
+    frozen = _october_figures(conn)
+    seed(conn, "s11", "2026-11-01", 1234, "credit")
+    conn.commit()
+    assert _october_figures(conn) == frozen  # the debit is not "waiting on a pair"
+    assert client.get("/api/months/2026-10").json()["state"] == "closed"
+    from finance_copilot.pipeline.pairing import pair_transfers_locked
+
+    assert pair_transfers_locked(conn) == []
+    # Reopening brings the candidate back: the month reads as it would have without the lock.
+    assert client.post("/api/months/2026-10/reopen").status_code == 200
+    assert _october_figures(conn) != frozen
+
+
+def test_no_closed_payment_is_offered_as_a_pair_candidate(ledger):
+    from finance_copilot.db.queries.transfers import candidate_pairs, has_open_candidate_sql
+
+    conn, ids, ann = ledger
+    debit = _a_transfers_guess_in_october(conn)
+    credit = seed(conn, "s11", "2026-11-01", 1234, "credit")
+    conn.commit()
+    assert candidate_pairs(conn) == []
+    assert candidate_pairs(conn, ids=[credit]) == []
+    assert not conn.execute(
+        f"SELECT 1 FROM transactions t WHERE t.id IN (?, ?) AND {has_open_candidate_sql('t')}", (debit, credit)
+    ).fetchone()
+    conn.execute("DELETE FROM month_closes")
+    assert (debit, credit) in [(d, c) for d, c, _ in candidate_pairs(conn)]
+
+
+# --- the to-sort queue holds nothing of a closed month -----------------------------------------------------------
+
+
+def test_a_raised_review_bar_does_not_queue_a_closed_months_guesses(ledger, client):
+    from finance_copilot.db.queries.app_settings import set_confidence_threshold
+
+    conn, ids, ann = ledger
+    set_confidence_threshold(conn, 0.95)
+    conn.commit()
+    queued = [i["transaction_id"] for i in client.get("/api/annotations/review-queue").json()]
+    assert ids["nov_guess"] in queued
+    assert not {ids["guess"], ids["o_out"], ids["o_in"]} & set(queued)
+    counts = client.get("/api/annotations/review-queue/counts").json()
+    # November: its two unsorted payments and the guess the bar now catches; nothing of October
+    assert counts["unsorted"] + counts["guesses"] + counts["set_aside"] == len(queued)
+    assert client.post("/api/annotations/review-queue/skip", json={"transaction_id": ids["nov_open"]}).status_code == 200
+    assert client.post("/api/annotations/review-queue/unsnooze").json() == {"restored": 1}
+
+
+# --- editing words on a closed payment ----------------------------------------------------------------------------
+
+
+def _ann_row(conn, annotation_id):
+    return dict(conn.execute("SELECT * FROM annotations WHERE id = ?", (annotation_id,)).fetchone())
+
+
+def test_a_merchant_or_tags_edit_of_a_closed_payment_works_and_changes_no_figure(ledger, client):
+    conn, ids, ann = ledger
+    frozen = _october_figures(conn)
+    before = snapshot(conn)
+    for key in ("swiggy", "guess"):
+        original = _ann_row(conn, ann[key])
+        merchant = client.patch(f"/api/annotations/{ann[key]}", json={"merchant": "Corner shop"})
+        assert merchant.status_code == 200, merchant.text
+        tagged = client.patch(f"/api/annotations/{ann[key]}", json={"tags": ["work"]})
+        assert tagged.status_code == 200, tagged.text
+        # what the edit form sends: the label as it already is, with the tags
+        saved = client.patch(f"/api/annotations/{ann[key]}", json={
+            "category": original["category"], "subcategory": original["subcategory"], "tags": ["work", "lunch"],
+        })
+        assert saved.status_code == 200, saved.text
+        now = _ann_row(conn, ann[key])
+        assert (now["merchant"], now["source"], now["original_source"]) == ("Corner shop", original["source"], original["original_source"])
+        assert '"lunch"' in now["tags"]
+    october = {ids[k] for k in ids if k not in ("nov_swiggy", "nov_open", "nov_guess")}
+    assert [tuple(r) for r in snapshot(conn)[0]] == [tuple(r) for r in before[0]]
+    assert [tuple(r) for r in snapshot(conn)[1] if r["transaction_id"] in october] == [
+        tuple(r) for r in before[1] if r["transaction_id"] in october
+    ]
+    assert _october_figures(conn) == frozen
+
+
+def test_a_closed_payments_category_edit_is_still_refused_with_the_tags_it_came_with(ledger, client):
+    conn, ids, ann = ledger
+    before = snapshot(conn)
+    response = client.patch(f"/api/annotations/{ann['swiggy']}", json={"category": "Shopping", "tags": ["x"]})
+    assert_refused(response, conn, before)
+
+
+def test_in_an_open_month_a_merchant_edit_keeps_the_source_and_a_category_edit_makes_it_manual(ledger, client):
+    conn, ids, ann = ledger
+    nov = conn.execute("SELECT id FROM annotations WHERE transaction_id = ?", (ids["nov_guess"],)).fetchone()[0]
+    assert client.patch(f"/api/annotations/{nov}", json={"merchant": "Amazon"}).status_code == 200
+    assert _ann_row(conn, nov)["source"] == "llm" and _ann_row(conn, nov)["merchant"] == "Amazon"
+    assert client.patch(f"/api/annotations/{nov}", json={"category": "Food & Dining"}).status_code == 200
+    row = _ann_row(conn, nov)
+    assert (row["source"], row["original_source"], row["category"]) == ("manual", "llm", "Food & Dining")
 
 
 # --- bulk and background writers leave closed months out ---------------------------------------------------------

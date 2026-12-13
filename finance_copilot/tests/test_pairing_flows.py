@@ -435,7 +435,12 @@ class TestARelabelByHand:
         ann = conn.execute("SELECT id FROM annotations WHERE transaction_id = ?", (credit,)).fetchone()[0]
         client.patch(f"/api/annotations/{ann}", json={"tags": ["savings"]})
         assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == 1
+        # a words edit (tags) is not a decision about the label: the pair's source stays
+        assert conn.execute("SELECT source FROM annotations WHERE id = ?", (ann,)).fetchone()[0] == "pair"
+        # confirming (a decision) makes it the user's
+        client.patch(f"/api/annotations/{ann}", json={"confidence": 1.0})
         assert conn.execute("SELECT source FROM annotations WHERE id = ?", (ann,)).fetchone()[0] == "manual"
+        assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == 1
 
 
 class TestTheMoneyMath:

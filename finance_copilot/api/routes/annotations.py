@@ -515,6 +515,12 @@ def patch_annotation(
         raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
 
     patch = _patch_from_body(conn, existing, body)
+    # An edit form sends the label it shows. When that is the label already stored, it
+    # is not a decision about the category: leave the label columns out so only the words
+    # change (and a closed month, whose label is locked, accepts it).
+    if all(patch.get(f, existing.get(f)) == existing.get(f) for f in ("category", "subcategory")):
+        for column in ("category", "subcategory", "category_id", "subcategory_id"):
+            patch.pop(column, None)
     if patch:
         _apply_correction(conn, existing, patch)
         conn.commit()
