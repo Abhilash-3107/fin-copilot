@@ -3,6 +3,7 @@ import { Upload as UploadIcon, FileText, Zap, Check, X, AlertTriangle, AlertCirc
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api, pollAnnotationJob } from '../lib/api.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
@@ -263,6 +264,7 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
 
 export default function Upload() {
   const toast = useToast()
+  const devMode = useDevMode()
   const { removable, refresh: refreshDemoData } = useDemoData()
   // job is non-null while any run is tracked (here, another page, or
   // re-attached after a reload): one run at a time, so every Sort again waits.
@@ -491,7 +493,7 @@ export default function Upload() {
       // in the floating card, and the stale-job reaper behind it.
       const result = await startAnnotation({ statement_id: stmt.id })
       setLastResult(result)
-      const summary = annotationSummary(result)
+      const summary = annotationSummary(result, devMode)
       toast(summary.message, summary.type, summaryDuration(summary))
       loadStatements()
     } catch (e) {
@@ -685,7 +687,10 @@ export default function Upload() {
 
   // What sorting did, in the words of the server's counts. Only the ones that ask for the
   // person's attention get a tone; the rest are neutral, so the row reads as a list and not a rainbow.
-  const resultPills = lastResult && [
+  // Which stage sorted how many (rules, history, the AI) is an internal: dev mode only.
+  const sortedByRun = lastResult && (lastResult.rule_matched ?? 0) + (lastResult.learned_rule_annotated ?? 0)
+    + (lastResult.rag_direct_annotated ?? 0) + (lastResult.rag_prompted_annotated ?? 0) + (lastResult.llm_annotated ?? 0)
+  const resultPills = lastResult && (devMode ? [
     { label: 'Processed', value: lastResult.total_processed },
     { label: 'Matched by rules', value: lastResult.rule_matched },
     { label: 'Matched from history', value: (lastResult.rag_direct_annotated ?? 0) + (lastResult.rag_prompted_annotated ?? 0) },
@@ -699,7 +704,12 @@ export default function Upload() {
         ]),
     { label: 'Needs you', value: lastResult.low_confidence, warn: true },
     { label: 'Already done', value: lastResult.already_annotated },
-  ]
+  ] : [
+    { label: 'Processed', value: lastResult.total_processed },
+    { label: 'Sorted', value: sortedByRun },
+    { label: 'Waiting for you', value: (lastResult.llm_failed ?? 0) + (lastResult.low_confidence ?? 0), warn: true },
+    { label: 'Already done', value: lastResult.already_annotated },
+  ])
 
   return (
     <Page className="space-y-6">

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
@@ -349,6 +350,7 @@ function AccuracyCard({ rows, error, onRetry }) {
 
 export default function Dashboard() {
   const toast = useToast()
+  const devMode = useDevMode()
   const { refresh: refreshDemoData } = useDemoData()
   const { month: periodMonth, ready } = usePeriod()
   const { accountId, multiple } = useLedger()
@@ -384,7 +386,7 @@ export default function Dashboard() {
     setAnnotating(true)
     try {
       const result = await startAnnotation({})
-      const summary = annotationSummary(result)
+      const summary = annotationSummary(result, devMode)
       toast(summary.message, summary.type, summaryDuration(summary))
       reloadAll()
     } catch (e) {

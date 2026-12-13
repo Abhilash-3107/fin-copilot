@@ -6,6 +6,7 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import CategoryPicker from './CategoryPicker.jsx'
 import TagInput from './TagInput.jsx'
 import { sourceLabel } from '../lib/sources.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import Amount from './Amount.jsx'
 import ReasoningPanel from './ReasoningPanel.jsx'
 import { Button, Drawer, Field, Input, InlineError, Pill, IconButton } from './ui'
@@ -335,6 +336,7 @@ export default function AnnotationPanel(props) {
 
 function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, onUnpair, loadError = null, onRetryLoad }) {
   const toast = useToast()
+  const devMode = useDevMode()
   const [renaming, setRenaming] = useState(false)
   const [noting, setNoting] = useState(false)
   const renameButton = useRef(null)
@@ -538,12 +540,14 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         )}
         <p className="mt-3 text-xs font-medium text-muted">As printed on the statement</p>
         <p className="mt-1 break-words text-xs leading-relaxed text-muted">{txn.raw_description}</p>
-        {annotation && (
+        {/* The stage that labelled it and how sure it was are internals: dev mode only. A payment still
+            to sort says so for everyone. */}
+        {annotation && (devMode || src === 'pending') && (
           <div className="mt-3 flex items-center gap-2">
             <Pill>{sourceLabel(src)}</Pill>
             {/* Manual annotations are human truth, and a pair is a fact: a
                 confidence next to either reads as a contradiction. */}
-            {src !== 'manual' && src !== 'pair' && !txn.waiting_on_pair && (
+            {devMode && src !== 'manual' && src !== 'pair' && !txn.waiting_on_pair && (
               <div className="flex-1">
                 <ConfidenceBar confidence={annotation.confidence} />
               </div>

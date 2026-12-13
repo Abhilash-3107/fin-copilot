@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { X, SlidersHorizontal, Cpu, GraduationCap, BookOpen, Database, FolderTree } from 'lucide-react'
+import { useSetDevMode } from '../contexts/DevModeContext.jsx'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { DeveloperInsights } from '../components/RunSummary.jsx'
@@ -261,6 +262,7 @@ export default function Settings() {
     if (Object.hasOwn(RENAMED_TABS, requested)) setParams({ tab: RENAMED_TABS[requested] }, { replace: true })
   }, [requested, setParams])
   const [devMode, setDevMode] = useState(false)
+  const shareDevMode = useSetDevMode()
   const [threshold, setThreshold] = useState(0.85)
   const [loading, setLoading] = useState(true)
   // General and Teach Me show these values: when they did not load, saying so
@@ -294,6 +296,7 @@ export default function Settings() {
     try {
       const cfg = await api.put('/config', { dev_mode: next })
       setDevMode(!!cfg.dev_mode)
+      shareDevMode(!!cfg.dev_mode)
       toast(next ? 'Developer mode on' : 'Developer mode off', 'success')
     } catch (e) {
       toast(couldnt('save', e), 'error')

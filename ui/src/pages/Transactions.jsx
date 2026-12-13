@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
 import { RefreshCw, ChevronDown, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '../lib/api.js'
@@ -15,6 +15,7 @@ import {
   Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select, Skeleton,
 } from '../components/ui'
 import { sourceFilterOptions } from '../lib/sources.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
@@ -145,6 +146,8 @@ function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
   return `Unpaired. ${account ? `The ${account} payment is` : 'One payment is'} waiting in Teach Me.`
 }
 
+const NO_SOURCES = new Set()
+
 export default function Transactions() {
   const toast = useToast()
   const { hidden: amountsHidden } = usePrivacy()
@@ -171,7 +174,11 @@ export default function Transactions() {
   // One account's payments carry one running balance; several interleave, which
   // means nothing, so the balance column is for a single account only.
   const oneAccount = accounts.length === 1 || Boolean(accountId)
-  const [sourceFilter, setSourceFilter] = useState(new Set())
+  // The source filter is an internal: it exists in dev mode only. A ?source= link is kept as asked
+  // but takes no part until dev mode is on, so with it off the ledger shows every payment.
+  const devMode = useDevMode()
+  const [sourceWanted, setSourceFilter] = useState(new Set())
+  const sourceFilter = useMemo(() => (devMode ? sourceWanted : NO_SOURCES), [devMode, sourceWanted])
   const [categoryFilter, setCategoryFilter] = useState(new Set())
   const [merchantFilter, setMerchantFilter] = useState('')
   // A Money Map row's payee: the grouping keys drive the query, name labels the chip.
@@ -799,7 +806,7 @@ export default function Transactions() {
         </div>
         <div className="hidden items-center gap-2 xl:contents">
           {amountRange}
-          <MultiFilter label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />
+          {devMode && <MultiFilter label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />}
           <MultiFilter label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
         </div>
 
@@ -952,7 +959,7 @@ export default function Transactions() {
             <legend className="mb-1.5 text-sm font-medium text-ink">Amount</legend>
             {amountRange}
           </fieldset>
-          <MultiFilter inline label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />
+          {devMode && <MultiFilter inline label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />}
           <MultiFilter inline label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
         </div>
       </Drawer>

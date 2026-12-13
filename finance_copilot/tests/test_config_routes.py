@@ -150,3 +150,37 @@ class TestExport:
     def test_bad_format_rejected(self, client_conn):
         client, _ = client_conn
         assert client.get("/api/transactions/export?format=xml").status_code == 422
+
+
+class TestExportInternals:
+    """The export carries no stage or confidence unless dev mode is on."""
+
+    def _client_conn(self, client_conn):
+        client, conn = client_conn
+        conn.execute("INSERT INTO statements (id, bank_name, parser_version, statement_month) VALUES ('s', 't', '1', '2026-06')")
+        conn.execute(
+            "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+            "VALUES ('t1', 's', '2026-06-01', 10, 'debit', 'COFFEE')"
+        )
+        conn.execute(
+            "INSERT INTO annotations (id, transaction_id, category, confidence, source) VALUES ('a1', 't1', 'Food', 0.7, 'llm')"
+        )
+        conn.commit()
+        return client, conn
+
+    def test_off_by_default(self, client_conn):
+        client, _ = self._client_conn(client_conn)
+        header = client.get("/api/transactions/export?format=csv").text.splitlines()[0].split(",")
+        assert "source" not in header and "confidence" not in header and "category" in header
+        row = client.get("/api/transactions/export?format=json").json()[0]
+        assert "source" not in row and "confidence" not in row
+
+    def test_dev_mode_keeps_them(self, client_conn):
+        from finance_copilot.db.queries.app_settings import set_dev_mode
+
+        client, conn = self._client_conn(client_conn)
+        set_dev_mode(conn, True)
+        conn.commit()
+        header = client.get("/api/transactions/export?format=csv").text.splitlines()[0].split(",")
+        assert "source" in header and "confidence" in header
+        assert client.get("/api/transactions/export?format=json").json()[0]["source"] == "llm"

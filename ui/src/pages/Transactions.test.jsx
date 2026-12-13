@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
@@ -44,6 +45,7 @@ import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { LedgerProvider } from '../contexts/LedgerContext.jsx'
 import { PeriodProvider } from '../contexts/PeriodContext.jsx'
 import { AnnotationJobProvider } from '../contexts/AnnotationJobContext.jsx'
+import { DevModeOn } from '../test/devMode.jsx'
 import Transactions from './Transactions.jsx'
 
 const KOTAK = { id: 'acc_k', account_label: 'Kotak savings', statement_count: 2 }
@@ -57,9 +59,10 @@ const TXNS = [
   { id: 't2', statement_id: 's2', account_id: 'acc_s', account_label: 'SBI savings', running_balance: 5250, txn_date: '2026-11-04', amount: 250, debit_credit: 'credit', raw_description: 'UPI/REFUND/502/y', counterparty_key: 'REFUND', payee: 'Refund', payee_all: 'Refund', note: null, channel: 'UPI', annotation_id: null },
 ]
 
-function renderPage(initialEntries = ['/transactions']) {
+function renderPage(initialEntries = ['/transactions'], { devMode = false } = {}) {
+  const Wrap = devMode ? DevModeOn : Fragment
   render(
-    <MemoryRouter initialEntries={initialEntries}>
+    <Wrap><MemoryRouter initialEntries={initialEntries}>
       <PrivacyProvider>
         <LedgerProvider>
           <PeriodProvider>
@@ -69,7 +72,7 @@ function renderPage(initialEntries = ['/transactions']) {
           </PeriodProvider>
         </LedgerProvider>
       </PrivacyProvider>
-    </MemoryRouter>
+    </MemoryRouter></Wrap>
   )
 }
 
@@ -944,7 +947,7 @@ describe('Transactions layout and filter sheet', () => {
     mockApi.get.mockImplementation(path => (
       path.startsWith('/transactions/facets') ? Promise.resolve({ categories: ['Food'], sources: ['manual', 'rag_direct', 'rag_prompted'] }) : base(path)
     ))
-    renderPage()
+    renderPage(['/transactions'], { devMode: true })
     await rowsSettled()
     await user.click(screen.getByRole('button', { name: 'Filters' }))
     const sheet = screen.getByRole('dialog', { name: 'Filters' })
@@ -962,7 +965,7 @@ describe('Transactions layout and filter sheet', () => {
     mockApi.get.mockImplementation(path => (
       path.startsWith('/transactions/facets') ? Promise.resolve({ categories: [], sources: ['manual'] }) : base(path)
     ))
-    renderPage()
+    renderPage(['/transactions'], { devMode: true })
     await rowsSettled()
     const trigger = screen.getByRole('button', { name: 'Source' })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
@@ -974,6 +977,24 @@ describe('Transactions layout and filter sheet', () => {
     expect(screen.queryByRole('checkbox', { name: 'you' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Clear source filter' }))
     expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument()
+  })
+
+  it('has no Source filter with dev mode off, and a ?source= link shows the whole ledger', async () => {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path.startsWith('/transactions/facets') ? Promise.resolve({ categories: ['Food'], sources: ['manual', 'llm'] }) : base(path)
+    ))
+    renderPage(['/transactions?source=llm'])
+    await rowsSettled()
+    expect(screen.queryByRole('button', { name: /^Source/ })).not.toBeInTheDocument()
+    for (const call of callsTo('/transactions')) expect(call).not.toContain('source=')
+    expect(screen.queryByRole('button', { name: /Filters \(/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps a ?source= link and filters by it once dev mode is on', async () => {
+    renderPage(['/transactions?source=llm'], { devMode: true })
+    await rowsSettled()
+    expect(callsTo('/transactions?').at(-1)).toContain('source=llm')
   })
 
   it('names the bulk category field, and applies with a primary button', async () => {

@@ -63,9 +63,12 @@ const SORTED = {
 // What GET /statements says once sorting has ended: the one definition of sorted.
 const ledgerRows = (...rows) => rows.map(([id, total, sorted]) => ({ ...stmt, id, txn_count: total, sorted_count: sorted }))
 
+import { DevModeOn } from '../test/devMode.jsx'
 import Upload from './Upload.jsx'
 
-const renderUpload = () => render(<HashRouter><Upload /></HashRouter>)
+const renderUpload = ({ devMode = false } = {}) => render(
+  devMode ? <DevModeOn><HashRouter><Upload /></HashRouter></DevModeOn> : <HashRouter><Upload /></HashRouter>,
+)
 
 // "Add statement" for one file, "Add 2 statements" for two.
 const ADD_BUTTON = /^Add (\d+ statements|statement)$/
@@ -130,8 +133,21 @@ describe('Upload', () => {
     renderUpload()
     fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
     await waitFor(() => expect(jobCtx.startAnnotation).toHaveBeenCalledWith({ statement_id: 's1' }))
-    expect(await screen.findByText('Figured out by AI: 2')).toBeInTheDocument()
+    expect(await screen.findByText('Sorted: 8')).toBeInTheDocument()
+    expect(screen.queryByText(/Figured out by AI|Matched by rules|Matched from history/)).not.toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalledWith('/annotations/auto-annotate', expect.anything())
+  })
+
+  it('says which stage sorted how many only in dev mode', async () => {
+    ledger.statements = [stmt]
+    jobCtx.startAnnotation.mockResolvedValue({
+      total_processed: 8, rule_matched: 5, rag_direct_annotated: 1, llm_annotated: 2,
+      llm_failed: 0, low_confidence: 0, already_annotated: 2, ai_active: true, llm_error: null,
+    })
+    renderUpload({ devMode: true })
+    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
+    expect(await screen.findByText('Figured out by AI: 2')).toBeInTheDocument()
+    expect(screen.getByText('Matched by rules: 5')).toBeInTheDocument()
   })
 
   it('counts a statement as sorted by what Teach Me is not waiting on', async () => {
