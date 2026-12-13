@@ -15,7 +15,10 @@ Checklist (open months):
                  account is expected when a statement of it overlaps the month or the month
                  before; an account with nothing in either is treated as no longer used.
   uncategorised  no payment of the month is without a category.
-  to_confirm     nothing of the month waits in the sort queue (skipped ones included).
+  to_confirm     no payment of the month that already has a category waits in the sort queue
+                 (a guess below the review bar; skipped ones included). The queue's other
+                 items have no category: they are `uncategorised`, so the two steps
+                 partition the month's queue and nothing is counted twice.
   month_over     the month's last day is before today.
 """
 from __future__ import annotations
@@ -181,7 +184,7 @@ class _Context:
             for r in conn.execute(
                 f"SELECT substr(t.txn_date, 1, 7) AS month, COUNT(*) AS n "
                 f"FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
-                f"WHERE {condition} GROUP BY 1",
+                f"WHERE {condition} AND NOT {unsorted_sql('a')} GROUP BY 1",
                 params,
             )
         }
@@ -192,15 +195,21 @@ def _account_entry(ctx: _Context, account_id: str | None, items: list[dict], mon
     found = touching(items, first, last)
     coverage = month_coverage(items, first, last)
     if coverage is None:
-        state, through = "missing", None
+        state, start, through = "missing", None, None
     else:
-        full = coverage["ranges"] == [(first, last)]
-        state, through = ("in" if full else "partial"), coverage["through"]
+        start, through = coverage["from"], coverage["through"]
+        # Every day of the month, except that the account's first month counts from the
+        # first day it has: a card cycle that starts on the 10th, or a first statement that
+        # begins mid-month, is not a hole before the account existed.
+        covered = coverage["ranges"] == [(start, last)]
+        full = covered and (start == first or not coverage["earlier"])
+        state = "in" if full else "partial"
     verdicts = [ctx.checks[s["id"]] for s in found if s["id"] in ctx.checks and ctx.checks[s["id"]]["checked"] > 0]
     balanced = None if not verdicts else all(v["balanced"] for v in verdicts)
     row = ctx.conn.execute("SELECT bank_name, account_ref FROM accounts WHERE id = ?", (account_id,)).fetchone()
     name = ctx.labels.get(account_id) or (row["bank_name"] if row else "Account")
-    return {"account_id": account_id, "name": name, "state": state, "through": through, "balanced": balanced}
+    return {"account_id": account_id, "name": name, "state": state, "from": start, "through": through,
+            "balanced": balanced}
 
 
 def _statements_step(ctx: _Context, month: str) -> dict:
