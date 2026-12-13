@@ -8,14 +8,14 @@ import { AnnotationJobProvider } from './contexts/AnnotationJobContext.jsx'
 import { DevModeProvider } from './contexts/DevModeContext.jsx'
 import { DemoDataProvider } from './contexts/DemoDataContext.jsx'
 import { ROUTER_FUTURE } from './lib/routerFuture.js'
+import { LegacyRedirects, SettingsRedirect } from './lib/legacyRoutes.jsx'
 import Layout from './components/Layout.jsx'
 import TokenGate from './components/TokenGate.jsx'
 import NotFound from './pages/NotFound.jsx'
 import { Page, Skeleton } from './components/ui'
 
 // Route-level code splitting: each page is its own chunk, so the ~150 KB
-// Chart.js bundle only loads on the pages that render a chart (Dashboard,
-// Insights, Settings) instead of on every route including the review queue.
+// Chart.js bundle only loads on the pages that render a chart (This month, Money Map, Settings) instead of on every route including To sort.
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
 const Transactions = lazy(() => import('./pages/Transactions.jsx'))
 const ReviewQueue = lazy(() => import('./pages/ReviewQueue.jsx'))
@@ -47,15 +47,17 @@ export default function App() {
       <HashRouter future={ROUTER_FUTURE}>
         <Routes>
           <Route path="/" element={<Layout />}>
-            <Route index element={<Navigate to="/dashboard" replace />} />
-            <Route path="dashboard" element={<Suspense fallback={<PageFallback />}><Dashboard /></Suspense>} />
-            <Route path="transactions" element={<Suspense fallback={<PageFallback />}><Transactions /></Suspense>} />
-            <Route path="review" element={<Suspense fallback={<PageFallback />}><ReviewQueue /></Suspense>} />
+            <Route index element={<Navigate to="/month" replace />} />
+            <Route path="month" element={<Suspense fallback={<PageFallback />}><Dashboard /></Suspense>} />
+            <Route path="ledger" element={<Suspense fallback={<PageFallback />}><Transactions /></Suspense>} />
+            <Route path="sort" element={<Suspense fallback={<PageFallback />}><ReviewQueue /></Suspense>} />
             <Route path="groups" element={<Suspense fallback={<PageFallback />}><Groups /></Suspense>} />
             <Route path="people" element={<Suspense fallback={<PageFallback />}><People /></Suspense>} />
-            <Route path="upload" element={<Suspense fallback={<PageFallback />}><Upload /></Suspense>} />
+            <Route path="statements" element={<Suspense fallback={<PageFallback />}><Upload /></Suspense>} />
             <Route path="insights" element={<Suspense fallback={<PageFallback />}><Insights /></Suspense>} />
-            <Route path="settings" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
+            <Route path="settings" element={<SettingsRedirect />} />
+            <Route path="settings/:view" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
+            {LegacyRedirects()}
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { X, SlidersHorizontal, Cpu, GraduationCap, BookOpen, Database, FolderTree } from 'lucide-react'
+import { Link, NavLink, Navigate, useParams } from 'react-router-dom'
+import { X } from 'lucide-react'
 import { useSetDevMode } from '../contexts/DevModeContext.jsx'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -17,6 +17,7 @@ import { cx } from '../components/ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { couldnt } from '../lib/errors.js'
+import { DEFAULT_SETTINGS_VIEW, SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
 
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
@@ -114,7 +115,7 @@ function RememberedPayees() {
       ) : rules.length === 0 ? (
         <EmptyState
           title="No remembered payees yet"
-          description="As you sort payments in Teach Me, payees you sort the same way again and again will show up here."
+          description="As you sort payments, payees you sort the same way again and again will show up here."
         />
       ) : (
         <Card padded={false} className="overflow-hidden">
@@ -125,13 +126,12 @@ function RememberedPayees() {
   )
 }
 
-// Teach Me tab: when Finance Copilot should ask you. Moving the slider
+// Sorting view: when Finance Copilot should ask you. Moving the slider
 // repreviews the run summary at the candidate value (developer mode) before saving.
-function WhenToAskYou({ devMode, threshold, onSave }) {
+// The draft lives in Settings, so looking at another view and coming back keeps it.
+function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
   const toast = useToast()
-  const [value, setValue] = useState(threshold)
   const [saving, setSaving] = useState(false)
-  useEffect(() => { setValue(threshold) }, [threshold])
 
   const dirty = Math.abs(value - threshold) > 1e-9
 
@@ -152,7 +152,7 @@ function WhenToAskYou({ devMode, threshold, onSave }) {
       <section aria-labelledby="ask-title">
         <h2 id="ask-title" className="mb-1 text-base font-medium text-ink">When to ask you</h2>
         <p className="mb-4 max-w-xl text-sm text-muted">
-          When a guess is less sure than this, the payment waits for you in Teach Me.
+          When a guess is less sure than this, the payment waits for you in To sort.
           Guesses at or above it are accepted on their own. Raise it to be asked more
           often, lower it to be asked less.
         </p>
@@ -162,7 +162,7 @@ function WhenToAskYou({ devMode, threshold, onSave }) {
               type="range"
               min="0.5" max="0.99" step="0.01"
               value={value}
-              onChange={e => setValue(parseFloat(e.target.value))}
+              onChange={e => onChange(parseFloat(e.target.value))}
               aria-label="Ask you about guesses less sure than this"
               className="min-w-48 flex-1 accent-primary"
             />
@@ -185,7 +185,7 @@ function WhenToAskYou({ devMode, threshold, onSave }) {
         <DeveloperInsights threshold={value} />
       ) : (
         <p className="max-w-xl text-sm text-muted">
-          Turn on Developer mode (General tab) to preview which payments this setting
+          Turn on Developer mode (Settings, Developer) to preview which payments this setting
           would ask you about.
         </p>
       )}
@@ -193,79 +193,38 @@ function WhenToAskYou({ devMode, threshold, onSave }) {
   )
 }
 
-// The Teach Me tab was called Insights: old links and bookmarks still open it.
-const RENAMED_TABS = { insights: 'teach' }
-
-const TABS = [
-  { id: 'general', label: 'General', icon: SlidersHorizontal },
-  { id: 'ai', label: 'AI & Model', icon: Cpu },
-  { id: 'teach', label: 'Teach Me', icon: GraduationCap },
-  { id: 'categories', label: 'Categories', icon: FolderTree },
-  { id: 'rules', label: 'Rules', icon: BookOpen },
-  { id: 'data', label: 'Data', icon: Database },
-]
-
-// The tab row is a tablist: one tab stop (the selected tab), the arrow keys move between
-// the tabs, Home and End jump to the ends, and Enter or Space opens the one with focus.
-// A tab that fetches is not opened by passing over it, so the arrows only move focus.
-function Tabs({ active, onSelect }) {
-  const refs = useRef({})
-  function onKeyDown(event) {
-    const at = TABS.findIndex(t => t.id === document.activeElement?.dataset.tab)
-    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[event.key]
-    if (to === undefined || at < 0) return
-    event.preventDefault()
-    refs.current[TABS[(to + TABS.length) % TABS.length].id]?.focus()
-  }
+// The views are links, each with its own address (#/settings/rules), so a link opens one
+// and a reload keeps it. A row that scrolls sideways on a phone; the current one is marked.
+function ViewList() {
   return (
-    <div role="tablist" aria-label="Settings" onKeyDown={onKeyDown} className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
-      {TABS.map(t => {
-        const Icon = t.icon
-        const selected = active === t.id
-        return (
-          <button
-            key={t.id}
-            ref={node => { refs.current[t.id] = node }}
-            type="button"
-            role="tab"
-            id={`settings-tab-${t.id}`}
-            data-tab={t.id}
-            aria-selected={selected}
-            aria-controls="settings-panel"
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onSelect(t.id)}
-            className={cx(
-              '-mb-px inline-flex items-center gap-1.5 whitespace-nowrap rounded-t-control border-b-2 px-3 py-2 text-sm transition-colors duration-base pointer-coarse:min-h-11',
-              selected ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
-            )}
-          >
-            <Icon size={16} aria-hidden="true" />
-            {t.label}
-          </button>
-        )
-      })}
-    </div>
+    <nav aria-label="Settings" className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
+      {SETTINGS_VIEWS.map(v => (
+        <NavLink
+          key={v.id}
+          to={`/settings/${v.id}`}
+          className={({ isActive }) => cx(
+            '-mb-px inline-flex items-center whitespace-nowrap rounded-t-control border-b-2 px-3 py-2 text-sm transition-colors duration-base pointer-coarse:min-h-11',
+            isActive ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
+          )}
+        >
+          {v.label}
+        </NavLink>
+      ))}
+    </nav>
   )
 }
 
 export default function Settings() {
   const toast = useToast()
-  // The tab lives in the URL (#/settings?tab=ai) so a link can open it and a
-  // reload keeps it. General is the default and leaves the URL bare.
-  const [params, setParams] = useSearchParams()
-  const requested = params.get('tab')
-  const wanted = Object.hasOwn(RENAMED_TABS, requested) ? RENAMED_TABS[requested] : requested
-  const tab = TABS.some(t => t.id === wanted) ? wanted : 'general'
-  const setTab = id => setParams(id === 'general' ? {} : { tab: id }, { replace: true })
-  // Rewrite an old tab id in the address, so a reload or a copied link keeps the new one.
-  useEffect(() => {
-    if (Object.hasOwn(RENAMED_TABS, requested)) setParams({ tab: RENAMED_TABS[requested] }, { replace: true })
-  }, [requested, setParams])
+  const { view } = useParams()
+  const known = SETTINGS_VIEWS.some(v => v.id === view)
   const [devMode, setDevMode] = useState(false)
   const shareDevMode = useSetDevMode()
   const [threshold, setThreshold] = useState(0.85)
+  // What the slider shows: the saved value until it is moved. It survives a change of view.
+  const [draft, setDraft] = useState(null)
   const [loading, setLoading] = useState(true)
-  // General and Teach Me show these values: when they did not load, saying so
+  // Sorting and Developer show these values: when they did not load, saying so
   // beats showing defaults that look like the saved settings.
   const [configError, setConfigError] = useState(null)
   const [attempt, setAttempt] = useState(0)
@@ -308,21 +267,24 @@ export default function Settings() {
   async function saveThreshold(value) {
     const cfg = await api.put('/config', { confidence_threshold: value })
     if (typeof cfg.confidence_threshold === 'number') setThreshold(cfg.confidence_threshold)
+    setDraft(null)
   }
+
+  if (!known) return <Navigate to={`/settings/${DEFAULT_SETTINGS_VIEW}`} replace />
 
   return (
     <Page>
       <PageHeader title="Settings" subtitle="Choose how payments get sorted, and look after your data." />
 
-      <Tabs active={tab} onSelect={setTab} />
+      <ViewList />
 
-      <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${tab}`}>
+      <div>
         {loading ? (
           <Skeleton lines={3} label="Loading your settings" />
         ) : (
           <>
-            {tab === 'general' && configError && configFailed}
-            {tab === 'general' && !configError && (
+            {view === 'developer' && configError && configFailed}
+            {view === 'developer' && !configError && (
               <Card>
                 <div className="flex items-start justify-between gap-6">
                   <div>
@@ -330,7 +292,7 @@ export default function Settings() {
                     <p id="dev-description" className="mt-1 text-sm text-muted">
                       Show how each payment was sorted - the similar payments it was compared
                       with, the scores, the model's explanation, and a summary of recent runs
-                      in the Teach Me tab. This is always recorded, so turning it on also
+                      in Settings, Sorting. This is always recorded, so turning it on also
                       explains payments sorted earlier.
                     </p>
                   </div>
@@ -345,16 +307,22 @@ export default function Settings() {
               </Card>
             )}
 
-            {tab === 'ai' && <ModelSettings />}
+            {view === 'model' && <ModelSettings />}
 
-            {tab === 'teach' && configError && configFailed}
-            {tab === 'teach' && !configError && (
-              <WhenToAskYou devMode={devMode} threshold={threshold} onSave={saveThreshold} />
+            {view === 'sorting' && configError && configFailed}
+            {view === 'sorting' && !configError && (
+              <WhenToAskYou
+                devMode={devMode}
+                threshold={threshold}
+                value={draft ?? threshold}
+                onChange={setDraft}
+                onSave={saveThreshold}
+              />
             )}
 
-            {tab === 'categories' && <CategorySettings />}
+            {view === 'categories' && <CategorySettings />}
 
-            {tab === 'rules' && (
+            {view === 'rules' && (
               <div className="space-y-8">
                 <UserRules />
                 <ReviewPolicies />
@@ -362,7 +330,7 @@ export default function Settings() {
               </div>
             )}
 
-            {tab === 'data' && <DataSettings />}
+            {view === 'data' && <DataSettings />}
           </>
         )}
       </div>
