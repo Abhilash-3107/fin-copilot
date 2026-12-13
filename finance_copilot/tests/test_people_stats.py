@@ -53,14 +53,14 @@ class TestPeopleStats:
         assert stats["matched"] == 2
         assert stats["sent"] == 500.0
         assert stats["received"] == 200.0
-        assert stats["net"] == -300.0
+        assert "net" not in stats
 
     def test_person_without_token_gets_zeroes(self, conn):
         p = create_person(conn, "NoToken")
         _txn(conn, "t1", 500.0, "debit", "UPI/ANYONE/x", key="ANYONE")
         conn.commit()
         assert people_transaction_stats(conn)[p["id"]] == {
-            "matched": 0, "sent": 0.0, "received": 0.0, "net": 0.0,
+            "matched": 0, "sent": 0.0, "received": 0.0,
         }
 
     def test_vpa_token_exact_match(self, conn):

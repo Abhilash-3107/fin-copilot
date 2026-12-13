@@ -1690,6 +1690,33 @@ class TestSimultaneousCreates:
         assert conn.execute("SELECT COUNT(*) FROM people WHERE upi = 'same@paytm'").fetchone()[0] == 1
 
 
+class TestPeopleBalance:
+    def test_people_list_carries_one_balance_and_its_group_parts(self, client_conn):
+        client, conn, _ = client_conn
+        conn.execute(
+            "INSERT INTO statements (id, bank_name, parser_version, statement_month) VALUES ('s1','test','1','2026-01')"
+        )
+        for txn_id in ("t1", "t2"):
+            conn.execute(
+                """INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description)
+                   VALUES (?, 's1', '2026-01-10', 880, 'debit', 'STAY')""",
+                (txn_id,),
+            )
+        conn.commit()
+        neha = client.post("/api/people", json={"name": "Neha"}).json()["id"]
+        client.post("/api/people", json={"name": "Idle"})
+        for name, txn_id in (("Stay", "t1"), ("Dinner", "t2")):
+            gid = client.post("/api/groups", json={"name": name}).json()["id"]
+            client.post(f"/api/groups/{gid}/members", json={"transaction_id": txn_id, "people": [neha]})
+
+        people = {p["name"]: p for p in client.get("/api/people").json()}
+        assert people["Neha"]["balance"] == 880.0
+        assert sorted(p["net"] for p in people["Neha"]["balance_by_group"]) == [440.0, 440.0]
+        assert set(people["Neha"]["balance_by_group"][0]) == {"group_id", "group_name", "net"}
+        assert set(people["Neha"]["stats"]) == {"matched", "sent", "received"}
+        assert people["Idle"]["balance"] == 0 and people["Idle"]["balance_by_group"] == []
+
+
 class TestGroupHeaderRefresh:
     """B8: an open group's header must follow its members, from the server."""
 
