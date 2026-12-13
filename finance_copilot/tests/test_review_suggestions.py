@@ -86,9 +86,9 @@ class TestMachineGuess:
     @pytest.mark.parametrize(
         ("source", "reason"),
         [
-            ("llm", "AI guess, 68% sure"),
-            ("model", "AI guess, 68% sure"),
-            ("rag_prompted", "AI guess, 68% sure"),
+            ("llm", "Best match for this kind of payment"),
+            ("model", "Best match for this kind of payment"),
+            ("rag_prompted", "Best match for this kind of payment"),
             ("rag_direct", "Similar to past payments"),
             ("learned_rule", "Remembered payee"),
             ("policy", "Your rule for small payments"),
@@ -256,3 +256,98 @@ class TestPayeeAndNote:
         conn.commit()
         [item] = client.get("/api/annotations/review-queue").json()
         assert item["note"] is None
+
+
+class TestWhy:
+    """A plain-language `why` per suggested answer, read from the stored trace.
+    Never an error: a missing or malformed trace just has no `why`."""
+
+    @staticmethod
+    def _why(client, conn, trace, source="llm", label="Shopping", sub=None):
+        import json
+
+        _pay(conn, "q", "CHAI WALA", label, sub=sub, source=source, confidence=0.6)
+        raw = trace if isinstance(trace, str) or trace is None else json.dumps(trace)
+        conn.execute("UPDATE annotations SET reasoning = ? WHERE transaction_id = 'q'", (raw,))
+        conn.commit()
+        return _suggestions(client)[0].get("why")
+
+    def test_the_models_own_reasoning_is_trimmed_to_two_sentences(self, client, conn):
+        text = "It is a tea stall. Small amount paid by UPI. Tea is a food purchase. More words here."
+        why = self._why(client, conn, {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": text})
+        assert why == "It is a tea stall. Small amount paid by UPI."
+
+    def test_a_long_reasoning_is_cut_at_a_word(self, client, conn):
+        text = "word " * 100
+        why = self._why(client, conn, {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": text})
+        assert len(why) <= 243 and why.endswith("...")
+
+    def test_neighbours_make_a_sentence_when_the_model_gave_none(self, client, conn):
+        why = self._why(client, conn, {"stage": "rag_direct", "final_confidence": 0.9, "evidence_count": 4},
+                        source="rag_direct", label="Food & Dining", sub="Delivery")
+        assert why == "4 similar payments you sorted went under Food & Dining > Delivery."
+
+    def test_one_neighbour_reads_in_the_singular(self, client, conn):
+        why = self._why(client, conn, {"stage": "rag_direct", "final_confidence": 0.9, "evidence_count": 1},
+                        source="rag_direct")
+        assert why == "1 similar payment you sorted went under Shopping."
+
+    def test_the_counterparty_prior_makes_a_sentence(self, client, conn):
+        trace = {"stage": "rag_prompted", "final_confidence": 0.7, "counterparty_prior_category": "Shopping",
+                 "counterparty_prior_n": 5, "counterparty_prior_probability": 0.8}
+        why = self._why(client, conn, trace, source="rag_prompted")
+        assert why == "Your 5 earlier payments to CHAI WALA were mostly Shopping."
+
+    def test_a_prior_for_another_category_says_nothing(self, client, conn):
+        trace = {"stage": "llm", "final_confidence": 0.7, "counterparty_prior_category": "Health", "counterparty_prior_n": 5}
+        assert self._why(client, conn, trace) is None
+
+    @pytest.mark.parametrize(
+        ("stage", "source", "text"),
+        [
+            ("learned_rule", "learned_rule", "You have sorted this payee this way before."),
+            ("rule", "rule", "Matches one of the built-in payee patterns."),
+            ("user_rule", "user_rule", "Matches a rule you wrote."),
+        ],
+    )
+    def test_rule_stages_use_plain_wording(self, client, conn, stage, source, text):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        item = {"category": "Shopping", "subcategory": None}
+        assert why_from_trace({"stage": stage, "final_confidence": 1.0}, item) == text
+
+    def test_an_llm_trace_with_nothing_to_say_has_no_why(self, client, conn):
+        assert self._why(client, conn, {"stage": "llm", "final_confidence": 0.5}) is None
+
+    @pytest.mark.parametrize("trace", [None, "", "not json", "[1, 2]", "7", '{"stage": 3}', '{"llm_reasoning": 5}', "{}"])
+    def test_a_missing_or_malformed_trace_has_no_why_and_no_error(self, client, conn, trace):
+        assert self._why(client, conn, trace) is None
+
+    def test_a_blank_reasoning_falls_through_to_the_next_source(self, client, conn):
+        trace = {"stage": "rag_direct", "final_confidence": 0.9, "llm_reasoning": "   ", "evidence_count": 3}
+        assert self._why(client, conn, trace, source="rag_direct").startswith("3 similar payments")
+
+    def test_the_why_never_names_a_stage_or_a_percentage(self, client, conn):
+        trace = {"stage": "rag_prompted", "final_confidence": 0.62, "evidence_count": 3, "best_similarity": 0.93}
+        why = self._why(client, conn, trace, source="rag_prompted")
+        assert "%" not in why and "rag" not in why.lower() and "llm" not in why.lower()
+
+    def test_the_why_is_available_with_dev_mode_off(self, client, conn):
+        from finance_copilot.db.queries.app_settings import get_dev_mode
+
+        assert get_dev_mode(conn) is False
+        trace = {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": "Tea stall."}
+        assert self._why(client, conn, trace) == "Tea stall."
+
+    def test_only_the_cards_own_guess_carries_a_why(self, client, conn):
+        _history(conn, "CHAI WALA", "Health", 3)
+        self._why(client, conn, {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": "Tea stall."})
+        got = _suggestions(client)
+        assert [("why" in s) for s in got] == [False, True]
+
+    def test_guess_reasons_carry_no_percentage_or_stage_name(self):
+        from finance_copilot.pipeline.suggestions import _guess_reason
+
+        for source in ("llm", "model", "rag_prompted", "rag_direct", "learned_rule", "policy", "user_rule", "imported", "x"):
+            reason = _guess_reason({"source": source, "confidence": 0.62})
+            assert "%" not in reason and "AI guess" not in reason and "RAG" not in reason
