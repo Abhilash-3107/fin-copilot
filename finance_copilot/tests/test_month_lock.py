@@ -454,9 +454,18 @@ def test_a_rule_applied_to_existing_payments_skips_the_closed_month(ledger, clie
 
 
 def test_an_auto_sort_job_finishes_with_a_closed_month_present(ledger, client):
+    """November is closed here by writing its row directly (it is not ready to close: its
+    payments are unsorted), so the job's own selection is what keeps it out. Without that,
+    the job's first write would run into the lock."""
     from finance_copilot.pipeline.llm import AnnotationResponse
 
     conn, ids, ann = ledger
+    conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-11', '{}')")
+    conn.commit()
+    unsorted_nov = [ids["nov_swiggy"], ids["nov_open"]]
+    assert not conn.execute(
+        "SELECT 1 FROM annotations WHERE transaction_id IN (?, ?)", unsorted_nov
+    ).fetchone()
     before = snapshot(conn)
     with patch("finance_copilot.pipeline.annotate.get_embedding_single", side_effect=Exception("no embedder")), \
          patch("finance_copilot.pipeline.annotate.annotate_transaction_llm",
@@ -464,10 +473,11 @@ def test_an_auto_sort_job_finishes_with_a_closed_month_present(ledger, client):
         job_id = client.post("/api/annotations/auto-annotate/jobs", json={}).json()["job_id"]
     job = client.get(f"/api/annotations/jobs/{job_id}").json()
     assert job["status"] == "completed", job
-    assert [tuple(r) for r in snapshot(conn)[0]] == [tuple(r) for r in before[0]]
-    closed = [r for r in snapshot(conn)[1] if r["transaction_id"] in (ids["swiggy"], ids["guess"], ids["salary"])]
-    assert closed == [r for r in before[1] if r["transaction_id"] in (ids["swiggy"], ids["guess"], ids["salary"])]
-    assert conn.execute("SELECT category FROM annotations WHERE transaction_id = ?", (ids["nov_open"],)).fetchone()
+    assert not conn.execute(
+        "SELECT 1 FROM annotations WHERE transaction_id IN (?, ?)", unsorted_nov
+    ).fetchone()
+    for after_rows, before_rows in zip(snapshot(conn), before):
+        assert [tuple(r) for r in after_rows] == [tuple(r) for r in before_rows]
 
 
 def test_rescoring_the_queue_leaves_the_closed_month_alone(ledger, client):
