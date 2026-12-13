@@ -526,6 +526,47 @@ def test_re_deciding_labels_skips_a_closed_payment_even_when_asked_for_it(ledger
     assert conn.execute("SELECT category FROM annotations WHERE id = ?", (ann["guess"],)).fetchone()[0] == "Shopping"
 
 
+def test_a_month_closed_while_labels_are_being_re_decided_is_skipped_and_the_answer_still_lands(
+        ledger, client, monkeypatch):
+    """The re-decide step reads and decides first (slow: vectors, rules) and writes after.
+    A close that lands in between must not turn the user's own saved label into a 409: the
+    write phase looks again, inside the write lock, and leaves the newly closed rows alone."""
+    from contextlib import contextmanager
+
+    from finance_copilot.db.connection import write_transaction as real_write_transaction
+    from finance_copilot.pipeline import annotate
+
+    conn, ids, ann = ledger
+    other = seed(conn, "k11", "2026-11-20", 55, "debit", category="Shopping", counterparty="amazon", source="llm")
+    conn.execute("UPDATE transactions SET raw_description = 'UPI/AMAZON/9/UPI' WHERE id = ?", (other,))
+    conn.execute(
+        "INSERT INTO user_rules (id, pattern, category_id, enabled) VALUES ('r1', 'amazon', "
+        "(SELECT id FROM categories WHERE name = 'Food & Dining' AND parent_id IS NULL), 1)"
+    )
+    conn.commit()
+    other_ann = conn.execute("SELECT id FROM annotations WHERE transaction_id = ?", (other,)).fetchone()[0]
+    nov_before = conn.execute(
+        "SELECT category, source FROM annotations WHERE transaction_id = ?", (ids["nov_guess"],)
+    ).fetchone()
+    assert tuple(nov_before) == ("Shopping", "llm")
+
+    @contextmanager
+    def month_closes_first(connection):
+        connection.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-11', '{}')")
+        connection.commit()
+        with real_write_transaction(connection):
+            yield
+
+    monkeypatch.setattr(annotate, "write_transaction", month_closes_first)
+    response = client.patch(f"/api/annotations/{other_ann}", json={"category": "Travel"})
+    assert response.status_code == 200, response.text
+    assert conn.execute("SELECT category, source FROM annotations WHERE id = ?", (other_ann,)).fetchone()[0] == "Travel"
+    assert tuple(conn.execute(
+        "SELECT category, source FROM annotations WHERE transaction_id = ?", (ids["nov_guess"],)
+    ).fetchone()) == ("Shopping", "llm")
+    assert response.json()["reevaluated"] == []
+
+
 def test_merging_a_subcategory_that_closed_payments_use_is_refused_naming_the_month(ledger, client):
     conn, ids, ann = ledger
     parent = conn.execute("SELECT category_id, subcategory_id FROM annotations WHERE id = ?", (ann["swiggy"],)).fetchone()

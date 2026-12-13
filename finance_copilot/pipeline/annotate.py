@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import httpx
 
 from finance_copilot.config import settings
+from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.annotations import (
     count_in_review_queue,
     demote_machine_annotation,
@@ -1501,8 +1502,9 @@ def reevaluate_machine_labels(
         the review bar or is more confident.
     retrieval=False runs the rule stages only (all a policy change needs);
     then the only demotion is of a policy label no policy covers any more.
-    Decisions are made first; the writes then run in one short transaction
-    (replace_machine_annotation refuses rows a human labeled meanwhile).
+    Decisions are made first; the writes then run in one short write transaction that
+    looks at the closed months again (a month may have closed meanwhile), and
+    replace_machine_annotation refuses rows a human labeled meanwhile.
 
     Returns the changed rows: {transaction_id, category, subcategory, merchant,
     confidence, source, resolved} where resolved means "no longer needs review".
@@ -1551,37 +1553,42 @@ def reevaluate_machine_labels(
             decisions.append((txn, result, trace))
 
     changed: list[dict] = []
-    for txn, result, trace in decisions:
-        if txn["annotation_id"] is None:
-            if insert_annotation(conn, Annotation(
-                transaction_id=txn["id"], merchant=result.merchant, category=result.category,
-                subcategory=result.subcategory, tags=dump_string_list(result.tags),
-                confidence=result.confidence, source=result.source, reasoning=trace.model_dump_json(),
-            )):
+    with write_transaction(conn):
+        # A month can close while the decisions above were being made (vectors, rules). Look again
+        # inside the write lock: a close cannot land after this point, so what is skipped here stays out.
+        frozen = ids_touching_closed(conn, [txn["id"] for txn, _, _ in decisions])
+        for txn, result, trace in decisions:
+            if txn["id"] in frozen:
+                continue
+            if txn["annotation_id"] is None:
+                if insert_annotation(conn, Annotation(
+                    transaction_id=txn["id"], merchant=result.merchant, category=result.category,
+                    subcategory=result.subcategory, tags=dump_string_list(result.tags),
+                    confidence=result.confidence, source=result.source, reasoning=trace.model_dump_json(),
+                )):
+                    changed.append({
+                        "transaction_id": txn["id"], "category": result.category, "subcategory": result.subcategory,
+                        "merchant": result.merchant, "confidence": result.confidence, "source": result.source,
+                        "resolved": result.confidence >= threshold,
+                    })
+            elif result is None:
+                if demote_machine_annotation(conn, txn["annotation_id"], settings.rag_defer_confidence_cap):
+                    changed.append({
+                        "transaction_id": txn["id"], "category": txn["old_category"],
+                        "subcategory": txn["old_subcategory"], "merchant": txn["old_merchant"],
+                        "confidence": settings.rag_defer_confidence_cap, "source": txn["old_source"], "resolved": False,
+                    })
+            elif replace_machine_annotation(
+                conn, txn["annotation_id"],
+                merchant=result.merchant, category=result.category, subcategory=result.subcategory,
+                tags=dump_string_list(result.tags), confidence=result.confidence, source=result.source,
+                reasoning=trace.model_dump_json(),
+            ):
                 changed.append({
                     "transaction_id": txn["id"], "category": result.category, "subcategory": result.subcategory,
                     "merchant": result.merchant, "confidence": result.confidence, "source": result.source,
                     "resolved": result.confidence >= threshold,
                 })
-        elif result is None:
-            if demote_machine_annotation(conn, txn["annotation_id"], settings.rag_defer_confidence_cap):
-                changed.append({
-                    "transaction_id": txn["id"], "category": txn["old_category"],
-                    "subcategory": txn["old_subcategory"], "merchant": txn["old_merchant"],
-                    "confidence": settings.rag_defer_confidence_cap, "source": txn["old_source"], "resolved": False,
-                })
-        elif replace_machine_annotation(
-            conn, txn["annotation_id"],
-            merchant=result.merchant, category=result.category, subcategory=result.subcategory,
-            tags=dump_string_list(result.tags), confidence=result.confidence, source=result.source,
-            reasoning=trace.model_dump_json(),
-        ):
-            changed.append({
-                "transaction_id": txn["id"], "category": result.category, "subcategory": result.subcategory,
-                "merchant": result.merchant, "confidence": result.confidence, "source": result.source,
-                "resolved": result.confidence >= threshold,
-            })
-    conn.commit()
     if changed:
         logger.info("reevaluate (%s) | %d candidates  changed=%d", reason, len(transaction_ids), len(changed))
     return changed
