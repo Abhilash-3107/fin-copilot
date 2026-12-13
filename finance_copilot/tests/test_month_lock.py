@@ -424,6 +424,13 @@ def test_a_closed_payments_category_edit_is_still_refused_with_the_tags_it_came_
     assert_refused(response, conn, before)
 
 
+def test_in_an_open_month_saving_the_label_unchanged_is_still_the_users_decision(ledger, client):
+    conn, ids, ann = ledger
+    nov = conn.execute("SELECT id FROM annotations WHERE transaction_id = ?", (ids["nov_guess"],)).fetchone()[0]
+    assert client.patch(f"/api/annotations/{nov}", json={"category": "Shopping", "tags": ["x"]}).status_code == 200
+    assert _ann_row(conn, nov)["source"] == "manual"
+
+
 def test_in_an_open_month_a_merchant_edit_keeps_the_source_and_a_category_edit_makes_it_manual(ledger, client):
     conn, ids, ann = ledger
     nov = conn.execute("SELECT id FROM annotations WHERE transaction_id = ?", (ids["nov_guess"],)).fetchone()[0]
