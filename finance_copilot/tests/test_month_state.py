@@ -237,11 +237,29 @@ def test_the_lock_triggers_exist_after_every_migration():
     """A later migration that rebuilds transactions, annotations or transaction_links drops
     their triggers with them. This fails the build when that happens."""
     conn = make_conn()
-    found = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
-    assert found >= {
-        "lock_closed_transactions_insert", "lock_closed_transactions_delete", "lock_closed_transactions_update",
-        "lock_closed_annotations_insert", "lock_closed_annotations_delete", "lock_closed_annotations_update",
-        "lock_closed_links_insert", "lock_closed_links_delete", "lock_closed_links_update",
+    found = {
+        r["name"]: (r["tbl_name"], " ".join(r["sql"].split()))
+        for r in conn.execute("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'")
     }
+    expected = {
+        "lock_closed_transactions_insert": ("transactions", "BEFORE INSERT ON transactions"),
+        "lock_closed_transactions_delete": ("transactions", "BEFORE DELETE ON transactions"),
+        "lock_closed_transactions_update": ("transactions", "BEFORE UPDATE OF txn_date, amount, debit_credit ON transactions"),
+        "lock_closed_annotations_insert": ("annotations", "BEFORE INSERT ON annotations"),
+        "lock_closed_annotations_delete": ("annotations", "BEFORE DELETE ON annotations"),
+        "lock_closed_annotations_update": (
+            "annotations", "BEFORE UPDATE OF category_id, subcategory_id, source, transaction_id ON annotations"),
+        "lock_closed_links_insert": ("transaction_links", "BEFORE INSERT ON transaction_links"),
+        "lock_closed_links_delete": ("transaction_links", "BEFORE DELETE ON transaction_links"),
+        "lock_closed_links_update": ("transaction_links", "BEFORE UPDATE OF txn_a, txn_b, link_type ON transaction_links"),
+        "lock_closed_group_members_insert": ("transaction_group_members", "BEFORE INSERT ON transaction_group_members"),
+        "lock_closed_group_members_delete": ("transaction_group_members", "BEFORE DELETE ON transaction_group_members"),
+        "lock_closed_group_members_update": (
+            "transaction_group_members", "BEFORE UPDATE OF txn_type, transaction_id, group_id ON transaction_group_members"),
+    }
+    for name, (table, event) in expected.items():
+        assert name in found, f"{name} is missing"
+        assert found[name][0] == table, name
+        assert event in found[name][1], name
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"month_closes", "month_events"} <= tables

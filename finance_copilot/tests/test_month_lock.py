@@ -217,12 +217,103 @@ def test_names_notes_and_tags_still_change_on_a_closed_month(ledger, client):
     assert client.put(f"/api/transactions/{ids['swiggy']}/name", json={"name": "Lunch"}).status_code == 200
     assert client.put(f"/api/transactions/{ids['swiggy']}/note", json={"note": "team"}).status_code == 200
     assert client.put(f"/api/transactions/{ids['swiggy']}/payee-name", json={"name": "Swiggy food"}).status_code == 200
-    group = client.post("/api/groups", json={"name": "Trip"}).json()
-    assert client.post(f"/api/groups/{group['id']}/members", json={"transaction_id": ids["swiggy"]}).status_code == 201
     sub = conn.execute("SELECT subcategory_id FROM annotations WHERE id = ?", (ann["swiggy"],)).fetchone()[0]
     assert client.patch(f"/api/categories/subcategories/{sub}", json={"name": "Meals out"}).status_code == 200
     # the month still reads closed
     assert client.get("/api/months/2026-10").json()["state"] == "closed"
+
+
+def _member_of_a_group_in_a_closed_month(conn, client, ids):
+    """A group holding one October payment (added while October was open) and one November
+    payment; October closed again afterwards."""
+    from finance_copilot.db.queries.months import reopen_month
+
+    reopen_month(conn, "2026-10")
+    group = client.post("/api/groups", json={"name": "Trip"}).json()
+    for key, kind in (("swiggy", None), ("salary", "refund"), ("nov_swiggy", None)):
+        added = client.post(f"/api/groups/{group['id']}/members", json={"transaction_id": ids[key], "txn_type": kind})
+        assert added.status_code == 201, added.text
+    assert close_month(conn, "2026-10")["state"] == "closed"
+    return group["id"]
+
+
+def _october_figures(conn):
+    from finance_copilot.db.queries.insights import summarize_insights
+
+    live = summarize_insights(conn, "2026-10")
+    return {key: live[key] for key in ("verdict", "categories", "breakdown", "recurring")}
+
+
+def test_group_membership_of_a_closed_payment_cannot_move_the_months_figures(ledger, client):
+    conn, ids, ann = ledger
+    group = _member_of_a_group_in_a_closed_month(conn, client, ids)
+    frozen = _october_figures(conn)
+    snapshot_figures = client.get("/api/months/2026-10").json()["summary"]["figures"]
+    assert {k: snapshot_figures[k] for k in frozen} == frozen
+    before = conn.execute("SELECT group_id, transaction_id, txn_type FROM transaction_group_members ORDER BY 2").fetchall()
+
+    removed = client.delete(f"/api/groups/{group}/members/{ids['salary']}")
+    assert removed.status_code == 409 and removed.json()["code"] == "month_closed"
+    added = client.post(f"/api/groups/{group}/members", json={"transaction_id": ids["guess"]})
+    assert added.status_code == 409
+    retyped = client.patch(f"/api/groups/{group}/members/{ids['swiggy']}", json={"txn_type": "transfer"})
+    assert retyped.status_code == 409
+    deleted = client.delete(f"/api/groups/{group}")
+    assert deleted.status_code == 409
+    assert deleted.json()["detail"] == "October 2026 is closed. Reopen it to change this group."
+    assert deleted.json()["code"] == "month_closed"
+    assert conn.execute("SELECT 1 FROM transaction_groups WHERE id = ?", (group,)).fetchone()
+
+    after = conn.execute("SELECT group_id, transaction_id, txn_type FROM transaction_group_members ORDER BY 2").fetchall()
+    assert [tuple(r) for r in after] == [tuple(r) for r in before]
+    assert _october_figures(conn) == frozen
+
+
+def test_people_and_labels_on_a_closed_payments_membership_stay_editable(ledger, client):
+    conn, ids, ann = ledger
+    group = _member_of_a_group_in_a_closed_month(conn, client, ids)
+    changed = client.patch(
+        f"/api/groups/{group}/members/{ids['swiggy']}", json={"people": ["Asha"], "labels": ["team"]}
+    )
+    assert changed.status_code == 200, changed.text
+    row = conn.execute(
+        "SELECT people, labels FROM transaction_group_members WHERE transaction_id = ?", (ids["swiggy"],)
+    ).fetchone()
+    assert "Asha" in row["people"] and "team" in row["labels"]
+
+
+def test_a_group_with_only_open_payments_deletes_and_a_closed_one_can_be_removed_after_reopening(ledger, client):
+    from finance_copilot.db.queries.months import reopen_month
+
+    conn, ids, ann = ledger
+    group = _member_of_a_group_in_a_closed_month(conn, client, ids)
+    only_open = client.post("/api/groups", json={"name": "Nov only"}).json()
+    client.post(f"/api/groups/{only_open['id']}/members", json={"transaction_id": ids["nov_open"]})
+    assert client.delete(f"/api/groups/{only_open['id']}").status_code == 204
+    reopen_month(conn, "2026-10")
+    assert client.delete(f"/api/groups/{group}").status_code == 204
+
+
+def test_sample_data_run_again_skips_the_closed_months_rows(client):
+    from finance_copilot.clock import today
+    from finance_copilot.demo_seed import seed as seed_demo
+
+    conn = get_connection()
+    init_db(conn)
+    seed_demo(conn, today())
+    conn.commit()
+    month = next(m for m in client.get("/api/months").json()["months"] if m["state"] == "ready")["month"]
+    assert client.post(f"/api/months/{month}/close").status_code == 200
+    member = conn.execute(
+        "SELECT m.group_id, m.transaction_id FROM transaction_group_members m "
+        "JOIN transactions t ON t.id = m.transaction_id WHERE substr(t.txn_date, 1, 7) = ? LIMIT 1", (month,)
+    ).fetchone()
+    members = conn.execute("SELECT COUNT(*) FROM transaction_group_members").fetchone()[0]
+    seed_demo(conn, today())  # must not abort on the closed month
+    conn.commit()
+    assert conn.execute("SELECT COUNT(*) FROM transaction_group_members").fetchone()[0] == members
+    assert client.get(f"/api/months/{month}").json()["state"] == "closed"
+    conn.close()
 
 
 # --- bulk and background writers leave closed months out ---------------------------------------------------------

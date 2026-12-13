@@ -10,11 +10,13 @@
 -- check. A blocked write aborts with the message 'month_closed'; the API turns
 -- that into a 409 (api/errors.py). What a closed month protects is its figures:
 -- which payments exist, their amount, date and direction, their category and
--- source, and the pairs and links that net them. Words (payee names, notes,
--- category renames), tags, snoozes and group membership stay editable.
+-- source, the pairs and links that net them, and which group a payment is in and as
+-- what (insights nets group refunds and shares against spend, so membership moves a
+-- month's figures). Words (payee names, notes, category renames), tags, snoozes and the
+-- people and labels on a membership stay editable.
 --
 -- Any later migration that recreates transactions, annotations or
--- transaction_links must recreate these triggers: tests/test_month_close.py
+-- transaction_links must recreate these triggers: tests/test_month_state.py
 -- fails when one is missing.
 CREATE TABLE month_closes (
     month     TEXT PRIMARY KEY CHECK(month GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
@@ -99,6 +101,32 @@ WHEN (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = OLD.txn_a) IN (
   OR (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = OLD.txn_b) IN (SELECT month FROM month_closes)
   OR (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = NEW.txn_a) IN (SELECT month FROM month_closes)
   OR (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = NEW.txn_b) IN (SELECT month FROM month_closes)
+BEGIN
+    SELECT RAISE(ABORT, 'month_closed');
+END;
+
+CREATE TRIGGER lock_closed_group_members_insert
+BEFORE INSERT ON transaction_group_members
+WHEN (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = NEW.transaction_id)
+     IN (SELECT month FROM month_closes)
+BEGIN
+    SELECT RAISE(ABORT, 'month_closed');
+END;
+
+CREATE TRIGGER lock_closed_group_members_delete
+BEFORE DELETE ON transaction_group_members
+WHEN (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = OLD.transaction_id)
+     IN (SELECT month FROM month_closes)
+BEGIN
+    SELECT RAISE(ABORT, 'month_closed');
+END;
+
+CREATE TRIGGER lock_closed_group_members_update
+BEFORE UPDATE OF txn_type, transaction_id, group_id ON transaction_group_members
+WHEN (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = OLD.transaction_id)
+     IN (SELECT month FROM month_closes)
+  OR (SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = NEW.transaction_id)
+     IN (SELECT month FROM month_closes)
 BEGIN
     SELECT RAISE(ABORT, 'month_closed');
 END;
