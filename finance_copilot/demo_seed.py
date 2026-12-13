@@ -53,7 +53,7 @@ from finance_copilot.db.queries.accounts import (
 )
 from finance_copilot.db.queries.categories import resolve_category_ids
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
-from finance_copilot.db.queries.months import clear_month_state
+from finance_copilot.db.queries.months import clear_month_state, closed_months
 from finance_copilot.db.queries.transfers import release_transfers
 from finance_copilot.parsers.upi import parse_upi_description
 from finance_copilot.pipeline.counterparty import canonical_keys, normalize_identity
@@ -580,6 +580,10 @@ def _insert_statement(conn, today: date, stmt_id: str, stmt: dict, account_id: s
 def seed(conn, today: date) -> dict:
     """Seed the demo ledger into `conn`; idempotent. Returns a summary dict."""
     led = build_ledger(today)
+    # A month the user closed since is not touched: its rows are already there, and the
+    # lock would abort the whole run on the first write that reaches it.
+    closed = closed_months(conn)
+    month_of = {t["id"]: t["date"][:7] for t in led.txns}
 
     # Accounts first: each has the bank, the fictional masked number and the
     # name the sample gives it, as a user who named their accounts would.
@@ -606,7 +610,7 @@ def seed(conn, today: date) -> dict:
             "account": t["account"], "month": t["month"], "first": t["date"], "opening": before,
         })
         stmt["last"], stmt["closing"] = t["date"], round(balances[t["account"]], 2)
-        if conn.execute("SELECT 1 FROM transactions WHERE id = ?", (t["id"],)).fetchone():
+        if t["month"] in closed or conn.execute("SELECT 1 FROM transactions WHERE id = ?", (t["id"],)).fetchone():
             continue
         # The statement exists before its first payment does (foreign key).
         _insert_statement(conn, led.today, t["statement_id"], stmt, account_ids[t["account"]])
@@ -627,7 +631,7 @@ def seed(conn, today: date) -> dict:
 
     ann_inserted = 0
     for t in led.txns:
-        if not t["ann"]:
+        if not t["ann"] or month_of[t["id"]] in closed:
             continue
         if conn.execute("SELECT 1 FROM annotations WHERE transaction_id = ?", (t["id"],)).fetchone():
             continue
@@ -663,7 +667,7 @@ def seed(conn, today: date) -> dict:
             "INSERT OR IGNORE INTO transaction_groups (id, name, note) VALUES (?, ?, ?)",
             (group["id"], group["name"], group["note"]))
         for txn_id, txn_type, people in group["members"]:
-            if txn_id is None:
+            if txn_id is None or month_of.get(txn_id) in closed:
                 continue
             conn.execute(
                 """INSERT OR IGNORE INTO transaction_group_members
@@ -671,6 +675,8 @@ def seed(conn, today: date) -> dict:
                 (group["id"], txn_id, txn_type, dump_string_list(people) if people else None))
 
     for i, (a, b, link_type, note) in enumerate(led.links):
+        if month_of.get(a) in closed or month_of.get(b) in closed:
+            continue
         conn.execute(
             "INSERT OR IGNORE INTO transaction_links (id, txn_a, txn_b, link_type, note) VALUES (?, ?, ?, ?, ?)",
             (f"demo_link_{i:02d}", a, b, link_type, note))

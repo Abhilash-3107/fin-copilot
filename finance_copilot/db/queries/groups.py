@@ -64,6 +64,16 @@ def search_groups(conn: sqlite3.Connection, query: str) -> list[dict]:
 
 
 def delete_group(conn: sqlite3.Connection, group_id: str) -> bool:
+    """Delete a group and its memberships. Refused (MonthConflict) when a member payment
+    is in a closed month: the group's refunds and shares net that month's figures."""
+    from finance_copilot.db.queries.months import refuse_closed_payments
+
+    refuse_closed_payments(
+        conn,
+        [r[0] for r in conn.execute(
+            "SELECT transaction_id FROM transaction_group_members WHERE group_id = ?", (group_id,))],
+        action="change this group",
+    )
     cursor = conn.execute("DELETE FROM transaction_groups WHERE id = ?", (group_id,))
     return cursor.rowcount > 0
 
