@@ -138,18 +138,20 @@ _UPDATABLE_COLUMNS = frozenset(
 )
 
 
-_WORDS_ONLY = frozenset({"merchant", "tags"})
-
-
-def update_annotation(conn: sqlite3.Connection, annotation_id: str, patch: dict) -> None:
+def update_annotation(
+    conn: sqlite3.Connection, annotation_id: str, patch: dict, *, decision: bool = True
+) -> None:
     """Update an existing annotation, including explicit None values (clears the field).
 
     Sets source='manual', preserving the pipeline source in original_source on
-    the first manual touch, and refreshes annotated_at. A patch of only merchant
-    and tags is a words edit, not a decision about the label: source stays, so it
-    is allowed on a closed month (the lock covers source).
+    the first manual touch, and refreshes annotated_at. With decision=False (an
+    edit of words only, merchant and tags, that is not a decision about the label)
+    the source stays as it was; that is what a closed month accepts, because the
+    lock covers source. Every writer that answers for the user keeps the default.
     """
     unknown = set(patch) - _UPDATABLE_COLUMNS
+    if not decision and set(patch) - {"merchant", "tags"}:
+        raise ValueError("update_annotation: only merchant and tags can change without a decision")
     if unknown:
         raise ValueError(f"update_annotation: disallowed column(s) {sorted(unknown)}")
     if patch.get("category") == UNCATEGORIZED:
@@ -159,7 +161,7 @@ def update_annotation(conn: sqlite3.Connection, annotation_id: str, patch: dict)
 
     set_clauses = [f"{col} = ?" for col in patch]
     values = list(patch.values())
-    if set(patch) - _WORDS_ONLY:
+    if decision:
         set_clauses += ["original_source = COALESCE(original_source, source)", "source = 'manual'"]
     set_clauses.append("annotated_at = datetime('now')")
 

@@ -434,6 +434,17 @@ def test_in_an_open_month_a_merchant_edit_keeps_the_source_and_a_category_edit_m
     assert (row["source"], row["original_source"], row["category"]) == ("manual", "llm", "Food & Dining")
 
 
+def test_answering_a_guess_with_its_own_label_still_makes_it_the_users(ledger, client):
+    """Only a PATCH of words leaves the source alone: a review answer (here a bulk one that
+    confirms the card's own label) is a decision."""
+    conn, ids, ann = ledger
+    response = client.post("/api/annotations/bulk-label", json={
+        "transaction_ids": [ids["nov_guess"]], "label": {"category": "Shopping"},
+    })
+    assert response.status_code == 200, response.text
+    assert conn.execute("SELECT source FROM annotations WHERE transaction_id = ?", (ids["nov_guess"],)).fetchone()[0] == "manual"
+
+
 # --- bulk and background writers leave closed months out ---------------------------------------------------------
 
 
