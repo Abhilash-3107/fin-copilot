@@ -14,15 +14,17 @@ import { topDialog, useDialog } from '../lib/useDialog.js'
 import { ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { OPEN_PALETTE_EVENT, PALETTE_KEY } from '../lib/shortcuts.js'
 import { Kbd } from './ui'
+import oldNames from '../lib/oldNames.json'
 
-// Static destinations, always searchable by label.
+// Static destinations, searchable by label and by the names they had before (lib/oldNames.json:
+// a name a person no longer reads, so it stays out of the strings the vocabulary guard checks).
 const PAGES = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/transactions', icon: List, label: 'Transactions' },
-  { to: '/review', icon: ClipboardCheck, label: 'Teach Me' },
-  { to: '/groups', icon: Layers, label: 'Groups' },
+  { to: '/month', icon: LayoutDashboard, label: 'This month' },
+  { to: '/sort', icon: ClipboardCheck, label: 'To sort' },
+  { to: '/ledger', icon: List, label: 'Ledger' },
   { to: '/people', icon: Users, label: 'People' },
-  { to: '/upload', icon: Upload, label: 'Add Statement' },
+  { to: '/groups', icon: Layers, label: 'Groups' },
+  { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/insights', icon: BarChart2, label: 'Money Map' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
 ]
@@ -114,7 +116,7 @@ function Palette({ onClose }) {
   const items = useMemo(() => {
     const term = query.trim().toLowerCase()
     const pageMatches = (term
-      ? PAGES.filter(p => p.label.toLowerCase().includes(term))
+      ? PAGES.filter(p => [p.label, ...(oldNames[p.to] ?? [])].some(w => w.toLowerCase().includes(term)))
       : PAGES
     ).map(p => ({ kind: 'page', key: `page:${p.to}`, icon: p.icon, label: p.label, run: () => navigate(p.to) }))
 
@@ -138,7 +140,7 @@ function Palette({ onClose }) {
       icon: Receipt,
       label: t.payee,
       meta: <>{dayjs(t.txn_date).format('DD MMM')} · <Amount value={t.amount} decimals={0} debitCredit={t.debit_credit} />{multiple && t.account_label ? ` · ${t.account_label}` : ''}</>,
-      run: () => navigate(`/transactions?txn=${encodeURIComponent(t.id)}`),
+      run: () => navigate(`/ledger?txn=${encodeURIComponent(t.id)}`),
     }))
 
     // A person filters the Ledger to their payments across every month (the
@@ -178,7 +180,7 @@ function Palette({ onClose }) {
     else if (e.key === 'Enter') { e.preventDefault(); runItem(items[active]) }
   }
 
-  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Transactions', person: 'People', group: 'Groups' }
+  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Payments', person: 'People', group: 'Groups' }
   const optionId = i => `${listId}-${i}`
   let lastKind = null
 

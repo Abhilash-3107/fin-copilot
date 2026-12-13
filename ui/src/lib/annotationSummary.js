@@ -49,10 +49,10 @@ export function annotationSummary(result, devMode = false) {
   return { type: 'success', message: done }
 }
 
-// "41 sorted, 9 need you": the words the Add Statement page uses for a
+// "41 sorted, 9 need you": the words the Statements page uses for a
 // statement's sorting. The numbers come from the server (a statement's
 // sorted_count), never from a run's counters, so this page, the statements
-// table and Teach Me always agree.
+// table and To sort always agree.
 export function sortedText(sorted, needYou) {
   return `${sorted} sorted, ${needYou} ${needYou === 1 ? 'needs' : 'need'} you`
 }

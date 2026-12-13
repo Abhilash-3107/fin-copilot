@@ -237,7 +237,7 @@ function CategoryBreakdown({ categories, breakdown, unexplained, month, heading,
       )}
       {unexplained.count > 0 && (
         <Link
-          to="/review"
+          to="/sort"
           className="block border-t border-border px-5 py-3 text-sm text-warning transition-colors duration-base hover:bg-raised"
         >
           <Amount value={unexplained.total} decimals={0} /> across {count(unexplained.count, 'payment')} is unexplained - sort them →

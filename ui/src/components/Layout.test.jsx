@@ -20,7 +20,7 @@ function renderAt(path) {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/" element={<Layout />}>
-          <Route path="dashboard" element={<p>Dashboard page</p>} />
+          <Route path="month" element={<p>This month page</p>} />
           <Route path="upload" element={<p>Upload page</p>} />
         </Route>
       </Routes>
@@ -31,22 +31,22 @@ function renderAt(path) {
 describe('Layout and the statement list', () => {
   it('says the accounts could not load, above the page, with Retry', () => {
     statementCtx.error = new TypeError('Failed to fetch')
-    renderAt('/dashboard')
+    renderAt('/month')
     expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your accounts.")
-    expect(screen.getByText('Dashboard page')).toBeInTheDocument()
+    expect(screen.getByText('This month page')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(statementCtx.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves Add Statement to show its own', () => {
+  it('leaves Statements to show its own', () => {
     statementCtx.error = new TypeError('Failed to fetch')
-    renderAt('/upload')
+    renderAt('/statements')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('shows nothing when the list loaded', () => {
     statementCtx.error = null
-    renderAt('/dashboard')
+    renderAt('/month')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
@@ -54,7 +54,7 @@ describe('Layout and the statement list', () => {
 describe('Layout skip link', () => {
   it('is the first stop in the page and moves focus to the main region', () => {
     statementCtx.error = null
-    renderAt('/dashboard')
+    renderAt('/month')
     const skip = screen.getByRole('link', { name: 'Skip to main content' })
     const stops = [...document.querySelectorAll('a[href], button, [tabindex="0"]')]
     expect(stops[0]).toBe(skip)
@@ -66,7 +66,7 @@ describe('Layout skip link', () => {
 
   it('names the main region so the link has somewhere to go', () => {
     statementCtx.error = null
-    renderAt('/dashboard')
+    renderAt('/month')
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main')
   })
 })
@@ -74,7 +74,7 @@ describe('Layout skip link', () => {
 describe('Layout grounds', () => {
   it('sits the shell and the page region on the ground token, so light theme shows no dark shell', () => {
     statementCtx.error = null
-    const { container } = renderAt('/dashboard')
+    const { container } = renderAt('/month')
     expect(container.firstChild).toHaveClass('bg-ground', 'text-ink')
     expect(screen.getByRole('main')).toHaveClass('bg-ground')
     // No raw colour anywhere in the shell: tokens only.

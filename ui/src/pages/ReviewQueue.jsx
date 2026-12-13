@@ -823,7 +823,7 @@ export default function ReviewQueue() {
   if (loading) {
     return (
       <Page>
-        <PageHeader title="Teach Me" />
+        <PageHeader title="To sort" />
         <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your review list ready…</p>
       </Page>
     )
@@ -841,7 +841,7 @@ export default function ReviewQueue() {
   if (outOfCards && loadError) {
     return (
       <Page>
-        <PageHeader title="Teach Me" />
+        <PageHeader title="To sort" />
         <InlineError
           what="your review list"
           error={loadError}
@@ -861,7 +861,7 @@ export default function ReviewQueue() {
     return (
       <Page>
         {propagateDialog}
-        <PageHeader title="Teach Me" />
+        <PageHeader title="To sort" />
         <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Checking for anything left…</p>
       </Page>
     )
@@ -881,7 +881,7 @@ export default function ReviewQueue() {
     return (
       <Page>
         {propagateDialog}
-        <PageHeader title="Teach Me" />
+        <PageHeader title="To sort" />
         <Card className="flex max-w-3xl flex-col items-center gap-3 px-6 py-10 text-center">
           {!hasTransactions ? (
             <>
@@ -889,7 +889,7 @@ export default function ReviewQueue() {
               <p className="max-w-sm text-sm text-muted">
                 Once you add a statement, any payment that needs a decision shows up here, one card at a time.
               </p>
-              <Button variant="primary" as={Link} to="/upload">Add a statement</Button>
+              <Button variant="primary" as={Link} to="/statements">Add a statement</Button>
             </>
           ) : snoozedCount > 0 ? (
             <>
@@ -924,8 +924,8 @@ export default function ReviewQueue() {
           {handled > 0 && <p className="text-xs text-muted">{statsLine(stats)}</p>}
           <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
             {hasTransactions && (
-              <Button variant={snoozedCount > 0 ? 'secondary' : 'primary'} as={Link} to="/dashboard">
-                Back to the Dashboard
+              <Button variant={snoozedCount > 0 ? 'secondary' : 'primary'} as={Link} to="/month">
+                Back to This month
               </Button>
             )}
             {undoCount > 0 && (
@@ -972,8 +972,8 @@ export default function ReviewQueue() {
   return (
     <Page>
       {propagateDialog}
-      <PageHeader title="Teach Me" subtitle="Each answer teaches the next statement." />
-      {/* Teach Me reads one card at a time, so the working column is narrower than the page and keeps its left edge.
+      <PageHeader title="To sort" subtitle="Each answer teaches the next statement." />
+      {/* To sort reads one card at a time, so the working column is narrower than the page and keeps its left edge.
           From 1024px the queue sits beside it; below, it is a sheet. */}
       <div className="lg:grid lg:grid-cols-[minmax(0,48rem)_20rem] lg:items-start lg:gap-8">
       <div className="min-w-0 max-w-3xl">
@@ -999,7 +999,7 @@ export default function ReviewQueue() {
           </div>
           <div
             role="progressbar"
-            aria-label="Teach Me progress"
+            aria-label="To sort progress"
             aria-valuemin={0}
             aria-valuemax={total}
             aria-valuenow={handled}

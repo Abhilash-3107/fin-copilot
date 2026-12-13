@@ -191,7 +191,7 @@ describe('BooksGrid', () => {
   it('opens Transactions for the account and the month from a cell, by link so the keyboard reaches it', () => {
     renderGrid()
     const link = screen.getByRole('link', { name: /Kotak savings, October 2026/ })
-    expect(link.getAttribute('href')).toBe('/transactions?month=2026-10&account=a1')
+    expect(link.getAttribute('href')).toBe('/ledger?month=2026-10&account=a1')
   })
 
   it('shows the latest balance with its date, and none for an account without one', () => {

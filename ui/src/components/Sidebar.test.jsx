@@ -9,7 +9,7 @@ function GoSettings() {
   return <button type="button" onClick={() => navigate('/settings')}>go</button>
 }
 
-function renderSidebar({ open = false, onClose = () => {}, path = '/dashboard' } = {}) {
+function renderSidebar({ open = false, onClose = () => {}, path = '/month' } = {}) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -23,10 +23,31 @@ describe('Sidebar', () => {
   it('names its navigation and brand, and marks the page you are on', () => {
     renderSidebar()
     const nav = screen.getByRole('navigation', { name: 'Main' })
-    expect(within(nav).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByRole('link', { name: 'This month' })).toHaveAttribute('aria-current', 'page')
     expect(within(nav).getByRole('link', { name: 'Money Map' })).not.toHaveAttribute('aria-current')
-    expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/month')
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument()
+  })
+
+  it('speaks the user words, in order, each at its route', () => {
+    renderSidebar()
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    const links = within(nav).getAllByRole('link').map(a => [a.textContent, a.getAttribute('href')])
+    expect(links).toEqual([
+      ['This month', '/month'],
+      ['To sort', '/sort'],
+      ['Ledger', '/ledger'],
+      ['People', '/people'],
+      ['Groups', '/groups'],
+      ['Statements', '/statements'],
+      ['Money Map', '/insights'],
+      ['Settings', '/settings'],
+    ])
+  })
+
+  it('marks Settings current on every settings view', () => {
+    renderSidebar({ path: '/settings/rules' })
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('keeps no second copy of the menu in the page while the drawer is closed', () => {
@@ -40,7 +61,7 @@ describe('Sidebar', () => {
     renderSidebar({ open: true, onClose })
     const drawer = screen.getByRole('dialog', { name: 'Menu' })
     expect(within(drawer).getByRole('navigation', { name: 'Main' })).toBeInTheDocument()
-    expect(within(drawer).getByRole('link', { name: 'Teach Me' })).toBeInTheDocument()
+    expect(within(drawer).getByRole('link', { name: 'To sort' })).toBeInTheDocument()
     fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledTimes(1)
     fireEvent.keyDown(drawer, { key: 'Escape' })

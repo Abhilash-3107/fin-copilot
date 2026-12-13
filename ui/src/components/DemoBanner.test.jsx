@@ -106,7 +106,7 @@ describe('DemoBanner', () => {
       expect(mockApi.delete).not.toHaveBeenCalled()
     })
 
-    it('calls the route on confirm and returns to the first-run dashboard', async () => {
+    it('calls the route on confirm and returns to the first-run month page', async () => {
       serve({ loaded: true })
       mockApi.delete.mockResolvedValue({ transactions: 195 })
       renderBanner()
@@ -115,9 +115,9 @@ describe('DemoBanner', () => {
       const [, confirm] = screen.getAllByRole('button', { name: 'Remove sample data' })
       fireEvent.click(confirm)
       await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/data/demo'))
-      // The app reloads onto the dashboard and says what it did once it is back.
+      // The app reloads onto This month and says what it did once it is back.
       await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith('Sample data removed.', 'info'))
-      expect(window.location.hash).toBe('#/dashboard')
+      expect(window.location.hash).toBe('#/month')
     })
 
     it('reports a failure and stays put', async () => {

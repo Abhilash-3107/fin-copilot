@@ -1,0 +1,26 @@
+{
+  "/month": [
+    "dashboard",
+    "home",
+    "overview"
+  ],
+  "/sort": [
+    "teach me",
+    "teach",
+    "review",
+    "categorize",
+    "queue"
+  ],
+  "/ledger": [
+    "transactions",
+    "payments"
+  ],
+  "/statements": [
+    "add statement",
+    "upload",
+    "import"
+  ],
+  "/insights": [
+    "insights"
+  ]
+}

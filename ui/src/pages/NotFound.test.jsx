@@ -14,7 +14,7 @@ describe('NotFound', () => {
       </MemoryRouter>,
     )
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to the Dashboard' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
   })
 
   it('names the tab, so a screen reader hears the page change', () => {

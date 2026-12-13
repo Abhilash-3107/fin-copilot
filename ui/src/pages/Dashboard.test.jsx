@@ -145,12 +145,12 @@ beforeEach(() => {
 })
 
 describe('Dashboard', () => {
-  it('names the page: one h1, and the tab says Dashboard', async () => {
+  it('names the page: one h1, and the tab says This month', async () => {
     renderDashboard()
     await screen.findByText('Needs your attention')
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(screen.getByRole('heading', { level: 1, name: 'Your money at a glance' })).toBeInTheDocument()
-    expect(document.title).toBe('Dashboard - Finance Copilot')
+    expect(screen.getByRole('heading', { level: 1, name: 'This month' })).toBeInTheDocument()
+    expect(document.title).toBe('This month - Finance Copilot')
   })
 
   it('gives each block a heading a screen reader can jump to', async () => {
@@ -264,14 +264,14 @@ describe('Dashboard', () => {
     // One figure per fact: this month's unsorted count and money in one row,
     // the guesses to check (every month) in their own.
     const review = await screen.findByRole('link', { name: /3 payments in May aren't sorted yet \(\s*₹620\s*\)/ })
-    expect(review).toHaveAttribute('href', '/review')
+    expect(review).toHaveAttribute('href', '/sort')
     expect(screen.getAllByRole('link', { name: /Sort them/ })).toHaveLength(1)
-    expect(screen.getByRole('link', { name: /64 guesses to check, across all months/ })).toHaveAttribute('href', '/review')
+    expect(screen.getByRole('link', { name: /64 guesses to check, across all months/ })).toHaveAttribute('href', '/sort')
     // Data is from May but "today" is later, so the freshness nudge fires.
-    expect(screen.getByRole('link', { name: /newest statement is May/ })).toHaveAttribute('href', '/upload')
+    expect(screen.getByRole('link', { name: /newest statement is May/ })).toHaveAttribute('href', '/statements')
     // Travel is 4.8x April: the spike item deep-links into filtered transactions.
     expect(screen.getByRole('link', { name: /Travel ran ₹11,249 above April/ }))
-      .toHaveAttribute('href', '/transactions?category=Travel&month=2026-05')
+      .toHaveAttribute('href', '/ledger?category=Travel&month=2026-05')
     // Per-person balances live on Money Map and People, not in the attention list.
     expect(screen.queryByText(/Between you and/)).not.toBeInTheDocument()
   })
@@ -339,7 +339,7 @@ describe('Dashboard', () => {
   it('hands off to Money Map from the spending glance', async () => {
     renderDashboard()
     const cat = await screen.findByRole('link', { name: /Food & Dining/ })
-    expect(cat).toHaveAttribute('href', '/transactions?category=Food+%26+Dining&month=2026-05')
+    expect(cat).toHaveAttribute('href', '/ledger?category=Food+%26+Dining&month=2026-05')
     expect(screen.getByRole('link', { name: /full picture on Money Map/ })).toHaveAttribute('href', '/insights')
   })
 
@@ -349,7 +349,7 @@ describe('Dashboard', () => {
       return Promise.resolve([])
     })
     renderDashboard()
-    expect(await screen.findByRole('link', { name: /Add your first statement/ })).toHaveAttribute('href', '/upload')
+    expect(await screen.findByRole('link', { name: /Add your first statement/ })).toHaveAttribute('href', '/statements')
   })
 
   it('tells the banner when it loads the demo, and says how to remove it', async () => {
@@ -805,9 +805,9 @@ describe('Dashboard help card', () => {
     expect(await screen.findByText('40%')).toBeInTheDocument()
   })
 
-  it('invites you to answer a few in Teach Me when there is little to go on', async () => {
+  it('invites you to answer a few in To sort when there is little to go on', async () => {
     renderDashboard()
-    expect(await screen.findByText(/Answer a few in Teach Me/)).toBeInTheDocument()
+    expect(await screen.findByText(/Answer a few in To sort/)).toBeInTheDocument()
     expect(screen.queryByText(/corrections|Verify|shakiest/)).not.toBeInTheDocument()
   })
 })
@@ -827,7 +827,7 @@ describe('Dashboard when the API fails', () => {
     const heal = failOn('/insights')
     renderDashboard()
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't load your dashboard.")
+    expect(alert).toHaveTextContent("Couldn't load your month.")
     expect(screen.queryByText(/Welcome!/)).not.toBeInTheDocument()
     expect(screen.queryByText('Where your help matters most')).not.toBeInTheDocument()
     heal()
@@ -843,7 +843,7 @@ describe('Dashboard when the API fails', () => {
       failing && path !== '/statements' ? Promise.reject(new TypeError('Failed to fetch')) : base(path)
     ))
     renderDashboard()
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your dashboard.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your month.")
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('link', { name: /64 guesses to check/ })).toBeInTheDocument()
@@ -867,7 +867,7 @@ describe('Dashboard when the API fails', () => {
     const heal = failOn('/annotations/review-queue/counts')
     renderDashboard()
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't load the guesses waiting in Teach Me.")
+    expect(alert).toHaveTextContent("Couldn't load the guesses waiting in To sort.")
     heal()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('link', { name: /64 guesses to check/ })).toBeInTheDocument()
