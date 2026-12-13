@@ -37,7 +37,7 @@ const CONTENT = {
   '/insights': (page) => figuresLoaded(page),
   '/ledger': (page) => figuresLoaded(page),
   '/people': (page) => figuresLoaded(page),
-  '/groups': (page) => figuresLoaded(page),
+  '/people/groups': (page) => figuresLoaded(page),
   '/sort': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
   // A statement row, under the table's header row.
   '/statements': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
@@ -73,7 +73,7 @@ test.describe('J6 privacy mode', () => {
       ['/ledger', 'Ledger'],
       ['/sort', 'To sort'],
       ['/people', 'People'],
-      ['/groups', 'Groups'],
+      ['/people/groups', 'Groups'],
       ['/statements', 'Statements'],
     ]) {
       await open(page, route)

@@ -278,6 +278,10 @@ function PeopleList() {
 
       <ViewSwitch />
 
+      <p className="mb-3 max-w-prose text-sm text-muted">
+        Balance counts the payments you put in groups. Sent and Received count every matching payment, all time.
+      </p>
+
       <SearchInput
         value={search}
         onChange={e => handleSearch(e.target.value)}

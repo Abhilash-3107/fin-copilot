@@ -642,7 +642,7 @@ test.describe('J4 the keyboard outside To sort', () => {
   test('a destructive dialog opens on Cancel: Escape and a stray Enter cancel, only the Delete button deletes', async ({ page, app }) => {
     const keep = await app.api.post('/groups', { name: 'Keep me' })
     const drop = await app.api.post('/groups', { name: 'Drop me' })
-    await open(page, '/groups')
+    await open(page, '/people/groups')
 
     const trash = (name) => page.getByRole('button', { name: `Expand ${name}` }).locator('..').getByRole('button', { name: 'Delete group' })
     const dialog = page.getByRole('dialog')
@@ -790,7 +790,7 @@ test.describe('J4 the keyboard outside To sort', () => {
     tolerate(/\/api\/groups/, 409)
     await app.api.post('/groups', { name: 'Flat' })
     const trip = await app.api.post('/groups', { name: 'Trip' })
-    await open(page, '/groups')
+    await open(page, '/people/groups')
 
     // A new group with a taken name, in any capitals, says so beside the field.
     await page.getByPlaceholder('New group name…').fill('flat')
@@ -831,7 +831,7 @@ test.describe('J4 the keyboard outside To sort', () => {
     const people = await app.api.get('/people')
     const neha = people.find((p) => p.name === 'Neha Gupta')
 
-    await open(page, '/groups')
+    await open(page, '/people/groups')
     await page.getByRole('button', { name: 'Expand Dinner' }).click()
     const picker = page.getByRole('combobox', { name: 'Search people' }).first()
     await picker.fill('neha')

@@ -157,7 +157,7 @@ test.describe('J1 first run', () => {
       if (found.length) seen[where] = found.slice(0, 3)
     }
 
-    for (const route of ['/month', '/ledger', '/sort', '/groups', '/people', '/statements', '/insights']) {
+    for (const route of ['/month', '/ledger', '/sort', '/people', '/people/groups', '/statements', '/insights']) {
       await open(page, route)
       await check(route)
     }

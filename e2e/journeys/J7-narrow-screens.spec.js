@@ -11,7 +11,7 @@ const SCREENS = [
   ['This month', '/month'],
   ['Ledger', '/ledger'],
   ['To sort', '/sort'],
-  ['Groups', '/groups'],
+  ['Groups', '/people/groups'],
   ['People', '/people'],
   ['Statements', '/statements'],
   ['Money Map', '/insights'],
@@ -32,7 +32,7 @@ test.describe('J7 narrow screens', () => {
   // Every route a bookmark or an older version may hold still arrives, with its query.
   for (const [from, to] of [
     ['/dashboard', '/month'], ['/review', '/sort'], ['/transactions?month=2026-10', '/ledger?month=2026-10'],
-    ['/upload', '/statements'], ['/settings', '/settings/model'], ['/settings?tab=ai', '/settings/model'],
+    ['/upload', '/statements'], ['/groups?x=1', '/people/groups?x=1'], ['/settings', '/settings/model'], ['/settings?tab=ai', '/settings/model'],
     ['/settings?tab=general', '/settings/developer'], ['/settings?tab=teach', '/settings/sorting'],
   ]) {
     test(`the old route ${from} opens ${to}`, async ({ page }) => {
@@ -114,7 +114,7 @@ test.describe('J7 narrow screens', () => {
   })
 
   test('Groups shows the amounts of a group and of each payment in it', async ({ page }) => {
-    await open(page, '/groups')
+    await open(page, '/people/groups')
     const group = page.getByRole('button', { name: /^Expand/ }).first()
     await expect(page.getByText(/Your share ₹/)).toBeVisible()
     await group.click()
