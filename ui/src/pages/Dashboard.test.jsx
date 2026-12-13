@@ -1,6 +1,8 @@
+import { Fragment } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { MemoryRouter } from '../test/router.jsx'
+import { DevModeOn } from '../test/devMode.jsx'
 
 // Hermetic mocks: no backend, no canvas (chart.js needs a real 2d context).
 const { mockApi, mockRunAnnotationJob, refreshDemoData } = vi.hoisted(() => ({
@@ -114,9 +116,10 @@ const PENDING_SUMMARY = {
 
 const COUNTS = { unsorted: 5, guesses: 64, set_aside: 0, set_aside_unsorted: 0 }
 
-function renderDashboard() {
+function renderDashboard(dev = false) {
+  const Mode = dev ? DevModeOn : Fragment
   render(
-    <MemoryRouter>
+    <Mode><MemoryRouter>
       <PrivacyProvider>
         <LedgerProvider>
           <PeriodProvider>
@@ -126,7 +129,7 @@ function renderDashboard() {
           </PeriodProvider>
         </LedgerProvider>
       </PrivacyProvider>
-    </MemoryRouter>
+    </MemoryRouter></Mode>
   )
 }
 
@@ -787,6 +790,19 @@ describe('Dashboard help card', () => {
     renderDashboard()
     expect(await screen.findByText('5 answers')).toBeInTheDocument()
     expect(screen.queryByText(/n=5/)).not.toBeInTheDocument()
+    // How often a guess was kept is the pipeline's measure: not shown with dev mode off.
+    expect(screen.queryByText('40%')).not.toBeInTheDocument()
+  })
+
+  it('shows how often a guess was kept in dev mode', async () => {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path === '/annotations/accuracy'
+        ? Promise.resolve([{ category: 'Food', accuracy: 0.4, confirmed: 2, changed: 3, reviewed: 5 }])
+        : base(path)
+    ))
+    renderDashboard(true)
+    expect(await screen.findByText('40%')).toBeInTheDocument()
   })
 
   it('invites you to answer a few in Teach Me when there is little to go on', async () => {

@@ -100,6 +100,7 @@ def _guess_reason(item: dict) -> str:
 
 _WHY_MAX_CHARS = 240
 _WHY_SENTENCES = 2
+_SAYS_ITSELF = frozenset({"learned_rule"})
 _STAGE_WHY = {
     "learned_rule": "You have sorted this payee this way before.",
     "rule": "Matches one of the built-in payee patterns.",
@@ -321,7 +322,8 @@ def attach_suggestions(conn: sqlite3.Connection, items: list[dict]) -> None:
         # The card's own guess keeps a place even behind three well-supported labels.
         if guess and all(label != guess for label, _ in top):
             top[-1] = (guess, ranked[tid][guess])
-        why = why_from_trace(it.get("reasoning"), it) if guess else None
+        # A rule's own reason line already says it; a Why under it would repeat it.
+        why = why_from_trace(it.get("reasoning"), it) if guess and it["source"] not in _SAYS_ITSELF else None
         it["suggestions"] = [
             {"category": label[0], "subcategory": label[1], "reason": reason}
             | ({"why": why} if why and label == guess else {})
