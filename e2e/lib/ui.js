@@ -40,30 +40,31 @@ export function sectionOf(page, heading) {
 
 /**
  * What proves a route has rendered, and not the page that was showing before.
- * A route with a heading names it. Transactions waits for its own button. Teach Me
+ * A route with a heading names it. The Ledger waits for its search box. To sort
  * has neither, so open() waits for the request only that page makes, its queue.
  */
 const ARRIVED = {
-  '/dashboard': (page) => page.getByRole('heading', { name: 'Your money at a glance' }),
+  '/month': (page) => page.getByRole('heading', { name: 'This month' }),
   '/insights': (page) => page.getByRole('heading', { name: 'Money Map' }),
   '/people': (page) => page.getByRole('heading', { name: 'People', exact: true }),
   '/groups': (page) => page.getByRole('heading', { name: 'Groups', exact: true }),
-  '/upload': (page) => page.getByRole('heading', { name: 'Add Statement' }),
+  '/statements': (page) => page.getByRole('heading', { name: 'Statements', exact: true, level: 1 }),
   '/settings': (page) => page.getByRole('heading', { name: 'Settings', exact: true }),
-  '/transactions': (page) => page.getByRole('searchbox'),
-  // Teach Me has no fixed text: its empty and finished states are what some journeys judge.
-  '/review': null,
+  '/ledger': (page) => page.getByRole('searchbox'),
+  // To sort has no fixed text: its empty and finished states are what some journeys judge.
+  '/sort': null,
 }
 
 /** Go to a route and wait until that page, not the one before it, is on screen. */
 export async function open(page, route) {
   const key = route.split('?')[0]
-  const arrived = ARRIVED[key]
+  // Every Settings view has the Settings heading.
+  const arrived = ARRIVED[key.startsWith('/settings/') ? '/settings' : key]
   if (arrived === undefined) throw new Error(`open(): no landmark known for ${key}. Add it to ARRIVED in lib/ui.js.`)
   // Hash navigation inside the page does not reload it, so a route that is
   // already showing would keep its old data. Reload for a fresh read.
   const same = new URL(page.url(), 'http://x').hash === `#${route}`
-  const queue = key === '/review' ? page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue')) : null
+  const queue = key === '/sort' ? page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue')) : null
   if (same) await page.reload()
   else await page.goto(`/#${route}`)
   await queue
@@ -91,7 +92,7 @@ export async function visibleSpend(page) {
  * cannot satisfy the wait.
  */
 export async function waitForRows(page) {
-  await ARRIVED['/transactions'](page).waitFor()
+  await ARRIVED['/ledger'](page).waitFor()
   await expect(page.getByRole('row').nth(1)).toBeVisible()
 }
 
@@ -107,10 +108,16 @@ export const PERIOD_WORDS = new RegExp(
   'i',
 )
 
-/** Open Settings on one of its tabs. The tab names match whole, so "Data" is not "Remove sample data". */
-export async function openSettingsTab(page, name) {
-  await open(page, '/settings')
-  await page.getByRole('tab', { name, exact: true }).click()
+/** Settings views, by the name the list shows: the path of each. */
+export const SETTINGS_VIEW = {
+  Model: 'model', Sorting: 'sorting', Categories: 'categories', Rules: 'rules', Data: 'data', Developer: 'developer',
+}
+
+/** Open Settings on one of its views, by following its link in the Settings list (a name matches whole). */
+export async function openSettingsView(page, name) {
+  if (!new URL(page.url(), 'http://x').hash.startsWith('#/settings')) await open(page, '/settings')
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name, exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`#/settings/${SETTINGS_VIEW[name]}$`))
 }
 
 // What a leak looks like: a rupee amount (the minus may come before the rupee
@@ -192,7 +199,7 @@ export async function accessibleMoneyLeaks(page) {
 }
 
 /**
- * Teach Me: press Skip until the card for a payment whose accessible name matches `pattern`
+ * To sort: press Skip until the card for a payment whose accessible name matches `pattern`
  * is showing, and return it. The other cards are not the journey's business.
  */
 export async function skipToPayment(page, pattern) {

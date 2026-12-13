@@ -16,20 +16,20 @@ const mappingForm = (page) => page.getByRole('group', { name: 'Check what each c
 const roleOf = (form, column) => form.getByRole('combobox', { name: `What column ${column} holds` })
 
 async function drop(page, files) {
-  await open(page, '/upload')
+  await open(page, '/statements')
   await page.locator('input[type=file]').setInputFiles(files)
   await page.getByRole('button', { name: ADD }).click()
 }
 
 test.describe('J3 spreadsheets', () => {
   test('the page says spreadsheets work and takes all three kinds', async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await expect(page.getByText('PDF, CSV, XLSX or XLS. You can add several at once.')).toBeVisible()
     await expect(page.getByText(/Spreadsheets \(CSV, XLSX, XLS\) from any bank work too/)).toBeVisible()
     await expect(page.locator('input[type=file]')).toHaveAttribute('accept', /\.csv.*\.xlsx.*\.xls/)
   })
 
-  test('a long Add Statement page scrolls inside the app, never the window', async ({ page, tolerate }) => {
+  test('a long Statements page scrolls inside the app, never the window', async ({ page, tolerate }) => {
     await tolerate(/\/api\/statements\/upload/, 422)
     // The books grid (a statement is in the ledger) and the mapping form (a layout nothing names) are
     // both on the page, which is longer than the window. Hidden text that is positioned must stay

@@ -20,7 +20,7 @@ test.use({ modelMode: 'none' })
 
 test.describe('J10 several statements in one month', () => {
   test.beforeEach(async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.locator('input[type=file]').setInputFiles([
       upload('first-account-october.pdf', FIXTURE_PDF_TRANSFER_OUT),
       upload('second-account-october.pdf', FIXTURE_PDF_TRANSFER_IN),
@@ -120,7 +120,7 @@ test.describe('J10 several statements in one month', () => {
   })
 
   test('the account filter shows each account, and the lists add up to all of them', async ({ page, app }) => {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option')).toHaveText(['All accounts', FIRST, SECOND]))
     const chooseAccount = (label) => withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label }))
     const summary = page.getByText(/^\d+ payments? · /).first()
@@ -169,7 +169,7 @@ test.describe('J10 several statements in one month', () => {
     // is either earned or not sorted yet.
     expect(verdict.money_in).toBeCloseTo(verdict.earned + verdict.unsorted_in, 2)
 
-    for (const route of ['/dashboard', '/insights']) {
+    for (const route of ['/month', '/insights']) {
       await open(page, route)
       await expect(page.getByText(/incl ₹7,000 not sorted yet/)).toBeVisible()
       await expect(page.getByText(/refunds and paybacks/), `${route} calls unsorted money a refund`).toHaveCount(0)

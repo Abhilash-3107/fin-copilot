@@ -8,12 +8,12 @@ import { open, sectionOf } from '../lib/ui.js'
 
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
-  ['Dashboard', '/dashboard'],
-  ['Transactions', '/transactions'],
-  ['Teach Me', '/review'],
+  ['This month', '/month'],
+  ['Ledger', '/ledger'],
+  ['To sort', '/sort'],
   ['Groups', '/groups'],
   ['People', '/people'],
-  ['Add Statement', '/upload'],
+  ['Statements', '/statements'],
   ['Money Map', '/insights'],
   ['Settings', '/settings'],
 ]
@@ -29,6 +29,19 @@ test.describe('J7 narrow screens', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'the page scrolls sideways by').toBe(0)
   }
 
+  // Every route a bookmark or an older version may hold still arrives, with its query.
+  for (const [from, to] of [
+    ['/dashboard', '/month'], ['/review', '/sort'], ['/transactions?month=2026-10', '/ledger?month=2026-10'],
+    ['/upload', '/statements'], ['/settings', '/settings/model'], ['/settings?tab=ai', '/settings/model'],
+    ['/settings?tab=general', '/settings/developer'], ['/settings?tab=teach', '/settings/sorting'],
+  ]) {
+    test(`the old route ${from} opens ${to}`, async ({ page }) => {
+      await page.goto(`/#${from}`)
+      await expect(page).toHaveURL(new RegExp(`#${to.replace(/[?/]/g, '\\$&')}$`))
+      await expect(page.getByRole('main')).toBeVisible()
+    })
+  }
+
   for (const [name, route] of SCREENS) {
     test(`${name} does not scroll sideways`, async ({ page }) => {
       await open(page, route)
@@ -36,10 +49,11 @@ test.describe('J7 narrow screens', () => {
       await noSidewaysScroll(page)
 
       if (name === 'Settings') {
-        // Each tab is a screen of its own.
-        for (const tab of await page.getByRole('tab').all()) {
-          await tab.click()
-          await expect(tab).toHaveAttribute('aria-selected', 'true')
+        // Each view is a screen of its own.
+        const list = page.getByRole('navigation', { name: 'Settings' })
+        for (const view of await list.getByRole('link').all()) {
+          await view.click()
+          await expect(view).toHaveAttribute('aria-current', 'page')
           await noSidewaysScroll(page)
         }
       }
@@ -82,20 +96,20 @@ test.describe('J7 narrow screens', () => {
   }
 
   test('Dashboard shows an amount on every row of its lists', async ({ page }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await expectAmounts(sectionOf(page, /^Spoken for each month/).locator('ul > li'), 'Spoken for each month')
     await expectAmounts(sectionOf(page, /^Where \w+'s money went/).locator('ul > li'), 'Where the money went')
   })
 
   test('Transactions shows the amount of every payment', async ({ page }) => {
-    await open(page, '/transactions')
-    const rows = page.getByRole('table', { name: 'Transactions' }).locator('tbody tr')
+    await open(page, '/ledger')
+    const rows = page.getByRole('table', { name: 'Payments' }).locator('tbody tr')
     await expectAmounts(rows, 'the ledger')
     expect(await rows.count(), 'the demo ledger has a page of payments').toBeGreaterThan(20)
   })
 
-  test('Teach Me shows the amount of the payment in the card', async ({ page }) => {
-    await open(page, '/review')
+  test('To sort shows the amount of the payment in the card', async ({ page }) => {
+    await open(page, '/sort')
     await expectAmounts(page.getByRole('group', { name: /^Payment (to|from) / }), 'the card')
   })
 
@@ -112,8 +126,8 @@ test.describe('J7 narrow screens', () => {
     await expectAmounts(page.getByRole('table', { name: 'People' }).locator('tbody tr'), 'People')
   })
 
-  test('Add Statement shows the balance of each account and the moves between them', async ({ page }) => {
-    await open(page, '/upload')
+  test('Statements shows the balance of each account and the moves between them', async ({ page }) => {
+    await open(page, '/statements')
     await expectAmounts(page.getByRole('table', { name: 'Your books' }).locator('tbody tr'), 'the books')
     await expectAmounts(sectionOf(page, /^Moved between your accounts/).locator('ul > li'), 'the moves between accounts')
   })
@@ -127,9 +141,9 @@ test.describe('J7 narrow screens', () => {
   })
 
   test('the ledger checkbox sits level with the first line of its payment', async ({ page }) => {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await expect(page.getByRole('checkbox', { name: 'Select payment' }).first()).toBeVisible()
-    const gaps = await page.getByRole('table', { name: 'Transactions' }).locator('tbody tr').evaluateAll((rows) =>
+    const gaps = await page.getByRole('table', { name: 'Payments' }).locator('tbody tr').evaluateAll((rows) =>
       rows.slice(0, 6).map((row) => {
         const box = row.querySelector('input[type="checkbox"]').getBoundingClientRect()
         const title = row.querySelector('[data-txn-id]')
@@ -143,7 +157,7 @@ test.describe('J7 narrow screens', () => {
   })
 
   test('the search box and the filter button both fit in the window', async ({ page }) => {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     const width = page.viewportSize().width
     const search = await page.getByRole('searchbox').boundingBox()
     expect(search.x, 'the search box starts inside the window').toBeGreaterThanOrEqual(0)
@@ -167,7 +181,7 @@ test.describe('J7 narrow screens', () => {
     for (const [width, devMode] of [1440, 1366, 1280].flatMap((w) => [[w, true], [w, false]])) {
       await app.api.put('/config', { dev_mode: devMode })
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/transactions')
+      await open(page, '/ledger')
       const controls = [
         page.getByRole('searchbox'),
         page.getByRole('combobox', { name: 'Account' }),
@@ -182,7 +196,7 @@ test.describe('J7 narrow screens', () => {
       await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} (dev mode ${devMode ? 'on' : 'off'}) the filter controls start on one line`).toBe(1)
       // Nothing else of the bar hangs below them: the next thing is the table.
       const bottom = await page.getByRole('button', { name: 'Category' }).boundingBox()
-      const table = await page.getByRole('table', { name: 'Transactions' }).boundingBox()
+      const table = await page.getByRole('table', { name: 'Payments' }).boundingBox()
       expect(table.y - (bottom.y + bottom.height), `at ${width}, space between the filters and the table`).toBeLessThan(24)
       // And the bar ends inside the page's column, so nothing is pushed out.
       const refresh = await controls.at(-1).boundingBox()
@@ -198,7 +212,7 @@ test.describe('J7 narrow screens', () => {
     test.skip(page.viewportSize().width < 1440, 'the desktop project resizes its window to a laptop width')
     for (const width of [1024, 1100, 1279]) {
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/transactions')
+      await open(page, '/ledger')
       const controls = [
         page.getByRole('searchbox'),
         page.getByRole('combobox', { name: 'Account' }),
@@ -210,7 +224,7 @@ test.describe('J7 narrow screens', () => {
       await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
       // The table has room for every column too: it does not scroll inside its own box (the category
       // column was cut off at the left edge of 1024).
-      const table = page.getByRole('region', { name: 'Transactions' })
+      const table = page.getByRole('region', { name: 'Payments' })
       await expect(table.getByRole('columnheader', { name: 'Category' })).toBeVisible()
       expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth), `at ${width} the table scrolls inside by`).toBe(0)
       await page.getByRole('button', { name: /^Filters/ }).click()
