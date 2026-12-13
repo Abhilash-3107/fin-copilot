@@ -4,7 +4,7 @@
 // no real guess cannot be confirmed with Enter, and the finish says what the
 // session achieved.
 import { test, expect } from '../fixtures.js'
-import { open, skipToPayment, waitForRows } from '../lib/ui.js'
+import { open, skipToPayment, waitForRows, withFilters } from '../lib/ui.js'
 
 const progress = (page) => page.getByText(/^\d+ \/ \d+$/)
 const card = (page) => page.getByRole('group', { name: /^Payment to / })
@@ -276,6 +276,235 @@ test.describe('J4 sort from the keyboard', () => {
     await page.keyboard.press('z')
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${bare.payee ?? bare.raw_description}`)
     expect(await rowOf()).toEqual(before)
+  })
+})
+
+// The owner's feedback on Teach Me (R5 part G): a category list that shows itself, going back and
+// forward between payments, and the queue beside the card or in a sheet.
+test.describe('J4 the card, the category list and the queue', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
+  })
+
+  const picker = (page) => page.getByRole('combobox', { name: 'Another category' })
+  const nameOf = (item) => `Payment to ${item.payee ?? item.raw_description}`
+
+  test('the category list opens by click and by key and a payment is sorted from it without typing', async ({ page, app }) => {
+    const waiting = (await app.api.get('/annotations/review-queue')).length
+    await open(page, '/review')
+    await expect(picker(page)).toHaveAttribute('aria-expanded', 'false')
+
+    // A click on the field (or its chevron) lists every category, grouped, with nothing typed.
+    await picker(page).click()
+    const list = page.getByRole('listbox', { name: 'All categories' })
+    await expect(list).toBeVisible()
+    expect(await list.getByRole('group').count(), 'categories listed').toBeGreaterThanOrEqual(5)
+    expect(await list.getByRole('option').count(), 'choices listed').toBeGreaterThan(await list.getByRole('group').count())
+    await page.keyboard.press('Escape')
+    await expect(list).toBeHidden()
+    await page.getByRole('button', { name: 'Show all categories' }).click()
+    await expect(list).toBeVisible()
+
+    // Pick one with the pointer.
+    await list.getByRole('option', { name: 'Food & Dining > Groceries' }).click()
+    await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
+    await expect(list).toBeHidden()
+
+    // The "/" key opens it too, and the arrows and Enter pick, still without typing.
+    await page.keyboard.press('/')
+    await expect(list).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(list).toBeHidden()
+    await expect(page.getByLabel('Your pick')).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(progress(page)).toHaveText(`1 / ${waiting}`)
+  })
+
+  test('go back one payment, change its answer, and go forward again, with the counts and the ledger right', async ({ page, app }) => {
+    const queue = await app.api.get('/annotations/review-queue')
+    const [first, second] = queue
+    const countsBefore = await app.api.get('/annotations/review-queue/counts')
+    const rowOf = async (id) => (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.id === id)
+    const before = await rowOf(first.transaction_id)
+
+    await open(page, '/review')
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(first))
+    // Next and Previous move without answering anything.
+    await expect(page.getByRole('button', { name: /^Previous/ })).toBeDisabled()
+    await page.getByRole('button', { name: /^Next/ }).click()
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
+    await page.getByRole('button', { name: /^Previous/ }).click()
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(first))
+    await expect(progress(page)).toHaveText(`0 / ${queue.length}`)
+    expect(await app.api.get('/annotations/review-queue/counts')).toEqual(countsBefore)
+
+    // Answer the first payment, then go back to it with the key.
+    await picker(page).click()
+    await page.getByRole('listbox').getByRole('option', { name: 'Food & Dining > Groceries' }).click()
+    await page.keyboard.press('Enter')
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
+    await expect(progress(page)).toHaveText(`1 / ${queue.length}`)
+    await page.keyboard.press('p')
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(first))
+    await expect(page.getByText('You sorted this as Food & Dining > Groceries.')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0)
+    expect((await rowOf(first.transaction_id)).category).toBe('Food & Dining')
+
+    // Change the answer: it goes through undo, so the payment is exactly as it was and open again.
+    await page.getByRole('button', { name: 'Change answer' }).click()
+    await expect(page.getByRole('button', { name: 'Pick a category' }).or(page.getByRole('button', { name: /^Confirm/ }))).toBeVisible()
+    await expect(progress(page)).toHaveText(`0 / ${queue.length}`)
+    expect(await rowOf(first.transaction_id)).toEqual(before)
+    expect(await app.api.get('/annotations/review-queue/counts')).toEqual(countsBefore)
+
+    // Answer it differently, and go forward.
+    await picker(page).click()
+    await page.getByRole('listbox').getByRole('option', { name: 'Shopping' }).first().click()
+    await page.keyboard.press('Enter')
+    await expect(progress(page)).toHaveText(`1 / ${queue.length}`)
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
+    expect((await rowOf(first.transaction_id)).category).toBe('Shopping')
+    const countsAfter = await app.api.get('/annotations/review-queue/counts')
+    expect(countsAfter.unsorted + countsAfter.guesses, 'payments still waiting').toBe(countsBefore.unsorted + countsBefore.guesses - 1)
+    await page.keyboard.press('p')
+    await expect(page.getByText('You sorted this as Shopping.')).toBeVisible()
+    await page.keyboard.press('n')
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
+  })
+
+  test('the queue panel lists the payments, marks answered ones, and a click jumps to one', async ({ page, app }) => {
+    const queue = await app.api.get('/annotations/review-queue')
+    await open(page, '/review')
+    const aside = page.getByRole('complementary', { name: 'Queue' })
+    const sheetButton = page.getByRole('button', { name: 'Queue', exact: true })
+    const beside = await aside.isVisible()
+    const lines = async () => {
+      if (beside) return aside.getByRole('button')
+      await sheetButton.click()
+      const sheet = page.getByRole('dialog', { name: /^Queue/ })
+      await expect(sheet).toBeVisible()
+      return sheet.getByRole('button').filter({ hasNot: page.getByRole('button', { name: 'Close' }) })
+    }
+
+    // One line per waiting payment, the one on screen marked, and nothing about how it was labelled.
+    let buttons = await lines()
+    await expect(buttons.filter({ hasText: /^Waiting|^Sorted|^Set aside/ })).toHaveCount(queue.length)
+    await expect(buttons.first()).toHaveAttribute('aria-current', 'true')
+    expect(await (beside ? aside : page.getByRole('dialog', { name: /^Queue/ })).innerText()).not.toMatch(/guess|from history|\d+% sure|remembered/i)
+
+    // Jump to the third payment.
+    await buttons.nth(2).click()
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(queue[2]))
+    if (!beside) await expect(page.getByRole('dialog', { name: /^Queue/ })).toHaveCount(0)
+    await expect(progress(page)).toHaveText(`0 / ${queue.length}`)
+
+    // Answer it; the line says so, and going back to it shows the answer.
+    await picker(page).click()
+    await page.getByRole('listbox').getByRole('option', { name: 'Food & Dining > Groceries' }).click()
+    await page.keyboard.press('Enter')
+    await expect(progress(page)).toHaveText(`1 / ${queue.length}`)
+    buttons = await lines()
+    await expect(buttons.filter({ hasText: /^Sorted/ })).toHaveCount(1)
+    await buttons.filter({ hasText: /^Sorted/ }).click()
+    await expect(card(page)).toHaveAttribute('aria-label', nameOf(queue[2]))
+    await expect(page.getByText('You sorted this as Food & Dining > Groceries.')).toBeVisible()
+  })
+
+  test('the Teach Me card gives a plain reason and no percentage or stage name', async ({ page, app }) => {
+    const queue = await app.api.get('/annotations/review-queue')
+    expect(queue.some((i) => i.suggestions.some((s) => /\d+%|AI guess|RAG/i.test(s.reason))), 'a reason with an internal in it').toBe(false)
+    await open(page, '/review')
+    await expect(card(page)).toBeVisible()
+    for (let i = 0; i < Math.min(queue.length, 6); i++) {
+      expect(await card(page).innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
+      await page.keyboard.press('n')
+    }
+  })
+})
+
+// The pipeline's internals (which stage labelled a payment, how sure it was) are for dev mode only.
+test.describe('J4 internals stay out of sight', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
+  })
+
+  const INTERNAL = ['from history', 'guess', 'remembered payee', 'your rule', 'your policy', 'imported', 'rule', 'paired']
+
+  async function shown(page) {
+    const texts = []
+    for (const word of INTERNAL) texts.push(...(await page.getByRole('main').getByText(word, { exact: true }).allInnerTexts()))
+    texts.push(...(await page.getByRole('main').getByText(/^\d+%$/).allInnerTexts()))
+    return texts
+  }
+
+  test('with dev mode off, Transactions and the payment drawer show no source, filter or percentage, and a source link shows the whole ledger', async ({ page, app }) => {
+    const requests = []
+    page.on('request', (r) => { if (/\/api\/transactions(\?|\/summary|\/facets)/.test(r.url())) requests.push(r.url()) })
+    await open(page, '/transactions')
+    await waitForRows(page)
+    expect(await shown(page), 'internals on the ledger').toEqual([])
+    await withFilters(page, async (where) => {
+      await expect(where.getByRole('button', { name: /^Source/ })).toHaveCount(0)
+      await expect(where.getByText('Source', { exact: true })).toHaveCount(0)
+    })
+    const rows = await page.getByRole('row').count()
+    expect(rows, 'ledger rows').toBeGreaterThan(5)
+
+    // The payment drawer of a labelled payment: no pill, no bar.
+    const labelled = (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.annotation_id && t.txn_date.startsWith('2026-11'))
+    await page.locator(`[data-txn-id="${labelled.id}"]`).click()
+    const drawer = page.getByRole('dialog', { name: /this payment$/ })
+    await expect(drawer.getByRole('button', { name: 'Close' }).first()).toBeVisible()
+    await expect(drawer.getByText(/^(from history|guess|remembered payee|you|rule|your rule|your policy|imported|paired)$/)).toHaveCount(0)
+    expect(await drawer.innerText()).not.toMatch(/\b(from history|remembered payee|your rule|your policy)\b|\d+%/)
+    await page.keyboard.press('Escape')
+
+    // A ?source= link is ignored: every payment shows, the bar says nothing, and the server is never asked to filter.
+    requests.length = 0
+    await open(page, '/transactions?source=llm')
+    await waitForRows(page)
+    expect(await page.getByRole('row').count()).toBe(rows)
+    await expect(page.getByRole('button', { name: /^Filters \(/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Source/ })).toHaveCount(0)
+    expect(requests.filter((u) => u.includes('source=')), 'requests that filter by source').toEqual([])
+
+    // The export has no source or confidence column.
+    const csv = await (await fetch(`${app.url}/api/transactions/export?format=csv`)).text()
+    expect(csv.split('\n')[0].split(',')).not.toContain('source')
+    expect(csv.split('\n')[0].split(',')).not.toContain('confidence')
+  })
+
+  test('Teach Me names no stage and no percentage with dev mode off', async ({ page }) => {
+    await open(page, '/review')
+    await expect(card(page)).toBeVisible()
+    expect(await page.getByRole('main').innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
+    await expect(page.getByText('Reasoning trace')).toHaveCount(0)
+  })
+
+  test('with dev mode on, the source column, filter, link and pill all show', async ({ page, app }) => {
+    await app.api.put('/config', { dev_mode: true })
+    await open(page, '/transactions')
+    await waitForRows(page)
+    expect((await shown(page)).length, 'internals on the ledger').toBeGreaterThan(5)
+    await withFilters(page, async (where) => {
+      await expect(where.getByRole('button', { name: /^Source/ }).or(where.getByRole('group', { name: /Source/ }))).toBeVisible()
+    })
+
+    // A source link filters once dev mode is on.
+    const facets = await app.api.get('/transactions/facets')
+    const requests = []
+    page.on('request', (r) => { if (/\/api\/transactions\?/.test(r.url())) requests.push(r.url()) })
+    await open(page, `/transactions?source=${facets.sources[0]}`)
+    await waitForRows(page)
+    await expect.poll(() => requests.some((u) => u.includes(`source=${facets.sources[0]}`)), 'a filtered request').toBe(true)
+
+    // The payment drawer shows the source pill again.
+    await open(page, '/transactions')
+    await waitForRows(page)
+    const labelled = (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.annotation_id && t.txn_date.startsWith('2026-11'))
+    await page.locator(`[data-txn-id="${labelled.id}"]`).click()
+    await expect(page.getByRole('dialog', { name: /this payment$/ }).getByText(/^(from history|guess|remembered payee|you|rule|your rule|imported|paired|not sorted)$/)).toBeVisible()
   })
 })
 
