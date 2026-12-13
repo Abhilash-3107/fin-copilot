@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, CheckCircle, ChevronDown, ChevronUp, SkipForward, Tag, Undo2 } from 'lucide-react'
+import { Check, CheckCircle, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, SkipForward, Tag, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import Amount from './Amount.jsx'
 import CategoryTypeahead from './CategoryTypeahead.jsx'
@@ -30,6 +30,8 @@ export default function SortCard({
   groupSize, applyToGroup, onApplyToGroup,
   onChoose, onCreateCategory, onConfirm, onSkip, onUndo,
   cardRef, typeaheadRef,
+  position, onPrevious, onNext,
+  answered = null, canChange = false, reopens = 0, onChangeAnswer,
 }) {
   const { multiple } = useLedger()
   const [showPrinted, setShowPrinted] = useState(false)
@@ -49,6 +51,17 @@ export default function SortCard({
       aria-label={`Payment to ${payeeName(item)}`}
       className="mx-auto w-full max-w-3xl rounded-panel border border-border bg-surface focus:outline-none"
     >
+      {position && (
+        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={onPrevious} disabled={!onPrevious}>
+            Previous <Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd>
+          </Button>
+          <span className="num text-xs text-muted" aria-live="polite">Payment {position.index + 1} of {position.total}</span>
+          <Button size="sm" variant="ghost" onClick={onNext} disabled={!onNext}>
+            Next <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> <ChevronRight size={14} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
       <div className="border-b border-border px-6 pb-4 pt-5">
         <div className="flex items-start justify-between gap-4">
           <PayeeHeading item={item} />
@@ -86,89 +99,113 @@ export default function SortCard({
 
       {devMode && <ReasoningPanel reasoning={item.reasoning} />}
 
-      <div className="border-b border-border px-6 py-4">
-        {heading && <p className="mb-2 text-sm text-muted">{heading}</p>}
-        <div className="grid gap-2">
-          {suggestions.map((s, i) => {
-            const pressed = isChosen(s, chosen)
-            return (
-              <button
-                key={s.pair_with ?? labelOf(s)}
-                type="button"
-                aria-pressed={pressed}
-                onClick={e => onChoose(s, e)}
-                className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-raised'}`}
-              >
-                <Kbd>{keyLabel(TEACH_ME_KEYS.choose[i] ?? String(i + 1))}</Kbd>
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-ink">{s.title ?? labelOf(s)}</span>
-                  <span className="block text-xs text-muted">{s.reason}</span>
-                  {/* The app's own reasoning for its answer, in plain words, for everyone (the full trace is dev mode). */}
-                  {s.why && <span className="mt-0.5 block text-xs text-muted"><span className="font-medium text-ink">Why: </span>{s.why}</span>}
-                </span>
-              </button>
-            )
-          })}
-          {chosen && !pickedFromList && (
-            <div className={`${ROW} ${CHOSEN}`} role="group" aria-label="Your pick">
-              <Check size={16} aria-hidden="true" className="shrink-0 text-ink" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-ink">{labelOf(chosen)}</span>
-                <span className="block text-xs text-muted">Your pick</span>
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3">
-          <CategoryTypeahead
-            tree={tree}
-            chosenCategory={form.category}
-            chosenSubcategory={form.subcategory}
-            onPick={onChoose}
-            onCreate={onCreateCategory}
-            onDone={() => cardRef.current?.focus({ preventScroll: true })}
-            inputRef={typeaheadRef}
-          />
-        </div>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={Tag}
-          onClick={() => setShowTags(v => !v)}
-          aria-expanded={showTags}
-          className="mt-3 -ml-2.5"
-        >
-          {showTags ? 'Hide' : 'Edit'} tags
-          {showTags ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-        </Button>
-        {showTags && (
-          <div className="mt-3">
-            <span className="mb-1.5 block text-sm font-medium text-ink">Tags</span>
-            <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
+      {answered ? (
+        <>
+          <div className="border-b border-border px-6 py-4">
+            <p className="flex items-start gap-2 text-sm text-ink">
+              <Check size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-positive" />
+              <span>{answered.text}</span>
+            </p>
+            {reopens > 0 && (
+              <p className="mt-2 text-xs text-muted">
+                It was answered together with {count(reopens, 'other payment')} to the same payee. Changing it opens {reopens === 1 ? 'that one' : 'those'} again too.
+              </p>
+            )}
+            {!canChange && <p className="mt-2 text-xs text-muted">This answer can no longer be changed from here. Open the payment from the ledger to change it.</p>}
           </div>
-        )}
-      </div>
+          <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
+            <Button variant="primary" icon={Undo2} onClick={onChangeAnswer} disabled={!canChange || saving}>
+              {saving ? 'Working…' : 'Change answer'}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="border-b border-border px-6 py-4">
+            {heading && <p className="mb-2 text-sm text-muted">{heading}</p>}
+            <div className="grid gap-2">
+              {suggestions.map((s, i) => {
+                const pressed = isChosen(s, chosen)
+                return (
+                  <button
+                    key={s.pair_with ?? labelOf(s)}
+                    type="button"
+                    aria-pressed={pressed}
+                    onClick={e => onChoose(s, e)}
+                    className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-raised'}`}
+                  >
+                    <Kbd>{keyLabel(TEACH_ME_KEYS.choose[i] ?? String(i + 1))}</Kbd>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-ink">{s.title ?? labelOf(s)}</span>
+                      <span className="block text-xs text-muted">{s.reason}</span>
+                      {/* The app's own reasoning for its answer, in plain words, for everyone (the full trace is dev mode). */}
+                      {s.why && <span className="mt-0.5 block text-xs text-muted"><span className="font-medium text-ink">Why: </span>{s.why}</span>}
+                    </span>
+                  </button>
+                )
+              })}
+              {chosen && !pickedFromList && (
+                <div className={`${ROW} ${CHOSEN}`} role="group" aria-label="Your pick">
+                  <Check size={16} aria-hidden="true" className="shrink-0 text-ink" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-ink">{labelOf(chosen)}</span>
+                    <span className="block text-xs text-muted">Your pick</span>
+                  </span>
+                </div>
+              )}
+            </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
-        {needsPick ? (
-          <Button aria-disabled="true" className="cursor-not-allowed text-muted">
-            Pick a category
-          </Button>
-        ) : (
-          <Button variant="primary" icon={CheckCircle} onClick={onConfirm} disabled={saving}>
-            {saving ? 'Saving…' : 'Confirm'} <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd>
-          </Button>
-        )}
-        <Button icon={SkipForward} onClick={onSkip}>
-          Skip <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
-        </Button>
-        <span className="flex-1" />
-        <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo}>
-          Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
-        </Button>
-      </div>
+            <div className="mt-3">
+              <CategoryTypeahead
+                tree={tree}
+                chosenCategory={form.category}
+                chosenSubcategory={form.subcategory}
+                onPick={onChoose}
+                onCreate={onCreateCategory}
+                onDone={() => cardRef.current?.focus({ preventScroll: true })}
+                inputRef={typeaheadRef}
+              />
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Tag}
+              onClick={() => setShowTags(v => !v)}
+              aria-expanded={showTags}
+              className="mt-3 -ml-2.5"
+            >
+              {showTags ? 'Hide' : 'Edit'} tags
+              {showTags ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+            </Button>
+            {showTags && (
+              <div className="mt-3">
+                <span className="mb-1.5 block text-sm font-medium text-ink">Tags</span>
+                <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
+            {needsPick ? (
+              <Button aria-disabled="true" className="cursor-not-allowed text-muted">
+                Pick a category
+              </Button>
+            ) : (
+              <Button variant="primary" icon={CheckCircle} onClick={onConfirm} disabled={saving}>
+                {saving ? 'Saving…' : 'Confirm'} <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd>
+              </Button>
+            )}
+            <Button icon={SkipForward} onClick={onSkip}>
+              Skip <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
+            </Button>
+            <span className="flex-1" />
+            <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo}>
+              Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

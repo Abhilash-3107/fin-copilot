@@ -15,6 +15,8 @@ export const TEACH_ME_KEYS = {
   skip: 's',
   undo: 'z',
   group: 'a',
+  previous: 'p',
+  next: 'n',
 }
 export const LEDGER_KEYS = { closePanel: 'Escape' }
 
@@ -70,6 +72,7 @@ export function shortcutScopes() {
         { keys: [keyLabel(t.skip)], label: 'Skip this payment' },
         { keys: [keyLabel(t.undo)], label: 'Undo the last answer' },
         { keys: [keyLabel(t.group)], label: 'Apply to every payment from this payee' },
+        { keys: [keyLabel(t.previous), keyLabel(t.next)], label: 'Go to the previous or next payment without answering' },
       ],
     },
     {

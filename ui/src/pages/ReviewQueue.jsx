@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, Sparkles, Undo2 } from 'lucide-react'
+import { Check, ListChecks, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { annotationSummary } from '../lib/annotationSummary.js'
@@ -9,7 +9,8 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import Amount, { formatRupees } from '../components/Amount.jsx'
 import SortCard from '../components/SortCard.jsx'
-import { Button, Card, Checkbox, Dialog, InlineError, Kbd, Page, PageHeader } from '../components/ui'
+import QueuePanel from '../components/QueuePanel.jsx'
+import { Button, Card, Checkbox, Dialog, Drawer, InlineError, Kbd, Page, PageHeader } from '../components/ui'
 import { groupName } from '../components/PayeeHeading.jsx'
 import { resetCategoryPickerCache } from '../components/CategoryPicker.jsx'
 import { labelOf } from '../lib/categoryOptions.js'
@@ -17,6 +18,7 @@ import { count, joinWords } from '../lib/plural.js'
 import { isDialogOpen } from '../lib/useDialog.js'
 import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
 import { couldnt } from '../lib/errors.js'
+import { useMediaQuery } from '../lib/useMediaQuery.js'
 
 // Module-level category cache
 let _catCache = null
@@ -168,6 +170,13 @@ export default function ReviewQueue() {
   // | 'skipped'). Stats and progress are derived from this, so a payment answered
   // twice (after an undo) is counted once, in its latest bucket.
   const [outcomes, setOutcomes] = useState({})
+  // The payments answered or set aside in this session, in order, each as it was shown and with
+  // the answer it got: what Previous goes back to and what the queue panel lists beside the waiting ones.
+  const [done, setDone] = useState([]) // [{item, outcome, label}]
+  // The payment on screen when it is not the first one waiting (the user went back or ahead).
+  const [viewId, setViewId] = useState(null)
+  const [panelOpen, setPanelOpen] = useState(false)
+  const sideBySide = useMediaQuery('(min-width: 1024px)')
   // The answers that can still be taken back, latest last. A ref, because the
   // toast's Undo button and the Z key must see the current stack, not the one
   // from the render they were made in.
@@ -195,7 +204,11 @@ export default function ReviewQueue() {
   // skipped a moment ago never comes back from the server's list.
   const writesRef = useRef(Promise.resolve())
 
-  const current = queue[0]
+  // The payment on screen: the one the user went to, else the first one waiting. A payment
+  // already answered shows its answer, and answering it again goes through undo.
+  const viewed = viewId != null ? queue.find(it => it.transaction_id === viewId) : null
+  const looking = viewId != null && !viewed ? done.find(d => d.item.transaction_id === viewId) ?? null : null
+  const current = viewed ?? looking?.item ?? queue[0]
   const queueLengthRef = useRef(0)
   queueLengthRef.current = queue.length
 
@@ -271,7 +284,7 @@ export default function ReviewQueue() {
   // Out of cards locally: ask the server before saying so. Anything still
   // waiting there (new rows, a re-decided label, the next page of a long queue)
   // continues the session. A failed ask stops here instead of looping; Retry asks again.
-  const outOfCards = queue.length === 0
+  const outOfCards = queue.length === 0 && !looking
   useEffect(() => {
     if (loading) return
     if (!outOfCards) setVerified(false)
@@ -351,17 +364,23 @@ export default function ReviewQueue() {
     return isRealCategory(item.category) ? 'edited' : 'sorted'
   }
 
-  function record(group, outcomeOf) {
+  function record(group, outcomeOf, label = null) {
     setOutcomes(o => ({ ...o, ...Object.fromEntries(group.map(it => [it.transaction_id, outcomeOf(it)])) }))
+    const ids = new Set(group.map(it => it.transaction_id))
+    setDone(d => [...d.filter(x => !ids.has(x.item.transaction_id)), ...group.map(item => ({ item, outcome: outcomeOf(item), label }))])
+  }
+
+  // After an answer given to a payment the user had gone to, the next one waiting after it is
+  // shown; one answered at the front of the queue leaves the front to the next, as always.
+  function moveOnFrom(answeredIds) {
+    if (viewId == null) return
+    const at = queue.findIndex(it => it.transaction_id === viewId)
+    const next = queue.slice(at + 1).find(it => !answeredIds.has(it.transaction_id))
+    setViewId(next ? next.transaction_id : null)
   }
 
   function pushUndo(entry) {
     undoRef.current = [...undoRef.current, entry]
-    setUndoCount(undoRef.current.length)
-  }
-
-  function popUndo() {
-    undoRef.current = undoRef.current.slice(0, -1)
     setUndoCount(undoRef.current.length)
   }
 
@@ -440,6 +459,7 @@ export default function ReviewQueue() {
     if (!current || savingRef.current) return
     const item = current
     record([item], () => 'skipped')
+    moveOnFrom(new Set([item.transaction_id]))
     setQueue(q => q.filter(it => it.transaction_id !== item.transaction_id))
     // Persist the snooze so the skip sticks across sessions (4.15), then take
     // the set-aside count from the server. The card has already left the list;
@@ -453,6 +473,7 @@ export default function ReviewQueue() {
       .catch(e => {
         toast(couldnt('set that aside', e), 'error')
         setOutcomes(o => without(o, [item.transaction_id]))
+        setDone(d => d.filter(x => x.item.transaction_id !== item.transaction_id))
         setQueue(q => [item, ...q])
       })
       .then(syncCounts)
@@ -464,10 +485,17 @@ export default function ReviewQueue() {
   // them. When a part is refused the step is final, and the message says what
   // was and was not undone instead of "Undone".
   async function undoLast() {
+    await undoEntry(() => undoRef.current.at(-1), null)
+  }
+
+  // Take back one answer: the latest (Z), or the one the user went back to and wants to change.
+  // `pick` is read once every write in flight has landed. `show` is the payment to show afterwards:
+  // the one being changed, or null for the front of the queue.
+  async function undoEntry(pick, show) {
     if (!beginSave()) return
     try {
       await writesRef.current
-      const entry = undoRef.current.at(-1)
+      const entry = pick()
       if (!entry) return
       let undone = 0
       let refusal = null
@@ -481,12 +509,16 @@ export default function ReviewQueue() {
           break
         }
       }
-      popUndo()
+      undoRef.current = undoRef.current.filter(e => e !== entry)
+      setUndoCount(undoRef.current.length)
       if (undone === 0) {
         toast(refusal, 'error')
         return
       }
       setOutcomes(o => without(o, entry.ids))
+      const back = new Set(entry.ids)
+      setDone(d => d.filter(x => !back.has(x.item.transaction_id)))
+      setViewId(show)
       setPropagate(null)
       const reloadError = await refresh({ first: entry.ids })
       if (refusal) toast(`Only part of that was undone - ${refusal}`, 'error')
@@ -495,6 +527,12 @@ export default function ReviewQueue() {
     } finally {
       endSave()
     }
+  }
+
+  // Change the answer of the payment on screen, which was answered earlier in this session.
+  function changeAnswer() {
+    const id = current.transaction_id
+    return undoEntry(() => undoRef.current.find(e => e.ids.includes(id)), id)
   }
 
   async function restoreSnoozed() {
@@ -519,7 +557,8 @@ export default function ReviewQueue() {
         // One answer for the whole group: the label on this card, as seen.
         ? await api.post('/annotations/bulk-label', { transaction_ids: group.map(it => it.transaction_id), label })
         : await api.post(`/annotations/${current.annotation_id}/confirm`, { category: current.category })
-      record(group, () => 'confirmed')
+      record(group, () => 'confirmed', label)
+      moveOnFrom(new Set(group.map(it => it.transaction_id)))
       if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: group.map(it => it.transaction_id) })
       const alsoSorted = settle(group, res.reevaluated)
       announce(sortedMessage(group, label.category, label.subcategory, alsoSorted), res)
@@ -550,7 +589,8 @@ export default function ReviewQueue() {
       const res = await api.post('/transfers/pair', {
         transaction_id: current.transaction_id, with_transaction_id: partnerId,
       })
-      record([current], () => 'paired')
+      record([current], () => 'paired', { text: `${res.transfer.text}. Paired, so neither counts as spending or income.` })
+      moveOnFrom(new Set([current.transaction_id, partnerId]))
       if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: [current.transaction_id, partnerId] })
       settle([current, { transaction_id: partnerId }], [])
       announce(`${res.transfer.text}. Paired, so neither counts as spending or income.`, res)
@@ -585,7 +625,8 @@ export default function ReviewQueue() {
       // there first. So a bare card never trips over an annotation that
       // appeared since the list loaded.
       const res = await api.post('/annotations/bulk-label', { transaction_ids: group.map(it => it.transaction_id), label })
-      record(group, answeredAs)
+      record(group, answeredAs, label)
+      moveOnFrom(new Set(group.map(it => it.transaction_id)))
       if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: group.map(it => it.transaction_id) })
       const alsoSorted = settle(group, res.reevaluated)
       announce(sortedMessage(group, label.category, label.subcategory, alsoSorted), res)
@@ -644,6 +685,30 @@ export default function ReviewQueue() {
     }
   }
 
+  // Every payment of the session in the order the user goes through them: the ones already
+  // answered or set aside, then the ones still waiting. Previous and Next walk this list.
+  const timeline = useMemo(() => {
+    const waiting = new Set(queue.map(it => it.transaction_id))
+    return [
+      ...done
+        .filter(d => !waiting.has(d.item.transaction_id))
+        .map(d => ({ item: d.item, state: d.outcome === 'skipped' ? 'skipped' : 'done', label: d.label })),
+      ...queue.map(item => ({ item, state: 'waiting' })),
+    ]
+  }, [done, queue])
+  const position = current ? timeline.findIndex(e => e.item.transaction_id === current.transaction_id) : -1
+
+  // Go to the payment `step` places from this one without answering. Past the last one answered
+  // with nothing waiting, ahead is the finish, which is the front of an empty queue.
+  function go(step) {
+    if (position < 0 || savingRef.current) return
+    const target = timeline[position + step]
+    if (target) setViewId(target.item.transaction_id)
+    else if (step > 0 && queue.length === 0) setViewId(null)
+  }
+  const canGoBack = position > 0
+  const canGoAhead = position >= 0 && (position < timeline.length - 1 || (queue.length === 0 && looking != null))
+
   // Keyboard shortcuts. The handler closes over queue/form state, so instead
   // of a hand-maintained dep list (which has silently gone stale in this file
   // before) keep the latest action in a ref and bind the listener exactly once.
@@ -661,6 +726,10 @@ export default function ReviewQueue() {
     const key = e.key.toLowerCase()
     if (key === TEACH_ME_KEYS.undo) { undoLast(); return }
     if (!current) return
+    if (key === TEACH_ME_KEYS.previous) { go(-1); return }
+    if (key === TEACH_ME_KEYS.next) { go(1); return }
+    // A payment already answered is looked at, not answered again: Change answer is its button.
+    if (looking) return
     if (key === TEACH_ME_KEYS.skip) skip()
     else if (key === TEACH_ME_KEYS.group) setApplyToGroup(v => !v)
     else if (e.key === TEACH_ME_KEYS.another) { e.preventDefault(); typeaheadRef.current?.focus() }
@@ -857,6 +926,11 @@ export default function ReviewQueue() {
                 Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
               </Button>
             )}
+            {done.length > 0 && (
+              <Button variant="ghost" onClick={() => setViewId(done.at(-1).item.transaction_id)}>
+                Look back at your answers
+              </Button>
+            )}
           </div>
         </Card>
       </Page>
@@ -864,7 +938,18 @@ export default function ReviewQueue() {
   }
 
   const total = handled + queue.length
-  const groupSize = groupFromHere().length
+  const groupSize = looking ? 0 : groupFromHere().length
+  const answerEntry = looking ? undoRef.current.find(e => e.ids.includes(current.transaction_id)) : null
+  const answered = looking && {
+    text: looking.outcome === 'skipped'
+      ? 'You set this aside for later.'
+      : looking.outcome === 'paired'
+        ? looking.label.text
+        : `You ${looking.outcome === 'confirmed' ? 'confirmed' : 'sorted this as'} ${labelOf(looking.label)}.`,
+  }
+  const jumpTo = id => { setViewId(id); setPanelOpen(false) }
+  const waitingCount = timeline.filter(e => e.state === 'waiting').length
+  const queuePanel = <QueuePanel entries={timeline} currentId={current.transaction_id} onJump={jumpTo} />
   const payeesLeft = new Set(queue.map(it => it.group_key)).size
   const unannotatedLeft = queue.filter(it => !it.annotation_id).length
   // The server's count of everything waiting; the list it sent may be shorter.
@@ -878,8 +963,10 @@ export default function ReviewQueue() {
     <Page>
       {propagateDialog}
       <PageHeader title="Teach Me" subtitle="Each answer teaches the next statement." />
-      {/* Teach Me reads one card at a time, so the working column is narrower than the page and keeps its left edge. */}
-      <div className="max-w-3xl">
+      {/* Teach Me reads one card at a time, so the working column is narrower than the page and keeps its left edge.
+          From 1024px the queue sits beside it; below, it is a sheet. */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,48rem)_20rem] lg:items-start lg:gap-8">
+      <div className="min-w-0 max-w-3xl">
         {sideFailures.length > 0 && (
           <div className="mb-4">
             <InlineError
@@ -891,9 +978,14 @@ export default function ReviewQueue() {
         )}
         {/* Progress */}
         <div className="mb-5">
-          <div className="mb-1.5 flex justify-between text-xs text-muted">
+          <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
             <span>Progress</span>
-            <span className="num">{handled} / {total}</span>
+            <span className="flex items-center gap-3">
+              <span className="num">{handled} / {total}</span>
+              {!sideBySide && (
+                <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
+              )}
+            </span>
           </div>
           <div
             role="progressbar"
@@ -969,6 +1061,13 @@ export default function ReviewQueue() {
           onUndo={undoLast}
           cardRef={cardRef}
           typeaheadRef={typeaheadRef}
+          position={{ index: position, total: timeline.length }}
+          onPrevious={canGoBack ? () => go(-1) : null}
+          onNext={canGoAhead ? () => go(1) : null}
+          answered={answered || null}
+          canChange={!!answerEntry}
+          reopens={answerEntry && looking.outcome !== 'paired' ? answerEntry.ids.length - 1 : 0}
+          onChangeAnswer={changeAnswer}
         />
 
         <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted pointer-coarse:hidden">
@@ -990,8 +1089,21 @@ export default function ReviewQueue() {
           {groupSize > 1 && (
             <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
           )}
+          {' · '}<Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd> <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> previous, next
         </p>
       </div>
+      {sideBySide && (
+        <aside aria-label="Queue" className="sticky top-4 hidden max-h-[calc(100vh-6rem)] flex-col overflow-hidden rounded-panel border border-border bg-surface lg:flex">
+          <h2 className="border-b border-border px-4 py-3 text-sm font-medium text-ink">
+            Queue <span className="font-normal text-muted">({waitingCount} waiting)</span>
+          </h2>
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">{queuePanel}</div>
+        </aside>
+      )}
+      </div>
+      <Drawer open={panelOpen && !sideBySide} title={`Queue (${waitingCount} waiting)`} onClose={() => setPanelOpen(false)}>
+        {queuePanel}
+      </Drawer>
     </Page>
   )
 }
