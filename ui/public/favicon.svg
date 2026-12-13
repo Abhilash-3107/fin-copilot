@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" fill="none">
+  <style>
+    .ink { stroke: #141414; }
+    .hue { stroke: #1d5fbf; }
+    @media (prefers-color-scheme: dark) {
+      .ink { stroke: #f2f2f3; }
+      .hue { stroke: #5b9bf0; }
+    }
+  </style>
+  <g stroke-width="1.8" stroke-linecap="round">
+    <path class="ink" d="M3 5h16M3 10h11"/>
+    <path class="hue" d="M3 15.2h16M3 18.6h16"/>
+  </g>
+</svg>

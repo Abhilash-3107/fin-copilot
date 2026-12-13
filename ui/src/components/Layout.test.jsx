@@ -50,3 +50,34 @@ describe('Layout and the statement list', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('Layout skip link', () => {
+  it('is the first stop in the page and moves focus to the main region', () => {
+    statementCtx.error = null
+    renderAt('/dashboard')
+    const skip = screen.getByRole('link', { name: 'Skip to main content' })
+    const stops = [...document.querySelectorAll('a[href], button, [tabindex="0"]')]
+    expect(stops[0]).toBe(skip)
+    fireEvent.click(skip)
+    expect(screen.getByRole('main')).toHaveFocus()
+    // It does not change the route: this app routes on the hash.
+    expect(skip.getAttribute('href')).toBe('#main')
+  })
+
+  it('names the main region so the link has somewhere to go', () => {
+    statementCtx.error = null
+    renderAt('/dashboard')
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'main')
+  })
+})
+
+describe('Layout grounds', () => {
+  it('sits the shell and the page region on the ground token, so light theme shows no dark shell', () => {
+    statementCtx.error = null
+    const { container } = renderAt('/dashboard')
+    expect(container.firstChild).toHaveClass('bg-ground', 'text-ink')
+    expect(screen.getByRole('main')).toHaveClass('bg-ground')
+    // No raw colour anywhere in the shell: tokens only.
+    expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b|bg-\[|text-\[#|\b(slate|gray|zinc|neutral)-\d/i)
+  })
+})

@@ -19,6 +19,7 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { DevModeOn } from '../test/devMode.jsx'
 import AnnotationPanel from './AnnotationPanel.jsx'
 
 const CATEGORIES = [
@@ -52,14 +53,15 @@ beforeEach(() => {
   mockApi.patch.mockResolvedValue({})
 })
 
-function renderPanel(props) {
-  return render(
+function renderPanel({ devMode = true, ...props } = {}) {
+  const panel = (
     <PrivacyProvider>
       <ToastProvider>
         <AnnotationPanel txn={TXN} onClose={() => {}} onSaved={() => {}} {...props} />
       </ToastProvider>
     </PrivacyProvider>
   )
+  return render(devMode ? <DevModeOn>{panel}</DevModeOn> : panel)
 }
 
 describe('AnnotationPanel', () => {
@@ -612,5 +614,46 @@ describe('AnnotationPanel paired transfer', () => {
     expect(screen.getByRole('button', { name: 'Unpair' })).toBeDisabled()
     await act(async () => finish())
     expect(screen.getByRole('button', { name: 'Unpair' })).not.toBeDisabled()
+  })
+})
+
+describe('AnnotationPanel as a drawer', () => {
+  it('is a dialog named by what it is for, and Close and Escape both close it', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    renderPanel({ annotation: null, onClose })
+    await act(async () => {})
+    expect(screen.getByRole('dialog', { name: 'Sort this payment' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('names the button that takes a payment out of a group after the group', async () => {
+    const user = userEvent.setup()
+    mockApi.get.mockImplementation(path => {
+      if (path === '/categories') return Promise.resolve(CATEGORIES)
+      if (path.startsWith('/groups/for-transaction')) return Promise.resolve([{ id: 7, name: 'Goa trip' }])
+      return Promise.resolve(null)
+    })
+    mockApi.delete.mockResolvedValue({})
+    renderPanel({ annotation: null })
+    await user.click(await screen.findByRole('button', { name: 'Remove from Goa trip' }))
+    expect(mockApi.delete).toHaveBeenCalledWith('/groups/7/members/100')
+  })
+
+  it('says how a guess was reached with a source and a confidence bar, for a guess only', async () => {
+    renderPanel({ annotation: { id: 5, category: 'Food', subcategory: '', tags: [], source: 'llm', confidence: 0.5 } })
+    await act(async () => {})
+    expect(screen.getByText('guess')).toBeInTheDocument()
+    expect(screen.getByText('50%')).toBeInTheDocument()
+  })
+
+  it('names no source and shows no confidence with dev mode off', async () => {
+    renderPanel({ devMode: false, annotation: { id: 5, category: 'Food', subcategory: '', tags: [], source: 'llm', confidence: 0.5 } })
+    await act(async () => {})
+    expect(screen.queryByText('guess')).not.toBeInTheDocument()
+    expect(screen.queryByText('50%')).not.toBeInTheDocument()
   })
 })

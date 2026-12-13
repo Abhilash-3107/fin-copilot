@@ -21,11 +21,11 @@ async function readRow(item) {
 }
 
 /**
- * The Ledger rows whose payee cell reads `name`. A row's accessible name holds every cell,
+ * The Ledger rows whose payee reads `name` (the payee starts the row header's name: the select checkbox is a cell of its own). A row's accessible name holds every cell,
  * so a name like "Rent" would also match the "Housing > Rent" subcategory of other rows.
  */
 const rowsPaidTo = (page, name) =>
-  page.getByRole('row').filter({ has: page.getByRole('cell', { name: new RegExp(`^${name}(\\s|$)`) }) })
+  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
 /** The Money Map breakdown card and its top-level rows, one per category or reconciling line. */
 async function breakdownRows(page) {
@@ -47,10 +47,16 @@ async function recurringPanel(page) {
   if ((await headerText.count()) === 0) return { header: 0, monthlyRows: [], all: [] }
   const header = firstRupees(await headerText.locator('..').innerText())
   const rows = []
-  for (const tr of await card.locator('tbody > tr').all()) {
-    const cells = await tr.locator('td').allInnerTexts()
-    // A heading row inside the table ("not in the monthly total", "Stopped") has one cell.
-    rows.push(cells.length === 1 ? { heading: cells[0].trim() } : { amount: firstRupees(cells.at(-1)), text: cells.join(' ') })
+  // Each group is its own table under its own subheading ("not in the monthly total", "Stopped"),
+  // so the subheadings and the rows are read together, in the order they are on the page.
+  for (const el of await card.locator('h3, tbody > tr').all()) {
+    if ((await el.evaluate((node) => node.tagName)) === 'H3') {
+      rows.push({ heading: (await el.innerText()).trim() })
+      continue
+    }
+    const cells = await el.locator('td').allInnerTexts()
+    // The payee is the row's header cell, so the row's text is read whole.
+    rows.push({ amount: firstRupees(cells.at(-1)), text: (await el.innerText()).replace(/\s+/g, ' ') })
   }
   // The header counts the monthly charges that are still running: the rows
   // above the first heading. Everything after a heading is listed for
@@ -189,7 +195,7 @@ test.describe('J2 numbers agree', () => {
     // Found by what it holds, so a retitled panel is still the panel.
     const person = page.getByRole('main').getByRole('listitem').filter({ hasText: /sent\s+₹[\d,]+\s*·\s*received\s+₹/ }).first()
     await expect(person, 'a person row with sent and received figures').toBeVisible()
-    const panel = person.locator('xpath=ancestor::ul[1]/parent::div')
+    const panel = person.locator('xpath=ancestor::ul[1]/parent::*')
 
     expect(rupeeFigures(await panel.innerText()).length, 'person figures found').toBeGreaterThan(0)
     await expect(panel).toContainText(PERIOD_WORDS, { useInnerText: true })
@@ -346,10 +352,10 @@ test.describe('J2 renaming', () => {
     await expect(page.getByRole('textbox', { name: 'Your note' })).toHaveValue(upiNote)
     await page.getByRole('textbox', { name: 'Your note' }).fill('Zebra crossing party')
     await page.keyboard.press('Enter')
-    const panel = page.locator('aside').filter({ hasText: 'As printed on the statement' })
+    const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Your noteZebra crossing party')
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('row', { name: /Swiggy Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
+    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
 
     // The line as printed, the key and the figures are as they were.
     const noted = await app.api.get(`/transactions/${swiggy.id}`)

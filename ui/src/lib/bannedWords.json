@@ -16,7 +16,7 @@
     { "pattern": "\\bmemor(y|ies|iz\\w*)\\b", "flags": "i", "use": "remembered payees or matching similar payments" },
     { "pattern": "\\blearn\\w*", "flags": "i", "use": "remembered payees" },
     { "pattern": "\\bconfidence\\b", "flags": "i", "use": "a guess, \"68% sure\"" },
-    { "pattern": "\\bAI guess\\b", "flags": "i", "use": "a guess, \"68% sure\"" },
+    { "pattern": "\\bAI guess\\b", "flags": "i", "use": "a plain reason, \"Best match for this kind of payment\"" },
     { "pattern": "\\b(your|the|my) copilot\\b", "flags": "i", "use": "you (second person)" },
     { "pattern": "\\bI\\b", "flags": "", "use": "you (second person)" },
     { "pattern": "\\bmy\\b", "flags": "i", "use": "you (second person)" },

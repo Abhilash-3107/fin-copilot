@@ -40,7 +40,9 @@ The fixtures start process groups, so they need macOS or Linux.
 - An environment built from an allow-list (PATH, HOME, uv's own settings), not copied from the shell, with every setting that changes behaviour set explicitly.
   `FC_IGNORE_DOTENV=1` keeps a checkout's own `.env` out of source runs.
 - A failure on any console error, page error, failed request, or HTTP response of 400 or more, unless the test lists it with `tolerate(urlPattern, status)`.
-- A 1440 x 900 viewport.
+- A viewport of the project's width: `desktop-1440` (1440 x 900), `tablet-768` (768 x 1024) and `phone-390` (390 x 844, a touch screen).
+  Every journey runs in all three, so a journey that leans on the desktop layout opens the drawer menu or the filter sheet itself (`goTo` and `withFilters` in `lib/ui.js`).
+  Run one width with `npx playwright test --project=phone-390`.
   Screenshots and traces are kept for failures only.
 
 Assert on roles, labels and visible text.
@@ -74,16 +76,17 @@ cd e2e && npm run upgrade
 It needs network access to PyPI.
 `FC_E2E_WHEEL` picks the wheel and defaults to `../dist`.
 
-1. The previous release's demo is seeded first, on 2026-11-15 (the day the journeys pin), by `upgrade/seed-previous.py`, which runs that release's own seeder with the previous release's Python.
-   The release has no `FC_TODAY` and reads the real date in exactly one place, the demo route, so seeding it with the day given makes the ledger the same on every run.
-   `uvx --from finance-copilot==<from> finance-copilot --data-dir <tmp> ...` then starts it.
-   The journey uploads the fixture statements, and sorts a few payments, adds a person, a rule and a group member, all through that release's own API.
-   It also plants what the migrations that rewrite data act on: a merchant typed by hand with two slashes (migration 030 must keep it), a machine-labelled merchant copied from a bank line (030 clears it), a description ending in "Closing Balance" (027 strips it) and an unused duplicate subcategory (033 deletes it).
-   The first three go through the API; the last two cannot be made there, so `upgrade/db.js` writes them with the server stopped, and the old release is started again to read them back.
-   The journey stops if the demo has no payment dated the seeding day.
+1. It makes two ledgers, one after the other, each on the previous release as a user runs it (`uvx --from finance-copilot==<from> finance-copilot --data-dir <tmp> ...`, on 2026-11-15, the day the journeys pin).
+   `FC_UPGRADE_LEDGER=statements` or `=sample` runs one of them.
+   - **statements** (the first, and the one that matters most): no sample data, because the release refuses to mix it with a statement.
+     The journey adds five PDFs through the upload route, in three accounts: October and November of one, then the file that overlaps both and brings only the three payments they lack, then a pair of transfers between two more accounts.
+     It waits for the server to sort each file, then does what a person does by hand through the routes the screens use: confirms one answer, relabels another, types a merchant on a third, labels a payment that had none, sets one aside, names one payment, writes a note on another, names a payee, names an account, adds a person, a rule and a group member.
+   - **sample**: the previous release's demo ledger, seeded by `upgrade/seed-previous.py` (that release's own seeder, called with the pinned day, because the demo route reads the real date), and then a relabel, an answer and a skip in Teach Me, a named account, a person, a rule and a group member.
+   The journey stops if the demo has no payment dated the seeding day, or if the statements ledger has too few payments of the kind it needs.
 2. It records stored facts (`lib/snapshot.js` `storedFacts`, plus what `upgrade/db.js` reads from the SQLite file: the annotation category ids and snooze times that migrations 035 and 036 rewrite, and the schema itself, meaning which migrations ran, the tables and columns they add and the start count of each sorting job) and derived figures (`derivedFigures`: In, Out, Invested, Kept, the breakdown, the recurring totals, the people panel, per month).
    Both take the release as an argument, because the old and new API differ; each release's payload is mapped to one neutral shape in `lib/snapshot.js`.
 3. It stops that release, starts the wheel on the same folder, and records both again.
+   The wheel is installed once and opens both ledgers.
 4. Every difference must be explained by an entry in `upgrade/expected-changes.json` for this version, with its reason.
    An entry that matches nothing is also a failure (a stale entry would hide the day the change comes back).
    The ledger is the same on every run, so every entry either happens or is stale: none is `optional`.
@@ -93,7 +96,8 @@ An entry has a `scope` (`stored` or `derived`), a `path` pattern or a list of th
 Pin `from` and `to` wherever the values are fixed, and scope a path to the rows or months it explains (`demo_*` rows, the first month): a loose entry lets a regression through.
 `upgrade/invariants.js` holds what paths cannot say: the new value in relation to the old one (an id names its label, a person's months add up to the old all-time figure, unsorted never shrinks, the headline equals Kept).
 `upgrade/compare.test.js` damages a good upgrade in one way at a time and checks the comparison fails each time, so an entry that gets looser breaks a test.
-Snapshots and a report go to `test-results/upgrade/`.
+It does so on a ledger of the old shape with the long list of 0.3.0, and on a small ledger of statements with no schema change (a payee name, a note, a statement or account balance, a payment the overlap should not add, a migration that ran, a fact wrong in itself in the ledger before and after).
+Snapshots and a report go to `test-results/upgrade/<ledger>/`.
 
 J15 does not depend on the day it runs.
 The ledger is made on the fixed day above, and the release under test opens it on `FC_TODAY`, which is the same day unless `FC_UPGRADE_TODAY=YYYY-MM-DD` says when the user upgrades (it must not be before the ledger's day).
@@ -101,8 +105,16 @@ The verdict and the report are the same on the 15th, the 30th, the 1st, a 31-day
 Run it on another day to check that: `FC_UPGRADE_TODAY=2027-02-28 npm run upgrade`.
 
 For a new release, set `version` and `from` at the top of `expected-changes.json` and review every entry: the file describes one release.
+A release that changes no schema, coming from a release that already has accounts (0.4.0 from 0.3.0), says `"sameSchema": true` and lists no changes.
+`sameSchema` is a claim the journey holds the release to: it refuses to start when `changes` is not empty, and it fails when the migrations the two ledgers have applied (`schema.appliedMigrations`) differ, naming the ones that ran or went.
+Both ledgers are built on the previous release's API, so nothing is planted: there is no migration to repair anything.
+Every stored fact and every figure must come out the same.
+The figure checks (`checkFigureInvariants`) run, and so do the checks that read only the upgraded ledger (`checkLedgerInvariants`: an account's balance is its latest statement's, the accounts table matches the list, a group member shows its payment, a category id names its label, and the like), because a fact that comes through unchanged can still be wrong in itself.
+The checks about what a migration did (`checkInvariants`) are left out.
+A release that does change data drops `sameSchema`, lists its changes, and extends the statements ledger with whatever its migrations act on (the previous version of this journey planted rows through the SQLite file for that, and is in the git history).
+`upgrade/expected-0.3.0.json` is the list of the 0.1.2 to 0.3.0 release, kept as a fixture for `compare.test.js`, so the comparison keeps being tested against a long list.
 A release candidate (`0.3.0rc1`) runs the file of the release it leads to (`0.3.0`): the journey compares base versions, and still checks that the server reports the wheel's exact version.
-`npm run test:lib` unit-tests the comparison and the damage it must catch.
+`npm run test:lib` unit-tests the comparison and the damage it must catch, and the helper that keeps a Mac awake during a run.
 J15 runs in the Release workflow, between the build and the publish, and not on every push, because it depends on PyPI.
 
 ## Layout
@@ -116,5 +128,5 @@ J15 runs in the Release workflow, between the build and the publish, and not on 
   `derivedFigures(api)` records the per-month figures the app computes, for the upgrade journey.
   Both take `{ version }` for a release whose API differs.
 - `lib/server.js`: starting and stopping the app as a child process, and the API client. Shared by `fixtures.js` and `upgrade/run.js`.
-- `upgrade/`: J15. `run.js` is the journey, `diff.js` compares snapshots and holds them against `expected-changes.json`, `compare.js` is the whole comparison, `invariants.js` the checks beside the list, `db.js` reads the two facts the API does not show and plants the two rows it cannot make, `version.js` maps a release candidate to its release.
+- `upgrade/`: J15. `run.js` is the journey, `diff.js` compares snapshots and holds them against `expected-changes.json`, `compare.js` is the whole comparison, `invariants.js` the checks beside the list, `db.js` reads the facts the API does not show (the stored columns and the schema), `version.js` maps a release candidate to its release.
 - `lib/statement.js`: the fixture statement and categorisation helpers.

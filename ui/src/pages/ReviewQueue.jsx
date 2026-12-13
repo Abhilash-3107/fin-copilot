@@ -1,21 +1,25 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Copy, Sparkles, Undo2 } from 'lucide-react'
+import { Check, ListChecks, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { annotationSummary } from '../lib/annotationSummary.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import Amount, { formatRupees } from '../components/Amount.jsx'
 import SortCard from '../components/SortCard.jsx'
-import InlineError from '../components/InlineError.jsx'
+import QueuePanel from '../components/QueuePanel.jsx'
+import { Button, Card, Checkbox, Dialog, Drawer, InlineError, Kbd, Page, PageHeader } from '../components/ui'
 import { groupName } from '../components/PayeeHeading.jsx'
 import { resetCategoryPickerCache } from '../components/CategoryPicker.jsx'
 import { labelOf } from '../lib/categoryOptions.js'
 import { count, joinWords } from '../lib/plural.js'
-import { isDialogOpen, useDialog } from '../lib/useDialog.js'
+import { isDialogOpen } from '../lib/useDialog.js'
 import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
 import { couldnt } from '../lib/errors.js'
+import { useMediaQuery } from '../lib/useMediaQuery.js'
+import { canStillUndo } from '../lib/undoWindow.js'
 
 // Module-level category cache
 let _catCache = null
@@ -23,13 +27,7 @@ let _catCache = null
 function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
   const { label, items } = propagate
   const [selected, setSelected] = useState(() => new Set(items.map(i => i.transaction_id)))
-  const titleId = useId()
   const canApply = !applying && selected.size > 0
-  // Escape is "No thanks"; Enter applies to what is ticked.
-  const dialog = useDialog({
-    onCancel: onDismiss,
-    onConfirm: () => { if (canApply) onApply([...selected]) },
-  })
 
   function toggle(id) {
     setSelected(s => {
@@ -39,63 +37,45 @@ function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
     })
   }
 
+  // Escape is "No thanks"; Enter applies to what is ticked.
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 px-4">
-      <div
-        {...dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="bg-[#13151f] border border-[#2d3148] rounded-xl w-full max-w-lg max-h-[80vh] flex flex-col outline-none"
-      >
-        <div className="px-5 py-4 border-b border-[#2d3148]">
-          <div id={titleId} className="flex items-center gap-2 text-[#e2e8f0] text-sm font-semibold">
-            <Copy size={15} className="text-[#818cf8]" />
-            Apply "{label}" to similar payments?
-          </div>
-          <p className="text-xs text-[#94a3b8] mt-1">
-            These look like the same payee and were sorted by the AI. Untick any that are different.
-          </p>
-        </div>
-        <div className="overflow-y-auto px-5 py-3 space-y-2 flex-1">
-          {items.map(it => (
-            <label
-              key={it.transaction_id}
-              className="flex items-start gap-2.5 text-xs cursor-pointer group"
-            >
-              <input
-                type="checkbox"
-                checked={selected.has(it.transaction_id)}
-                onChange={() => toggle(it.transaction_id)}
-                className="mt-0.5 accent-[#6366f1]"
-              />
-              <span className="flex-1 min-w-0">
-                <span className="block text-[#cbd5e1] truncate">{it.payee}</span>
-                <span className="text-[#94a3b8]">
+    <Dialog
+      open
+      size="lg"
+      title={`Apply "${label}" to similar payments?`}
+      onClose={onDismiss}
+      onConfirm={() => { if (canApply) onApply([...selected]) }}
+      footer={(
+        <>
+          <Button onClick={onDismiss}>No thanks</Button>
+          <Button variant="primary" onClick={() => onApply([...selected])} disabled={!canApply}>
+            {applying ? 'Applying…' : `Apply to ${count(selected.size, 'payment')}`}
+          </Button>
+        </>
+      )}
+    >
+      <p className="mb-3 text-sm text-muted">
+        These look like the same payee and were sorted for you. Untick any that are different.
+      </p>
+      <div className="grid gap-3">
+        {items.map(it => (
+          <Checkbox
+            key={it.transaction_id}
+            checked={selected.has(it.transaction_id)}
+            onChange={() => toggle(it.transaction_id)}
+            label={(
+              <span className="block min-w-0">
+                <span className="block truncate text-ink">{it.payee}</span>
+                <span className="text-xs text-muted">
                   {dayjs(it.txn_date).format('DD MMM')} · <Amount value={it.amount} debitCredit={it.debit_credit} /> · currently {it.category}
                   {it.similarity != null && ` · ${Math.round(it.similarity * 100)}% similar`}
                 </span>
               </span>
-            </label>
-          ))}
-        </div>
-        <div className="px-5 py-4 border-t border-[#2d3148] flex gap-3">
-          <button
-            onClick={() => onApply([...selected])}
-            disabled={!canApply}
-            className="flex-1 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            {applying ? 'Applying…' : `Apply to ${count(selected.size, 'payment')}`}
-          </button>
-          <button
-            onClick={onDismiss}
-            className="px-4 py-2 rounded-lg border border-[#2d3148] text-[#94a3b8] text-sm hover:text-[#e2e8f0] transition-colors"
-          >
-            No thanks
-          </button>
-        </div>
+            )}
+          />
+        ))}
       </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -191,12 +171,21 @@ export default function ReviewQueue() {
   // | 'skipped'). Stats and progress are derived from this, so a payment answered
   // twice (after an undo) is counted once, in its latest bucket.
   const [outcomes, setOutcomes] = useState({})
+  // The payments answered or set aside in this session, in order, each as it was shown and with
+  // the answer it got: what Previous goes back to and what the queue panel lists beside the waiting ones.
+  const [done, setDone] = useState([]) // [{item, outcome, label}]
+  // The payment on screen when it is not the first one waiting (the user went back or ahead).
+  const [viewId, setViewId] = useState(null)
+  const [panelOpen, setPanelOpen] = useState(false)
+  const sideBySide = useMediaQuery('(min-width: 1024px)')
   // The answers that can still be taken back, latest last. A ref, because the
   // toast's Undo button and the Z key must see the current stack, not the one
   // from the render they were made in.
   const undoRef = useRef([])
   const [undoCount, setUndoCount] = useState(0)
-  const [devMode, setDevMode] = useState(false)
+  // Skipped payments whose undo token has not come back yet: Change answer waits for it.
+  const [awaitingToken, setAwaitingToken] = useState(() => new Set())
+  const devMode = useDevMode()
   const [propagate, setPropagate] = useState(null) // {annotationId, label, items}
   const [applying, setApplying] = useState(false)
   const [counts, setCounts] = useState(NO_COUNTS)
@@ -218,7 +207,11 @@ export default function ReviewQueue() {
   // skipped a moment ago never comes back from the server's list.
   const writesRef = useRef(Promise.resolve())
 
-  const current = queue[0]
+  // The payment on screen: the one the user went to, else the first one waiting. A payment
+  // already answered shows its answer, and answering it again goes through undo.
+  const viewed = viewId != null ? queue.find(it => it.transaction_id === viewId) : null
+  const looking = viewId != null && !viewed ? done.find(d => d.item.transaction_id === viewId) ?? null : null
+  const current = viewed ?? looking?.item ?? queue[0]
   const queueLengthRef = useRef(0)
   queueLengthRef.current = queue.length
 
@@ -267,7 +260,6 @@ export default function ReviewQueue() {
 
       // Fetch fresh each mount so a toggle on the Settings page takes effect.
       api.get('/config').then(cfg => {
-        setDevMode(!!cfg.dev_mode)
         setAiActive(!!cfg.ai_active)
       }).catch(e => note('your settings', e)),
 
@@ -295,7 +287,7 @@ export default function ReviewQueue() {
   // Out of cards locally: ask the server before saying so. Anything still
   // waiting there (new rows, a re-decided label, the next page of a long queue)
   // continues the session. A failed ask stops here instead of looping; Retry asks again.
-  const outOfCards = queue.length === 0
+  const outOfCards = queue.length === 0 && !looking
   useEffect(() => {
     if (loading) return
     if (!outOfCards) setVerified(false)
@@ -375,17 +367,23 @@ export default function ReviewQueue() {
     return isRealCategory(item.category) ? 'edited' : 'sorted'
   }
 
-  function record(group, outcomeOf) {
+  function record(group, outcomeOf, label = null) {
     setOutcomes(o => ({ ...o, ...Object.fromEntries(group.map(it => [it.transaction_id, outcomeOf(it)])) }))
+    const ids = new Set(group.map(it => it.transaction_id))
+    setDone(d => [...d.filter(x => !ids.has(x.item.transaction_id)), ...group.map(item => ({ item, outcome: outcomeOf(item), label }))])
+  }
+
+  // After an answer given to a payment the user had gone to, the next one waiting after it is
+  // shown; one answered at the front of the queue leaves the front to the next, as always.
+  function moveOnFrom(answeredIds) {
+    if (viewId == null) return
+    const at = queue.findIndex(it => it.transaction_id === viewId)
+    const next = queue.slice(at + 1).find(it => !answeredIds.has(it.transaction_id))
+    setViewId(next ? next.transaction_id : null)
   }
 
   function pushUndo(entry) {
-    undoRef.current = [...undoRef.current, entry]
-    setUndoCount(undoRef.current.length)
-  }
-
-  function popUndo() {
-    undoRef.current = undoRef.current.slice(0, -1)
+    undoRef.current = [...undoRef.current, { at: Date.now(), ...entry }]
     setUndoCount(undoRef.current.length)
   }
 
@@ -464,19 +462,25 @@ export default function ReviewQueue() {
     if (!current || savingRef.current) return
     const item = current
     record([item], () => 'skipped')
+    moveOnFrom(new Set([item.transaction_id]))
     setQueue(q => q.filter(it => it.transaction_id !== item.transaction_id))
     // Persist the snooze so the skip sticks across sessions (4.15), then take
     // the set-aside count from the server. The card has already left the list;
     // if the write fails it goes back.
+    setAwaitingToken(a => new Set(a).add(item.transaction_id))
+    const arrived = () => setAwaitingToken(a => { const n = new Set(a); n.delete(item.transaction_id); return n })
     writesRef.current = writesRef.current
       .then(() => api.post('/annotations/review-queue/skip', { transaction_id: item.transaction_id }))
       .then(res => {
         if (res?.undo_token) pushUndo({ tokens: [res.undo_token], ids: [item.transaction_id] })
+        arrived()
         toast('Set aside for later', 'info', res?.undo_token ? { action: { label: 'Undo', onClick: undoLast } } : undefined)
       })
       .catch(e => {
+        arrived()
         toast(couldnt('set that aside', e), 'error')
         setOutcomes(o => without(o, [item.transaction_id]))
+        setDone(d => d.filter(x => x.item.transaction_id !== item.transaction_id))
         setQueue(q => [item, ...q])
       })
       .then(syncCounts)
@@ -488,10 +492,17 @@ export default function ReviewQueue() {
   // them. When a part is refused the step is final, and the message says what
   // was and was not undone instead of "Undone".
   async function undoLast() {
+    await undoEntry(() => undoRef.current.at(-1), null)
+  }
+
+  // Take back one answer: the latest (Z), or the one the user went back to and wants to change.
+  // `pick` is read once every write in flight has landed. `show` is the payment to show afterwards:
+  // the one being changed, or null for the front of the queue.
+  async function undoEntry(pick, show) {
     if (!beginSave()) return
     try {
       await writesRef.current
-      const entry = undoRef.current.at(-1)
+      const entry = pick()
       if (!entry) return
       let undone = 0
       let refusal = null
@@ -505,12 +516,16 @@ export default function ReviewQueue() {
           break
         }
       }
-      popUndo()
+      undoRef.current = undoRef.current.filter(e => e !== entry)
+      setUndoCount(undoRef.current.length)
       if (undone === 0) {
         toast(refusal, 'error')
         return
       }
       setOutcomes(o => without(o, entry.ids))
+      const back = new Set(entry.ids)
+      setDone(d => d.filter(x => !back.has(x.item.transaction_id)))
+      setViewId(show)
       setPropagate(null)
       const reloadError = await refresh({ first: entry.ids })
       if (refusal) toast(`Only part of that was undone - ${refusal}`, 'error')
@@ -519,6 +534,12 @@ export default function ReviewQueue() {
     } finally {
       endSave()
     }
+  }
+
+  // Change the answer of the payment on screen, which was answered earlier in this session.
+  function changeAnswer() {
+    const id = current.transaction_id
+    return undoEntry(() => undoRef.current.find(e => e.ids.includes(id)), id)
   }
 
   async function restoreSnoozed() {
@@ -543,7 +564,8 @@ export default function ReviewQueue() {
         // One answer for the whole group: the label on this card, as seen.
         ? await api.post('/annotations/bulk-label', { transaction_ids: group.map(it => it.transaction_id), label })
         : await api.post(`/annotations/${current.annotation_id}/confirm`, { category: current.category })
-      record(group, () => 'confirmed')
+      record(group, () => 'confirmed', label)
+      moveOnFrom(new Set(group.map(it => it.transaction_id)))
       if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: group.map(it => it.transaction_id) })
       const alsoSorted = settle(group, res.reevaluated)
       announce(sortedMessage(group, label.category, label.subcategory, alsoSorted), res)
@@ -574,7 +596,8 @@ export default function ReviewQueue() {
       const res = await api.post('/transfers/pair', {
         transaction_id: current.transaction_id, with_transaction_id: partnerId,
       })
-      record([current], () => 'paired')
+      record([current], () => 'paired', { text: `${res.transfer.text}. Paired, so neither counts as spending or income.` })
+      moveOnFrom(new Set([current.transaction_id, partnerId]))
       if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: [current.transaction_id, partnerId] })
       settle([current, { transaction_id: partnerId }], [])
       announce(`${res.transfer.text}. Paired, so neither counts as spending or income.`, res)
@@ -609,7 +632,8 @@ export default function ReviewQueue() {
       // there first. So a bare card never trips over an annotation that
       // appeared since the list loaded.
       const res = await api.post('/annotations/bulk-label', { transaction_ids: group.map(it => it.transaction_id), label })
-      record(group, answeredAs)
+      record(group, answeredAs, label)
+      moveOnFrom(new Set(group.map(it => it.transaction_id)))
       if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: group.map(it => it.transaction_id) })
       const alsoSorted = settle(group, res.reevaluated)
       announce(sortedMessage(group, label.category, label.subcategory, alsoSorted), res)
@@ -668,6 +692,30 @@ export default function ReviewQueue() {
     }
   }
 
+  // Every payment of the session in the order the user goes through them: the ones already
+  // answered or set aside, then the ones still waiting. Previous and Next walk this list.
+  const timeline = useMemo(() => {
+    const waiting = new Set(queue.map(it => it.transaction_id))
+    return [
+      ...done
+        .filter(d => !waiting.has(d.item.transaction_id))
+        .map(d => ({ item: d.item, state: d.outcome === 'skipped' ? 'skipped' : 'done', label: d.label })),
+      ...queue.map(item => ({ item, state: 'waiting' })),
+    ]
+  }, [done, queue])
+  const position = current ? timeline.findIndex(e => e.item.transaction_id === current.transaction_id) : -1
+
+  // Go to the payment `step` places from this one without answering. Past the last one answered
+  // with nothing waiting, ahead is the finish, which is the front of an empty queue.
+  function go(step) {
+    if (position < 0 || savingRef.current) return
+    const target = timeline[position + step]
+    if (target) setViewId(target.item.transaction_id)
+    else if (step > 0 && queue.length === 0) setViewId(null)
+  }
+  const canGoBack = position > 0
+  const canGoAhead = position >= 0 && (position < timeline.length - 1 || (queue.length === 0 && looking != null))
+
   // Keyboard shortcuts. The handler closes over queue/form state, so instead
   // of a hand-maintained dep list (which has silently gone stale in this file
   // before) keep the latest action in a ref and bind the listener exactly once.
@@ -685,6 +733,10 @@ export default function ReviewQueue() {
     const key = e.key.toLowerCase()
     if (key === TEACH_ME_KEYS.undo) { undoLast(); return }
     if (!current) return
+    if (key === TEACH_ME_KEYS.previous) { go(-1); return }
+    if (key === TEACH_ME_KEYS.next) { go(1); return }
+    // A payment already answered is looked at, not answered again: Change answer is its button.
+    if (looking) return
     if (key === TEACH_ME_KEYS.skip) skip()
     else if (key === TEACH_ME_KEYS.group) setApplyToGroup(v => !v)
     else if (e.key === TEACH_ME_KEYS.another) { e.preventDefault(); typeaheadRef.current?.focus() }
@@ -724,7 +776,7 @@ export default function ReviewQueue() {
     setSorting(true)
     try {
       const result = await startAnnotation({})
-      const summary = annotationSummary(result)
+      const summary = annotationSummary(result, devMode)
       toast(summary.message, summary.type)
       setSortRan(true)
     } catch (e) {
@@ -745,7 +797,7 @@ export default function ReviewQueue() {
         const last = undoRef.current.at(-1)
         if (propagate.answerToken && last?.tokens.includes(propagate.answerToken)) {
           undoRef.current = [...undoRef.current.slice(0, -1), {
-            tokens: [...last.tokens, res.undo_token], ids: [...new Set([...last.ids, ...transactionIds])],
+            ...last, tokens: [...last.tokens, res.undo_token], ids: [...new Set([...last.ids, ...transactionIds])],
           }]
           setUndoCount(undoRef.current.length)
         } else {
@@ -769,7 +821,12 @@ export default function ReviewQueue() {
   }
 
   if (loading) {
-    return <div className="flex items-center justify-center h-full text-[#94a3b8]">Getting your review list ready…</div>
+    return (
+      <Page>
+        <PageHeader title="Teach Me" />
+        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your review list ready…</p>
+      </Page>
+    )
   }
 
   const propagateDialog = propagate && (
@@ -783,10 +840,12 @@ export default function ReviewQueue() {
 
   if (outOfCards && loadError) {
     return (
-      <div className="max-w-3xl mx-auto w-full px-4 py-10">
+      <Page>
+        <PageHeader title="Teach Me" />
         <InlineError
           what="your review list"
           error={loadError}
+          className="max-w-3xl"
           retrying={retrying}
           onRetry={async () => {
             setRetrying(true)
@@ -794,16 +853,17 @@ export default function ReviewQueue() {
             setRetrying(false)
           }}
         />
-      </div>
+      </Page>
     )
   }
 
   if (outOfCards && !verified) {
     return (
-      <div className="flex items-center justify-center h-full text-[#94a3b8]">
+      <Page>
         {propagateDialog}
-        Checking for anything left…
-      </div>
+        <PageHeader title="Teach Me" />
+        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Checking for anything left…</p>
+      </Page>
     )
   }
 
@@ -813,86 +873,93 @@ export default function ReviewQueue() {
     const awayAll = snoozedCount
     const setAside = (
       snoozedCount > 0 && (
-        <button
-          onClick={restoreSnoozed}
-          className="text-sm text-[#a5b4fc] hover:text-[#c7d2fe] underline underline-offset-2 transition-colors"
-        >
+        <Button variant="ghost" onClick={restoreSnoozed}>
           Review {snoozedCount === 1 ? 'it' : 'them'} again
-        </button>
+        </Button>
       )
     )
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-6">
+      <Page>
         {propagateDialog}
-        {!hasTransactions ? (
-          <>
-            <h2 className="text-lg font-semibold text-[#e2e8f0]">Nothing to sort yet</h2>
-            <p className="text-sm text-[#94a3b8] max-w-sm">
-              Once you add a statement, any payment that needs a decision shows up here, one card at a time.
-            </p>
-            <Link
-              to="/upload"
-              className="rounded-lg bg-[#4f46e5] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            >
-              Add a statement
-            </Link>
-          </>
-        ) : snoozedCount > 0 ? (
-          <>
-            <h2 className="text-lg font-semibold text-[#e2e8f0]">
-              {snoozedCount} {snoozedCount === 1 ? 'payment is' : 'payments are'} set aside
-            </h2>
-            <p className="text-sm text-[#94a3b8]">
-              {awayUnsorted === awayAll
-                ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still not sorted.`
-                : awayUnsorted === 0
-                  ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still unchecked.`
-                  : `You skipped ${awayAll === 1 ? 'it' : 'them'}: ${awayUnsorted} still not sorted, the rest unchecked.`}
-            </p>
-            {setAside}
-          </>
-        ) : (
-          <>
-            <div className="text-4xl">✓</div>
-            <h2 className="text-lg font-semibold text-[#e2e8f0]">You're all done!</h2>
-            <p className="text-sm text-[#94a3b8]">
-              {sortedCount > 0
-                ? `You sorted ${count(sortedCount, 'payment')}.`
-                : 'Everything is sorted. Nothing to review right now.'}
-            </p>
-            {newRules > 0 && (
-              <p className="text-sm text-[#94a3b8]">
-                {count(newRules, 'payee')} will now be sorted {newRules === 1 ? 'on its own' : 'on their own'} from here.
+        <PageHeader title="Teach Me" />
+        <Card className="flex max-w-3xl flex-col items-center gap-3 px-6 py-10 text-center">
+          {!hasTransactions ? (
+            <>
+              <h2 className="text-base font-medium text-ink">Nothing to sort yet</h2>
+              <p className="max-w-sm text-sm text-muted">
+                Once you add a statement, any payment that needs a decision shows up here, one card at a time.
               </p>
+              <Button variant="primary" as={Link} to="/upload">Add a statement</Button>
+            </>
+          ) : snoozedCount > 0 ? (
+            <>
+              <h2 className="text-base font-medium text-ink">
+                {snoozedCount} {snoozedCount === 1 ? 'payment is' : 'payments are'} set aside
+              </h2>
+              <p className="text-sm text-muted">
+                {awayUnsorted === awayAll
+                  ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still not sorted.`
+                  : awayUnsorted === 0
+                    ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still unchecked.`
+                    : `You skipped ${awayAll === 1 ? 'it' : 'them'}: ${awayUnsorted} still not sorted, the rest unchecked.`}
+              </p>
+              {setAside}
+            </>
+          ) : (
+            <>
+              <Check size={28} aria-hidden="true" className="text-positive" />
+              <h2 className="text-base font-medium text-ink">You're all done!</h2>
+              <p className="text-sm text-muted">
+                {sortedCount > 0
+                  ? `You sorted ${count(sortedCount, 'payment')}.`
+                  : 'Everything is sorted. Nothing to review right now.'}
+              </p>
+              {newRules > 0 && (
+                <p className="text-sm text-muted">
+                  {count(newRules, 'payee')} will now be sorted {newRules === 1 ? 'on its own' : 'on their own'} from here.
+                </p>
+              )}
+            </>
+          )}
+          {handled > 0 && <p className="text-xs text-muted">{statsLine(stats)}</p>}
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+            {hasTransactions && (
+              <Button variant={snoozedCount > 0 ? 'secondary' : 'primary'} as={Link} to="/dashboard">
+                Back to the Dashboard
+              </Button>
             )}
-          </>
-        )}
-        {handled > 0 && <p className="text-xs text-[#94a3b8] mt-1">{statsLine(stats)}</p>}
-        <div className="mt-2 flex items-center gap-3">
-          {hasTransactions && (
-            <Link
-              to="/dashboard"
-              className="rounded-lg bg-[#4f46e5] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            >
-              Back to the Dashboard
-            </Link>
-          )}
-          {undoCount > 0 && (
-            <button
-              onClick={undoLast}
-              disabled={saving}
-              className="flex items-center gap-2 text-sm text-[#94a3b8] hover:text-[#e2e8f0] border border-[#2d3148] px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <Undo2 size={15} /> Undo <kbd className="text-[10px]">{keyLabel(TEACH_ME_KEYS.undo)}</kbd>
-            </button>
-          )}
-        </div>
-      </div>
+            {undoCount > 0 && (
+              <Button icon={Undo2} onClick={undoLast} disabled={saving}>
+                Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
+              </Button>
+            )}
+            {done.length > 0 && (
+              <Button variant="ghost" onClick={() => setViewId(done.at(-1).item.transaction_id)}>
+                Look back at your answers
+              </Button>
+            )}
+          </div>
+        </Card>
+      </Page>
     )
   }
 
   const total = handled + queue.length
-  const groupSize = groupFromHere().length
+  const groupSize = looking ? 0 : groupFromHere().length
+  const answerIndex = looking ? undoRef.current.findIndex(e => e.ids.includes(current.transaction_id)) : -1
+  const answerEntry = answerIndex >= 0 ? undoRef.current[answerIndex] : null
+  const retain = counts.undo_retain_days != null
+    ? { days: counts.undo_retain_days, answers: counts.undo_retain_answers } : null
+  const changePending = !!looking && !answerEntry && awaitingToken.has(current.transaction_id)
+  const answered = looking && {
+    text: looking.outcome === 'skipped'
+      ? 'You set this aside for later.'
+      : looking.outcome === 'paired'
+        ? looking.label.text
+        : `You ${looking.outcome === 'confirmed' ? 'confirmed' : 'sorted this as'} ${labelOf(looking.label)}.`,
+  }
+  const jumpTo = id => { setViewId(id); setPanelOpen(false) }
+  const queuePanel = <QueuePanel entries={timeline} currentId={current.transaction_id} onJump={jumpTo} />
   const payeesLeft = new Set(queue.map(it => it.group_key)).size
   const unannotatedLeft = queue.filter(it => !it.annotation_id).length
   // The server's count of everything waiting; the list it sent may be shorter.
@@ -903,127 +970,151 @@ export default function ReviewQueue() {
   const suggestionKeys = Math.min(current.suggestions?.length ?? 0, 3)
 
   return (
-    <div className="flex flex-col h-full px-4 py-5">
+    <Page>
       {propagateDialog}
-      {sideFailures.length > 0 && (
-        <div className="max-w-3xl mx-auto w-full mb-4">
-          <InlineError
-            what={joinWords(sideFailures.map(f => f.what))}
-            error={sideFailures[0].error}
-            onRetry={loadSide}
-          />
-        </div>
-      )}
-      {/* Progress */}
-      <div className="max-w-3xl mx-auto w-full mb-5">
-        <div className="flex justify-between text-xs text-[#94a3b8] mb-1.5">
-          <span>Teach Me</span>
-          <span>{handled} / {total}</span>
-        </div>
-        <div className="h-1.5 bg-[#1e2235] rounded-full overflow-hidden">
+      <PageHeader title="Teach Me" subtitle="Each answer teaches the next statement." />
+      {/* Teach Me reads one card at a time, so the working column is narrower than the page and keeps its left edge.
+          From 1024px the queue sits beside it; below, it is a sheet. */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,48rem)_20rem] lg:items-start lg:gap-8">
+      <div className="min-w-0 max-w-3xl">
+        {sideFailures.length > 0 && (
+          <div className="mb-4">
+            <InlineError
+              what={joinWords(sideFailures.map(f => f.what))}
+              error={sideFailures[0].error}
+              onRetry={loadSide}
+            />
+          </div>
+        )}
+        {/* Progress */}
+        <div className="mb-5">
+          <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
+            <span>Progress</span>
+            <span className="flex items-center gap-3">
+              <span className="num">{handled} / {total}</span>
+              {!sideBySide && (
+                <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
+              )}
+            </span>
+          </div>
           <div
-            className="h-full bg-[#6366f1] rounded-full transition-all"
-            style={{ width: `${(handled / total) * 100}%` }}
-          />
+            role="progressbar"
+            aria-label="Teach Me progress"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={handled}
+            className="h-1.5 overflow-hidden rounded-full bg-active"
+          >
+            <div
+              className="h-full rounded-full bg-primary transition-all"
+              style={{ width: `${(handled / total) * 100}%` }}
+            />
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            {statsLine(stats)}
+            {payeesLeft > 0 && ` · ${payeesLeft} payee${payeesLeft === 1 ? '' : 's'} left`}
+            {waiting > queue.length && ` · showing the first ${queue.length} of ${waiting} waiting`}
+          </p>
         </div>
-        <p className="text-[11px] text-[#94a3b8] mt-1">
-          {statsLine(stats)}
-          {payeesLeft > 0 && ` · ${payeesLeft} payee${payeesLeft === 1 ? '' : 's'} left`}
-          {waiting > queue.length && ` · showing the first ${queue.length} of ${waiting} waiting`}
+
+        {unannotatedLeft > 0 && (
+          <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+            <p className="min-w-48 flex-1 text-sm text-ink">
+              {job != null || sorting
+                ? 'Automatic sorting is running. Payments it settles will leave this list.'
+                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'payment has' : 'payments have'} no guess yet. Pick a category for ${unannotatedLeft === 1 ? 'it' : 'each'} below${canSort ? ', or run automatic sorting.' : '.'}`}
+            </p>
+            {canSort && job == null && !sorting && (
+              <Button size="sm" icon={Sparkles} onClick={sortAutomatically}>Sort payments</Button>
+            )}
+          </Card>
+        )}
+
+        {policySuggestion && (
+          <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
+            <p className="min-w-48 flex-1 text-sm text-ink">
+              Sort small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
+              <span className="font-medium">
+                {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
+              </span>{' '}
+              automatically?
+              {policySuggestion.matches > 0 && (
+                <span className="text-muted">
+                  {' '}It would sort {count(policySuggestion.matches, 'waiting payment')} now.
+                </span>
+              )}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={createPolicy}>Yes, always</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}>Not now</Button>
+            </div>
+          </Card>
+        )}
+
+        <SortCard
+          item={current}
+          form={form}
+          setForm={setForm}
+          tree={tree}
+          chosen={chosen}
+          needsPick={needsPick}
+          saving={saving}
+          canUndo={undoCount > 0}
+          devMode={devMode}
+          groupSize={groupSize}
+          applyToGroup={applyToGroup}
+          onApplyToGroup={setApplyToGroup}
+          onChoose={choose}
+          onCreateCategory={handleCreateCategory}
+          onConfirm={() => (isDirty ? saveEdit() : confirm())}
+          onSkip={skip}
+          onUndo={undoLast}
+          cardRef={cardRef}
+          typeaheadRef={typeaheadRef}
+          position={{ index: position, total: timeline.length }}
+          onPrevious={canGoBack ? () => go(-1) : null}
+          onNext={canGoAhead ? () => go(1) : null}
+          answered={answered || null}
+          canChange={canStillUndo(undoRef.current, answerIndex, Date.now(), retain)}
+          changePending={changePending}
+          reopens={answerEntry && looking.outcome !== 'paired' ? answerEntry.ids.length - 1 : 0}
+          onChangeAnswer={changeAnswer}
+        />
+
+        <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted pointer-coarse:hidden">
+          Keyboard:
+          {suggestionKeys > 0 && (
+            <>
+              {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
+              choose ·
+            </>
+          )}
+          {!needsPick && (
+            <>
+              <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
+            </>
+          )}
+          <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
+          <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
+          <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
+          {groupSize > 1 && (
+            <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
+          )}
+          {' · '}<Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd> <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> previous, next
         </p>
       </div>
-
-      {unannotatedLeft > 0 && (
-        <div className="max-w-3xl mx-auto w-full mb-4 flex items-center gap-4 rounded-xl border border-[#2d3148] bg-[#13151f] px-5 py-3">
-          <p className="flex-1 text-sm text-[#cbd5e1]">
-            {job != null || sorting
-              ? 'Automatic sorting is running. Payments it settles will leave this list.'
-              : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'payment has' : 'payments have'} no guess yet. Pick a category for ${unannotatedLeft === 1 ? 'it' : 'each'} below${canSort ? ', or run automatic sorting.' : '.'}`}
-          </p>
-          {canSort && job == null && !sorting && (
-            <button
-              onClick={sortAutomatically}
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-[#2d3148] px-3 py-1.5 text-xs font-medium text-[#e2e8f0] transition-colors hover:border-[#6366f1]"
-            >
-              <Sparkles size={13} /> Sort payments
-            </button>
-          )}
-        </div>
+      {sideBySide && (
+        <aside aria-label="Queue" className="sticky top-4 hidden max-h-[calc(100cqh-2rem)] flex-col overflow-hidden rounded-panel border border-border bg-surface lg:flex">
+          <h2 className="border-b border-border px-4 py-3 text-sm font-medium text-ink">
+            Queue <span className="font-normal text-muted">({waiting} waiting)</span>
+          </h2>
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">{queuePanel}</div>
+        </aside>
       )}
-
-      {policySuggestion && (
-        <div className="max-w-3xl mx-auto w-full mb-4 bg-[#1e1b4b]/60 border border-[#4f46e5]/40 rounded-xl px-5 py-3.5 flex items-center gap-4">
-          <p className="flex-1 text-sm text-[#c7d2fe]">
-            Sort small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
-            <span className="font-semibold text-[#e0e7ff]">
-              {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
-            </span>{' '}
-            automatically?
-            {policySuggestion.matches > 0 && (
-              <span className="text-[#a5b4fc]">
-                {' '}It would sort {count(policySuggestion.matches, 'waiting payment')} now.
-              </span>
-            )}
-          </p>
-          <button
-            onClick={createPolicy}
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-[#4f46e5] text-white text-xs font-medium hover:opacity-90 transition-opacity"
-          >
-            Yes, always
-          </button>
-          <button
-            onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}
-            className="shrink-0 text-xs text-[#94a3b8] hover:text-[#e2e8f0] transition-colors"
-          >
-            Not now
-          </button>
-        </div>
-      )}
-
-      <SortCard
-        item={current}
-        form={form}
-        setForm={setForm}
-        tree={tree}
-        chosen={chosen}
-        needsPick={needsPick}
-        saving={saving}
-        canUndo={undoCount > 0}
-        devMode={devMode}
-        groupSize={groupSize}
-        applyToGroup={applyToGroup}
-        onApplyToGroup={setApplyToGroup}
-        onChoose={choose}
-        onCreateCategory={handleCreateCategory}
-        onConfirm={() => (isDirty ? saveEdit() : confirm())}
-        onSkip={skip}
-        onUndo={undoLast}
-        cardRef={cardRef}
-        typeaheadRef={typeaheadRef}
-      />
-
-      <p className="text-center text-xs text-[#94a3b8] mt-4">
-        Keyboard:
-        {suggestionKeys > 0 && (
-          <>
-            {' '}{TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => (
-              <kbd key={k} className="bg-[#1e2235] px-1.5 py-0.5 rounded mr-1">{keyLabel(k)}</kbd>
-            ))}
-            choose ·
-          </>
-        )}
-        {!needsPick && (
-          <>
-            <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.confirm)}</kbd> confirm ·
-          </>
-        )}
-        <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.skip)}</kbd> skip ·
-        <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.undo)}</kbd> undo ·
-        <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded mx-1">{keyLabel(TEACH_ME_KEYS.another)}</kbd> another category
-        {groupSize > 1 && (
-          <> · <kbd className="bg-[#1e2235] px-1.5 py-0.5 rounded">{keyLabel(TEACH_ME_KEYS.group)}</kbd> all from this payee</>
-        )}
-      </p>
-    </div>
+      </div>
+      <Drawer open={panelOpen && !sideBySide} title={`Queue (${waiting} waiting)`} onClose={() => setPanelOpen(false)}>
+        {queuePanel}
+      </Drawer>
+    </Page>
   )
 }

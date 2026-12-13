@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Lock } from 'lucide-react'
 import { api, getApiToken, setApiToken } from '../lib/api.js'
+import { Button, Card, Field, Input } from './ui'
 
 // Opt-in token gate (4.9). When the server has an api_token configured it
 // reports auth_required on /api/health (which is itself unauthenticated). If we
@@ -61,39 +62,35 @@ export default function TokenGate({ children }) {
   }
 
   if (state === 'checking') {
-    return <div className="min-h-screen bg-[#0a0b10] flex items-center justify-center text-sm text-[#94a3b8]">Loading…</div>
+    return <div role="status" className="flex min-h-dvh items-center justify-center bg-ground text-sm text-muted">Loading…</div>
   }
 
   if (state === 'locked') {
     return (
-      <div className="min-h-screen bg-[#0a0b10] flex items-center justify-center px-4">
-        <form onSubmit={submit} className="w-full max-w-sm bg-[#13151f] border border-[#2d3148] rounded-xl p-6 space-y-4">
-          <div className="flex items-center gap-2 text-[#e2e8f0]">
-            <Lock size={16} className="text-[#818cf8]" />
-            <h1 className="text-sm font-semibold">Access token required</h1>
+      <main className="flex min-h-dvh items-center justify-center bg-ground px-4">
+        <Card as="form" onSubmit={submit} className="w-full max-w-sm space-y-4">
+          <div className="flex items-center gap-2 text-ink">
+            <Lock size={16} aria-hidden="true" className="text-muted" />
+            <h1 className="text-base font-medium">Access token required</h1>
           </div>
-          <p className="text-xs text-[#94a3b8] leading-relaxed">
+          <p className="text-sm text-muted">
             This copy is protected with a shared token. Enter it to continue - it
             is stored only in this browser.
           </p>
-          <input
-            type="password"
-            autoFocus
-            value={value}
-            onChange={e => setValue(e.target.value)}
-            placeholder="Access token"
-            className="w-full bg-[#0a0b10] border border-[#2d3148] text-[#e2e8f0] px-3 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1]"
-          />
-          {error && <p className="text-xs text-[#f87171]">{error}</p>}
-          <button
-            type="submit"
-            disabled={submitting || !value.trim()}
-            className="w-full bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
-          >
+          <Field label="Access token" error={error}>
+            <Input
+              type="password"
+              autoFocus
+              value={value}
+              onChange={e => setValue(e.target.value)}
+              autoComplete="current-password"
+            />
+          </Field>
+          <Button type="submit" variant="primary" className="w-full" disabled={submitting || !value.trim()}>
             {submitting ? 'Checking…' : 'Unlock'}
-          </button>
-        </form>
-      </div>
+          </Button>
+        </Card>
+      </main>
     )
   }
 

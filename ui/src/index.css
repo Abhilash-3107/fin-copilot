@@ -1,65 +1,213 @@
 @import "tailwindcss";
 
-@theme {
-  --color-bg: #0f1117;
-  --color-surface: #13151f;
-  --color-elevated: #1a1d27;
-  --color-border: #2d3148;
-  --color-text-primary: #e2e8f0;
-  --color-text-secondary: #94a3b8;
-  --color-accent: #6366f1;
-  --color-muted: #94a3b8;
+/* The token layer.
+   Raw variables: dark on :root (the default), light under prefers-color-scheme.
+   A person who has not stated a preference gets dark. There is no toggle.
+   Colours are exposed to Tailwind by `@theme inline` below, so utilities read
+   bg-ground, bg-surface, text-ink, border-border and so on.
+   Every colour pair on these screens is checked against WCAG in src/lib/tokens.test.js. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --ground: #0b0b0c;
+  --surface: #141415;
+  --raised: #1c1c1e;
+  --active: #26262a;
+
+  /* Lines. border is a panel edge, rule a row divider, border-strong the edge of a disabled
+     button (1.5:1 on every ground), control an input border (3:1). */
+  --border: #2a2a2e;
+  --rule: #1f1f22;
+  --control: #6b6b72;
+  --border-strong: #404046;
+
+  /* Text */
+  --ink: #f2f2f3;
+  --muted: #a1a1a8;
+  --faint: #8e8e95;
+
+  /* The primary button is the inverse of the ground. */
+  --primary: #f2f2f3;
+  --on-primary: #0b0b0c;
+
+  /* The one hue: the current month's data and focus rings. */
+  --hue: #5b9bf0;
+
+  /* Status text. Money in is positive, a change in the bad direction is negative. */
+  --positive: #4ec27a;
+  --negative: #f0686c;
+  --warning: #e0a13a;
+
+  /* Charts */
+  --chart-1: #5b9bf0;
+  --chart-2: #74747c;
+  --chart-muted: #66666d;
+  --grid: #232327;
+  --axis: #8e8e95;
+
+  /* Stacking */
+  --z-sticky: 20;
+  --z-dropdown: 30;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+
+  /* Motion */
+  --duration-fast: 100ms;
+  --duration-base: 150ms;
+  --duration-slow: 200ms;
+
+  /* Elevation */
+  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.5);
+  --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.6);
+  --shadow-toast: 0 6px 24px rgb(0 0 0 / 0.5);
 }
 
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --ground: #f2f4f7;
+    --surface: #ffffff;
+    --raised: #f3f4f6;
+    --active: #e4e7ec;
+
+    --border: #e3e5e9;
+    --rule: #eef0f2;
+    --control: #80868f;
+    --border-strong: #bfc4cb;
+
+    --ink: #0a0a0a;
+    --muted: #565b63;
+    --faint: #636870;
+
+    --primary: #141414;
+    --on-primary: #ffffff;
+
+    --hue: #1d5fbf;
+
+    --positive: #1d7439;
+    --negative: #c4242a;
+    --warning: #8a5a00;
+
+    --chart-1: #1d5fbf;
+    --chart-2: #7b828c;
+    --chart-muted: #8a909a;
+    --grid: #e9ebee;
+    --axis: #636870;
+
+    --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.12);
+    --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.18);
+    --shadow-toast: 0 6px 24px rgb(0 0 0 / 0.18);
+  }
+}
+
+/* Fonts and radii. Geist is self-hosted (main.jsx imports it): the
+   app never calls a font CDN. */
+@theme {
+  --font-sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* Radius: 8 on panels, 6 on controls, full on pills. Nothing else. */
+  --radius-panel: 8px;
+  --radius-control: 6px;
+}
+
+@theme inline {
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-active: var(--active);
+  --color-border: var(--border);
+  --color-rule: var(--rule);
+  --color-control: var(--control);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-hue: var(--hue);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-warning: var(--warning);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-muted: var(--chart-muted);
+  --color-grid: var(--grid);
+  --color-axis: var(--axis);
+}
+
+/* z-index, motion and elevation are plain variables with a utility each:
+   z-modal, duration-base, shadow-dialog. */
+@utility z-sticky { z-index: var(--z-sticky); }
+@utility z-dropdown { z-index: var(--z-dropdown); }
+@utility z-drawer { z-index: var(--z-drawer); }
+@utility z-modal { z-index: var(--z-modal); }
+@utility z-toast { z-index: var(--z-toast); }
+@utility z-tooltip { z-index: var(--z-tooltip); }
+@utility duration-fast { transition-duration: var(--duration-fast); }
+@utility duration-base { transition-duration: var(--duration-base); }
+@utility duration-slow { transition-duration: var(--duration-slow); }
+@utility shadow-popover { box-shadow: var(--shadow-popover); }
+@utility shadow-dialog { box-shadow: var(--shadow-dialog); }
+@utility shadow-toast { box-shadow: var(--shadow-toast); }
+
+/* Figures: tabular, so a column of amounts lines up. */
+@utility num { font-variant-numeric: tabular-nums; }
+
+/* Root size is 16px (the browser default), so Tailwind's rem sizes mean what they say. */
 html, body {
-  background: #0f1117;
-  color: #e2e8f0;
-  font-size: 14px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: #0f1117; }
-::-webkit-scrollbar-thumb { background: #2d3148; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #3d4158; }
+/* One focus ring for every control that does not draw its own. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--hue);
+    outline-offset: 2px;
+  }
 
-/* Numeric tabular figures for amounts */
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+  /* Tailwind's reset draws a placeholder as the text colour at half strength, which
+     fails 4.5:1. Muted passes on every surface. */
+  ::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
 }
 
-/* Fade in animation for toasts */
+/* Animations run only when the person has not asked for less motion. */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.animate-fade-in {
-  animation: fadeIn 150ms ease forwards;
-}
 
-/* Slide in from right for panels */
 @keyframes slideIn {
   from { transform: translateX(100%); }
   to   { transform: translateX(0); }
 }
-.animate-slide-in {
-  animation: slideIn 200ms ease forwards;
+
+@keyframes slideInLeft {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(0); }
 }
 
-/* Tooltip fade-in. Opacity only: the tooltip is placed with an inline transform,
-   and an animated transform would replace it and push the tooltip off its anchor. */
+/* Opacity only: the tooltip is placed with an inline transform, and an animated
+   transform would replace it and push the tooltip off its anchor. */
 @keyframes tooltipIn {
   from { opacity: 0; }
   to   { opacity: 1; }
-}
-.animate-tooltip-in {
-  animation: tooltipIn 150ms ease forwards;
 }
 
 /* Indeterminate progress sweep (job started, batch not yet counted) */
@@ -67,6 +215,40 @@ html, body {
   0%   { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
-.animate-progress-indeterminate {
-  animation: progressIndeterminate 1.1s ease-in-out infinite;
+
+/* Tailwind's own spinner and pulse are decorative on top of a label or a changed icon,
+   so a person who asked for less motion gets them still, not slower. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-fade-in {
+    animation: fadeIn var(--duration-base) ease forwards;
+  }
+  .animate-slide-in {
+    animation: slideIn var(--duration-slow) ease forwards;
+  }
+  /* The kit's drawers slide in without a fill, so no transform stays on the panel once it
+     has arrived (a fixed tooltip inside it would otherwise be placed against the panel). */
+  .animate-drawer-right {
+    animation: slideIn var(--duration-slow) ease;
+  }
+  .animate-drawer-left {
+    animation: slideInLeft var(--duration-slow) ease;
+  }
+  .animate-tooltip-in {
+    animation: tooltipIn var(--duration-base) ease forwards;
+  }
+  /* The kit's dialogs and toasts fade in. Opacity only: a transform left on a dialog by an
+     animation's fill would make it the containing block of a fixed tooltip inside it. */
+  .animate-fade {
+    animation: tooltipIn var(--duration-base) ease forwards;
+  }
+  .animate-progress-indeterminate {
+    animation: progressIndeterminate 1.1s ease-in-out infinite;
+  }
 }

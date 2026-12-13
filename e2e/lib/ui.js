@@ -28,13 +28,14 @@ export async function figureNear(page, label) {
 
 /**
  * The card under a heading: the nearest ancestor of the heading's text that
- * holds a table or a list. `heading` is a string or a regular expression.
+ * holds a table or a list. A card is a div or, when it is a labelled region, a
+ * section. `heading` is a string or a regular expression.
  */
 export function sectionOf(page, heading) {
   return page
     .getByText(heading)
     .first()
-    .locator('xpath=ancestor::div[.//table or .//ul][1]')
+    .locator('xpath=ancestor::*[self::div or self::section][.//table or .//ul][1]')
 }
 
 /**
@@ -109,7 +110,7 @@ export const PERIOD_WORDS = new RegExp(
 /** Open Settings on one of its tabs. The tab names match whole, so "Data" is not "Remove sample data". */
 export async function openSettingsTab(page, name) {
   await open(page, '/settings')
-  await page.getByRole('button', { name, exact: true }).click()
+  await page.getByRole('tab', { name, exact: true }).click()
 }
 
 // What a leak looks like: a rupee amount (the minus may come before the rupee
@@ -152,6 +153,8 @@ export async function moneyLeaks(page, allow = {}) {
         if (!value) continue
         const name = nameOf(el)
         if (fields.some((f) => name.startsWith(f))) continue
+        // A field the page has blurred as a hidden figure is masked, as a figure in the text is.
+        if (el.closest('[data-privacy-mask]') && getComputedStyle(el).filter.includes('blur')) continue
         if (el.type === 'number' || /₹\s*[-−]?\d/.test(value)) fieldLeaks.push(`field "${name || el.type}": ${value}`)
       }
 
@@ -207,12 +210,35 @@ export async function skipToPayment(page, pattern) {
 }
 
 /**
- * Open a row's "More" menu. The menu closes when the page scrolls under it, so a button
- * that Playwright has to scroll into view is brought into view first and the scroll's own
- * events are let through before the click.
+ * Follow a link in the main navigation. From 1024px it is a rail that is always there;
+ * below that it is a drawer, so it is opened first (and closes itself on the route change).
  */
-export async function openMenu(menuButton) {
-  await menuButton.scrollIntoViewIfNeeded()
-  await menuButton.page().evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  await menuButton.click()
+export async function goTo(page, name) {
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  if (!(await nav.isVisible())) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+    await expect(nav).toBeVisible()
+  }
+  await nav.getByRole('link', { name, exact: true }).click()
+}
+
+/**
+ * Run `fn` with the Transactions filters in reach, and give it where to look for them. From
+ * 1280px they sit in the bar above the list, so `fn` gets the page. Below that they sit in the
+ * Filters sheet (the search, account and period stay on the bar from 1024px, and the sheet holds
+ * every filter too), so the sheet is opened for `fn` and closed again after it: the page behind an
+ * open sheet is inert, and a journey goes on to read the list.
+ */
+export async function withFilters(page, fn) {
+  const trigger = page.getByRole('button', { name: /^Filters/ })
+  if (!(await trigger.isVisible())) return fn(page)
+  await trigger.click()
+  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  await expect(sheet).toBeVisible()
+  try {
+    return await fn(sheet)
+  } finally {
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    await expect(sheet).toBeHidden()
+  }
 }

@@ -86,9 +86,9 @@ class TestMachineGuess:
     @pytest.mark.parametrize(
         ("source", "reason"),
         [
-            ("llm", "AI guess, 68% sure"),
-            ("model", "AI guess, 68% sure"),
-            ("rag_prompted", "AI guess, 68% sure"),
+            ("llm", "Best match for this kind of payment"),
+            ("model", "Best match for this kind of payment"),
+            ("rag_prompted", "Best match for this kind of payment"),
             ("rag_direct", "Similar to past payments"),
             ("learned_rule", "Remembered payee"),
             ("policy", "Your rule for small payments"),
@@ -256,3 +256,211 @@ class TestPayeeAndNote:
         conn.commit()
         [item] = client.get("/api/annotations/review-queue").json()
         assert item["note"] is None
+
+
+def _donors(n, category, source="manual", **extra):
+    return [{"transaction_id": f"d{i}", "category": category, "source": source, "distance": 0.1,
+             "similarity": 0.9} | extra for i in range(n)]
+
+
+class TestWhy:
+    """A plain-language `why` per suggested answer, read from the stored trace.
+    Never an error: a missing or malformed trace just has no `why`."""
+
+    @staticmethod
+    def _why(client, conn, trace, source="llm", label="Shopping", sub=None):
+        import json
+
+        _pay(conn, "q", "CHAI WALA", label, sub=sub, source=source, confidence=0.6)
+        raw = trace if isinstance(trace, str) or trace is None else json.dumps(trace)
+        conn.execute("UPDATE annotations SET reasoning = ? WHERE transaction_id = 'q'", (raw,))
+        conn.commit()
+        return _suggestions(client)[0].get("why")
+
+    def test_the_models_own_reasoning_is_trimmed_to_two_sentences(self, client, conn):
+        text = "It is a tea stall. Small amount paid by UPI. Tea is a food purchase. More words here."
+        why = self._why(client, conn, {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": text})
+        assert why == "It is a tea stall. Small amount paid by UPI."
+
+    def test_a_long_reasoning_is_cut_at_a_word(self, client, conn):
+        text = "word " * 100
+        why = self._why(client, conn, {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": text})
+        assert len(why) <= 243 and why.endswith("...")
+
+    def test_neighbours_make_a_sentence_when_the_model_gave_none(self, client, conn):
+        why = self._why(client, conn, {"stage": "rag_direct", "final_confidence": 0.9, "neighbours": _donors(4, "Food & Dining")},
+                        source="rag_direct", label="Food & Dining", sub="Delivery")
+        assert why == "4 similar payments you sorted went under Food & Dining."
+
+    def test_one_neighbour_reads_in_the_singular(self, client, conn):
+        why = self._why(client, conn, {"stage": "rag_direct", "final_confidence": 0.9, "neighbours": _donors(1, "Shopping")},
+                        source="rag_direct")
+        assert why == "1 similar payment you sorted went under Shopping."
+
+    def test_the_counterparty_prior_makes_a_sentence(self, client, conn):
+        trace = {"stage": "rag_prompted", "final_confidence": 0.7, "counterparty_prior_category": "Shopping",
+                 "counterparty_prior_n": 5, "counterparty_prior_probability": 0.8}
+        why = self._why(client, conn, trace, source="rag_prompted")
+        assert why == "Your 5 earlier payments to CHAI WALA were mostly Shopping."
+
+    def test_a_prior_for_another_category_says_nothing(self, client, conn):
+        trace = {"stage": "llm", "final_confidence": 0.7, "counterparty_prior_category": "Health", "counterparty_prior_n": 5}
+        assert self._why(client, conn, trace) is None
+
+    @pytest.mark.parametrize(
+        ("stage", "source", "text"),
+        [
+            ("learned_rule", "learned_rule", "You have sorted this payee this way before."),
+            ("rule", "rule", "Matches one of the built-in payee patterns."),
+            ("user_rule", "user_rule", "Matches a rule you wrote."),
+        ],
+    )
+    def test_rule_stages_use_plain_wording(self, client, conn, stage, source, text):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        item = {"category": "Shopping", "subcategory": None}
+        assert why_from_trace({"stage": stage, "final_confidence": 1.0}, item) == text
+
+    def test_an_llm_trace_with_nothing_to_say_has_no_why(self, client, conn):
+        assert self._why(client, conn, {"stage": "llm", "final_confidence": 0.5}) is None
+
+    @pytest.mark.parametrize("trace", [None, "", "not json", "[1, 2]", "7", '{"stage": 3}', '{"llm_reasoning": 5}', "{}"])
+    def test_a_missing_or_malformed_trace_has_no_why_and_no_error(self, client, conn, trace):
+        assert self._why(client, conn, trace) is None
+
+    def test_a_blank_reasoning_falls_through_to_the_next_source(self, client, conn):
+        trace = {"stage": "rag_direct", "final_confidence": 0.9, "llm_reasoning": "   ", "neighbours": _donors(3, "Shopping")}
+        assert self._why(client, conn, trace, source="rag_direct").startswith("3 similar payments")
+
+    def test_the_why_never_names_a_stage_or_a_percentage(self, client, conn):
+        trace = {"stage": "rag_prompted", "final_confidence": 0.62, "neighbours": _donors(3, "Shopping"), "best_similarity": 0.93}
+        why = self._why(client, conn, trace, source="rag_prompted")
+        assert "%" not in why and "rag" not in why.lower() and "llm" not in why.lower()
+
+    def test_the_why_is_available_with_dev_mode_off(self, client, conn):
+        from finance_copilot.db.queries.app_settings import get_dev_mode
+
+        assert get_dev_mode(conn) is False
+        trace = {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": "Tea stall."}
+        assert self._why(client, conn, trace) == "Tea stall."
+
+    def test_only_the_cards_own_guess_carries_a_why(self, client, conn):
+        _history(conn, "CHAI WALA", "Health", 3)
+        self._why(client, conn, {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": "Tea stall."})
+        got = _suggestions(client)
+        assert [("why" in s) for s in got] == [False, True]
+
+    def test_guess_reasons_carry_no_percentage_or_stage_name(self):
+        from finance_copilot.pipeline.suggestions import _guess_reason
+
+        for source in ("llm", "model", "rag_prompted", "rag_direct", "learned_rule", "policy", "user_rule", "imported", "x"):
+            reason = _guess_reason({"source": source, "confidence": 0.62})
+            assert "%" not in reason and "AI guess" not in reason and "RAG" not in reason
+
+
+class TestWhyFiltersTheModelsWords:
+    """The model's free text reaches the card only as clean sentences."""
+
+    ITEM = {"category": "Food & Dining", "subcategory": "Food Delivery", "payee": "SWIGGY"}
+
+    @staticmethod
+    def _llm(text, **extra):
+        return {"stage": "llm", "final_confidence": 0.6, "llm_reasoning": text} | extra
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "The amount of Rs. 450.50 to Swiggy suggests food delivery.",
+            "Paid 1,250.00 via UPI to ZOMATO LTD (confidence 0.85).",
+            "Exact merchant match, unambiguous category (0.95). Matches the provided examples.",
+            "The transaction UPI/BUNDL TECH/412345678901/Payment from Ph is Swiggy's legal entity.",
+            "Based on the retrieved similar transactions, the majority is Food.",
+            "The embedding score is high. The prompt said so. The model agrees. A neighbour matched. RAG and LLM agree.",
+            "Costs 95% less. Priced at \u20b9300.",
+            "It is a tea stall that was cut off in the mid...",
+        ],
+    )
+    def test_a_sentence_with_a_number_or_machinery_never_reaches_the_card(self, text):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        assert why_from_trace(self._llm(text), self.ITEM) is None
+
+    def test_a_clean_sentence_survives_beside_a_dirty_one(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        text = "Swiggy is a food delivery app. The amount was Rs. 450 (confidence 0.8). Orders are meals."
+        assert why_from_trace(self._llm(text), self.ITEM) == "Swiggy is a food delivery app. Orders are meals."
+
+    def test_abbreviations_do_not_split_a_sentence(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        text = "The payee is a v. common merchant i.e. a cafe. It sells coffee. Third sentence here."
+        assert why_from_trace(self._llm(text), self.ITEM) == "The payee is a v. common merchant i.e. a cafe. It sells coffee."
+
+    def test_a_cut_last_sentence_is_dropped(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        text = "Swiggy delivers food. It is a popular app and the order was placed late at ni..."
+        assert why_from_trace(self._llm(text), self.ITEM) == "Swiggy delivers food."
+
+    def test_nothing_clean_falls_back_to_the_trace_built_sentence(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        trace = self._llm("Paid 450 to Swiggy.", neighbours=_donors(2, "Food & Dining"))
+        assert why_from_trace(trace, self.ITEM) == "2 similar payments you sorted went under Food & Dining."
+
+    def test_model_words_are_skipped_when_a_gate_rewrote_the_label(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        item = {"category": "Transfers", "subcategory": "Peer Transfer"}
+        trace = self._llm("Payment to a person with the same name, so a self transfer.",
+                          caps_applied=["self_transfer_unverified"], calibration_bucket="llm/Self Transfers")
+        assert why_from_trace(trace, item) is None
+
+    def test_model_words_are_skipped_when_the_shown_category_is_not_the_models(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        trace = self._llm("It is a hospital bill.", calibration_bucket="llm/Health")
+        assert why_from_trace(trace, self.ITEM) is None
+        ok = self._llm("It is a food order.", calibration_bucket="llm/Food & Dining")
+        assert why_from_trace(ok, self.ITEM) == "It is a food order."
+
+    def test_only_the_users_own_agreeing_neighbours_are_counted(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        neighbours = [
+            *_donors(1, "Food & Dining"),
+            {"transaction_id": "b", "category": "Shopping", "source": "manual", "distance": .1, "similarity": .9},
+            {"transaction_id": "c", "category": "Food & Dining", "source": "llm", "distance": .1, "similarity": .9},
+            {"transaction_id": "e", "category": "Food & Dining", "source": "manual", "distance": .5, "similarity": .5,
+             "below_floor": True},
+        ]
+        trace = {"stage": "rag_direct", "final_confidence": 0.4, "neighbours": neighbours}
+        assert why_from_trace(trace, self.ITEM) == "1 similar payment you sorted went under Food & Dining."
+
+    def test_without_a_counted_neighbour_the_next_sentence_kind_is_used(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        trace = {"stage": "rag_direct", "final_confidence": 0.4, "evidence_count": 4,
+                 "neighbours": _donors(3, "Shopping") + _donors(1, "Food & Dining", source="llm"),
+                 "counterparty_prior_category": "Food & Dining", "counterparty_prior_n": 3}
+        assert why_from_trace(trace, self.ITEM) == "Your 3 earlier payments to SWIGGY were mostly Food & Dining."
+
+    def test_a_subcategory_is_named_only_when_every_donor_carries_it(self):
+        from finance_copilot.pipeline.suggestions import why_from_trace
+
+        item = self.ITEM
+        yes = {"stage": "rag_direct", "final_confidence": .9,
+               "neighbours": _donors(2, "Food & Dining", subcategory="Food Delivery")}
+        assert why_from_trace(yes, item) == "2 similar payments you sorted went under Food & Dining > Food Delivery."
+
+
+class TestWhyDoesNotRepeatTheReason:
+    @pytest.mark.parametrize("source", ["learned_rule"])
+    def test_a_rule_card_shows_no_why_beside_its_reason(self, client, conn, source):
+        got = TestWhy._why(client, conn, {"stage": source, "final_confidence": 1.0}, source=source)
+        assert got is None
+
+    def test_a_built_in_rule_card_keeps_its_why(self, client, conn):
+        got = TestWhy._why(client, conn, {"stage": "rule", "final_confidence": 1.0}, source="rule")
+        assert got == "Matches one of the built-in payee patterns."
