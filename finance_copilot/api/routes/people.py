@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.db.connection import write_transaction
+from finance_copilot.db.queries.groups import person_balances
 from finance_copilot.db.queries.people import (
     create_person,
     delete_person,
@@ -73,13 +74,18 @@ def create(body: PersonCreate, conn: sqlite3.Connection = Depends(get_db)):
 
 @router.get("")
 def list_all(q: str = "", conn: sqlite3.Connection = Depends(get_db)):
-    """List people (optionally name/upi-filtered), each with match count and net
-    sent/received computed from the transactions their match-token matches."""
+    """List people (optionally name/upi-filtered), each with their one balance
+    (what they owe you, negative when you owe them) and its per-group parts, plus
+    match count and sent/received over the transactions their match-token matches."""
     people = search_people(conn, q) if q else list_people(conn)
     stats = people_transaction_stats(conn)
-    empty = {"matched": 0, "sent": 0, "received": 0, "net": 0}
+    balances = person_balances(conn)
+    empty = {"matched": 0, "sent": 0, "received": 0}
     for p in people:
         p["stats"] = stats.get(p["id"], empty)
+        owed = balances.get(p["id"])
+        p["balance"] = owed["balance"] if owed else 0
+        p["balance_by_group"] = owed["by_group"] if owed else []
     return people
 
 

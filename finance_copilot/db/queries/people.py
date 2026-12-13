@@ -170,9 +170,9 @@ def matched_transaction_ids(conn: sqlite3.Connection, token: str) -> list[str]:
 def people_transaction_stats(conn: sqlite3.Connection) -> dict[str, dict]:
     """Per-person match count and net sent/received over all transactions.
 
-    Returns {person_id: {matched, sent, received, net}}. `sent` is money that
+    Returns {person_id: {matched, sent, received}}. `sent` is money that
     left the account to this person (debits), `received` is money that came from
-    them (credits); net = received - sent. People with no match token, or whose
+    them (credits). They are context, not a balance: the balance is groups.person_balances. People with no match token, or whose
     token matches nothing, get zeroes.
     """
     people = list_people(conn)
@@ -203,6 +203,5 @@ def people_transaction_stats(conn: sqlite3.Connection) -> dict[str, dict]:
                         acc["received"] += r["amount"]
         acc["sent"] = round(acc["sent"], 2)
         acc["received"] = round(acc["received"], 2)
-        acc["net"] = round(acc["received"] - acc["sent"], 2)
         stats[p["id"]] = acc
     return stats
