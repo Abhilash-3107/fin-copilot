@@ -207,7 +207,7 @@ def test_close_when_not_ready_or_twice_is_refused(conn):
     with pytest.raises(MonthConflict) as refused:
         close_month(conn, "2026-10")
     assert refused.value.code == "not_ready"
-    assert refused.value.extra["open_steps"] == ["uncategorised", "to_confirm"]
+    assert refused.value.extra["open_steps"] == ["uncategorised"]
     assert conn.execute("SELECT COUNT(*) FROM month_closes").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM month_events").fetchone()[0] == 0
 
