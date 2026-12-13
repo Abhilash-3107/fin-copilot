@@ -51,6 +51,8 @@ export default function CategoryTypeahead({
     const at = name ? -1 : choices.findIndex(c => c.kind === 'pick' && isChosen(c.option))
     setActive(Math.max(at, 0))
     setListOpen(true)
+    // On a touch screen the field may sit low on the card: bring it to the top so the list has room below it.
+    if (window.matchMedia?.('(pointer: coarse)').matches) input.current?.scrollIntoView?.({ block: 'start' })
   }
 
   function setInput(node) {
@@ -177,7 +179,7 @@ export default function CategoryTypeahead({
           id={listId}
           role="listbox"
           aria-label={grouped ? 'All categories' : 'Matching categories'}
-          className="absolute z-dropdown left-0 right-0 mt-1 max-h-72 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
+          className="absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
         >
           {groups
             ? groups.map(group => (
