@@ -19,7 +19,6 @@ import { Page, Skeleton } from './components/ui'
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
 const Transactions = lazy(() => import('./pages/Transactions.jsx'))
 const ReviewQueue = lazy(() => import('./pages/ReviewQueue.jsx'))
-const Groups = lazy(() => import('./pages/Groups.jsx'))
 const People = lazy(() => import('./pages/People.jsx'))
 const Upload = lazy(() => import('./pages/Upload.jsx'))
 const Insights = lazy(() => import('./pages/Insights.jsx'))
@@ -51,8 +50,8 @@ export default function App() {
             <Route path="month" element={<Suspense fallback={<PageFallback />}><Dashboard /></Suspense>} />
             <Route path="ledger" element={<Suspense fallback={<PageFallback />}><Transactions /></Suspense>} />
             <Route path="sort" element={<Suspense fallback={<PageFallback />}><ReviewQueue /></Suspense>} />
-            <Route path="groups" element={<Suspense fallback={<PageFallback />}><Groups /></Suspense>} />
             <Route path="people" element={<Suspense fallback={<PageFallback />}><People /></Suspense>} />
+            <Route path="people/groups" element={<Suspense fallback={<PageFallback />}><People view="groups" /></Suspense>} />
             <Route path="statements" element={<Suspense fallback={<PageFallback />}><Upload /></Suspense>} />
             <Route path="insights" element={<Suspense fallback={<PageFallback />}><Insights /></Suspense>} />
             <Route path="settings/:view?" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />

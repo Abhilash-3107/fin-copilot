@@ -6,6 +6,7 @@ import { formatDateRange } from '../lib/dates.js'
 import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import Amount from './Amount.jsx'
+import { Money } from './Balance.jsx'
 import PeoplePicker from './PeoplePicker.jsx'
 import TagInput from './TagInput.jsx'
 import { Button, Card, IconButton, InlineError, Input, Pill, SearchInput, Select, Skeleton } from './ui'
@@ -96,10 +97,6 @@ function RemoveMemberButton({ member, onRemove }) {
   return <IconButton icon={Trash2} variant="danger" size="sm" label={`Remove ${member.payee} from group`} onClick={onRemove} />
 }
 
-function Money({ value }) {
-  return <Amount value={value} decimals={Number.isInteger(value) ? 0 : 2} />
-}
-
 // What is still owed, as the header's second line. Balances with opposite signs
 // belong to different people, so the two sides are totalled separately and never
 // cancel against each other. Money owed to you reads as money in; a debt is
@@ -144,7 +141,8 @@ function SettleUp({ settleUp, hasPeople }) {
   }
   return (
     <div className={frame}>
-      <h3 className="mb-2 text-sm font-medium text-ink">Settle up</h3>
+      <h3 className="text-sm font-medium text-ink">Settle up</h3>
+      <p className="mb-2 text-xs text-muted">This group's part of each person's balance. Their balance on People adds up every group.</p>
       <div className="flex flex-wrap gap-2">
         {settleUp.map(s => {
           const owesYou = s.net > 0
@@ -152,7 +150,7 @@ function SettleUp({ settleUp, hasPeople }) {
             <div key={s.person} className="flex items-center gap-2 rounded-control border border-border bg-surface px-2.5 py-1">
               <span className="text-sm text-ink">{s.name ?? s.person}</span>
               <span className={cx('num text-sm', owesYou ? 'text-positive' : 'text-warning')}>
-                {owesYou ? 'owes you ' : 'you owe '}<Money value={Math.abs(s.net)} />
+                {owesYou ? 'owes you ' : 'you owe '}<Money value={Math.abs(s.net)} /> in this group
               </span>
             </div>
           )
@@ -215,9 +213,9 @@ function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
   )
 }
 
-export default function GroupCard({ group, onDelete, onUpdate }) {
+export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = false }) {
   const toast = useToast()
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultOpen)
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(false)
   const [people, setPeople] = useState([])
@@ -263,6 +261,12 @@ export default function GroupCard({ group, onDelete, onUpdate }) {
       setLoading(false)
     }
   }
+
+  // Arriving from a link (a person's balance names its groups) opens the card with its members.
+  useEffect(() => {
+    if (defaultOpen) open()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function toggle() {
     if (!expanded && !detail) open()
@@ -341,7 +345,7 @@ export default function GroupCard({ group, onDelete, onUpdate }) {
   const dateRange = formatDateRange(summary.first_date, summary.last_date)
 
   return (
-    <Card padded={false}>
+    <Card padded={false} data-group-id={group.id}>
       {/* Header / collapsed summary */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <IconButton

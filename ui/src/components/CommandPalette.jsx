@@ -24,7 +24,7 @@ const PAGES = [
   { to: '/sort', icon: ClipboardCheck, label: 'To sort' },
   { to: '/ledger', icon: List, label: 'Ledger' },
   { to: '/people', icon: Users, label: 'People' },
-  { to: '/groups', icon: Layers, label: 'Groups' },
+  { to: '/people/groups', icon: Layers, label: 'Groups' },
   { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/insights', icon: BarChart2, label: 'Money Map' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
@@ -164,7 +164,7 @@ function Palette({ onClose }) {
       icon: Layers,
       label: g.name,
       meta: 'group',
-      run: () => navigate('/groups'),
+      run: () => navigate(`/people/groups?group=${encodeURIComponent(g.id)}`),
     }))
 
     return [...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches]
