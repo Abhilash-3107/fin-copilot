@@ -28,7 +28,7 @@ from finance_copilot.db.queries.accounts import (
 from finance_copilot.db.queries.annotations import sorted_counts_by_statement
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.embeddings import delete_embeddings
-from finance_copilot.db.queries.months import ids_touching_closed, refuse_closed_payments
+from finance_copilot.db.queries.months import refuse_closed_payments
 from finance_copilot.db.queries.transactions import (
     delete_payments,
     list_transactions,
@@ -403,6 +403,14 @@ def patch_statement(
         ).fetchone()
         if not statement:
             raise HTTPException(status_code=404, detail="Statement not found")
+        if body.new_account or statement["account_id"] != body.account_id:
+            # Which account a payment is in decides which payments are transfers between
+            # accounts, so a move reaches the pairs of a closed month: refused, like delete.
+            refuse_closed_payments(
+                conn,
+                [r[0] for r in conn.execute("SELECT id FROM transactions WHERE statement_id = ?", (statement_id,))],
+                action="move this statement", with_partners=True,
+            )
         if body.new_account:
             siblings = conn.execute(
                 "SELECT COUNT(*) FROM statements WHERE account_id = ?", (statement["account_id"],)
@@ -433,10 +441,6 @@ def patch_statement(
             # duplicates go (after their work moves over), and a statement left
             # with no payments goes too.
             duplicates = payments_account_already_has(conn, statement_id, target)
-            # A copy in a closed month (or one the closed month's pairs and links reach) stays
-            # where it is: the month's figures are frozen, and moving a statement changes none.
-            frozen = ids_touching_closed(conn, [i for pair in duplicates for i in pair])
-            duplicates = [(dup, kept) for dup, kept in duplicates if dup not in frozen and kept not in frozen]
             already_there = len(duplicates)
             if duplicates:
                 # What the user did to the duplicates goes onto the account's own
