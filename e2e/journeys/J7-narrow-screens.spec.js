@@ -161,9 +161,11 @@ test.describe('J7 narrow screens', () => {
   // window to each width, so the three widths a laptop and a monitor have are all held.
   const rowOf = async (controls) => Promise.all(controls.map(async (control) => Math.round((await control.boundingBox()).y)))
 
-  test('the ledger filters sit on one row at 1440, 1366 and 1280', async ({ page }) => {
+  test('the ledger filters sit on one row at 1440, 1366 and 1280, with and without the source filter', async ({ page, app }) => {
     test.skip(page.viewportSize().width < 1440, 'the filters live in a sheet below 1024 and the desktop project covers the wide widths')
-    for (const width of [1440, 1366, 1280]) {
+    // The source filter is dev mode only: the widest bar (dev mode on) and the usual one (off) both keep to one row.
+    for (const [width, devMode] of [1440, 1366, 1280].flatMap((w) => [[w, true], [w, false]])) {
+      await app.api.put('/config', { dev_mode: devMode })
       await page.setViewportSize({ width, height: 900 })
       await open(page, '/transactions')
       const controls = [
@@ -172,11 +174,12 @@ test.describe('J7 narrow screens', () => {
         page.getByRole('combobox', { name: 'Period' }),
         page.getByLabel('Minimum amount'),
         page.getByLabel('Maximum amount'),
-        page.getByRole('button', { name: 'Source' }),
+        ...(devMode ? [page.getByRole('button', { name: 'Source' })] : []),
         page.getByRole('button', { name: 'Category' }),
         page.getByRole('button', { name: 'Refresh' }),
       ]
-      await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} the filter controls start on one line`).toBe(1)
+      if (!devMode) await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
+      await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} (dev mode ${devMode ? 'on' : 'off'}) the filter controls start on one line`).toBe(1)
       // Nothing else of the bar hangs below them: the next thing is the table.
       const bottom = await page.getByRole('button', { name: 'Category' }).boundingBox()
       const table = await page.getByRole('table', { name: 'Transactions' }).boundingBox()
@@ -190,7 +193,8 @@ test.describe('J7 narrow screens', () => {
 
   // From 1024 to 1279 the bar has room for the search, the account, the period and a button for the
   // rest: the amount range, the sources and the categories move into the same sheet a tablet has.
-  test('between 1024 and 1279 the ledger filters keep one row and the rest are in the sheet', async ({ page }) => {
+  test('between 1024 and 1279 the ledger filters keep one row and the rest are in the sheet', async ({ page, app }) => {
+    await app.api.put('/config', { dev_mode: true }) // so the sheet's Source filter is there to find
     test.skip(page.viewportSize().width < 1440, 'the desktop project resizes its window to a laptop width')
     for (const width of [1024, 1100, 1279]) {
       await page.setViewportSize({ width, height: 900 })
