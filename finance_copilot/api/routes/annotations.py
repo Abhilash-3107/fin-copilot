@@ -34,7 +34,11 @@ from finance_copilot.db.queries.categories import (
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
-from finance_copilot.db.queries.months import ids_touching_closed, refuse_closed_payments
+from finance_copilot.db.queries.months import (
+    closed_months_among,
+    ids_touching_closed,
+    refuse_closed_payments,
+)
 from finance_copilot.db.queries.payee import payee_labels, with_payee
 from finance_copilot.db.queries.review_undo import (
     RETAIN_ANSWERS,
@@ -517,12 +521,17 @@ def patch_annotation(
         raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
 
     patch = _patch_from_body(conn, existing, body)
-    # An edit form sends the label it shows. When that is the label already stored, it
-    # is not a decision about the category: leave the label columns out so only the words
-    # change (and a closed month, whose label is locked, accepts it).
+    # An edit form sends the label it shows. When that is the label already stored it is no
+    # change to the category. On an open month saving it still counts as the user's decision
+    # (source becomes manual, as before). On a closed month the label is locked, so only the
+    # words go through and the source stays.
     if all(patch.get(f, existing.get(f)) == existing.get(f) for f in ("category", "subcategory")):
-        for column in ("category", "subcategory", "category_id", "subcategory_id"):
-            patch.pop(column, None)
+        if any(k in patch for k in ("category", "subcategory")) and closed_months_among(
+            conn, [r[0] for r in conn.execute(
+                "SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = ?", (existing["transaction_id"],))]
+        ):
+            for column in ("category", "subcategory", "category_id", "subcategory_id"):
+                patch.pop(column, None)
     if patch:
         _apply_correction(conn, existing, patch, decision=bool(set(patch) - {"merchant", "tags"}))
         conn.commit()
