@@ -111,6 +111,7 @@ function stubGet(queue) {
     if (path === '/annotations/review-queue/counts') {
       return Promise.resolve({
         unsorted: waiting ?? 0, guesses: 0, set_aside: snoozed, set_aside_unsorted: snoozedUnsorted ?? snoozed,
+        undo_retain_days: 1, undo_retain_answers: 50,
       })
     }
     if (path === '/transactions?limit=1') return Promise.resolve(anyTransactions ? [{ id: 't' }] : [])
@@ -1813,6 +1814,41 @@ describe('going back and forward', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-s' })
     expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+  })
+
+  it('a skip whose undo token has not arrived shows Change answer disabled, then enabled', async () => {
+    let release
+    mockApi.post.mockImplementation(path => (path === '/annotations/review-queue/skip'
+      ? new Promise(resolve => { release = () => resolve({ snoozed: true, undo_token: 'tok-s' }) })
+      : Promise.resolve({ restored: [100] })))
+    stubGet(() => three())
+    await renderQueue()
+    key('s')
+    await heading('UBER')
+    key('p')
+    await heading('SWIGGY')
+    expect(screen.getByRole('button', { name: 'Change answer' })).toBeDisabled()
+    expect(screen.queryByText(/can no longer be changed/)).not.toBeInTheDocument()
+    await act(async () => { release() })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change answer' })).toBeEnabled())
+  })
+
+  it('an answer older than the server keeps it has no Change answer, and says it cannot be changed here', async () => {
+    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    stubGet(() => three())
+    await renderQueue()
+    key('Enter')
+    await heading('UBER')
+    const real = Date.now
+    Date.now = () => real() + 2 * 24 * 60 * 60 * 1000
+    try {
+      key('p')
+      await heading('SWIGGY')
+      expect(screen.queryByRole('button', { name: 'Change answer' })).not.toBeInTheDocument()
+      expect(screen.getByText(/can no longer be changed from here/)).toBeInTheDocument()
+    } finally {
+      Date.now = real
+    }
   })
 
   it('says so when the server refuses to take the answer back, and keeps showing the answer', async () => {

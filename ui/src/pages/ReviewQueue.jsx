@@ -19,6 +19,7 @@ import { isDialogOpen } from '../lib/useDialog.js'
 import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
 import { couldnt } from '../lib/errors.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
+import { canStillUndo } from '../lib/undoWindow.js'
 
 // Module-level category cache
 let _catCache = null
@@ -182,6 +183,8 @@ export default function ReviewQueue() {
   // from the render they were made in.
   const undoRef = useRef([])
   const [undoCount, setUndoCount] = useState(0)
+  // Skipped payments whose undo token has not come back yet: Change answer waits for it.
+  const [awaitingToken, setAwaitingToken] = useState(() => new Set())
   const devMode = useDevMode()
   const [propagate, setPropagate] = useState(null) // {annotationId, label, items}
   const [applying, setApplying] = useState(false)
@@ -380,7 +383,7 @@ export default function ReviewQueue() {
   }
 
   function pushUndo(entry) {
-    undoRef.current = [...undoRef.current, entry]
+    undoRef.current = [...undoRef.current, { at: Date.now(), ...entry }]
     setUndoCount(undoRef.current.length)
   }
 
@@ -464,13 +467,17 @@ export default function ReviewQueue() {
     // Persist the snooze so the skip sticks across sessions (4.15), then take
     // the set-aside count from the server. The card has already left the list;
     // if the write fails it goes back.
+    setAwaitingToken(a => new Set(a).add(item.transaction_id))
+    const arrived = () => setAwaitingToken(a => { const n = new Set(a); n.delete(item.transaction_id); return n })
     writesRef.current = writesRef.current
       .then(() => api.post('/annotations/review-queue/skip', { transaction_id: item.transaction_id }))
       .then(res => {
         if (res?.undo_token) pushUndo({ tokens: [res.undo_token], ids: [item.transaction_id] })
+        arrived()
         toast('Set aside for later', 'info', res?.undo_token ? { action: { label: 'Undo', onClick: undoLast } } : undefined)
       })
       .catch(e => {
+        arrived()
         toast(couldnt('set that aside', e), 'error')
         setOutcomes(o => without(o, [item.transaction_id]))
         setDone(d => d.filter(x => x.item.transaction_id !== item.transaction_id))
@@ -790,7 +797,7 @@ export default function ReviewQueue() {
         const last = undoRef.current.at(-1)
         if (propagate.answerToken && last?.tokens.includes(propagate.answerToken)) {
           undoRef.current = [...undoRef.current.slice(0, -1), {
-            tokens: [...last.tokens, res.undo_token], ids: [...new Set([...last.ids, ...transactionIds])],
+            ...last, tokens: [...last.tokens, res.undo_token], ids: [...new Set([...last.ids, ...transactionIds])],
           }]
           setUndoCount(undoRef.current.length)
         } else {
@@ -939,7 +946,11 @@ export default function ReviewQueue() {
 
   const total = handled + queue.length
   const groupSize = looking ? 0 : groupFromHere().length
-  const answerEntry = looking ? undoRef.current.find(e => e.ids.includes(current.transaction_id)) : null
+  const answerIndex = looking ? undoRef.current.findIndex(e => e.ids.includes(current.transaction_id)) : -1
+  const answerEntry = answerIndex >= 0 ? undoRef.current[answerIndex] : null
+  const retain = counts.undo_retain_days != null
+    ? { days: counts.undo_retain_days, answers: counts.undo_retain_answers } : null
+  const changePending = !!looking && !answerEntry && awaitingToken.has(current.transaction_id)
   const answered = looking && {
     text: looking.outcome === 'skipped'
       ? 'You set this aside for later.'
@@ -1064,7 +1075,8 @@ export default function ReviewQueue() {
           onPrevious={canGoBack ? () => go(-1) : null}
           onNext={canGoAhead ? () => go(1) : null}
           answered={answered || null}
-          canChange={!!answerEntry}
+          canChange={canStillUndo(undoRef.current, answerIndex, Date.now(), retain)}
+          changePending={changePending}
           reopens={answerEntry && looking.outcome !== 'paired' ? answerEntry.ids.length - 1 : 0}
           onChangeAnswer={changeAnswer}
         />

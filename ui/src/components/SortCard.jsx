@@ -33,7 +33,7 @@ export default function SortCard({
   onChoose, onCreateCategory, onConfirm, onSkip, onUndo,
   cardRef, typeaheadRef,
   position, onPrevious, onNext,
-  answered = null, canChange = false, reopens = 0, onChangeAnswer,
+  answered = null, canChange = false, changePending = false, reopens = 0, onChangeAnswer,
 }) {
   const { multiple } = useLedger()
   const [showPrinted, setShowPrinted] = useState(false)
@@ -113,13 +113,15 @@ export default function SortCard({
                 It was answered together with {count(reopens, 'other payment')} to the same payee. Changing it opens {reopens === 1 ? 'that one' : 'those'} again too.
               </p>
             )}
-            {!canChange && <p className="mt-2 text-xs text-muted">This answer can no longer be changed from here. Open the payment from the ledger to change it.</p>}
+            {!canChange && !changePending && <p className="mt-2 text-xs text-muted">This answer can no longer be changed from here. Open the payment from the ledger to change it.</p>}
           </div>
-          <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
-            <Button variant="primary" icon={Undo2} onClick={onChangeAnswer} disabled={!canChange || saving}>
-              {saving ? 'Working…' : 'Change answer'}
-            </Button>
-          </div>
+          {(canChange || changePending) && (
+            <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
+              <Button variant="primary" icon={Undo2} onClick={onChangeAnswer} disabled={!canChange || saving}>
+                {saving ? 'Working…' : 'Change answer'}
+              </Button>
+            </div>
+          )}
         </>
       ) : (
         <>

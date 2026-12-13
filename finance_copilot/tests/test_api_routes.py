@@ -348,6 +348,13 @@ class TestReviewSnooze:
     """4.15: skipping snoozes an item out of the queue persistently, with a
     surfaced count and a restore-all path."""
 
+    def test_the_counts_say_how_long_an_answer_can_still_be_taken_back(self, client_conn):
+        from finance_copilot.db.queries.review_undo import RETAIN_ANSWERS, RETAIN_DAYS
+
+        client, _, _ = client_conn
+        got = client.get("/api/annotations/review-queue/counts").json()
+        assert (got["undo_retain_days"], got["undo_retain_answers"]) == (RETAIN_DAYS, RETAIN_ANSWERS)
+
     def test_skip_removes_from_queue_and_counts(self, client_conn):
         client, conn, _ = client_conn
         _seed_annotated_txn(conn, txn_id="t1", ann_id="a1", source="llm", confidence=0.6)
