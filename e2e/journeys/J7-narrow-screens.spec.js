@@ -228,14 +228,19 @@ test.describe('J7 narrow screens', () => {
   for (const [name, route] of SCREENS) {
     test(`the top bar lines up with ${name}`, async ({ page }) => {
       await open(page, route)
-      const heading = page.getByRole('main').getByRole('heading', { level: 1 })
-      const header = await heading.locator('xpath=../..').boundingBox()
-      const amounts = await page.getByRole('banner').getByRole('button', { name: /amounts/i }).boundingBox()
-      expect(amounts.x + amounts.width, 'the top bar ends where the page content ends').toBeCloseTo(header.x + header.width, 0)
-      if (page.viewportSize().width >= 1024) {
-        const search = await page.getByRole('banner').getByRole('button', { name: 'Search' }).boundingBox()
-        expect(search.x, 'the search starts where the title starts').toBeCloseTo((await heading.boundingBox()).x, 0)
-      }
+      // A page that shows "getting ready" first draws its title again once it has loaded, so a measure
+      // taken in between finds nothing: measure again until the page holds still.
+      await expect(async () => {
+        const heading = page.getByRole('main').getByRole('heading', { level: 1 })
+        const header = await heading.locator('xpath=../..').boundingBox({ timeout: 2000 })
+        const amounts = await page.getByRole('banner').getByRole('button', { name: /amounts/i }).boundingBox({ timeout: 2000 })
+        expect(header, 'the page header is on screen').not.toBeNull()
+        expect(amounts.x + amounts.width, 'the top bar ends where the page content ends').toBeCloseTo(header.x + header.width, 0)
+        if (page.viewportSize().width >= 1024) {
+          const search = await page.getByRole('banner').getByRole('button', { name: 'Search' }).boundingBox()
+          expect(search.x, 'the search starts where the title starts').toBeCloseTo((await heading.boundingBox()).x, 0)
+        }
+      }).toPass()
     })
   }
 })
