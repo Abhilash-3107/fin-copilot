@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Navigate, useParams } from 'react-router-dom'
+import { Link, NavLink, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { X } from 'lucide-react'
 import { useSetDevMode } from '../contexts/DevModeContext.jsx'
 import { api } from '../lib/api.js'
@@ -17,7 +17,7 @@ import { cx } from '../components/ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { couldnt } from '../lib/errors.js'
-import { DEFAULT_SETTINGS_VIEW, SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
+import { SETTINGS_VIEWS, settingsViewForTab } from '../lib/legacyRoutes.jsx'
 
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
@@ -194,16 +194,21 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
 }
 
 // The views are links, each with its own address (#/settings/rules), so a link opens one
-// and a reload keeps it. The row wraps on a phone, so every view is in reach; the current one is marked.
-function ViewList() {
+// and a reload keeps it. On a phone the row scrolls sideways and keeps the current view in
+// sight; the current view's underline sits on the row's rule.
+function ViewList({ view }) {
+  const list = useRef(null)
+  useEffect(() => {
+    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [view])
   return (
-    <nav aria-label="Settings" className="mb-6 flex flex-wrap gap-x-1 border-b border-border">
+    <nav ref={list} aria-label="Settings" className="mb-6 flex overflow-x-auto border-b border-border">
       {SETTINGS_VIEWS.map(v => (
         <NavLink
           key={v.id}
           to={`/settings/${v.id}`}
           className={({ isActive }) => cx(
-            '-mb-px inline-flex items-center whitespace-nowrap rounded-t-control border-b-2 px-3 py-2 text-sm transition-colors duration-base pointer-coarse:min-h-11',
+            '-mb-px inline-flex shrink-0 items-center whitespace-nowrap rounded-t-control border-b-2 px-3 py-2 text-sm transition-colors duration-base pointer-coarse:min-h-11',
             isActive ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
           )}
         >
@@ -217,6 +222,7 @@ function ViewList() {
 export default function Settings() {
   const toast = useToast()
   const { view } = useParams()
+  const [params] = useSearchParams()
   const known = SETTINGS_VIEWS.some(v => v.id === view)
   const [devMode, setDevMode] = useState(false)
   const shareDevMode = useSetDevMode()
@@ -270,13 +276,15 @@ export default function Settings() {
     setDraft(null)
   }
 
-  if (!known) return <Navigate to={`/settings/${DEFAULT_SETTINGS_VIEW}`} replace />
+  // No view, an unknown one or an old ?tab= link: the right view, replacing the address. This
+  // component stays mounted through it, so an unsaved draft is not lost on the way.
+  if (!known) return <Navigate to={`/settings/${settingsViewForTab(view ? null : params.get('tab'))}`} replace />
 
   return (
     <Page>
-      <PageHeader title="Settings" subtitle="Choose how payments get sorted, and look after your data." />
+      <PageHeader title="Settings" documentTitle={`${SETTINGS_VIEWS.find(v => v.id === view).label} - Settings`} subtitle="Choose how payments get sorted, and look after your data." />
 
-      <ViewList />
+      <ViewList view={view} />
 
       <div>
         {loading ? (

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
-import { LEGACY_REDIRECTS, LegacyRedirects, SETTINGS_VIEWS, SettingsRedirect } from './legacyRoutes.jsx'
+import { LEGACY_REDIRECTS, LegacyRedirects, SETTINGS_VIEWS, settingsViewForTab } from './legacyRoutes.jsx'
 
 function Where() {
   const { pathname, search, hash } = useLocation()
@@ -19,7 +19,6 @@ function renderAt(entry) {
     <MemoryRouter initialEntries={['/start', entry]} initialIndex={1}>
       <Routes>
         {LegacyRedirects()}
-        <Route path="settings" element={<SettingsRedirect />} />
         <Route path="*" element={<><Where /><Back /></>} />
       </Routes>
     </MemoryRouter>,
@@ -59,12 +58,7 @@ describe('old routes', () => {
   })
 })
 
-describe('/settings', () => {
-  it('opens the model view', () => {
-    renderAt('/settings')
-    expect(screen.getByTestId('where').textContent).toBe('/settings/model')
-  })
-
+describe('settings views', () => {
   it.each([
     ['general', 'developer'],
     ['ai', 'model'],
@@ -73,14 +67,10 @@ describe('/settings', () => {
     ['categories', 'categories'],
     ['rules', 'rules'],
     ['data', 'data'],
-  ])('sends ?tab=%s to %s', (tab, view) => {
-    renderAt(`/settings?tab=${tab}`)
-    expect(screen.getByTestId('where').textContent).toBe(`/settings/${view}`)
-  })
-
-  it('sends an unknown tab to the model view', () => {
-    renderAt('/settings?tab=nope')
-    expect(screen.getByTestId('where').textContent).toBe('/settings/model')
+    ['nope', 'model'],
+    [null, 'model'],
+  ])('the old ?tab=%s opens %s', (tab, view) => {
+    expect(settingsViewForTab(tab)).toBe(view)
   })
 
   it('lists the views in order', () => {
