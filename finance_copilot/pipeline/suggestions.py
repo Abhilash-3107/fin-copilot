@@ -107,13 +107,41 @@ _STAGE_WHY = {
 }
 
 
+# Words that make a model sentence about the machinery, not about the payment.
+_PIPELINE_WORDS = re.compile(
+    r"\b(confidence|examples?|retrieved|similar\s+transactions?|scores?|rag|llm|model|prompt|"
+    r"embeddings?|neighbou?rs?|rs|inr)\b|[\d%$\u20b9\u20ac\u00a3]",
+    re.IGNORECASE,
+)
+# A full stop after one of these does not end a sentence.
+_ABBREVIATIONS = frozenset({"rs", "e.g", "i.e", "v", "vs", "mr", "mrs", "ms", "dr", "st", "no", "inc", "ltd", "pvt", "co"})
+
+
+def _sentences(text: str) -> list[str]:
+    """Split on [.!?] followed by whitespace and a capital letter, except after an abbreviation."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?](?=\s+[A-Z])", text):
+        word = re.search(r"([A-Za-z.]+)$", text[start : m.start()])
+        if m.group() == "." and word and word.group(1).lower().strip(".") in _ABBREVIATIONS:
+            continue
+        out.append(text[start : m.end()].strip())
+        start = m.end()
+    out.append(text[start:].strip())
+    return [s for s in out if s]
+
+
 def _trim_reasoning(text: str) -> str | None:
-    """The model's own words, cut to two sentences and a length that fits a card."""
+    """The clean part of the model's own words: at most two sentences, none that carry
+    a number, a currency, or talk about the machinery (confidence, examples, scores...),
+    and none that the stored length cut left unfinished."""
     text = " ".join(text.split())
     if not text:
         return None
-    sentences = re.findall(r".+?(?:[.!?](?=\s|$)|$)", text)
-    out = " ".join(s.strip() for s in sentences[:_WHY_SENTENCES] if s.strip())
+    sentences = _sentences(text)
+    if text.endswith("..."):
+        sentences = sentences[:-1]
+    kept = [s for s in sentences if not _PIPELINE_WORDS.search(s)][:_WHY_SENTENCES]
+    out = " ".join(kept)
     if len(out) > _WHY_MAX_CHARS:
         out = out[:_WHY_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "..."
     return out or None
@@ -121,6 +149,17 @@ def _trim_reasoning(text: str) -> str | None:
 
 def _label_text(category: str, subcategory: str | None) -> str:
     return f"{category} > {subcategory}" if subcategory else category
+
+
+def _model_agrees_with_label(raw: dict, item: dict) -> bool:
+    """False when the model's words may describe another label than the one shown: a
+    gate rewrote its answer, or the category it returned is not the stored one."""
+    if "self_transfer_unverified" in (raw.get("caps_applied") or []):
+        return False
+    bucket = raw.get("calibration_bucket")
+    if isinstance(bucket, str) and "/" in bucket:
+        return bucket.split("/", 1)[1] == item.get("category")
+    return True
 
 
 def why_from_trace(raw, item: dict) -> str | None:
@@ -134,16 +173,21 @@ def why_from_trace(raw, item: dict) -> str | None:
             return None
     if not isinstance(raw, dict):
         return None
-    own = raw.get("llm_reasoning")
-    if isinstance(own, str) and (text := _trim_reasoning(own)):
-        return text
     label = _label(item.get("category"), item.get("subcategory"))
+    own = raw.get("llm_reasoning")
+    if isinstance(own, str) and _model_agrees_with_label(raw, item) and (text := _trim_reasoning(own)):
+        return text
     if label is None:
         return None
-    evidence = raw.get("evidence_count")
-    if isinstance(evidence, int) and not isinstance(evidence, bool) and evidence > 0:
-        noun = "payment" if evidence == 1 else "payments"
-        return f"{evidence} similar {noun} you sorted went under {_label_text(*label)}."
+    donors = [
+        n for n in raw.get("neighbours") or []
+        if isinstance(n, dict) and not n.get("below_floor")
+        and n.get("category") == label[0] and n.get("source") in VERIFIED_SOURCES
+    ]
+    if donors:
+        noun = "payment" if len(donors) == 1 else "payments"
+        sub = label[1] if label[1] and all(n.get("subcategory") == label[1] for n in donors) else None
+        return f"{len(donors)} similar {noun} you sorted went under {_label_text(label[0], sub)}."
     n = raw.get("counterparty_prior_n")
     if (
         raw.get("counterparty_prior_category") == label[0]
