@@ -194,10 +194,10 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
 }
 
 // The views are links, each with its own address (#/settings/rules), so a link opens one
-// and a reload keeps it. A row that scrolls sideways on a phone; the current one is marked.
+// and a reload keeps it. The row wraps on a phone, so every view is in reach; the current one is marked.
 function ViewList() {
   return (
-    <nav aria-label="Settings" className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
+    <nav aria-label="Settings" className="mb-6 flex flex-wrap gap-x-1 border-b border-border">
       {SETTINGS_VIEWS.map(v => (
         <NavLink
           key={v.id}
