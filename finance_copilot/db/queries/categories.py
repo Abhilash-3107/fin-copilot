@@ -157,6 +157,16 @@ def merge_subcategory(conn: sqlite3.Connection, source_id: str, target_id: str) 
         raise CategoryError("Both must be existing subcategories")
     if src["parent_id"] != tgt["parent_id"]:
         raise CategoryError("Can only merge subcategories within the same category")
+    from finance_copilot.db.queries.months import refuse_closed
+
+    refuse_closed(
+        conn,
+        [r[0] for r in conn.execute(
+            "SELECT DISTINCT substr(t.txn_date, 1, 7) FROM annotations a "
+            "JOIN transactions t ON t.id = a.transaction_id WHERE a.subcategory_id = ?", (source_id,),
+        )],
+        action="merge these categories",
+    )
     moved = conn.execute(
         "UPDATE annotations SET subcategory = ?, subcategory_id = ? WHERE subcategory_id = ?",
         (tgt["name"], target_id, source_id),

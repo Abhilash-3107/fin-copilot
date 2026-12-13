@@ -42,6 +42,7 @@ from datetime import date
 
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import account_labels, label_for_statement
+from finance_copilot.db.queries.months import closed_months
 from finance_copilot.db.queries.people import SELF_RELATIONSHIP, _txn_vpa, person_token_matches
 from finance_copilot.db.queries.transfers import (
     SELF_CATEGORY,
@@ -221,8 +222,13 @@ def pair_transfers_locked(conn: sqlite3.Connection) -> list[tuple[str, str]]:
         by_debit.setdefault(c.debit.id, []).append(c)
         by_credit.setdefault(c.credit.id, []).append(c)
     signs = _Signs(conn)
+    closed = closed_months(conn)
     made = []
     for c in candidates:
+        # Ambiguity is judged over every candidate; a pair with a side in a closed month
+        # is left as it is, whatever it would have been.
+        if c.debit.day.isoformat()[:7] in closed or c.credit.day.isoformat()[:7] in closed:
+            continue
         if len(by_debit[c.debit.id]) == 1 and len(by_credit[c.credit.id]) == 1 and signs.of(c):
             link_pair(conn, c.debit.id, c.credit.id)
             made.append((c.debit.id, c.credit.id))

@@ -92,19 +92,59 @@ def refuse_closed(conn: sqlite3.Connection, months, *, action: str) -> None:
         )
 
 
-def refuse_closed_payments(conn: sqlite3.Connection, txn_ids: list[str], *, action: str = "change it") -> None:
-    """Refuse an explicit edit when any of these payments is in a closed month (the whole
-    request: a bulk edit never applies half)."""
+def _months_of(conn: sqlite3.Connection, txn_ids: list[str], *, with_partners: bool) -> set[str]:
+    """The months of these payments, and (with_partners) of every payment linked to one
+    of them: deleting a payment deletes its links, which net the partner's month too."""
     months: set[str] = set()
-    for start in range(0, len(txn_ids), 500):
-        chunk = txn_ids[start:start + 500]
+    for start in range(0, len(txn_ids), 400):
+        chunk = txn_ids[start:start + 400]
+        marks = ",".join("?" * len(chunk))
         months.update(
             r[0] for r in conn.execute(
-                f"SELECT DISTINCT substr(txn_date, 1, 7) FROM transactions WHERE id IN ({','.join('?' * len(chunk))})",
+                f"SELECT DISTINCT substr(txn_date, 1, 7) FROM transactions WHERE id IN ({marks})", chunk
+            )
+        )
+        if with_partners:
+            months.update(
+                r[0] for r in conn.execute(
+                    f"SELECT DISTINCT substr(o.txn_date, 1, 7) FROM transaction_links l "
+                    f"JOIN transactions o ON o.id IN (l.txn_a, l.txn_b) "
+                    f"WHERE l.txn_a IN ({marks}) OR l.txn_b IN ({marks})",
+                    chunk + chunk,
+                )
+            )
+    return months
+
+
+def refuse_closed_payments(
+    conn: sqlite3.Connection, txn_ids: list[str], *, action: str = "change it", with_partners: bool = False
+) -> None:
+    """Refuse an explicit edit when any of these payments is in a closed month (the whole
+    request: a bulk edit never applies half). With `with_partners` the months of the
+    payments linked to them count too (a delete takes the links with it)."""
+    refuse_closed(conn, _months_of(conn, txn_ids, with_partners=with_partners), action=action)
+
+
+def ids_touching_closed(conn: sqlite3.Connection, txn_ids: list[str]) -> set[str]:
+    """Which of these payments are in a closed month or linked to a payment in one: the
+    ones a background write must leave alone."""
+    closed = closed_months(conn)
+    if not closed:
+        return set()
+    found: set[str] = set()
+    for start in range(0, len(txn_ids), 400):
+        chunk = txn_ids[start:start + 400]
+        marks = ",".join("?" * len(chunk))
+        found.update(
+            r[0] for r in conn.execute(
+                f"SELECT t.id FROM transactions t WHERE t.id IN ({marks}) AND ("
+                f"substr(t.txn_date, 1, 7) IN (SELECT month FROM month_closes) OR EXISTS ("
+                f"SELECT 1 FROM transaction_links l JOIN transactions o ON o.id IN (l.txn_a, l.txn_b) "
+                f"WHERE (l.txn_a = t.id OR l.txn_b = t.id) AND substr(o.txn_date, 1, 7) IN (SELECT month FROM month_closes)))",
                 chunk,
             )
         )
-    refuse_closed(conn, months, action=action)
+    return found
 
 
 def _events(conn: sqlite3.Connection, month: str | None = None) -> list[dict]:

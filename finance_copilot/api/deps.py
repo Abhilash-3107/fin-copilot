@@ -12,5 +12,9 @@ def get_db() -> Generator[sqlite3.Connection, None, None]:
     conn = get_connection()
     try:
         yield conn
+    except BaseException:
+        # A refused request (the closed-month lock, a 409) leaves nothing half written.
+        conn.rollback()
+        raise
     finally:
         conn.close()

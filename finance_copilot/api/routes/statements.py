@@ -28,6 +28,7 @@ from finance_copilot.db.queries.accounts import (
 from finance_copilot.db.queries.annotations import sorted_counts_by_statement
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.embeddings import delete_embeddings
+from finance_copilot.db.queries.months import ids_touching_closed, refuse_closed_payments
 from finance_copilot.db.queries.transactions import (
     delete_payments,
     list_transactions,
@@ -432,6 +433,10 @@ def patch_statement(
             # duplicates go (after their work moves over), and a statement left
             # with no payments goes too.
             duplicates = payments_account_already_has(conn, statement_id, target)
+            # A copy in a closed month (or one the closed month's pairs and links reach) stays
+            # where it is: the month's figures are frozen, and moving a statement changes none.
+            frozen = ids_touching_closed(conn, [i for pair in duplicates for i in pair])
+            duplicates = [(dup, kept) for dup, kept in duplicates if dup not in frozen and kept not in frozen]
             already_there = len(duplicates)
             if duplicates:
                 # What the user did to the duplicates goes onto the account's own
@@ -499,6 +504,7 @@ def delete_statement(
             ).fetchall()
         ]
 
+        refuse_closed_payments(conn, txn_ids, action="delete this statement", with_partners=True)
         delete_payments(conn, txn_ids)
 
         conn.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
@@ -532,6 +538,7 @@ def reset_statement_data(
             ).fetchall()
         ]
 
+        refuse_closed_payments(conn, txn_ids, action="start this statement over", with_partners=True)
         annotations_deleted = 0
         if txn_ids:
             placeholders = ",".join("?" * len(txn_ids))

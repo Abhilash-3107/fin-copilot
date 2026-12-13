@@ -53,6 +53,7 @@ from finance_copilot.db.queries.accounts import (
 )
 from finance_copilot.db.queries.categories import resolve_category_ids
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
+from finance_copilot.db.queries.months import clear_month_state
 from finance_copilot.db.queries.transfers import release_transfers
 from finance_copilot.parsers.upi import parse_upi_description
 from finance_copilot.pipeline.counterparty import canonical_keys, normalize_identity
@@ -489,6 +490,8 @@ def wipe(conn) -> int:
     transactions went. Rows the user added themselves, even on a ledger that
     mixes the two, are left alone."""
     removed = conn.execute(f"SELECT COUNT(*) FROM ({DEMO_TRANSACTIONS})").fetchone()[0]
+    # Closed months lock their payments, so the month state goes first (same transaction).
+    clear_month_state(conn)
     demo_people = {r[0] for r in conn.execute(DEMO_PEOPLE)}
     # User groups that hold sample transactions: any that end up empty go too.
     touched_groups = [r[0] for r in conn.execute(

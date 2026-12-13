@@ -338,7 +338,8 @@ def repoint_unpairings(conn: sqlite3.Connection, duplicate_id: str, survivor_id:
 def unpair_same_account(conn: sqlite3.Connection) -> list[str]:
     """Take apart every transfer whose two payments now sit in one account (the
     user moved a statement): money does not transfer within an account. Not
-    remembered as a decision of the user's. Returns the payments freed."""
+    remembered as a decision of the user's. A pair with a side in a closed month stays as
+    it is (the month's figures are frozen). Returns the payments freed."""
     freed: list[str] = []
     for link in conn.execute(
         """
@@ -346,6 +347,8 @@ def unpair_same_account(conn: sqlite3.Connection) -> list[str]:
         JOIN transactions a ON a.id = l.txn_a JOIN statements sa ON sa.id = a.statement_id
         JOIN transactions b ON b.id = l.txn_b JOIN statements sb ON sb.id = b.statement_id
         WHERE l.link_type = ? AND sa.account_id IS sb.account_id
+          AND substr(a.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes)
+          AND substr(b.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes)
         """,
         (LINK_TYPE,),
     ).fetchall():
