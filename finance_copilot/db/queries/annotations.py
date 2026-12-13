@@ -5,6 +5,7 @@ import sqlite3
 
 from finance_copilot.db.queries.categories import resolve_category_ids
 from finance_copilot.db.queries.common import UNCATEGORIZED, unsorted_sql
+from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL
 from finance_copilot.db.queries.transfers import unpair_if_relabelled
 from finance_copilot.models.annotation import Annotation
 from finance_copilot.pipeline.sources import REVIEWABLE_SOURCES, VERIFIED_SOURCES
@@ -137,11 +138,16 @@ _UPDATABLE_COLUMNS = frozenset(
 )
 
 
+_WORDS_ONLY = frozenset({"merchant", "tags"})
+
+
 def update_annotation(conn: sqlite3.Connection, annotation_id: str, patch: dict) -> None:
     """Update an existing annotation, including explicit None values (clears the field).
 
     Sets source='manual', preserving the pipeline source in original_source on
-    the first manual touch, and refreshes annotated_at.
+    the first manual touch, and refreshes annotated_at. A patch of only merchant
+    and tags is a words edit, not a decision about the label: source stays, so it
+    is allowed on a closed month (the lock covers source).
     """
     unknown = set(patch) - _UPDATABLE_COLUMNS
     if unknown:
@@ -153,11 +159,9 @@ def update_annotation(conn: sqlite3.Connection, annotation_id: str, patch: dict)
 
     set_clauses = [f"{col} = ?" for col in patch]
     values = list(patch.values())
-    set_clauses += [
-        "original_source = COALESCE(original_source, source)",
-        "source = 'manual'",
-        "annotated_at = datetime('now')",
-    ]
+    if set(patch) - _WORDS_ONLY:
+        set_clauses += ["original_source = COALESCE(original_source, source)", "source = 'manual'"]
+    set_clauses.append("annotated_at = datetime('now')")
 
     conn.execute(
         f"UPDATE annotations SET {', '.join(set_clauses)} WHERE id = ?",
@@ -226,7 +230,7 @@ def list_review_queue(conn: sqlite3.Connection, threshold: float) -> list[dict]:
                a.annotated_at, a.reasoning
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE {condition} AND t.review_snoozed_at IS NULL
+        WHERE {condition} AND t.review_snoozed_at IS NULL AND {OUTSIDE_CLOSED_MONTHS_SQL}
         -- Uncertainty x impact ordering: a wrong label on a large transaction
         -- costs more than one on a small one, so weight by log-amount instead of
         -- ranking purely by confidence.
@@ -285,7 +289,7 @@ def queue_counts(conn: sqlite3.Connection, threshold: float) -> dict:
           COALESCE(SUM(t.review_snoozed_at IS NOT NULL AND {unsorted_sql('a')}), 0) AS set_aside_unsorted
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE {condition}
+        WHERE {condition} AND {OUTSIDE_CLOSED_MONTHS_SQL}
         """,
         params,
     ).fetchone()
