@@ -24,6 +24,7 @@ for _noisy in ("httpx", "httpcore"):
     logging.getLogger(_noisy).setLevel(max(logging.WARNING, logging.root.level))
 from fastapi.staticfiles import StaticFiles
 
+from finance_copilot.api import errors
 from finance_copilot.api.routes import (
     accounts,
     annotations,
@@ -34,6 +35,7 @@ from finance_copilot.api.routes import (
     groups,
     insights,
     local_llm,
+    months,
     people,
     policies,
     rules,
@@ -86,6 +88,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Finance Copilot", lifespan=lifespan)
+
+errors.install(app)
 
 
 # Opt-in token gate (4.9): when settings.api_token is set, every /api request
@@ -168,6 +172,7 @@ app.include_router(embeddings.router, prefix="/api/embeddings", tags=["embedding
 app.include_router(categories.router, prefix="/api/categories", tags=["categories"])
 app.include_router(config.router, prefix="/api/config", tags=["config"])
 app.include_router(insights.router, prefix="/api/insights", tags=["insights"])
+app.include_router(months.router, prefix="/api/months", tags=["months"])
 app.include_router(data.router, prefix="/api/data", tags=["data"])
 app.include_router(local_llm.router, prefix="/api/local-llm", tags=["local-llm"])
 
