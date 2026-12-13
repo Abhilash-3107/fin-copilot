@@ -378,7 +378,7 @@ test.describe('J4 the card, the category list and the queue', () => {
   test('the queue panel is never taller than the scroll area, so its heading stays in view', async ({ page }) => {
     // A window too short for the whole list: the panel must scroll inside itself.
     await page.setViewportSize({ width: 1440, height: 640 })
-    await open(page, '/review')
+    await open(page, '/sort')
     const aside = page.getByRole('complementary', { name: 'Queue' })
     test.skip(!(await aside.isVisible()), 'the panel sits beside the card from 1024 only')
     const main = page.locator('main')
