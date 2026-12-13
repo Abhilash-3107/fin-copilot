@@ -330,14 +330,13 @@ class TestOnePayeeOneName:
         assert irctc
         insights = summarize_insights(conn, "2026-03")
         assert {r["name"] for r in insights["recurring"]} == {"Bescom", "IRCTC"}
-        assert {m["name"] for m in insights["merchants"]} == {"Bescom", "IRCTC"}
 
     def test_a_row_shows_the_same_name_in_the_ledger_and_insights(self, conn, client):
         for n in (1, 2, 3):
             self._bill(conn, n, merchant="Bescom" if n == 2 else None)
         ledger = {r["payee_all"] for r in listed(client).values()}
         insights = summarize_insights(conn, "2026-03")
-        assert ledger == {"Bescom"} == {r["name"] for r in insights["recurring"]} == {m["name"] for m in insights["merchants"]}
+        assert ledger == {"Bescom"} == {r["name"] for r in insights["recurring"]}
 
 
 class TestNote:
@@ -472,18 +471,6 @@ class TestInsightsKeepTheirIdentity:
         assert [{k: v for k, v in r.items() if k != "name"} for r in after] == \
             [{k: v for k, v in r.items() if k != "name"} for r in before]
 
-    def test_merchant_rows_are_relabelled_with_the_same_totals(self, conn, client):
-        ids = [self._recurring_month(conn, m) for m in ("2026-01", "2026-02", "2026-03")]
-        add_txn(conn, CHAI, date="2026-03-09", amount=40, merchant="Chai Wala")
-        before = summarize_insights(conn, "2026-03")["merchants"]
-        client.put(f"/api/transactions/{ids[2]}/payee-name", json={"name": "Rent"})
-        after = summarize_insights(conn, "2026-03")["merchants"]
-
-        assert [m["name"] for m in before] == ["Amit Kumar", "Chai Wala"]
-        assert [m["name"] for m in after] == ["Rent", "Chai Wala"]
-        assert [(m["total"], m["count"], m["avg"]) for m in after] == \
-            [(m["total"], m["count"], m["avg"]) for m in before]
-
     def test_one_payment_name_does_not_rename_the_row(self, conn, client):
         ids = [self._recurring_month(conn, m) for m in ("2026-01", "2026-02", "2026-03")]
         client.put(f"/api/transactions/{ids[0]}/name", json={"name": "Deposit"})
@@ -514,15 +501,6 @@ class TestDrillByKey:
         drilled = listed(client, "".join(f"&payee_key={k}" for k in row["keys"]))
         assert set(drilled) == set(rent)
 
-    def test_the_merchant_row_carries_its_keys_and_the_summary_agrees(self, conn, client):
-        rent, swiggy = self._setup(conn, client)
-        merchants = summarize_insights(conn, "2026-03")["merchants"]
-        row = next(m for m in merchants if m["name"] == "Rent")
-        query = "".join(f"&payee_key={k}" for k in row["keys"])
-        assert set(listed(client, query)) == set(rent)
-        summary = client.get(f"/api/transactions/summary?{query[1:]}").json()
-        assert summary["count"] == 3
-
     def test_the_key_matches_without_regard_to_case(self, conn, client):
         rent, _ = self._setup(conn, client)
         assert set(listed(client, "&payee_key=amit.landlord@oksbi")) == set(rent)
@@ -546,12 +524,6 @@ class TestInsightsLabelAtThePayeeLevel:
         after = summarize_insights(conn, "2026-03")["recurring"]
         assert [r["name"] for r in before] == [r["name"] for r in after] == ["Netflix"]
         assert after[0]["keys"] == before[0]["keys"]
-
-    def test_renaming_one_of_two_payments_does_not_relabel_the_merchant_row(self, conn, client):
-        a, b = (self._subscription(conn, m) for m in ("2026-02", "2026-03"))
-        client.put(f"/api/transactions/{b}/name", json={"name": "Film night"})
-        rows = summarize_insights(conn, "2026-03")["merchants"]
-        assert [m["name"] for m in rows] == ["Netflix"]
 
     def test_renaming_the_payee_relabels_the_row_and_its_drill_still_lists_every_payment(self, conn, client):
         ids = [self._subscription(conn, m) for m in ("2026-02", "2026-03")]

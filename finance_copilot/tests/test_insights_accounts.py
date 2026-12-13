@@ -221,20 +221,6 @@ class TestIdentitiesHoldForAllAndForEachAccount:
                 for c in p["categories"]:
                     net[c["category"]] = net.get(c["category"], 0) + c["net"]
             assert {k: cents(v) for k, v in net.items()} == {c["category"]: c["net"] for c in whole["categories"]}
-            assert sum(p["annotation"]["total"] for p in parts) == whole["annotation"]["total"]
-
-    def test_the_people_ledger_adds_up(self, conn, seed_value):
-        accounts = three_account_ledger(conn, seed_value)
-        for name in ("alpha", "beta", "gamma"):
-            conn.execute("INSERT INTO people (id, name, upi, relationship) VALUES (?, ?, ?, 'friend')", (f"p_{name}", name, name))
-        for month in months_of(conn):
-            whole = summarize_insights(conn, month)["people"]
-            parts = [summarize_insights(conn, month, account_id=a)["people"] for a in accounts]
-            for key in ("sent", "received", "count"):
-                assert cents(sum(p["unmatched"][key] for p in parts)) == whole["unmatched"][key], (month, key)
-                for item in whole["items"]:
-                    got = sum(i[key] for p in parts for i in p["items"] if i["id"] == item["id"])
-                    assert cents(got) == item[key], (month, item["id"], key)
 
     def test_the_comparison_adds_up_too(self, conn, seed_value):
         """When all accounts are compared, each account is compared too, over its own windows, so
@@ -473,77 +459,11 @@ class TestOffsetsLandInTheAccountOfTheDebitTheyPayBack:
 
 
 class TestEveryFigureFollowsTheFilter:
-    def test_recurring_merchants_people_and_balance_belong_to_the_account(self, conn):
-        a, b = add_account(conn, "a"), add_account(conn, "b", "sbi")
-        for month in (8, 9, 10):
-            seed(conn, "st_a", f"2026-{month:02d}-05", 649, "debit", category="Subscriptions", counterparty="NETFLIX")
-            seed(conn, "st_b", f"2026-{month:02d}-09", 119, "debit", category="Subscriptions", counterparty="SPOTIFY")
-        seed(conn, "st_a", "2026-10-12", 800, "debit", category="Food & Dining", counterparty="ZOMATO")
-        seed(conn, "st_b", "2026-10-13", 300, "debit", category="Food & Dining", counterparty="SWIGGY")
-        conn.execute("INSERT INTO people (id, name, upi, relationship) VALUES ('p1', 'neha', 'neha', 'friend')")
-        seed(conn, "st_a", "2026-10-14", 440, "debit", category="Transfers", merchant="neha")
-
-        whole = summarize_insights(conn, "2026-10")
-        mine = summarize_insights(conn, "2026-10", account_id=a)
-        theirs = summarize_insights(conn, "2026-10", account_id=b)
-
-        assert sorted(r["amount"] for r in whole["recurring"]) == [119, 649]
-        assert [r["amount"] for r in mine["recurring"]] == [649]
-        assert [r["amount"] for r in theirs["recurring"]] == [119]
-        assert mine["recurring_summary"]["monthly_total"] == 649 and theirs["recurring_summary"]["monthly_total"] == 119
-        assert [m["total"] for m in mine["merchants"]] == [800, 649]
-        assert [m["total"] for m in theirs["merchants"]] == [300, 119]
-        assert mine["people"]["items"][0]["sent"] == 440 and theirs["people"]["items"] == []
-        assert theirs["people"]["unmatched"]["count"] == 0
-
-    def test_the_balance_line_is_the_selected_accounts_and_all_shows_the_busiest(self, conn):
-        _, b = add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        for day in (1, 2, 3):
-            conn.execute(
-                "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, running_balance) "
-                "VALUES (?, 'st_a', ?, 10, 'debit', 'X', ?)", (str(ulid.ULID()), f"2026-10-0{day}", 1000 - day))
-        conn.execute(
-            "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, running_balance) "
-            "VALUES (?, 'st_b', '2026-10-02', 10, 'debit', 'X', 50)", (str(ulid.ULID()),))
-        whole = summarize_insights(conn, "2026-10")["balance"]
-        assert whole["account"] == "Kotak savings" and len(whole["series"]) == 3
-        theirs = summarize_insights(conn, "2026-10", account_id=b)["balance"]
-        assert theirs == {"account": "SBI savings", "series": [{"date": "2026-10-02", "balance": 50}], "no_balances": False}
-
     def _balance_rows(self, conn, stmt, days, month="2026-10"):
         for day in days:
             conn.execute(
                 "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, running_balance) "
                 "VALUES (?, ?, ?, 10, 'debit', 'X', 500)", (str(ulid.ULID()), stmt, f"{month}-{day:02d}"))
-
-    def test_with_all_accounts_the_line_is_the_account_with_most_balance_rows_in_the_selected_month(self, conn):
-        add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        # Kotak has the most balances overall (October), SBI the most in November.
-        self._balance_rows(conn, "st_a", (1, 2, 3, 4, 5))
-        self._balance_rows(conn, "st_a", (1,), "2026-11")
-        self._balance_rows(conn, "st_b", (1, 2), "2026-11")
-        assert summarize_insights(conn, "2026-10")["balance"]["account"] == "Kotak savings"
-        november = summarize_insights(conn, "2026-11")["balance"]
-        assert november["account"] == "SBI savings"
-        # The line is still the account's whole history, for the page to narrow to the month.
-        assert [p["date"] for p in november["series"]] == ["2026-11-01", "2026-11-02"]
-
-    def test_a_month_no_account_has_balances_in_falls_back_to_the_busiest_over_all_history(self, conn):
-        add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        self._balance_rows(conn, "st_a", (1, 2, 3))
-        self._balance_rows(conn, "st_b", (1,))
-        seed(conn, "st_b", "2026-11-05", 10, "debit", category="Shopping")
-        assert summarize_insights(conn, "2026-11")["balance"]["account"] == "Kotak savings"
-
-    def test_statements_with_no_running_balance_say_so(self, conn):
-        add_account(conn, "a", name="Kotak savings")
-        seed(conn, "st_a", "2026-10-05", 10, "debit", category="Shopping")
-        assert summarize_insights(conn, "2026-10")["balance"] == {"account": None, "series": [], "no_balances": True}
-
-    def test_an_account_with_no_balances_says_which_account_has_none(self, conn):
-        _, b = add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        seed(conn, "st_a", "2026-10-02", 10, "debit", category="Food & Dining")
-        assert summarize_insights(conn, "2026-10", account_id=b)["balance"] == {"account": "SBI savings", "series": [], "no_balances": True}
 
     def test_months_stay_the_ledgers_so_the_period_never_loses_a_month(self, conn):
         _, b = add_account(conn, "a"), add_account(conn, "b", "sbi")
@@ -551,7 +471,7 @@ class TestEveryFigureFollowsTheFilter:
         seed(conn, "st_b", "2026-10-05", 10, "debit", category="Food & Dining")
         s = summarize_insights(conn, "2026-09", account_id=b)
         assert s["months"] == ["2026-09", "2026-10"] and s["month"] == "2026-09"
-        assert s["verdict"]["money_out"] == 0 and s["annotation"] == {"total": 0, "annotated": 0}
+        assert s["verdict"]["money_out"] == 0
 
     def test_the_account_is_named_in_the_answer(self, conn):
         a = add_account(conn, "a", name="Kotak savings")

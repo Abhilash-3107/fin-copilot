@@ -12,7 +12,6 @@ from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.accounts import resolve_account
 from finance_copilot.db.queries.annotations import insert_annotation
 from finance_copilot.db.queries.insights import (
-    _merge_merchant_keys,
     _prev_month,
     summarize_insights,
 )
@@ -318,147 +317,7 @@ class TestRecurring:
         assert s["recurring"][0]["active"] is False
 
 
-class TestPeople:
-    def _seed_person(self, conn, name, upi, relationship="friend"):
-        pid = str(ulid.ULID())
-        conn.execute("INSERT INTO people (id, name, upi, relationship) VALUES (?, ?, ?, ?)",
-                     (pid, name, upi, relationship))
-        return pid
-
-    def test_net_position_by_merchant_and_counterparty(self, conn):
-        self._seed_person(conn, "sanya", "sanya")
-        self._seed_person(conn, "ma", "karabi", "mom")
-        seed_txn(conn, "2026-01-05", 5000, "debit", category="Transfers",
-                 merchant="sanya", counterparty="SANYA PRASHANT")
-        seed_txn(conn, "2026-01-08", 8000, "credit", category="Transfers",
-                 counterparty="SANYA PRASHANT")
-        seed_txn(conn, "2026-01-09", 2000, "credit", category="Transfers",
-                 counterparty="KARABI BORA")
-        s = summarize_insights(conn, "2026-01")
-        by_name = {p["name"]: p for p in s["people"]["items"]}
-        assert by_name["sanya"]["net"] == 3000
-        assert by_name["ma"]["received"] == 2000
-
-    def test_short_name_only_matches_exact_merchant(self, conn):
-        self._seed_person(conn, "ma", None, "mom")
-        # "ma" must not substring-match unrelated counterparties.
-        seed_txn(conn, "2026-01-05", 700, "debit", category="Transfers",
-                 counterparty="MAHESH KUMAR")
-        s = summarize_insights(conn, "2026-01")
-        assert s["people"]["items"] == []
-        assert s["people"]["unmatched"]["sent"] == 700
-
-    def test_settled_group_shares_excluded(self, conn):
-        self._seed_person(conn, "sanya", "sanya")
-        debit = seed_txn(conn, "2026-01-10", 10000, "debit", category="Entertainment")
-        share = seed_txn(conn, "2026-01-10", 5000, "credit", category="Transfers",
-                         merchant="sanya", counterparty="SANYA PRASHANT")
-        conn.execute("INSERT INTO transaction_groups (id, name) VALUES ('g1', 'concert')")
-        for txn, ttype in ((debit, "split"), (share, "split")):
-            conn.execute(
-                "INSERT INTO transaction_group_members (group_id, transaction_id, txn_type) VALUES ('g1', ?, ?)",
-                (txn, ttype),
-            )
-        s = summarize_insights(conn, "2026-01")
-        # The share already netted Entertainment; it is not money sanya gave.
-        assert s["people"]["items"] == []
-
-
-class TestMerchants:
-    def test_prefix_merge(self):
-        merged = _merge_merchant_keys(["ZOMATO", "ZOMATO LIMITED", "ZEPTO", "ZEPTO MARKETPLA", "UPI ABC"])
-        assert merged["ZOMATO LIMITED"] == "ZOMATO"
-        assert merged["ZEPTO MARKETPLA"] == "ZEPTO"
-        assert merged["UPI ABC"] == "UPI ABC"
-
-    def test_short_prefixes_never_merge(self):
-        merged = _merge_merchant_keys(["UBER", "UBER EATS"])
-        assert merged["UBER EATS"] == "UBER EATS"
-
-    def test_month_merchants_with_count_and_avg(self, conn):
-        for d, amt in ((5, 400), (12, 500), (20, 600)):
-            seed_txn(conn, f"2026-01-{d:02d}", amt, "debit", category="Food & Dining",
-                     merchant="Zomato", counterparty="ZOMATO")
-        s = summarize_insights(conn, "2026-01")
-        assert s["merchants"] == [{"name": "Zomato", "keys": ["ZOMATO"], "total": 1500, "count": 3, "avg": 500}]
-
-
-class TestBalanceAndShape:
-    def test_balance_series_last_point_per_day(self, conn):
-        seed_txn(conn, "2026-01-05", 100, "debit", category="Shopping", balance=900)
-        seed_txn(conn, "2026-01-05", 50, "debit", category="Shopping", balance=850)
-        seed_txn(conn, "2026-01-06", 10, "debit", category="Shopping", balance=840)
-        s = summarize_insights(conn, "2026-01")
-        assert s["balance"]["account"] == "Test"
-        assert s["balance"]["series"] == [
-            {"date": "2026-01-05", "balance": 850},
-            {"date": "2026-01-06", "balance": 840},
-        ]
-
-    def test_balance_series_scopes_to_primary_account(self, conn):
-        # Two genuinely distinct identified accounts at different banks: the
-        # second account's balances must not interleave into the series.
-        add_statement(conn, "s2", "other", "XX9999")
-        seed_txn(conn, "2026-01-05", 100, "debit", category="Shopping", balance=900)
-        seed_txn(conn, "2026-01-06", 100, "debit", category="Shopping", balance=800)
-        # Interloping second-account row on a day between the primary's points.
-        txn_id = str(ulid.ULID())
-        conn.execute(
-            "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, "
-            "raw_description, running_balance) VALUES (?, 's2', '2026-01-05', 5, 'debit', 'Y', 5)",
-            (txn_id,),
-        )
-        s = summarize_insights(conn, "2026-01")
-        assert s["balance"]["account"] == "Test"  # primary = more transactions
-        assert s["balance"]["series"] == [
-            {"date": "2026-01-05", "balance": 900},
-            {"date": "2026-01-06", "balance": 800},
-        ]
-
-    def test_balance_series_folds_unknown_account_ref_into_identified(self, conn):
-        # The same bank account arriving with a number on the newer statement and
-        # NULL on the older one is one chain, not two: dropping the identified
-        # statement (or the unknown one) would blank out whole months. The
-        # default fixture statement 's1' (bank 'test', NULL account_ref) holds
-        # the older months; a later statement carries the account number.
-        add_statement(conn, "s2", "test", "3250508074", "2026-02")
-        seed_txn(conn, "2026-01-31", 100, "debit", category="Shopping", balance=900)
-        for d, bal in (("2026-02-05", 800), ("2026-02-06", 700)):
-            txn_id = str(ulid.ULID())
-            conn.execute(
-                "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, "
-                "raw_description, running_balance) VALUES (?, 's2', ?, 100, 'debit', 'Z', ?)",
-                (txn_id, d, bal),
-            )
-        s = summarize_insights(conn, "2026-02")
-        # Series spans both statements and is labelled by the one known number.
-        assert s["balance"]["account"] == "Test ··8074"
-        assert s["balance"]["series"] == [
-            {"date": "2026-01-31", "balance": 900},
-            {"date": "2026-02-05", "balance": 800},
-            {"date": "2026-02-06", "balance": 700},
-        ]
-
-    def test_balance_series_splits_two_identified_accounts_same_bank(self, conn):
-        # Two real accounts at one bank (both with numbers) stay separate; the
-        # busiest wins and unknown-ref rows are not attributed to either.
-        add_statement(conn, "sa", "test", "1111")
-        add_statement(conn, "sb", "test", "2222")
-        for sid, d, bal in (("sa", "2026-01-05", 900), ("sa", "2026-01-06", 800),
-                            ("sb", "2026-01-05", 50)):
-            txn_id = str(ulid.ULID())
-            conn.execute(
-                "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, "
-                "raw_description, running_balance) VALUES (?, ?, ?, 10, 'debit', 'Q', ?)",
-                (txn_id, sid, d, bal),
-            )
-        s = summarize_insights(conn, "2026-01")
-        assert s["balance"]["account"] == "Test ··1111"  # account 'sa', more rows
-        assert s["balance"]["series"] == [
-            {"date": "2026-01-05", "balance": 900},
-            {"date": "2026-01-06", "balance": 800},
-        ]
-
+class TestShape:
     def test_empty_db(self, conn):
         assert summarize_insights(conn) == {"months": [], "month": None}
 
@@ -517,24 +376,6 @@ class TestOffsetsMemo:
             assert ent2["net"] == 5000  # offset gone; memo did not go stale
         finally:
             conn.close()
-
-
-class TestAnnotationCoverage:
-    def test_fresh_month_reports_zero_annotated(self, conn):
-        # A just-uploaded statement: transactions exist, the pipeline never ran.
-        seed_txn(conn, "2026-01-05", 500, "debit")
-        seed_txn(conn, "2026-01-06", 300, "credit")
-        s = summarize_insights(conn, "2026-01")
-        assert s["annotation"] == {"total": 2, "annotated": 0}
-
-    def test_coverage_is_month_scoped(self, conn):
-        seed_txn(conn, "2026-01-05", 500, "debit", category="Food & Dining")
-        seed_txn(conn, "2026-01-06", 300, "debit")
-        seed_txn(conn, "2026-02-01", 100, "debit")
-        jan = summarize_insights(conn, "2026-01")
-        feb = summarize_insights(conn, "2026-02")
-        assert jan["annotation"] == {"total": 2, "annotated": 1}
-        assert feb["annotation"] == {"total": 1, "annotated": 0}
 
 
 class TestRoute:
