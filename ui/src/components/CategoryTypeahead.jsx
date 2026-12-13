@@ -1,23 +1,31 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
 import { categoryOptions, labelOf, matchCategories } from '../lib/categoryOptions.js'
 import { Input, Kbd } from './ui'
 
-// A filter over every category and subcategory. Typing narrows the list, the
-// arrow keys move through it, Enter picks and Escape gives the keyboard back.
-// When nothing matches what was typed, it can be created: as a category, or as
-// a subcategory of the one being chosen.
-export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCreate, onDone, inputRef }) {
+// A dropdown over every category and subcategory, as a combobox. It opens on a click, on
+// the keyboard focusing it (the "/" shortcut) and on the arrow down, and lists the whole
+// tree grouped by category. Typing narrows the list to what matches, the arrow keys move
+// through it, Enter picks and Escape gives the keyboard back. When nothing matches what was
+// typed, it can be created: as a category, or as a subcategory of the one being chosen.
+export default function CategoryTypeahead({
+  tree, chosenCategory, chosenSubcategory = null, onPick, onCreate, onDone, inputRef,
+}) {
   const listId = useId()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
-  const [focused, setFocused] = useState(false)
+  const [listOpen, setListOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const input = useRef(null)
+  const listRef = useRef(null)
 
   const options = useMemo(() => categoryOptions(tree), [tree])
   const name = query.trim()
 
+  // Every choice in the order it is listed. With nothing typed it is the whole tree, a
+  // category and then its subcategories; typed, the best matches, or a way to create the name.
   const choices = useMemo(() => {
-    if (!name) return []
+    if (!name) return options.map(option => ({ kind: 'pick', option, label: labelOf(option) }))
     const found = matchCategories(options, name).map(option => ({ kind: 'pick', option, label: labelOf(option) }))
     // Creating is for a name nothing matches: next to real matches it is only clutter.
     if (found.length > 0) return found
@@ -28,12 +36,25 @@ export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCrea
     ]
   }, [name, options, tree, chosenCategory])
 
-  const open = focused && choices.length > 0
+  const open = listOpen && !busy && choices.length > 0
   const current = Math.min(active, Math.max(choices.length - 1, 0))
+  const grouped = !name
+
+  // Keep the highlighted row in view as the arrows move through a long list.
+  useEffect(() => {
+    if (open) listRef.current?.querySelector(`[id="${listId}-${current}"]`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, current, listId])
+
+  function setInput(node) {
+    input.current = node
+    if (typeof inputRef === 'function') inputRef(node)
+    else if (inputRef) inputRef.current = node
+  }
 
   function finish() {
     setQuery('')
     setActive(0)
+    setListOpen(false)
     onDone?.()
   }
 
@@ -53,22 +74,62 @@ export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCrea
   function onKeyDown(e) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
+      if (!open) { setListOpen(true); return }
       if (choices.length) setActive((current + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length)
     } else if (e.key === 'Enter') {
       // The Enter that confirms an input-method composition is not a pick.
       if (e.nativeEvent?.isComposing || e.isComposing) return
       e.preventDefault()
-      choose(choices[current])
+      if (open) choose(choices[current])
     } else if (e.key === 'Escape') {
       e.preventDefault()
       finish()
     }
   }
 
+  function toggleFromChevron() {
+    if (open) { setListOpen(false); return }
+    input.current?.focus()
+    setListOpen(true)
+  }
+
+  const isChosen = option => option.category === chosenCategory && (option.subcategory ?? null) === (chosenSubcategory || null)
+
+  function row(choice, i) {
+    const pick = choice.kind === 'pick'
+    const chosen = pick && isChosen(choice.option)
+    const sub = pick && grouped && choice.option.subcategory
+    return (
+      <li
+        key={choice.label}
+        id={`${listId}-${i}`}
+        role="option"
+        aria-label={sub ? choice.label : undefined}
+        aria-selected={i === current}
+        data-chosen={chosen ? 'true' : undefined}
+        // Keep the input focused through the click, so a pick does not blur it first.
+        onMouseDown={e => e.preventDefault()}
+        onClick={() => choose(choice)}
+        className={`flex min-h-9 cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm text-ink pointer-coarse:min-h-11 ${sub ? 'pl-7' : 'pl-3'} ${i === current ? 'bg-active' : 'hover:bg-active'} ${pick && !sub ? 'font-medium' : ''} ${pick ? '' : 'font-medium'}`}
+      >
+        <span className="min-w-0 flex-1">{sub ? choice.option.subcategory : choice.label}</span>
+        {chosen && <Check size={14} aria-hidden="true" className="shrink-0 text-muted" />}
+      </li>
+    )
+  }
+
+  // Grouped, each category and its subcategories sit in a group the list announces by name.
+  const groups = grouped
+    ? options.filter(o => !o.subcategory).map(root => ({
+      category: root.category,
+      rows: choices.map((choice, i) => ({ choice, i })).filter(({ choice }) => choice.option.category === root.category),
+    }))
+    : null
+
   return (
     <div className="relative">
       <Input
-        ref={inputRef}
+        ref={setInput}
         role="combobox"
         aria-label="Another category"
         aria-expanded={open}
@@ -80,34 +141,43 @@ export default function CategoryTypeahead({ tree, chosenCategory, onPick, onCrea
         disabled={busy}
         placeholder="Another category"
         maxLength={60}
-        onChange={e => { setQuery(e.target.value); setActive(0) }}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onChange={e => { setQuery(e.target.value); setActive(0); setListOpen(true) }}
+        onFocus={() => setListOpen(true)}
+        onClick={() => setListOpen(true)}
+        onBlur={() => setListOpen(false)}
         onKeyDown={onKeyDown}
-        className="pr-9"
+        className="pr-16"
       />
-      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"><Kbd>/</Kbd></span>
+      <span className="pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 pointer-coarse:hidden"><Kbd>/</Kbd></span>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Show all categories"
+        aria-expanded={open}
+        aria-controls={listId}
+        disabled={busy}
+        // The input keeps the focus, so the list does not close under the click.
+        onMouseDown={e => e.preventDefault()}
+        onClick={toggleFromChevron}
+        className="absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-control text-muted hover:text-ink pointer-coarse:size-11"
+      >
+        <ChevronDown size={16} aria-hidden="true" className={open ? 'rotate-180' : ''} />
+      </button>
       {open && (
         <ul
+          ref={listRef}
           id={listId}
           role="listbox"
-          aria-label="Matching categories"
-          className="absolute z-dropdown left-0 right-0 mt-1 max-h-64 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
+          aria-label={grouped ? 'All categories' : 'Matching categories'}
+          className="absolute z-dropdown left-0 right-0 mt-1 max-h-72 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
         >
-          {choices.map((choice, i) => (
-            <li
-              key={choice.label}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === current}
-              // Keep the input focused through the click, so a pick does not blur it first.
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => choose(choice)}
-              className={`cursor-pointer px-3 py-1.5 text-sm text-ink ${i === current ? 'bg-active' : 'hover:bg-active'} ${choice.kind === 'pick' ? '' : 'font-medium'}`}
-            >
-              {choice.label}
-            </li>
-          ))}
+          {groups
+            ? groups.map(group => (
+              <li key={group.category} role="group" aria-label={group.category}>
+                <ul role="presentation">{group.rows.map(({ choice, i }) => row(choice, i))}</ul>
+              </li>
+            ))
+            : choices.map((choice, i) => row(choice, i))}
         </ul>
       )}
     </div>

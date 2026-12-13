@@ -76,7 +76,7 @@ function makeCard(overrides = {}) {
     payee: 'SWIGGY',
     payee_kind: 'business',
     note: null,
-    suggestions: [{ category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' }],
+    suggestions: [{ category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' }],
     ...overrides,
   }
 }
@@ -191,14 +191,27 @@ describe('the sort card', () => {
   it('lists each suggestion with its number and reason, the guess already chosen', async () => {
     stubGet([makeCard({ suggestions: [
       { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
     ] })])
     await renderQueue()
     expect(screen.getByText('Which is it?')).toBeInTheDocument()
     const first = screen.getByRole('button', { name: /You chose this 8 times for SWIGGY/ })
     expect(first).toHaveTextContent('1')
     expect(first).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByRole('button', { name: /AI guess, 50% sure/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Best match for this kind of payment/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows the why of a suggestion in plain words with dev mode off, and no trace panel', async () => {
+    stubGet([makeCard({ suggestions: [
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment', why: 'A food delivery order.' },
+      { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
+    ] })])
+    await renderQueue()
+    const first = screen.getByRole('button', { name: /Best match for this kind of payment/ })
+    expect(within(first).getByText('A food delivery order.')).toBeInTheDocument()
+    expect(first).toHaveTextContent('Why: A food delivery order.')
+    expect(screen.getAllByText(/^Why:/)).toHaveLength(1)
+    expect(screen.queryByText(/Reasoning trace|Why this label/i)).not.toBeInTheDocument()
   })
 
   it('has no confidence bar, no category chips and no "Uncategorized" choice', async () => {
@@ -241,7 +254,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
 
   it('1, 2 and 3 choose a suggestion, and Enter then saves that one', async () => {
     stubGet([makeCard({ suggestions: [
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
       { category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' },
       { category: 'Food', subcategory: 'Groceries', reason: 'Similar to BIGBASKET, which you sorted this way' },
     ] })])
@@ -264,7 +277,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
   it('choosing the guess again and pressing Enter is still a confirm', async () => {
     stubGet([makeCard({ suggestions: [
       { category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' },
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
     ] })])
     await renderQueue()
     key('1')
@@ -278,7 +291,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     stubGet([makeCard()])
     await renderQueue()
     key('3')
-    expect(screen.getByRole('button', { name: /AI guess, 50% sure/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Best match for this kind of payment/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('"/" moves the keyboard to the category filter without typing a slash', async () => {
@@ -718,7 +731,7 @@ describe('ReviewQueue teaching propagation', () => {
     stubGet([
       // No annotation yet, so the answer has no follow-up lookup and the save is over before the next card renders.
       makeCard({ annotation_id: null, suggestions: [
-        { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+        { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
         { category: 'Transport', subcategory: null, reason: 'Seen before' },
       ] }),
       uber({ category: 'Food' }),
@@ -1270,7 +1283,7 @@ describe('ReviewQueue keyboard focus', () => {
   it('a keyboard activation of a suggestion keeps focus on it and saves nothing', async () => {
     const user = userEvent.setup()
     stubGet([makeCard({ suggestions: [
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
       { category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' },
     ] })])
     await renderQueue()
@@ -1286,7 +1299,7 @@ describe('ReviewQueue keyboard focus', () => {
   it('a mouse pick on a suggestion hands the keyboard back to the card', async () => {
     const user = userEvent.setup()
     stubGet([makeCard({ suggestions: [
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
       { category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' },
     ] })])
     await renderQueue()
@@ -1628,7 +1641,7 @@ describe('Teach Me as a page', () => {
   it('every control on the card is reachable by Tab, in reading order, with no mouse', async () => {
     const user = userEvent.setup()
     stubGet([makeCard({ suggestions: [
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
       { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
     ] })])
     await renderQueue()
@@ -1641,8 +1654,8 @@ describe('Teach Me as a page', () => {
     }
     const order = name => reached.findIndex(r => r.includes(name))
     expect(order('As printed on the statement')).toBeGreaterThanOrEqual(0)
-    expect(order('AI guess')).toBeGreaterThan(order('As printed on the statement'))
-    expect(order('Transport')).toBeGreaterThan(order('AI guess'))
+    expect(order('Best match')).toBeGreaterThan(order('As printed on the statement'))
+    expect(order('Transport')).toBeGreaterThan(order('Best match'))
     expect(order('Another category')).toBeGreaterThan(order('Transport'))
     expect(order('Edit tags')).toBeGreaterThan(order('Another category'))
     expect(order('Confirm')).toBeGreaterThan(order('Edit tags'))
@@ -1652,7 +1665,7 @@ describe('Teach Me as a page', () => {
   it('a suggestion is chosen with Enter or Space on its button, like a click', async () => {
     const user = userEvent.setup()
     stubGet([makeCard({ suggestions: [
-      { category: 'Food', subcategory: null, reason: 'AI guess, 50% sure' },
+      { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
       { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
     ] })])
     await renderQueue()
@@ -1660,7 +1673,7 @@ describe('Teach Me as a page', () => {
     transport.focus()
     await user.keyboard(' ')
     expect(transport).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /AI guess/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: /Best match/ })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('the finish names its way on: a primary link back to the Dashboard', async () => {
