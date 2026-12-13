@@ -35,7 +35,7 @@ from finance_copilot.db.queries.common import dump_string_list, parse_string_lis
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
 from finance_copilot.db.queries.payee import payee_labels, with_payee
-from finance_copilot.db.queries.review_undo import UndoCapture, UndoError, undo
+from finance_copilot.db.queries.review_undo import RETAIN_ANSWERS, RETAIN_DAYS, UndoCapture, UndoError, undo
 from finance_copilot.models.annotation import (
     Annotation,
     AnnotationCreate,
@@ -940,8 +940,14 @@ def review_queue_counts(conn: sqlite3.Connection = Depends(get_db)):
     no real category (`unsorted`), machine guesses below the confidence bar
     (`guesses`), and payments the user set aside (`set_aside`, of which
     `set_aside_unsorted` have no real category). The queue list is capped, so
-    this is also where its true size comes from."""
-    return queue_counts(conn, get_confidence_threshold(conn))
+    this is also where its true size comes from. `undo_retain_days` and
+    `undo_retain_answers` say how long an answer can still be taken back, so the
+    page offers Change answer only while it can work."""
+    return {
+        **queue_counts(conn, get_confidence_threshold(conn)),
+        "undo_retain_days": RETAIN_DAYS,
+        "undo_retain_answers": RETAIN_ANSWERS,
+    }
 
 
 @router.post("/review-queue/rescore", status_code=200)
