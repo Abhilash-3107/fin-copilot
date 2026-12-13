@@ -27,7 +27,7 @@ export default function QueuePanel({ entries, currentId, onJump }) {
         const { Icon, words, tone } = STATE[state]
         const current = item.transaction_id === currentId
         return (
-          <li key={item.transaction_id}>
+          <li key={item.transaction_id} className="min-w-0">
             <button
               type="button"
               aria-current={current ? 'true' : undefined}

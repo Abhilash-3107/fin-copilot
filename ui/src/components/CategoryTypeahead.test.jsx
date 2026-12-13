@@ -182,6 +182,14 @@ describe('CategoryTypeahead', () => {
       expect(screen.getByRole('option', { name: 'Transport' })).not.toHaveAttribute('data-chosen')
     })
 
+    it('opens on the category already chosen, so Enter keeps it', async () => {
+      const { user, box, onPick } = setup({ chosenCategory: 'Transport', chosenSubcategory: 'Fuel' })
+      await user.click(box)
+      expect(box).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Transport > Fuel' }).id)
+      await user.keyboard('{Enter}')
+      expect(onPick).toHaveBeenCalledWith({ category: 'Transport', subcategory: 'Fuel' })
+    })
+
     it('never lists Uncategorized', async () => {
       const { user, box } = setup({ tree: [...TREE, { id: 9, name: 'Uncategorized', parent_id: null }] })
       await user.click(box)

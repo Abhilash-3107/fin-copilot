@@ -45,6 +45,14 @@ export default function CategoryTypeahead({
     if (open) listRef.current?.querySelector(`[id="${listId}-${current}"]`)?.scrollIntoView?.({ block: 'nearest' })
   }, [open, current, listId])
 
+  // Opening with nothing typed starts on the category already chosen, so the list opens where the answer is.
+  function openList() {
+    if (listOpen) return
+    const at = name ? -1 : choices.findIndex(c => c.kind === 'pick' && isChosen(c.option))
+    setActive(Math.max(at, 0))
+    setListOpen(true)
+  }
+
   function setInput(node) {
     input.current = node
     if (typeof inputRef === 'function') inputRef(node)
@@ -74,7 +82,7 @@ export default function CategoryTypeahead({
   function onKeyDown(e) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      if (!open) { setListOpen(true); return }
+      if (!open) { openList(); return }
       if (choices.length) setActive((current + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length)
     } else if (e.key === 'Enter') {
       // The Enter that confirms an input-method composition is not a pick.
@@ -90,7 +98,7 @@ export default function CategoryTypeahead({
   function toggleFromChevron() {
     if (open) { setListOpen(false); return }
     input.current?.focus()
-    setListOpen(true)
+    openList()
   }
 
   const isChosen = option => option.category === chosenCategory && (option.subcategory ?? null) === (chosenSubcategory || null)
@@ -142,8 +150,8 @@ export default function CategoryTypeahead({
         placeholder="Another category"
         maxLength={60}
         onChange={e => { setQuery(e.target.value); setActive(0); setListOpen(true) }}
-        onFocus={() => setListOpen(true)}
-        onClick={() => setListOpen(true)}
+        onFocus={openList}
+        onClick={openList}
         onBlur={() => setListOpen(false)}
         onKeyDown={onKeyDown}
         className="pr-16"
