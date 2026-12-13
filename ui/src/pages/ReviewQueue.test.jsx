@@ -1,5 +1,5 @@
 import { useLayoutEffect } from 'react'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from '../test/router.jsx'
@@ -1683,5 +1683,228 @@ describe('Teach Me as a page', () => {
     await screen.findByText("You're all done!")
     expect(screen.getByRole('heading', { level: 1, name: 'Teach Me' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to the Dashboard' })).toHaveAttribute('href', '/dashboard')
+  })
+})
+
+describe('going back and forward', () => {
+  const three = () => [makeCard(), uber(), makeCard({ annotation_id: 12, transaction_id: 102, payee: 'ZOMATO', raw_description: 'ZOMATO' })]
+
+  it('Next and Previous move through the queue without answering anything', async () => {
+    stubGet(three())
+    await renderQueue()
+    expect(screen.getByText('Payment 1 of 3')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Previous/ })).toBeDisabled()
+
+    await userEvent.click(screen.getByRole('button', { name: /^Next/ }))
+    expect(await heading('UBER')).toBeInTheDocument()
+    expect(screen.getByText('Payment 2 of 3')).toBeInTheDocument()
+    key('n')
+    expect(await heading('ZOMATO')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Next/ })).toBeDisabled()
+    key('p')
+    key('p')
+    expect(await heading('SWIGGY')).toBeInTheDocument()
+    // Nothing was written and nothing counts as handled.
+    expect(mockApi.post).not.toHaveBeenCalled()
+    expect(screen.getByText('0 / 3')).toBeInTheDocument()
+  })
+
+  it('the keys are listed in the shortcut help and on the page', async () => {
+    stubGet(three())
+    await renderQueue()
+    expect(screen.getByText(/previous, next/)).toBeInTheDocument()
+    key('?')
+    expect(await screen.findByText('Go to the previous or next payment without answering')).toBeInTheDocument()
+  })
+
+  it('the keys are text inside a field, not navigation', async () => {
+    stubGet(three())
+    await renderQueue()
+    const box = screen.getByRole('combobox', { name: 'Another category' })
+    act(() => box.focus())
+    fireEvent.keyDown(box, { key: 'n' })
+    fireEvent.keyDown(box, { key: 'p' })
+    expect(screen.getByRole('heading', { name: 'SWIGGY' })).toBeInTheDocument()
+  })
+
+  it('an answered payment shows its answer, and Change answer takes it back through undo', async () => {
+    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    stubGet(() => three())
+    await renderQueue()
+
+    key('Enter') // confirm SWIGGY
+    await heading('UBER')
+    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    key('p')
+    expect(await heading('SWIGGY')).toBeInTheDocument()
+    expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
+    // Looked at, not answered again: no confirm, no suggestions, and the keys do nothing.
+    expect(screen.queryByRole('button', { name: /^Confirm/ })).not.toBeInTheDocument()
+    key('Enter')
+    key('s')
+    expect(mockApi.post).toHaveBeenCalledTimes(1)
+
+    mockApi.post.mockResolvedValue({ restored: [100] })
+    await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
+    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
+    // The payment is open again to answer, and the counts and tally forgot the old answer.
+    expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'SWIGGY' })).toBeInTheDocument()
+    expect(screen.getByText('0 / 3')).toBeInTheDocument()
+    expect(screen.getByText(/0 confirmed/)).toBeInTheDocument()
+
+    // And it can be answered differently.
+    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-2' })
+    await userEvent.type(screen.getByRole('combobox', { name: 'Another category' }), 'Transport{Enter}')
+    key('Enter')
+    await heading('UBER')
+    expect(mockApi.post).toHaveBeenLastCalledWith(
+      '/annotations/bulk-label',
+      { transaction_ids: [100], label: { category: 'Transport', subcategory: null, tags: [] } },
+    )
+    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+  })
+
+  it('changing an older answer undoes that answer alone, and the later one stays', async () => {
+    let n = 0
+    mockApi.post.mockImplementation(path => {
+      if (path === UNDO) return Promise.resolve({ restored: [] })
+      return Promise.resolve({ reevaluated: [], undo_token: `tok-${++n}` })
+    })
+    // The server lists what is waiting: all three, then without UBER once SWIGGY is taken back.
+    stubGet(n => (n === 0 ? three() : [three()[0], three()[2]]))
+    await renderQueue()
+    key('Enter') // SWIGGY, tok-1
+    await heading('UBER')
+    key('Enter') // UBER, tok-2
+    await heading('ZOMATO')
+    expect(screen.getByText('2 / 3')).toBeInTheDocument()
+
+    key('p')
+    key('p')
+    expect(await heading('SWIGGY')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
+    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
+    expect(mockApi.post).not.toHaveBeenCalledWith(UNDO, { token: 'tok-2' })
+    expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+    expect(screen.getByText('1 / 3')).toBeInTheDocument() // UBER is still answered
+    // UBER is still listed as answered when the user goes back to it.
+    key('p')
+    expect(await heading('UBER')).toBeInTheDocument()
+    expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
+  })
+
+  it('shows a payment set aside as such, and its Change answer brings it back', async () => {
+    mockApi.post.mockResolvedValue({ snoozed: true, undo_token: 'tok-s' })
+    stubGet(() => three())
+    await renderQueue()
+    key('s')
+    await heading('UBER')
+    key('p')
+    expect(await heading('SWIGGY')).toBeInTheDocument()
+    expect(screen.getByText('You set this aside for later.')).toBeInTheDocument()
+    mockApi.post.mockResolvedValue({ restored: [100] })
+    await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
+    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-s' })
+    expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+  })
+
+  it('says so when the server refuses to take the answer back, and keeps showing the answer', async () => {
+    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    stubGet(() => three())
+    await renderQueue()
+    key('Enter')
+    await heading('UBER')
+    key('p')
+    await heading('SWIGGY')
+    mockApi.post.mockRejectedValue(Object.assign(new Error('Those payments have changed since, so this answer can\'t be undone.'), { status: 409 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
+    await waitFor(() => expect(lastToast()[1]).toBe('error'))
+    expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
+    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+  })
+
+  it('the last answer can be looked back at from the finish', async () => {
+    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    stubGet(n => (n === 0 ? [makeCard()] : []))
+    await renderQueue()
+    key('Enter')
+    await screen.findByText("You're all done!")
+    await userEvent.click(screen.getByRole('button', { name: 'Look back at your answers' }))
+    expect(await heading('SWIGGY')).toBeInTheDocument()
+    expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
+    key('n') // ahead of the last one is the finish
+    expect(await screen.findByText("You're all done!")).toBeInTheDocument()
+  })
+})
+
+describe('the queue panel', () => {
+  const listOf = () => [makeCard(), uber(), makeCard({ annotation_id: 12, transaction_id: 102, payee: 'ZOMATO', raw_description: 'ZOMATO' })]
+
+  function screenWidth(wide) {
+    window.matchMedia = query => ({
+      matches: wide && query.includes('min-width: 1024px'),
+      addEventListener() {},
+      removeEventListener() {},
+    })
+  }
+  afterEach(() => { delete window.matchMedia })
+
+  it('sits beside the card from 1024 up, one line per payment, and a click jumps', async () => {
+    screenWidth(true)
+    stubGet(listOf())
+    await renderQueue()
+    const panel = screen.getByRole('complementary', { name: 'Queue' })
+    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('3 waiting')
+    const lines = within(panel).getAllByRole('button')
+    expect(lines.map(l => l.textContent)).toEqual([
+      expect.stringContaining('SWIGGY'), expect.stringContaining('UBER'), expect.stringContaining('ZOMATO'),
+    ])
+    expect(lines[0]).toHaveAttribute('aria-current', 'true')
+    expect(screen.queryByRole('button', { name: 'Queue' })).not.toBeInTheDocument() // no sheet button when it is beside
+    await userEvent.click(lines[2])
+    expect(await heading('ZOMATO')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /ZOMATO/ })).toHaveAttribute('aria-current', 'true')
+    expect(mockApi.post).not.toHaveBeenCalled()
+  })
+
+  it('marks an answered payment and a set-aside one, and shows no source or confidence', async () => {
+    screenWidth(true)
+    mockApi.post.mockResolvedValue({ reevaluated: [], snoozed: true, undo_token: 'tok' })
+    stubGet(() => listOf())
+    await renderQueue()
+    key('Enter')
+    await heading('UBER')
+    key('s')
+    await heading('ZOMATO')
+    const panel = screen.getByRole('complementary', { name: 'Queue' })
+    expect(within(panel).getByRole('button', { name: /^Sorted: SWIGGY/ })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /^Set aside: UBER/ })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /^Waiting: ZOMATO/ })).toBeInTheDocument()
+    expect(panel).not.toHaveTextContent(/guess|history|rule|%|confidence/i)
+  })
+
+  it('is a sheet below 1024, opened from a button, and a click jumps and closes it', async () => {
+    screenWidth(false)
+    stubGet(listOf())
+    await renderQueue()
+    expect(screen.queryByRole('complementary', { name: 'Queue' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Queue' }))
+    const sheet = await screen.findByRole('dialog', { name: /Queue/ })
+    await userEvent.click(within(sheet).getByRole('button', { name: /UBER/ }))
+    expect(await heading('UBER')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Queue/ })).not.toBeInTheDocument()
+  })
+
+  it('the sheet closes with Escape and keys do nothing to the card behind it', async () => {
+    screenWidth(false)
+    stubGet(listOf())
+    await renderQueue()
+    await userEvent.click(screen.getByRole('button', { name: 'Queue' }))
+    await screen.findByRole('dialog', { name: /Queue/ })
+    key('n')
+    expect(screen.getByText('Payment 1 of 3')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Queue/ })).not.toBeInTheDocument())
   })
 })
