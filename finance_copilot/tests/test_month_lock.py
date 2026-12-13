@@ -58,6 +58,9 @@ def ledger():
                       source="llm"),
         "out": seed(conn, "k10", "2026-10-28", 5000, "debit"),
         "in": seed(conn, "s10", "2026-10-28", 5000, "credit"),
+        # two October payments pairing would take for a transfer (self word, same amount, other account)
+        "o_out": seed(conn, "k10", "2026-10-15", 640, "debit", category="Shopping", source="llm"),
+        "o_in": seed(conn, "s10", "2026-10-16", 640, "credit", category="Shopping", source="llm"),
         "nov_swiggy": seed(conn, "k11", "2026-11-04", 300, "debit", counterparty="swiggy"),
         "nov_open": seed(conn, "k11", "2026-11-09", 80, "debit"),
         "nov_guess": seed(conn, "k11", "2026-11-12", 700, "debit", category="Shopping", counterparty="amazon",
@@ -65,6 +68,10 @@ def ledger():
     }
     for key in ("swiggy", "nov_swiggy"):
         conn.execute("UPDATE transactions SET raw_description = 'UPI/SWIGGY/412/UPI' WHERE id = ?", (ids[key],))
+    conn.execute(
+        "UPDATE transactions SET raw_description = 'IMPS/TRANSFER/OWN ACCOUNT SELF' WHERE id IN (?, ?)",
+        (ids["o_out"], ids["o_in"]),
+    )
     for key in ("guess", "nov_guess"):
         conn.execute("UPDATE transactions SET raw_description = 'UPI/AMAZON/9/UPI' WHERE id = ?", (ids[key],))
     food = conn.execute("SELECT id FROM categories WHERE name = 'Food & Dining' AND parent_id IS NULL").fetchone()[0]
@@ -285,15 +292,29 @@ def test_pairing_leaves_a_closed_payment_alone(ledger):
     from finance_copilot.pipeline.pairing import pair_transfers
 
     conn, ids, ann = ledger
-    # a November pair that would also fit the closed 5,000? no: add a fresh pair across accounts.
     out = seed(conn, "k11", "2026-11-20", 700, "debit", category="Shopping", source="llm")
     inn = seed(conn, "s11", "2026-11-21", 700, "credit")
     conn.execute("UPDATE transactions SET raw_description = 'IMPS/TRANSFER/OWN ACCOUNT SELF' WHERE id IN (?, ?)", (out, inn))
     conn.commit()
     before = snapshot(conn)
     made = pair_transfers(conn)
-    assert (out, inn) in made
+    assert made == [(out, inn)]  # the October pair that would also fit is not made
     assert [tuple(r) for r in snapshot(conn)[2] if r["id"] in {x["id"] for x in before[2]}] == [tuple(r) for r in before[2]]
+    assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == len(before[2]) + 1
+
+
+def test_re_deciding_labels_skips_a_closed_payment_even_when_asked_for_it(ledger):
+    from finance_copilot.pipeline.annotate import reevaluate_machine_labels
+
+    conn, ids, ann = ledger
+    conn.execute(
+        "INSERT INTO user_rules (id, pattern, category_id, enabled) VALUES ('r1', 'amazon', "
+        "(SELECT id FROM categories WHERE name = 'Food & Dining' AND parent_id IS NULL), 1)"
+    )
+    conn.commit()
+    changed = reevaluate_machine_labels(conn, [ids["guess"], ids["nov_guess"]], reason="test", retrieval=False)
+    assert [c["transaction_id"] for c in changed] == [ids["nov_guess"]]
+    assert conn.execute("SELECT category FROM annotations WHERE id = ?", (ann["guess"],)).fetchone()[0] == "Shopping"
 
 
 def test_merging_a_subcategory_that_closed_payments_use_is_refused_naming_the_month(ledger, client):
