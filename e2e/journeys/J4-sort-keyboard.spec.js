@@ -380,11 +380,11 @@ test.describe('J4 the card, the category list and the queue', () => {
     const sheetButton = page.getByRole('button', { name: 'Queue', exact: true })
     const beside = await aside.isVisible()
     const lines = async () => {
-      if (beside) return aside.getByRole('button')
+      if (beside) return aside.getByRole('list', { name: 'Payments in this session' }).getByRole('button')
       await sheetButton.click()
       const sheet = page.getByRole('dialog', { name: /^Queue/ })
       await expect(sheet).toBeVisible()
-      return sheet.getByRole('button').filter({ hasNot: page.getByRole('button', { name: 'Close' }) })
+      return sheet.getByRole('list', { name: 'Payments in this session' }).getByRole('button')
     }
 
     // One line per waiting payment, the one on screen marked, and nothing about how it was labelled.

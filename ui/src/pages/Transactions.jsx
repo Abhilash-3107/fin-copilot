@@ -559,13 +559,19 @@ export default function Transactions() {
   useEffect(() => {
     if (activeTxn || closedId.current === null) return
     const id = closedId.current
-    closedId.current = null
     // The opener of a linked payment is whatever the search left focus on (its own button, the
     // page), never the row, so a link's panel always lands on the row.
-    if (!openedByLink.current && document.activeElement && document.activeElement !== document.body) return
+    if (!openedByLink.current && document.activeElement && document.activeElement !== document.body) {
+      closedId.current = null
+      return
+    }
     const row = document.querySelector(`[data-txn-id="${id}"]`)?.closest('tr')
+    // A list still arriving (the link changed the month) has no row yet: wait for it, so the focus
+    // lands on the payment's row and not on the search box.
+    if (!row && loading) return
+    closedId.current = null
     ;(row ?? searchRef.current)?.focus()
-  }, [activeTxn])
+  }, [activeTxn, loading])
 
   // A link to one payment (the palette): show the month it is in, drop an account
   // filter that would hide it, and open it.
