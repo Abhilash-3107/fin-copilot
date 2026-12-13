@@ -490,11 +490,13 @@ def _record(conn: sqlite3.Connection, capture: UndoCapture | None, source: str, 
         capture.feedback(conn, source, category, feedback_type)
 
 
-def _apply_correction(conn: sqlite3.Connection, existing: dict, patch: dict, capture: UndoCapture | None = None) -> None:
+def _apply_correction(
+    conn: sqlite3.Connection, existing: dict, patch: dict, capture: UndoCapture | None = None, *, decision: bool = True
+) -> None:
     """Record calibration feedback against the machine label, then apply. Caller commits."""
     if existing["source"] in _MODEL_SOURCES:
         _record(conn, capture, existing["source"], existing["category"], _classify_feedback(existing, patch))
-    update_annotation(conn, existing["id"], patch)
+    update_annotation(conn, existing["id"], patch, decision=decision)
 
 
 def _apply_confirmation(conn: sqlite3.Connection, existing: dict, capture: UndoCapture | None = None) -> None:
@@ -522,7 +524,7 @@ def patch_annotation(
         for column in ("category", "subcategory", "category_id", "subcategory_id"):
             patch.pop(column, None)
     if patch:
-        _apply_correction(conn, existing, patch)
+        _apply_correction(conn, existing, patch, decision=bool(set(patch) - {"merchant", "tags"}))
         conn.commit()
         # Corrected annotations are trusted donors - refresh the embedding (best-effort)
         embed_transaction(conn, existing["transaction_id"])
