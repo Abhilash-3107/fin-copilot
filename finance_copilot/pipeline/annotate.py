@@ -26,6 +26,11 @@ from finance_copilot.db.queries.learned_rules import (
     lookup_learned_rule,
     verified_labels,
 )
+from finance_copilot.db.queries.months import (
+    OUTSIDE_CLOSED_MONTHS_SQL,
+    closed_months,
+    ids_touching_closed,
+)
 from finance_copilot.db.queries.people import (
     is_self_relationship,
     list_people,
@@ -518,6 +523,11 @@ def auto_annotate(
         id_set = set(transaction_ids)
         all_txns = [t for t in all_txns if t["id"] in id_set]
         unannotated = [t for t in unannotated if t["id"] in id_set]
+    # Payments in a closed month are never sorted by a job (a closed month holds none
+    # unsorted; this keeps a stray one from failing the whole run on the lock).
+    closed = closed_months(conn)
+    all_txns = [t for t in all_txns if str(t["txn_date"])[:7] not in closed]
+    unannotated = [t for t in unannotated if str(t["txn_date"])[:7] not in closed]
     already_annotated_count = len(all_txns) - len(unannotated)
 
     logger.info(
@@ -1421,7 +1431,7 @@ def _machine_labeled(conn: sqlite3.Connection, where: str, params: tuple) -> lis
     return [
         r[0] for r in conn.execute(
             f"SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
-            f"WHERE a.source IN ({','.join('?' * len(machine))}) AND {where} "
+            f"WHERE a.source IN ({','.join('?' * len(machine))}) AND {where} AND {OUTSIDE_CLOSED_MONTHS_SQL} "
             f"ORDER BY a.confidence, t.id",
             (*machine, *params),
         )
@@ -1435,7 +1445,7 @@ def _unannotated(conn: sqlite3.Connection) -> list[str]:
     return [
         r[0] for r in conn.execute(
             "SELECT t.id FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
-            "WHERE a.id IS NULL ORDER BY t.id"
+            f"WHERE a.id IS NULL AND {OUTSIDE_CLOSED_MONTHS_SQL} ORDER BY t.id"
         )
     ]
 
@@ -1500,7 +1510,11 @@ def reevaluate_machine_labels(
     threshold = get_confidence_threshold(conn)
     stage = load_stage_context(conn)
     decisions: list[tuple[dict, AnnotationCreate | None, ReasoningTrace | None]] = []
+    # A closed month's labels are frozen: whoever picked these ids, they are not re-decided.
+    frozen = ids_touching_closed(conn, list(transaction_ids))
     for txn_id in transaction_ids:
+        if txn_id in frozen:
+            continue
         txn = dict(conn.execute(
             "SELECT t.*, a.id AS annotation_id, a.category AS old_category, a.subcategory AS old_subcategory, "
             "a.merchant AS old_merchant, COALESCE(a.confidence, 0.0) AS old_confidence, a.source AS old_source "

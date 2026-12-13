@@ -34,6 +34,7 @@ from finance_copilot.db.queries.categories import (
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
+from finance_copilot.db.queries.months import ids_touching_closed, refuse_closed_payments
 from finance_copilot.db.queries.payee import payee_labels, with_payee
 from finance_copilot.db.queries.review_undo import (
     RETAIN_ANSWERS,
@@ -622,6 +623,9 @@ def bulk_label(body: BulkLabelRequest, conn: sqlite3.Connection = Depends(get_db
     if "tags" in body.label.model_fields_set:
         patch["tags"] = dump_string_list(body.label.tags)
     answered = list(dict.fromkeys(body.transaction_ids))
+    # One answer for a group applies to all of it or none: a payment in a closed month
+    # refuses the whole request, before anything is written.
+    refuse_closed_payments(conn, answered, action="change these payments", with_partners=True)
     capture = UndoCapture(conn, answered)
     taught = []
     for transaction_id in answered:
@@ -684,6 +688,8 @@ def bulk_set_category(
         )
     to_update = [t for t in dict.fromkeys(body.transaction_ids) if t in known]
     skipped = [t for t in body.transaction_ids if t not in known]
+    # All or none: a payment in a closed month refuses the whole request.
+    refuse_closed_payments(conn, to_update, action="change these payments", with_partners=True)
 
     updated = 0
     for txn_id in to_update:
@@ -777,8 +783,9 @@ def similar_candidates(
     ).fetchall()
 
     out = []
+    frozen = ids_touching_closed(conn, [r["transaction_id"] for r in rows])
     for r in rows:
-        if r["source"] not in _MACHINE_SOURCES:
+        if r["source"] not in _MACHINE_SOURCES or r["transaction_id"] in frozen:
             continue
         item = dict(r)
         item["similarity"] = candidate_ids.get(r["transaction_id"])
@@ -812,9 +819,10 @@ def apply_to_similar(
     capture = UndoCapture(conn, list(dict.fromkeys(body.transaction_ids)))
     applied = 0
     skipped = 0
+    frozen = ids_touching_closed(conn, list(dict.fromkeys(body.transaction_ids)))
     for txn_id in body.transaction_ids:
         target = get_annotation_by_transaction(conn, txn_id)
-        if target is None or target["source"] not in _MACHINE_SOURCES:
+        if target is None or target["source"] not in _MACHINE_SOURCES or txn_id in frozen:
             skipped += 1
             continue
         patch = {

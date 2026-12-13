@@ -32,7 +32,10 @@ _MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "db" / "migrations"
 # User data cleared by delete-everything, in FK-safe order (children first).
 # categories is the seeded taxonomy and is deliberately preserved. vec_items is
 # handled separately because it's a virtual table that may be absent.
+# The month state goes first: closed months lock the payments, so the wipe would stop on them.
 _WIPE_ORDER = (
+    "month_closes",
+    "month_events",
     "transaction_links",
     "transaction_group_members",
     "transaction_groups",

@@ -12,6 +12,7 @@ import sqlite3
 import ulid
 
 from finance_copilot.db.queries.categories import CategoryError, require_category_ids
+from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL
 from finance_copilot.models.annotation import AnnotationCreate
 from finance_copilot.pipeline.rules import _pattern_matches, match_view
 
@@ -144,12 +145,15 @@ def annotation_for(rule: dict, txn: dict) -> AnnotationCreate:
 
 
 def _matching_rows(conn: sqlite3.Connection, pattern: str) -> list[dict]:
+    """Every payment the pattern hits outside closed months, which a rule never relabels
+    (the preview counts the same rows the apply changes)."""
     rows = conn.execute(
-        """
+        f"""
         SELECT t.id, t.txn_date, t.amount, t.debit_credit, t.raw_description, t.upi_meta,
                a.id AS annotation_id, a.category, a.subcategory, a.source
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE {OUTSIDE_CLOSED_MONTHS_SQL}
         ORDER BY t.txn_date DESC, t.id
         """
     ).fetchall()
