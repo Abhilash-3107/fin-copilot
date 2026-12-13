@@ -35,7 +35,13 @@ from finance_copilot.db.queries.common import dump_string_list, parse_string_lis
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
 from finance_copilot.db.queries.payee import payee_labels, with_payee
-from finance_copilot.db.queries.review_undo import RETAIN_ANSWERS, RETAIN_DAYS, UndoCapture, UndoError, undo
+from finance_copilot.db.queries.review_undo import (
+    RETAIN_ANSWERS,
+    RETAIN_DAYS,
+    UndoCapture,
+    UndoError,
+    undo,
+)
 from finance_copilot.models.annotation import (
     Annotation,
     AnnotationCreate,
