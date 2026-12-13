@@ -14,7 +14,9 @@ that still has room for a suggestion.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 import sqlite3
 from collections import Counter
 from datetime import date
@@ -81,7 +83,7 @@ def _guess_reason(item: dict) -> str:
     source = item["source"]
     if source in ("llm", "model", "rag_prompted"):
         # rag_prompted is a model's answer given similar payments as context: still a guess.
-        return f"AI guess, {round((item['confidence'] or 0) * 100)}% sure"
+        return "Best match for this kind of payment"
     if source == "rag_direct":
         # The number of payments it copied from is only kept in the dev-mode trace.
         return "Similar to past payments"
@@ -94,6 +96,63 @@ def _guess_reason(item: dict) -> str:
     if source == "imported":
         return "Imported label"
     return "Current label"
+
+
+_WHY_MAX_CHARS = 240
+_WHY_SENTENCES = 2
+_STAGE_WHY = {
+    "learned_rule": "You have sorted this payee this way before.",
+    "rule": "Matches one of the built-in payee patterns.",
+    "user_rule": "Matches a rule you wrote.",
+}
+
+
+def _trim_reasoning(text: str) -> str | None:
+    """The model's own words, cut to two sentences and a length that fits a card."""
+    text = " ".join(text.split())
+    if not text:
+        return None
+    sentences = re.findall(r".+?(?:[.!?](?=\s|$)|$)", text)
+    out = " ".join(s.strip() for s in sentences[:_WHY_SENTENCES] if s.strip())
+    if len(out) > _WHY_MAX_CHARS:
+        out = out[:_WHY_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+    return out or None
+
+
+def _label_text(category: str, subcategory: str | None) -> str:
+    return f"{category} > {subcategory}" if subcategory else category
+
+
+def why_from_trace(raw, item: dict) -> str | None:
+    """A sentence in plain words for why the card's own guess was offered, read from
+    the stored reasoning trace (JSON text, a dict, or nothing). No percentages and no
+    stage names. A missing or malformed trace has no reason: None, never an error."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else None
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    own = raw.get("llm_reasoning")
+    if isinstance(own, str) and (text := _trim_reasoning(own)):
+        return text
+    label = _label(item.get("category"), item.get("subcategory"))
+    if label is None:
+        return None
+    evidence = raw.get("evidence_count")
+    if isinstance(evidence, int) and not isinstance(evidence, bool) and evidence > 0:
+        noun = "payment" if evidence == 1 else "payments"
+        return f"{evidence} similar {noun} you sorted went under {_label_text(*label)}."
+    n = raw.get("counterparty_prior_n")
+    if (
+        raw.get("counterparty_prior_category") == label[0]
+        and isinstance(n, int) and not isinstance(n, bool) and n >= 2
+    ):
+        payee = item.get("payee_all") or item.get("payee") or "this payee"
+        return f"Your {n} earlier payments to {payee} were mostly {label[0]}."
+    stage = raw.get("stage")
+    return _STAGE_WHY.get(stage) if isinstance(stage, str) else None
 
 
 def _similar_labels(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list[tuple[Label, str]]]:
@@ -218,7 +277,10 @@ def attach_suggestions(conn: sqlite3.Connection, items: list[dict]) -> None:
         # The card's own guess keeps a place even behind three well-supported labels.
         if guess and all(label != guess for label, _ in top):
             top[-1] = (guess, ranked[tid][guess])
+        why = why_from_trace(it.get("reasoning"), it) if guess else None
         it["suggestions"] = [
-            {"category": label[0], "subcategory": label[1], "reason": reason} for label, reason in top
+            {"category": label[0], "subcategory": label[1], "reason": reason}
+            | ({"why": why} if why and label == guess else {})
+            for label, reason in top
         ]
     _add_transfer_suggestions(conn, items)
