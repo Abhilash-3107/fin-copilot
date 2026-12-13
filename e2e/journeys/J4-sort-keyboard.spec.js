@@ -375,6 +375,24 @@ test.describe('J4 the card, the category list and the queue', () => {
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
   })
 
+  test('the queue panel is never taller than the scroll area, so its heading stays in view', async ({ page }) => {
+    // A window too short for the whole list: the panel must scroll inside itself.
+    await page.setViewportSize({ width: 1440, height: 640 })
+    await open(page, '/review')
+    const aside = page.getByRole('complementary', { name: 'Queue' })
+    test.skip(!(await aside.isVisible()), 'the panel sits beside the card from 1024 only')
+    const main = page.locator('main')
+    const bounds = async () => ({ aside: await aside.boundingBox(), main: await main.boundingBox() })
+    for (const scrollTop of [0, 100000]) {
+      await main.evaluate((el, top) => { el.scrollTop = top }, scrollTop)
+      const { aside: a, main: m } = await bounds()
+      expect(a.y, `panel top (main scrolled to ${scrollTop})`).toBeGreaterThanOrEqual(m.y)
+      // Scrolled down it is stuck near the top and must end inside the area; at the top the page's own padding sits above it.
+      if (scrollTop > 0) expect(a.y + a.height, 'panel bottom (main scrolled down)').toBeLessThanOrEqual(m.y + m.height + 1)
+    }
+    await expect(aside.getByRole('heading', { name: /^Queue/ })).toBeInViewport()
+  })
+
   test('the queue panel lists the payments, marks answered ones, and a click jumps to one', async ({ page, app }) => {
     const queue = await app.api.get('/annotations/review-queue')
     await open(page, '/review')
