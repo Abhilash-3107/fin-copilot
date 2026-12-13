@@ -16,7 +16,7 @@ export default function TopBar({ onMenu }) {
         <IconButton icon={Menu} label="Open menu" onClick={onMenu} className="-ml-2 lg:hidden" />
         {/* The rail carries the name from lg up; below that it lives here. Without the
             Mark: its ledger rules read as a second hamburger next to the menu button. */}
-        <Link to="/dashboard" className="rounded-control font-medium text-ink lg:hidden">
+        <Link to="/month" className="rounded-control font-medium text-ink lg:hidden">
           Finance Copilot
         </Link>
         {/* A visible way into the command palette; Cmd/Ctrl+K does the same. */}

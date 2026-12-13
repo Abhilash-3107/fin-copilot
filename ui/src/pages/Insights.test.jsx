@@ -172,7 +172,7 @@ describe('Insights (Money Map)', () => {
   it('renders what-changed sentences linking to filtered transactions', async () => {
     renderInsights()
     const link = await screen.findByRole('link', { name: /Entertainment up ₹14,541/ })
-    expect(link).toHaveAttribute('href', '/transactions?category=Entertainment&month=2026-02')
+    expect(link).toHaveAttribute('href', '/ledger?category=Entertainment&month=2026-02')
   })
 
   it('shows net category amounts with the gross disclosure and drill-down', async () => {
@@ -188,7 +188,7 @@ describe('Insights (Money Map)', () => {
   it('surfaces unexplained spending as a review affordance', async () => {
     renderInsights()
     const link = (await screen.findByText(/is unexplained/)).closest('a')
-    expect(link).toHaveAttribute('href', '/review')
+    expect(link).toHaveAttribute('href', '/sort')
   })
 
   it('renders recurring, people and merchant panels from the server payload', async () => {
@@ -473,7 +473,7 @@ describe('Money Map with two accounts', () => {
     localStorage.setItem('fc_account_id', 'acc_k')
     renderInsights()
     await screen.findByText('Kept')
-    const hrefs = screen.getAllByRole('link').map(l => l.getAttribute('href')).filter(h => h?.startsWith('#/transactions') || h?.startsWith('/transactions'))
+    const hrefs = screen.getAllByRole('link').map(l => l.getAttribute('href')).filter(h => h?.startsWith('#/ledger') || h?.startsWith('/ledger'))
     expect(hrefs.length).toBeGreaterThan(0)
     for (const h of hrefs) expect(h).toContain('account=acc_k')
   })

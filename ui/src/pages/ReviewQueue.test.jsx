@@ -961,7 +961,7 @@ describe('ReviewQueue unsorted payments', () => {
     stubGet([])
     renderPage()
     expect(await screen.findByText('Nothing to sort yet')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Add a statement' })).toHaveAttribute('href', '/upload')
+    expect(screen.getByRole('link', { name: 'Add a statement' })).toHaveAttribute('href', '/statements')
     expect(screen.queryByText(/all done/)).not.toBeInTheDocument()
   })
 
@@ -1134,7 +1134,7 @@ describe('ReviewQueue finish', () => {
     expect(await screen.findByText("You're all done!")).toBeInTheDocument()
     expect(screen.getByText('You sorted 1 payment.')).toBeInTheDocument()
     expect(await screen.findByText('1 payee will now be sorted on its own from here.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to the Dashboard' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
   })
 
   it('counts only the rules this session created, with the plural', async () => {
@@ -1437,7 +1437,7 @@ describe('ReviewQueue wording and counts', () => {
   })
 })
 
-describe('the keys Teach Me lists', () => {
+describe('the keys To sort lists', () => {
   const sugg = [
     { category: 'Food', subcategory: null, reason: 'one' },
     { category: 'Transport', subcategory: null, reason: 'two' },
@@ -1484,7 +1484,7 @@ describe('the keys Teach Me lists', () => {
   })
 })
 
-describe('an open dialog on Teach Me', () => {
+describe('an open dialog on To sort', () => {
   it('blocks the page keys, and Escape still closes it once focus has left', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
@@ -1504,7 +1504,7 @@ describe('an open dialog on Teach Me', () => {
   })
 })
 
-describe('Teach Me offers a transfer between your own accounts', () => {
+describe('To sort offers a transfer between your own accounts', () => {
   const moved = (id, title = 'Moved to SBI savings, 28 Oct') => ({
     category: 'Self Transfers', subcategory: 'Self Transfer', pair_with: id, title,
     reason: 'Same amount, 1 day apart. Pairing keeps both out of spending.',
@@ -1633,13 +1633,13 @@ describe('Teach Me offers a transfer between your own accounts', () => {
   })
 })
 
-describe('Teach Me as a page', () => {
+describe('To sort as a page', () => {
   it('has its own heading and a progress bar that says how far along it is', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
-    expect(screen.getByRole('heading', { level: 1, name: 'Teach Me' })).toBeInTheDocument()
-    expect(document.title).toBe('Teach Me - Finance Copilot')
-    const bar = screen.getByRole('progressbar', { name: 'Teach Me progress' })
+    expect(screen.getByRole('heading', { level: 1, name: 'To sort' })).toBeInTheDocument()
+    expect(document.title).toBe('To sort - Finance Copilot')
+    const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
     expect(bar).toHaveAttribute('aria-valuenow', '0')
     expect(bar).toHaveAttribute('aria-valuemax', '2')
     expect(screen.getByText('0 / 2')).toBeInTheDocument()
@@ -1688,8 +1688,8 @@ describe('Teach Me as a page', () => {
     await renderQueue()
     key('Enter')
     await screen.findByText("You're all done!")
-    expect(screen.getByRole('heading', { level: 1, name: 'Teach Me' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to the Dashboard' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.getByRole('heading', { level: 1, name: 'To sort' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
   })
 })
 

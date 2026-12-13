@@ -534,7 +534,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         {txn.waiting_on_pair && annotation && (
           <p className="mt-3 break-words rounded-control border border-warning bg-raised px-3 py-2 text-xs text-ink">
             <span className="font-medium text-warning">{WAITING_WORDS}.</span>{' '}
-            The guess was {categoryText(annotation)}. It is in Teach Me, where you can pair it with the other payment,
+            The guess was {categoryText(annotation)}. It is in To sort, where you can pair it with the other payment,
             or pick a category here.
           </p>
         )}

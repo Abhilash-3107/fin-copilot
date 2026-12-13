@@ -20,7 +20,7 @@ export default function RemoveSampleData({ className }) {
     setBusy(true)
     try {
       await api.delete('/data/demo')
-      window.location.hash = '#/dashboard'
+      window.location.hash = '#/month'
       reloadWithToast('Sample data removed.', 'info')
     } catch (e) {
       toast(couldnt('remove the sample data', e), 'error', 5000)

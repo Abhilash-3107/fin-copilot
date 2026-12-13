@@ -52,14 +52,28 @@ describe('CommandPalette', () => {
     renderPalette()
     openPalette()
     expect(screen.getByText('Go to')).toBeInTheDocument()
-    expect(screen.getByText('Dashboard')).toBeInTheDocument()
+    for (const name of ['This month', 'To sort', 'Ledger', 'People', 'Statements', 'Settings']) {
+      expect(screen.getByText(name)).toBeInTheDocument()
+    }
+    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument()
+    expect(screen.queryByText('Teach Me')).not.toBeInTheDocument()
+  })
+
+  it('still finds a screen by the name it had', () => {
+    renderPalette()
+    openPalette()
+    const field = screen.getByPlaceholderText(/Search payments/)
+    for (const [typed, found] of [['dashboard', 'This month'], ['teach', 'To sort'], ['transactions', 'Ledger'], ['upload', 'Statements'], ['add statement', 'Statements']]) {
+      fireEvent.change(field, { target: { value: typed } })
+      expect(screen.getByRole('option', { name: new RegExp(found) })).toBeInTheDocument()
+    }
   })
 
   it('searches across transactions, people and groups', async () => {
     renderPalette()
     openPalette()
     fireEvent.change(screen.getByPlaceholderText(/Search payments/), { target: { value: 'swiggy' } })
-    await waitFor(() => expect(screen.getByText('Transactions')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Payments')).toBeInTheDocument())
     expect(screen.getByText('Swiggy')).toBeInTheDocument()
     expect(screen.getByText('Karabi')).toBeInTheDocument()
     expect(screen.getByText('Goa Trip')).toBeInTheDocument()
@@ -138,7 +152,7 @@ describe('CommandPalette results', () => {
   function renderWithLocation() {
     return render(
       <PrivacyProvider>
-        <MemoryRouter initialEntries={['/dashboard']}>
+        <MemoryRouter initialEntries={['/month']}>
           <CommandPalette />
           <Where />
         </MemoryRouter>
@@ -191,7 +205,7 @@ describe('CommandPalette results', () => {
     renderWithLocation()
     await search('swiggy')
     fireEvent.click(screen.getByRole('option', { name: /05 Jan/ }))
-    expect(screen.getByTestId('where')).toHaveTextContent('/transactions?txn=t1')
+    expect(screen.getByTestId('where')).toHaveTextContent('/ledger?txn=t1')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -201,7 +215,7 @@ describe('CommandPalette results', () => {
     const payee = screen.getByRole('option', { name: /Swiggy - all payments/ })
     fireEvent.click(payee)
     const where = screen.getByTestId('where').textContent
-    expect(where).toMatch(/^\/transactions\?/)
+    expect(where).toMatch(/^\/ledger\?/)
     const params = new URLSearchParams(where.split('?')[1])
     expect(params.getAll('payee_key')).toEqual(['SWIGGY'])
     expect(params.get('month')).toBe('all')

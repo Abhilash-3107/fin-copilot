@@ -136,7 +136,7 @@ function AttentionList({ items, countsError, onRetryCounts }) {
     <Block title="Needs your attention" className="h-full">
       {countsError && (
         <InlineError
-          what="the guesses waiting in Teach Me" error={countsError} onRetry={onRetryCounts}
+          what="the guesses waiting in To sort" error={countsError} onRetry={onRetryCounts}
           className="m-4"
         />
       )}
@@ -319,7 +319,7 @@ function AccuracyCard({ rows, error, onRetry }) {
         <InlineError what="the accuracy figures" error={error} onRetry={onRetry} className="m-4" />
       ) : weak.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">
-          Not enough answers yet to spot weak categories. Answer a few in Teach Me
+          Not enough answers yet to spot weak categories. Answer a few in To sort
           and the ones that need your help most will show up here.
         </p>
       ) : (
@@ -368,7 +368,7 @@ export default function Dashboard() {
     () => api.get(insightsPath(requestMonth, accountId)), [requestMonth, accountId],
   ), { enabled: ready })
   // Counts only: the queue itself can be thousands of rows long. Low-confidence
-  // guesses waiting in Teach Me span every month, not just this one.
+  // guesses waiting in To sort span every month, not just this one.
   const countsLoad = useLoad(useCallback(() => api.get('/annotations/review-queue/counts'), []))
   const accuracyLoad = useLoad(useCallback(() => api.get('/annotations/accuracy'), []))
   // Sorting, loading the demo and the page's Retry change all three at once.
@@ -422,11 +422,11 @@ export default function Dashboard() {
   if (data?.month) {
     // One figure per fact, over one set: this month's unsorted payments and
     // their money. Guesses to check are a different fact (and span every
-    // month, as Teach Me does), so they get their own row.
+    // month, as To sort does), so they get their own row.
     const unsorted = data.unexplained.count
     if (unsorted > 0) {
       attention.push({
-        key: 'unsorted', icon: HelpCircle, to: '/review',
+        key: 'unsorted', icon: HelpCircle, to: '/sort',
         text: (
           <>
             {unsorted} {unsorted === 1 ? 'payment' : 'payments'} in {dayjs(data.month).format('MMMM')}{' '}
@@ -438,7 +438,7 @@ export default function Dashboard() {
     }
     if (guessCount > 0) {
       attention.push({
-        key: 'guesses', icon: Sparkles, to: '/review',
+        key: 'guesses', icon: Sparkles, to: '/sort',
         text: `${guessCount} ${guessCount === 1 ? 'guess' : 'guesses'} to check, across all months`,
         cta: 'Check them',
       })
@@ -450,7 +450,7 @@ export default function Dashboard() {
     if (latestDataMonth < expected) {
       const missing = dayjs(expected).format('MMMM')
       attention.push({
-        key: 'freshness', icon: FilePlus2, to: '/upload',
+        key: 'freshness', icon: FilePlus2, to: '/statements',
         text: `Your newest statement is ${dayjs(latestDataMonth).format('MMMM')} - add ${missing}'s to stay current`,
         cta: 'Add statement',
       })
@@ -483,8 +483,7 @@ export default function Dashboard() {
   return (
     <Page className="space-y-4">
       <PageHeader
-        title="Your money at a glance"
-        documentTitle="Dashboard"
+        title="This month"
         subtitle={(data?.month || coverage) && (
           <>
             {data?.month && dayjs(data.month).format('MMMM YYYY')}
@@ -495,7 +494,7 @@ export default function Dashboard() {
           <>
             <AccountFilter />
             <PeriodPicker allowAll={false} shown={data?.month} months={data?.months} />
-            <Button as={Link} to="/upload" variant={ownPrimary ? 'secondary' : 'primary'} icon={FilePlus2}>Add statement</Button>
+            <Button as={Link} to="/statements" variant={ownPrimary ? 'secondary' : 'primary'} icon={FilePlus2}>Add statement</Button>
           </>
         )}
       />
@@ -508,7 +507,7 @@ export default function Dashboard() {
       {loading ? (
         <Skeleton label="Pulling it together…" lines={4} />
       ) : summaryLoad.error ? (
-        <InlineError what="your dashboard" error={summaryLoad.error} onRetry={reloadAll} />
+        <InlineError what="your month" error={summaryLoad.error} onRetry={reloadAll} />
       ) : !data?.month ? (
         <>
           <EmptyState
@@ -516,7 +515,7 @@ export default function Dashboard() {
             description="Add a bank statement and every payment gets sorted for you."
             action={(
               <div className="flex flex-wrap items-center justify-center gap-3">
-                <Button as={Link} to="/upload" variant="primary">Add your first statement</Button>
+                <Button as={Link} to="/statements" variant="primary">Add your first statement</Button>
                 <Button onClick={loadDemoData} loading={seedingDemo}>
                   {seedingDemo ? 'Loading…' : 'Load demo data'}
                 </Button>
@@ -531,7 +530,7 @@ export default function Dashboard() {
       ) : multiple && accountId && data.annotation?.total === 0 ? (
         <EmptyState
           title={`${data.account?.label ?? 'This account'} has no payments in ${dayjs(data.month).format('MMMM YYYY')}.`}
-          description="Pick another month, or add its statement for that month on the Add Statement page."
+          description="Pick another month, or add its statement for that month on the Statements page."
         />
       ) : data.annotation?.total > 0 && data.annotation.annotated === 0 ? (
         <SetupStage

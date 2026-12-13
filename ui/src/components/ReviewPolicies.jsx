@@ -103,7 +103,7 @@ export default function ReviewPolicies() {
       setPolicies(ps => ps.filter(x => x.id !== p.id))
       toast(
         back
-          ? `Policy removed. ${count(back, 'payment')} it sorted ${back === 1 ? 'is' : 'are'} back in Teach Me.`
+          ? `Policy removed. ${count(back, 'payment')} it sorted ${back === 1 ? 'is' : 'are'} back in To sort.`
           : 'Policy removed.',
         'info',
       )

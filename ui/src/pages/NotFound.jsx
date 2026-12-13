@@ -8,7 +8,7 @@ export default function NotFound() {
         title="Page not found"
         subtitle="There is nothing at this address. It may have moved, or the link is mistyped."
       />
-      <Button as={Link} to="/dashboard" variant="primary">Back to the Dashboard</Button>
+      <Button as={Link} to="/month" variant="primary">Back to This month</Button>
     </Page>
   )
 }
