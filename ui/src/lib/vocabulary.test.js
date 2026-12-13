@@ -111,8 +111,8 @@ describe('user-facing vocabulary', () => {
   })
 
   it('flags the names the screens had before they were renamed', () => {
-    const bad = problems(userStrings(`const a = <h1>Teach Me</h1>; const b = 'Add Statement'; const c = <p>Dashboard</p>`))
-    expect(bad).toHaveLength(3)
+    const bad = problems(userStrings(`const a = <h1>Teach Me</h1>; const b = 'Add Statement'; const c = <p>Dashboard</p>; const d = 'Settings > AI & Model'`))
+    expect(bad).toHaveLength(4)
   })
 
   it('flags first person ("I\'ll", "my") in text', () => {
