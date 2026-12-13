@@ -54,7 +54,7 @@ function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
       )}
     >
       <p className="mb-3 text-sm text-muted">
-        These look like the same payee and were sorted by the AI. Untick any that are different.
+        These look like the same payee and were sorted for you. Untick any that are different.
       </p>
       <div className="grid gap-3">
         {items.map(it => (

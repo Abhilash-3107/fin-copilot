@@ -1245,6 +1245,12 @@ describe('ReviewQueue side loads and dialogs', () => {
     return screen.findByRole('dialog', { name: /Apply "Transport" to similar/ })
   }
 
+  it('speaks of payments sorted for you, never of the AI', async () => {
+    const dialog = await openPropagateDialog()
+    expect(dialog).toHaveTextContent('were sorted for you.')
+    expect(dialog).not.toHaveTextContent(/\bAI\b/)
+  })
+
   it('Escape dismisses the similar-payments dialog without applying', async () => {
     const dialog = await openPropagateDialog()
     fireEvent.keyDown(dialog, { key: 'Escape' })

@@ -310,6 +310,8 @@ function TopSpendingCard({ categories, breakdown, month }) {
 // through opens those transactions so you can teach it. Replaces the old filler
 // "most of your money went to…" card with something actionable.
 function AccuracyCard({ rows, error, onRetry }) {
+  // How often a guess was kept is the pipeline's own measure: dev mode only. Everyone sees which categories need them.
+  const devMode = useDevMode()
   const weak = rows.slice(0, 4)
   return (
     <Block title="Where your help matters most">
@@ -328,15 +330,17 @@ function AccuracyCard({ rows, error, onRetry }) {
               <li key={r.category} className="border-t border-rule">
                 <Link
                   to={txnFilterPath({ category: r.category })}
-                  className="grid grid-cols-[minmax(6rem,1fr)_2fr_4.5rem] items-center gap-3 px-5 py-3 text-sm transition-colors duration-base hover:bg-raised"
+                  className={`grid items-center gap-3 px-5 py-3 text-sm transition-colors duration-base hover:bg-raised ${devMode ? 'grid-cols-[minmax(6rem,1fr)_2fr_4.5rem]' : 'grid-cols-[1fr_auto]'}`}
                 >
                   <span className="truncate text-ink">{r.category}</span>
-                  <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-raised" title={`${r.confirmed} kept, ${r.changed} changed`}>
-                    <span className="block h-full rounded-full bg-chart-2" style={{ width: `${pct}%` }} />
-                  </span>
+                  {devMode && (
+                    <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-raised" title={`${r.confirmed} kept, ${r.changed} changed`}>
+                      <span className="block h-full rounded-full bg-chart-2" style={{ width: `${pct}%` }} />
+                    </span>
+                  )}
                   <span className="num text-right text-muted">
-                    <span className={pct < 50 ? 'text-warning' : ''}>{pct}%</span>
-                    <span className="block text-xs">{count(r.reviewed, 'answer')}</span>
+                    {devMode && <span className={pct < 50 ? 'text-warning' : ''}>{pct}%</span>}
+                    <span className={devMode ? 'block text-xs' : ''}>{count(r.reviewed, 'answer')}</span>
                   </span>
                 </Link>
               </li>

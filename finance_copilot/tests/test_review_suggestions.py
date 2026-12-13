@@ -453,3 +453,14 @@ class TestWhyFiltersTheModelsWords:
         yes = {"stage": "rag_direct", "final_confidence": .9,
                "neighbours": _donors(2, "Food & Dining", subcategory="Food Delivery")}
         assert why_from_trace(yes, item) == "2 similar payments you sorted went under Food & Dining > Food Delivery."
+
+
+class TestWhyDoesNotRepeatTheReason:
+    @pytest.mark.parametrize("source", ["learned_rule"])
+    def test_a_rule_card_shows_no_why_beside_its_reason(self, client, conn, source):
+        got = TestWhy._why(client, conn, {"stage": source, "final_confidence": 1.0}, source=source)
+        assert got is None
+
+    def test_a_built_in_rule_card_keeps_its_why(self, client, conn):
+        got = TestWhy._why(client, conn, {"stage": "rule", "final_confidence": 1.0}, source="rule")
+        assert got == "Matches one of the built-in payee patterns."
