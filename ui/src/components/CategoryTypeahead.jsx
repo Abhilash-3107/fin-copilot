@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { categoryOptions, labelOf, matchCategories } from '../lib/categoryOptions.js'
 import { Input, Kbd } from './ui'
@@ -39,6 +39,14 @@ export default function CategoryTypeahead({
   const open = listOpen && !busy && choices.length > 0
   const current = Math.min(active, Math.max(choices.length - 1, 0))
   const grouped = !name
+
+  // The list is as tall as the room below it: it never runs past the bottom edge of the screen.
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!open || !list) return
+    const room = window.innerHeight - list.getBoundingClientRect().top - 12
+    list.style.maxHeight = `${Math.max(160, Math.min(288, room))}px`
+  }, [open, name])
 
   // Keep the highlighted row in view as the arrows move through a long list.
   useEffect(() => {

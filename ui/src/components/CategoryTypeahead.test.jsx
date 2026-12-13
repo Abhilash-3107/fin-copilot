@@ -33,6 +33,20 @@ describe('CategoryTypeahead', () => {
     }
   })
 
+  it('caps the list to the room left below it', async () => {
+    const real = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function rect() {
+      return this.getAttribute('role') === 'listbox' ? { top: window.innerHeight - 200 } : real.call(this)
+    }
+    try {
+      const { user, box } = setup()
+      await user.click(box)
+      expect(screen.getByRole('listbox').style.maxHeight).toBe('188px')
+    } finally {
+      Element.prototype.getBoundingClientRect = real
+    }
+  })
+
   it('with a mouse leaves the page where it is when the list opens', async () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
