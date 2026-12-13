@@ -18,6 +18,33 @@ function setup(props = {}) {
 }
 
 describe('CategoryTypeahead', () => {
+  it('on a touch screen brings the field to the top when the list opens, so the list fits above the bottom edge', async () => {
+    window.matchMedia = query => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} })
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    try {
+      const { user, box } = setup()
+      await user.click(box)
+      expect(scroll).toHaveBeenCalledWith({ block: 'start' })
+      expect(screen.getByRole('listbox').className).toMatch(/dvh/)
+    } finally {
+      delete window.matchMedia
+      delete Element.prototype.scrollIntoView
+    }
+  })
+
+  it('with a mouse leaves the page where it is when the list opens', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    try {
+      const { user, box } = setup()
+      await user.click(box)
+      expect(scroll).not.toHaveBeenCalledWith({ block: 'start' })
+    } finally {
+      delete Element.prototype.scrollIntoView
+    }
+  })
+
   it('ignores the Enter that confirms an input-method composition', async () => {
     const { user, box, onPick } = setup()
     await user.type(box, 'gro')
