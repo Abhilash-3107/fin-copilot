@@ -1104,7 +1104,7 @@ export default function ReviewQueue() {
         </p>
       </div>
       {sideBySide && (
-        <aside aria-label="Queue" className="sticky top-4 hidden max-h-[calc(100vh-6rem)] flex-col overflow-hidden rounded-panel border border-border bg-surface lg:flex">
+        <aside aria-label="Queue" className="sticky top-4 hidden max-h-[calc(100cqh-2rem)] flex-col overflow-hidden rounded-panel border border-border bg-surface lg:flex">
           <h2 className="border-b border-border px-4 py-3 text-sm font-medium text-ink">
             Queue <span className="font-normal text-muted">({waiting} waiting)</span>
           </h2>
