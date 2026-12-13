@@ -47,7 +47,8 @@ const ARRIVED = {
   '/month': (page) => page.getByRole('heading', { name: 'This month' }),
   '/insights': (page) => page.getByRole('heading', { name: 'Money Map' }),
   '/people': (page) => page.getByRole('heading', { name: 'People', exact: true }),
-  '/groups': (page) => page.getByRole('heading', { name: 'Groups', exact: true }),
+  // The Groups view is People with the Groups link current.
+  '/people/groups': (page) => page.getByRole('navigation', { name: 'People views' }).getByRole('link', { name: 'Groups', exact: true }).and(page.locator('[aria-current="page"]')),
   '/statements': (page) => page.getByRole('heading', { name: 'Statements', exact: true, level: 1 }),
   '/settings': (page) => page.getByRole('heading', { name: 'Settings', exact: true }),
   '/ledger': (page) => page.getByRole('searchbox'),

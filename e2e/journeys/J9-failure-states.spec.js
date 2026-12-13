@@ -151,7 +151,7 @@ test.describe('J9 failure states', () => {
 
   test('Groups says the list could not load, never "No groups yet", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/groups/)
-    await page.goto('/#/groups')
+    await page.goto('/#/people/groups')
     await expect(alertWith(page, "Couldn't load your groups.")).toBeVisible()
     await expect(page.getByText('No groups yet')).toHaveCount(0)
 

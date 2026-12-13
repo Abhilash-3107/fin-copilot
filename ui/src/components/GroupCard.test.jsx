@@ -53,6 +53,20 @@ function mockDetail(detail, people = []) {
 describe('GroupCard', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('a card opened from a link loads its members without first saying there are none, and states each line is this group\'s part', async () => {
+    mockDetail({
+      ...GROUP,
+      members: [
+        { transaction_id: 't1', txn_date: '2026-01-05', amount: 300, debit_credit: 'debit', raw_description: 'DINNER', payee: 'DINNER', people: ['Alice'], txn_type: 'split' },
+      ],
+      summary: { ...GROUP.summary, has_people: true, settle_up: [{ person: 'Alice', net: 150 }] },
+    })
+    render(<PrivacyProvider><GroupCard group={GROUP} defaultOpen /></PrivacyProvider>)
+    expect(screen.queryByText(/No payments yet/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/owes you/)).toHaveTextContent('owes you ₹150 in this group')
+    expect(screen.getByText(/part of each person's balance/)).toBeInTheDocument()
+  })
+
   it('renders the collapsed header: name, date range, payments, your share', () => {
     renderCard(GROUP)
     expect(screen.getByText('Goa Trip')).toBeInTheDocument()

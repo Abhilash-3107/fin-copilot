@@ -30,7 +30,7 @@ export default function Groups() {
 
   const listed = data != null
   useEffect(() => {
-    if (listed && openId) listRef.current?.querySelector(`[data-group-id="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: 'start' })
+    if (listed && openId) listRef.current?.querySelector(`[data-group-id="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [listed, openId])
 
   async function createGroup(e) {
@@ -105,7 +105,7 @@ export default function Groups() {
         <div ref={listRef} className="space-y-3">
           {groups.map(g => (
             <GroupCard
-              key={g.id}
+              key={g.id === openId ? `${g.id}:linked` : g.id}
               group={g}
               defaultOpen={g.id === openId}
               onDelete={setDeleteTarget}
