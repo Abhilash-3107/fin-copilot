@@ -3,7 +3,7 @@
 // state, because "No transactions" and "Nothing here yet" tell a person with a
 // full ledger that their data is gone.
 import { test, expect } from '../fixtures.js'
-import { open, openSettingsTab } from '../lib/ui.js'
+import { open, openSettingsTab, waitForRows } from '../lib/ui.js'
 
 /**
  * Make every request whose URL matches `pattern` fail with a 503, until `heal()`.
@@ -219,5 +219,29 @@ test.describe('J9 failure states', () => {
     await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
     await page.getByRole('link', { name: 'Back to the Dashboard' }).click()
     await expect(page.getByRole('heading', { name: 'Your money at a glance' })).toBeVisible()
+  })
+
+  test('closing a payment opened from the search waits for a slow list and lands on its row', async ({ page, app }) => {
+    // A payment in an older month than the ledger opens on, so the link changes the month and the list reloads.
+    const all = await app.api.get('/transactions')
+    const oldest = [...all].sort((a, b) => String(a.txn_date).localeCompare(String(b.txn_date)))[0]
+    expect(String(oldest.txn_date).slice(0, 7), 'a payment outside the opening month').not.toBe('2026-11')
+    let lists = 0
+    await page.route(/\/api\/transactions(\?|$)/, async (route) => {
+      lists += 1
+      // Only the reload after the link is slow: the page has settled on its first list by then.
+      if (lists > 1) await new Promise((resolve) => setTimeout(resolve, 2500))
+      await route.fallback()
+    })
+    await open(page, '/transactions')
+    await waitForRows(page)
+    await page.goto(`/#/transactions?txn=${oldest.id}`)
+    const drawer = page.getByRole('dialog')
+    await expect(drawer).toBeVisible()
+    // Close it while the new month's list is still on its way.
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await waitForRows(page)
+    await expect(page.locator(`[data-txn-id="${oldest.id}"]`).locator('xpath=ancestor::tr')).toBeFocused()
   })
 })

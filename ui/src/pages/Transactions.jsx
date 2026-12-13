@@ -175,7 +175,7 @@ export default function Transactions() {
   // means nothing, so the balance column is for a single account only.
   const oneAccount = accounts.length === 1 || Boolean(accountId)
   // The source filter is an internal: it exists in dev mode only. A ?source= link is read in dev mode only; with dev mode off
-  // it it takes no part and is dropped from the address, so the ledger shows every payment.
+  // it takes no part and is dropped from the address, so the ledger shows every payment.
   const devMode = useDevMode()
   const [sourceWanted, setSourceFilter] = useState(new Set())
   const sourceFilter = useMemo(() => (devMode ? sourceWanted : NO_SOURCES), [devMode, sourceWanted])
