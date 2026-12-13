@@ -271,7 +271,7 @@ test.describe('J3 with no model connected', () => {
 test.describe('J3 accounts', () => {
   const accountRows = (page) => page.getByRole('row').filter({ has: page.getByRole('button', { name: /^More for / }) })
 
-  test('a statement lands in a new account that can be named on its row, and the name follows it to Transactions', async ({ page, app }) => {
+  test('a statement lands in a new account that can be named on its row, and the name follows it to the Ledger', async ({ page, app }) => {
     await drop(page, FIXTURE_PDF)
     const row = fileRow(page, 'sample_statement.pdf')
     await expect(row).toContainText('Added to a new account, Bank ··0000.')

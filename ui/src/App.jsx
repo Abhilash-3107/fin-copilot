@@ -8,7 +8,7 @@ import { AnnotationJobProvider } from './contexts/AnnotationJobContext.jsx'
 import { DevModeProvider } from './contexts/DevModeContext.jsx'
 import { DemoDataProvider } from './contexts/DemoDataContext.jsx'
 import { ROUTER_FUTURE } from './lib/routerFuture.js'
-import { LegacyRedirects, SettingsRedirect } from './lib/legacyRoutes.jsx'
+import { LegacyRedirects } from './lib/legacyRoutes.jsx'
 import Layout from './components/Layout.jsx'
 import TokenGate from './components/TokenGate.jsx'
 import NotFound from './pages/NotFound.jsx'
@@ -55,8 +55,7 @@ export default function App() {
             <Route path="people" element={<Suspense fallback={<PageFallback />}><People /></Suspense>} />
             <Route path="statements" element={<Suspense fallback={<PageFallback />}><Upload /></Suspense>} />
             <Route path="insights" element={<Suspense fallback={<PageFallback />}><Insights /></Suspense>} />
-            <Route path="settings" element={<SettingsRedirect />} />
-            <Route path="settings/:view" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
+            <Route path="settings/:view?" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
             {LegacyRedirects()}
             <Route path="*" element={<NotFound />} />
           </Route>

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
-import { Routes, Route, useLocation } from 'react-router-dom'
+import { Routes, Route, Link, useLocation } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
 const { mockApi } = vi.hoisted(() => ({
@@ -28,10 +28,11 @@ function renderSettings(entry = '/settings/model') {
     <MemoryRouter initialEntries={[entry]}>
       <PrivacyProvider>
         <Routes>
-          <Route path="settings/:view" element={<Settings />} />
+          <Route path="settings/:view?" element={<Settings />} />
           <Route path="*" element={<p>elsewhere</p>} />
         </Routes>
       </PrivacyProvider>
+      <Link to="/settings">Settings entry</Link>
       <Where />
     </MemoryRouter>
   )
@@ -101,6 +102,32 @@ describe('Settings', () => {
     expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
   })
 
+  it('keeps the draft when the Settings entry of the menu is followed from a view', async () => {
+    renderSettings('/settings/sorting')
+    fireEvent.change(await screen.findByRole('slider'), { target: { value: '0.7' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Settings entry' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/model'))
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Sorting' }))
+    expect(await screen.findByText('70% sure')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['/settings', '/settings/model'],
+    ['/settings?tab=ai', '/settings/model'],
+    ['/settings?tab=general', '/settings/developer'],
+    ['/settings?tab=teach', '/settings/sorting'],
+    ['/settings?tab=insights', '/settings/sorting'],
+    ['/settings/nope', '/settings/model'],
+  ])('%s opens %s', async (from, to) => {
+    renderSettings(from)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(to))
+  })
+
+  it('names the tab for the view: "<View> - Settings"', async () => {
+    renderSettings('/settings/rules')
+    await waitFor(() => expect(document.title).toBe('Rules - Settings - Finance Copilot'))
+  })
+
   it('loads the BYOM form on the Model view', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('AI model')).toBeInTheDocument())
@@ -147,11 +174,6 @@ describe('Settings', () => {
     fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Data' }))
     expect(screen.getByTestId('where').textContent).toBe('/settings/data')
     expect(within(settingsNav()).getByRole('link', { name: 'Data' })).toHaveAttribute('aria-current', 'page')
-  })
-
-  it('sends a view that does not exist to the model view', async () => {
-    renderSettings('/settings/nope')
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/model'))
   })
 })
 

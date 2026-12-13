@@ -23,7 +23,7 @@ Add AI when you want it: point Settings › AI & Model at [Ollama](https://ollam
 - **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
 - **Your own rules** - Settings > Rules: a word or phrase and a category, with a live preview of what it matches before you save
-- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (Teach Me): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
+- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (To sort): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
@@ -191,7 +191,7 @@ uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
 The demo data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
 - Low-confidence annotations that appear in the review queue
-- Payments not sorted yet, ready for Sort again (until they are sorted they wait in Teach Me too)
+- Payments not sorted yet, ready for Sort again (until they are sorted they wait in To sort too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
 After seeding, use Sort again on the remaining payments to see the whole sorting process in action.

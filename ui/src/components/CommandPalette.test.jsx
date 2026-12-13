@@ -201,6 +201,20 @@ describe('CommandPalette results', () => {
     expect(await screen.findByRole('dialog', { name: 'Search' })).toBeInTheDocument()
   })
 
+  it.each(['model', 'sorting', 'categories', 'rules', 'data', 'developer'])('finds the Settings view %s by name and opens it', async (view) => {
+    renderWithLocation()
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: view } })
+    fireEvent.click(await screen.findByRole('option', { name: new RegExp(`Settings.*${view}`, 'i') }))
+    expect(screen.getByTestId('where').textContent).toBe(`/settings/${view}`)
+  })
+
+  it('fits a phone: its prompt is short', () => {
+    renderWithLocation()
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    expect(screen.getByRole('combobox').getAttribute('placeholder').length).toBeLessThanOrEqual(34)
+  })
+
   it('opens the exact payment, not a text search', async () => {
     renderWithLocation()
     await search('swiggy')

@@ -1,4 +1,4 @@
-import { Navigate, Route, useLocation, useSearchParams } from 'react-router-dom'
+import { Navigate, Route, useLocation } from 'react-router-dom'
 
 // The screens that were renamed in R6: old path (no slash) to the new one. Bookmarks,
 // deep links and links in older versions keep working: the query string and hash
@@ -46,10 +46,8 @@ const OLD_TABS = {
   data: 'data',
 }
 
-// /settings itself: the first view, or the view an old ?tab= link named.
-export function SettingsRedirect() {
-  const [params] = useSearchParams()
-  const tab = params.get('tab')
-  const view = Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab] : DEFAULT_SETTINGS_VIEW
-  return <Navigate to={`/settings/${view}`} replace />
+// The view an old /settings?tab=<id> link named (the first view when it named none, or
+// one that does not exist). Settings applies it, so the page stays mounted.
+export function settingsViewForTab(tab) {
+  return Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab] : DEFAULT_SETTINGS_VIEW
 }

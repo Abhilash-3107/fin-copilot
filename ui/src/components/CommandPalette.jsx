@@ -15,6 +15,7 @@ import { ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { OPEN_PALETTE_EVENT, PALETTE_KEY } from '../lib/shortcuts.js'
 import { Kbd } from './ui'
 import oldNames from '../lib/oldNames.json'
+import { SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
 
 // Static destinations, searchable by label and by the names they had before (lib/oldNames.json:
 // a name a person no longer reads, so it stays out of the strings the vocabulary guard checks).
@@ -27,6 +28,7 @@ const PAGES = [
   { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/insights', icon: BarChart2, label: 'Money Map' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
+  ...SETTINGS_VIEWS.map(v => ({ to: `/settings/${v.id}`, icon: SettingsIcon, label: `Settings - ${v.label}` })),
 ]
 
 // Payments fetched per search. A few are listed; the rest only show that a payee repeats.
@@ -201,7 +203,7 @@ function Palette({ onClose }) {
             value={query}
             onChange={e => { setQuery(e.target.value); setActive(0) }}
             onKeyDown={onKeyDown}
-            placeholder="Search payments, people, groups… or jump to a page"
+            placeholder="Search payments or jump to a page"
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
