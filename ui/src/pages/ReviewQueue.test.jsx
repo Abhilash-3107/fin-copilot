@@ -1850,8 +1850,18 @@ describe('the queue panel', () => {
   }
   afterEach(() => { delete window.matchMedia })
 
+  it('counts what the server says is waiting, not the loaded part of a long queue', async () => {
+    screenWidth(true)
+    waiting = 350
+    stubGet(listOf())
+    await renderQueue()
+    const panel = screen.getByRole('complementary', { name: 'Queue' })
+    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('350 waiting')
+  })
+
   it('sits beside the card from 1024 up, one line per payment, and a click jumps', async () => {
     screenWidth(true)
+    waiting = 3
     stubGet(listOf())
     await renderQueue()
     const panel = screen.getByRole('complementary', { name: 'Queue' })
