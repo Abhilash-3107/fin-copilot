@@ -290,7 +290,8 @@ def settle_up_for_group(conn: sqlite3.Connection, group_id: str) -> list[dict]:
     return _settle_up(members, names)
 
 
-def _settle_up(members: list[dict], names: dict[str, str]) -> list[dict]:
+def _group_nets(members: list[dict]) -> dict[str, float]:
+    """Each tagged person's raw net over one group's members (no threshold)."""
     balances: dict[str, float] = {}
     for m in members:
         people = m.get("people") or []
@@ -306,11 +307,44 @@ def _settle_up(members: list[dict], names: dict[str, str]) -> list[dict]:
         delta = round(delta, 2)
         for person in people:
             balances[person] = round(balances.get(person, 0.0) + delta, 2)
+    return balances
+
+
+def _settle_up(members: list[dict], names: dict[str, str]) -> list[dict]:
     return [
         {"person": person, "name": names.get(person, person), "net": net}
-        for person, net in sorted(balances.items(), key=lambda kv: -abs(kv[1]))
+        for person, net in sorted(_group_nets(members).items(), key=lambda kv: -abs(kv[1]))
         if abs(net) >= 0.5
     ]
+
+
+def person_balances(conn: sqlite3.Connection) -> dict[str, dict]:
+    """One balance per person over every group they are tagged on.
+
+    Returns {person: {name, balance, by_group: [{group_id, group_name, net}]}}.
+    Each part is that group's `_group_nets` figure, the same one its settle-up
+    card shows, and the balance is the sum of the parts rounded once, so the
+    parts always add up to the balance to the paisa. Positive means they owe
+    you. A tag that predates the people table is keyed and named by its raw text.
+    """
+    groups = {g["id"]: g["name"] for g in list_groups(conn)}
+    members_by_group = _members_for_groups(conn, list(groups))
+    names = _person_names(
+        conn, sorted({p for ms in members_by_group.values() for m in ms for p in m["people"]})
+    )
+    result: dict[str, dict] = {}
+    for group_id, members in members_by_group.items():
+        for person, net in _group_nets(members).items():
+            if net == 0:
+                continue
+            entry = result.setdefault(
+                person, {"name": names.get(person, person), "balance": 0.0, "by_group": []}
+            )
+            entry["by_group"].append({"group_id": group_id, "group_name": groups[group_id], "net": net})
+    for entry in result.values():
+        entry["by_group"].sort(key=lambda g: (-abs(g["net"]), g["group_name"]))
+        entry["balance"] = round(sum(g["net"] for g in entry["by_group"]), 2)
+    return result
 
 
 def _person_names(conn: sqlite3.Connection, person_ids: list[str]) -> dict[str, str]:
