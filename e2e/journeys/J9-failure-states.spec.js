@@ -84,7 +84,7 @@ test.describe('J9 failure states', () => {
   test('To sort says the list could not load, never "all done", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/annotations\/review-queue(\?|$)/)
     await page.goto('/#/sort')
-    await expect(alertWith(page, "Couldn't load your review list.")).toBeVisible()
+    await expect(alertWith(page, "Couldn't load your payments to sort.")).toBeVisible()
     await expect(page.getByText("You're all done!")).toHaveCount(0)
 
     api.heal()

@@ -974,7 +974,7 @@ describe('ReviewQueue unsorted payments', () => {
     mockApi.post.mockResolvedValue({ restored: 3 })
     stubGet(() => [makeCard()])
     snoozed = 0
-    fireEvent.click(screen.getByRole('button', { name: 'Review them again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sort them again' }))
     expect(await heading('SWIGGY')).toBeInTheDocument()
   })
 
@@ -1181,7 +1181,7 @@ describe('ReviewQueue load failure', () => {
     ))
     renderPage()
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your review list.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your payments to sort.")
     expect(screen.queryByText(/all done/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Everything is sorted/)).not.toBeInTheDocument()
 
@@ -1399,7 +1399,7 @@ describe('ReviewQueue wording and counts', () => {
     await screen.findByText('2 payments are set aside')
     expect(screen.getByText('0 confirmed · 0 corrected · 2 skipped')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Review them again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sort them again' }))
     await heading('SWIGGY')
     expect(screen.getByText(/0 confirmed · 0 corrected · 0 skipped/)).toBeInTheDocument()
   })
