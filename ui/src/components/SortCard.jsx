@@ -103,6 +103,8 @@ export default function SortCard({
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-ink">{s.title ?? labelOf(s)}</span>
                   <span className="block text-xs text-muted">{s.reason}</span>
+                  {/* The app's own reasoning for its answer, in plain words, for everyone (the full trace is dev mode). */}
+                  {s.why && <span className="mt-0.5 block text-xs text-muted"><span className="font-medium text-ink">Why: </span>{s.why}</span>}
                 </span>
               </button>
             )
@@ -122,6 +124,7 @@ export default function SortCard({
           <CategoryTypeahead
             tree={tree}
             chosenCategory={form.category}
+            chosenSubcategory={form.subcategory}
             onPick={onChoose}
             onCreate={onCreateCategory}
             onDone={() => cardRef.current?.focus({ preventScroll: true })}
