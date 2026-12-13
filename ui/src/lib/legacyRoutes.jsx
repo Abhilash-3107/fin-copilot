@@ -8,6 +8,7 @@ export const LEGACY_REDIRECTS = {
   review: '/sort',
   transactions: '/ledger',
   upload: '/statements',
+  groups: '/people/groups',
 }
 
 function Renamed({ to }) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import {
-  LayoutDashboard, List, ClipboardCheck, Layers,
+  LayoutDashboard, List, ClipboardCheck,
   Users, Upload, BarChart2, Settings,
 } from 'lucide-react'
 import { Drawer, Mark } from './ui'
@@ -12,7 +12,6 @@ const NAV = [
   { to: '/sort',         icon: ClipboardCheck,  label: 'To sort' },
   { to: '/ledger',       icon: List,             label: 'Ledger' },
   { to: '/people',       icon: Users,            label: 'People' },
-  { to: '/groups',       icon: Layers,           label: 'Groups' },
   { to: '/statements',   icon: Upload,           label: 'Statements' },
   { to: '/insights',     icon: BarChart2,        label: 'Money Map' },
 ]

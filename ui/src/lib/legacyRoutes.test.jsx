@@ -36,8 +36,8 @@ describe('old routes', () => {
     expect(screen.getByTestId('where')).toHaveTextContent(`${to}`)
   })
 
-  it('names exactly the four screens that were renamed', () => {
-    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'review', 'transactions', 'upload'])
+  it('names exactly the screens that were renamed or folded', () => {
+    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'review', 'transactions', 'upload'])
   })
 
   it('keeps the query string, so a deep link lands filtered', () => {

@@ -12,13 +12,14 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 }))
 
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { MemoryRouter } from '../test/router.jsx'
 import Groups from './Groups.jsx'
 
 const GROUPS = [
   { id: 'g1', name: 'Goa Trip', labels: [], note: null, summary: { member_count: 0, settle_up: [] } },
 ]
 
-const renderGroups = () => render(<PrivacyProvider><Groups /></PrivacyProvider>)
+const renderGroups = () => render(<PrivacyProvider><MemoryRouter><Groups /></MemoryRouter></PrivacyProvider>)
 
 describe('Groups', () => {
   beforeEach(() => {
@@ -49,12 +50,10 @@ describe('Groups', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('names the page: one h1, the tab, and a labelled search and create field', async () => {
+  it('has a labelled search and create field and no page title of its own', async () => {
     renderGroups()
     await screen.findByText('Goa Trip')
-    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(screen.getByRole('heading', { level: 1, name: 'Groups' })).toBeInTheDocument()
-    expect(document.title).toBe('Groups - Finance Copilot')
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: 'Search groups' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'New group name' })).toBeInTheDocument()
   })

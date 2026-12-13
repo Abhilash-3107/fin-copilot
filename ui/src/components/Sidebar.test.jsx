@@ -38,7 +38,6 @@ describe('Sidebar', () => {
       ['To sort', '/sort'],
       ['Ledger', '/ledger'],
       ['People', '/people'],
-      ['Groups', '/groups'],
       ['Statements', '/statements'],
       ['Money Map', '/insights'],
       ['Settings', '/settings'],
