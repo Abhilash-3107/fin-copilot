@@ -29,7 +29,7 @@ Nothing about your ledger changes: no figure moves, and your data is not touched
     Click it, or press / or the down arrow, and you see every category with its subcategories, and you can still type to narrow the list or to add a new one;
   - Previous and Next (the P and N keys) move through the payments without answering, and a payment you already answered shows your answer, with a Change answer button that takes it back through Undo, so the counts and your ledger stay right;
   - the queue is listed beside the card from 1024 pixels wide, and in a sheet below that, one line per payment with its payee, date and amount, marked sorted, set aside or waiting, and a click jumps to it;
-  - each suggestion explains itself in plain words, such as "4 similar payments you sorted went under Food > Delivery", and "AI guess, 62% sure" now reads "Best match for this kind of payment".
+  - each suggestion explains itself in plain words, such as "4 similar payments you sorted went under Food & Dining", and "AI guess, 62% sure" now reads "Best match for this kind of payment".
 - How the app works inside stays out of sight unless Developer mode is on (Settings).
   Transactions has no source column, source filter or percentage, the payment panel has no source label or confidence bar, the "by rules, from history, by AI" counts after sorting are gone, and the CSV and JSON download no longer carry the source and confidence columns.
   A link that asks for a source shows every payment.
