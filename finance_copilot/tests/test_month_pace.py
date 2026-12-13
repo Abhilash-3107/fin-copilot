@@ -109,3 +109,13 @@ def test_the_payload_no_longer_carries_what_no_screen_reads(conn):
     s = summarize_insights(conn, "2026-01")
     for gone in ("people", "merchants", "balance", "annotation"):
         assert gone not in s
+
+
+def test_a_recurring_row_says_whether_it_was_paid_in_the_month_and_the_usual_day(conn):
+    for month, day in (("2026-01", "03"), ("2026-02", "05"), ("2026-03", "04")):
+        seed_txn(conn, f"{month}-{day}", 999, "debit", category="Subscriptions", counterparty="NETFLIX")
+    seed_txn(conn, "2026-04-20", 10, "debit", category="Food & Dining")
+    row = summarize_insights(conn, "2026-03")["recurring"][0]
+    assert row["paid_on"] == "2026-03-04" and row["usual_day"] == 4
+    april = summarize_insights(conn, "2026-04")["recurring"][0]
+    assert april["paid_on"] is None and april["usual_day"] == 4
