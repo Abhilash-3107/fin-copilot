@@ -2,7 +2,9 @@
 // a percentage of money: not in the text, a tooltip, a toast, the command
 // palette, a chart, a field, the accessibility tree, or a title or aria-label.
 import { test, expect } from '../fixtures.js'
-import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsTab, withFilters } from '../lib/ui.js'
+import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsTab, skipToPayment, withFilters } from '../lib/ui.js'
+import { sortedByServer, uploadFixture } from '../lib/statement.js'
+import { CLEAN_REASON } from '../stub-model.js'
 
 const hideWithButton = async (page) => {
   await page.getByRole('button', { name: 'Hide amounts' }).click()
@@ -265,5 +267,20 @@ test.describe('J6 privacy mode', () => {
       box,
     )
     expect(covered, 'page controls under the tooltip').toEqual([])
+  })
+})
+
+test.describe('J6 privacy mode on a card the model sorted', () => {
+  test('the Why line on a Teach Me card keeps its clean sentence and carries no digit, with amounts hidden', async ({ page, app }) => {
+    await sortedByServer(app.api, (await uploadFixture(app.api)).id)
+    const queue = await app.api.get('/annotations/review-queue')
+    const item = queue.find((i) => i.suggestions.some((s) => s.why))
+    expect(item, 'a payment the model sorted with a reason').toBeTruthy()
+    await open(page, '/review')
+    await hideWithButton(page)
+    const card = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
+    const why = card.locator('span', { hasText: /^Why: / }).first()
+    await expect(why).toHaveText(`Why: ${CLEAN_REASON}`)
+    expect(await why.innerText()).not.toMatch(/\d|confidence/i)
   })
 })

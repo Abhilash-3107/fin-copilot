@@ -65,10 +65,18 @@ export function answerFor(prompt, sureOfUncategorized = []) {
   if (hit && tops.has(hit[1])) {
     const [, category, sub] = hit
     const subcategory = sub && offered.includes(`${category} > ${sub}`) ? sub : null
-    return { category, subcategory, merchant: null, tags: [], confidence: HIT_CONFIDENCE }
+    return { category, subcategory, merchant: null, tags: [], confidence: HIT_CONFIDENCE, reasoning: reasoningFor(description) }
   }
   const category = tops.has('Miscellaneous') ? 'Miscellaneous' : 'Uncategorized'
-  return { category, subcategory: null, merchant: null, tags: [], confidence: MISS_CONFIDENCE }
+  return { category, subcategory: null, merchant: null, tags: [], confidence: MISS_CONFIDENCE, reasoning: reasoningFor(description) }
+}
+
+// What a small model writes: one clean sentence, then an amount and a confidence
+// in the same breath. The app shows the first and never the second.
+export const CLEAN_REASON = 'This looks like an everyday purchase at a local shop.'
+export const DIRTY_REASON = 'The amount of Rs. 450 is small (confidence 0.8).'
+function reasoningFor() {
+  return `${CLEAN_REASON} ${DIRTY_REASON}`
 }
 
 function fnv1a(str) {

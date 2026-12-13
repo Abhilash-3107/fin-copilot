@@ -5,6 +5,8 @@
 // session achieved.
 import { test, expect } from '../fixtures.js'
 import { open, skipToPayment, waitForRows, withFilters } from '../lib/ui.js'
+import { sortedByServer, uploadFixture } from '../lib/statement.js'
+import { CLEAN_REASON } from '../stub-model.js'
 
 const progress = (page) => page.getByText(/^\d+ \/ \d+$/)
 const card = (page) => page.getByRole('group', { name: /^Payment to / })
@@ -420,6 +422,23 @@ test.describe('J4 the card, the category list and the queue', () => {
       expect(await card(page).innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
       await page.keyboard.press('n')
     }
+  })
+})
+
+// The model's own sentence is shown only as far as it is plain: the clean sentence stays,
+// the one with an amount and a confidence in it never reaches the card.
+test.describe('J4 the Why line', () => {
+  test('shows the model\'s clean sentence and no digit', async ({ page, app }) => {
+    await sortedByServer(app.api, (await uploadFixture(app.api)).id)
+    const queue = await app.api.get('/annotations/review-queue')
+    const item = queue.find((i) => i.suggestions.some((s) => s.why))
+    expect(item, 'a payment the model sorted with a reason').toBeTruthy()
+    expect(item.suggestions.find((s) => s.why).why).toBe(CLEAN_REASON)
+    await open(page, '/review')
+    const shownCard = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
+    const why = shownCard.locator('span', { hasText: /^Why: / }).first()
+    await expect(why).toHaveText(`Why: ${CLEAN_REASON}`)
+    expect(await why.innerText()).not.toMatch(/\d|confidence/i)
   })
 })
 
