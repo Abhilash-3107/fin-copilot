@@ -15,6 +15,8 @@ import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
 // What the suggestion rows and the picked row look like: a bordered row, with a strong
 // outline once chosen (an outline, so choosing moves nothing).
 const ROW = 'flex min-h-12 w-full items-center gap-3 rounded-control border px-3 py-2 text-left transition-colors'
+// A step that has nowhere to go fades instead of turning into a filled button.
+const NAV_OFF = 'disabled:border-transparent disabled:bg-transparent disabled:opacity-40'
 const CHOSEN = 'border-ink bg-raised ring-1 ring-ink'
 
 // A suggestion that pairs this payment with another (pair_with) is a different answer from the
@@ -53,11 +55,11 @@ export default function SortCard({
     >
       {position && (
         <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-          <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={onPrevious} disabled={!onPrevious}>
+          <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={onPrevious} disabled={!onPrevious} className={NAV_OFF}>
             Previous <Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd>
           </Button>
           <span className="num text-xs text-muted" aria-live="polite">Payment {position.index + 1} of {position.total}</span>
-          <Button size="sm" variant="ghost" onClick={onNext} disabled={!onNext}>
+          <Button size="sm" variant="ghost" onClick={onNext} disabled={!onNext} className={NAV_OFF}>
             Next <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> <ChevronRight size={14} aria-hidden="true" />
           </Button>
         </div>
