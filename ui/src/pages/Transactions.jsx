@@ -174,8 +174,8 @@ export default function Transactions() {
   // One account's payments carry one running balance; several interleave, which
   // means nothing, so the balance column is for a single account only.
   const oneAccount = accounts.length === 1 || Boolean(accountId)
-  // The source filter is an internal: it exists in dev mode only. A ?source= link is kept as asked
-  // but takes no part until dev mode is on, so with it off the ledger shows every payment.
+  // The source filter is an internal: it exists in dev mode only. A ?source= link is read in dev mode only; with dev mode off
+  // it it takes no part and is dropped from the address, so the ledger shows every payment.
   const devMode = useDevMode()
   const [sourceWanted, setSourceFilter] = useState(new Set())
   const sourceFilter = useMemo(() => (devMode ? sourceWanted : NO_SOURCES), [devMode, sourceWanted])

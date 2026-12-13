@@ -19,6 +19,13 @@ const renderPanel = (props = {}) => render(
 )
 
 describe('QueuePanel', () => {
+  it('gives every date the same width, in tabular figures, so the column lines up', () => {
+    renderPanel()
+    const dates = screen.getAllByText(/^\d\d \w{3}$/)
+    expect(dates).toHaveLength(3)
+    for (const d of dates) expect(d).toHaveClass('num', 'w-14')
+  })
+
   it('has one line per payment with its payee, date, amount and state in words', () => {
     renderPanel()
     const lines = screen.getAllByRole('button')

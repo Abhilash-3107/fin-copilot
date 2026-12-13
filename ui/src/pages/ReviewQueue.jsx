@@ -948,7 +948,6 @@ export default function ReviewQueue() {
         : `You ${looking.outcome === 'confirmed' ? 'confirmed' : 'sorted this as'} ${labelOf(looking.label)}.`,
   }
   const jumpTo = id => { setViewId(id); setPanelOpen(false) }
-  const waitingCount = timeline.filter(e => e.state === 'waiting').length
   const queuePanel = <QueuePanel entries={timeline} currentId={current.transaction_id} onJump={jumpTo} />
   const payeesLeft = new Set(queue.map(it => it.group_key)).size
   const unannotatedLeft = queue.filter(it => !it.annotation_id).length
@@ -1095,13 +1094,13 @@ export default function ReviewQueue() {
       {sideBySide && (
         <aside aria-label="Queue" className="sticky top-4 hidden max-h-[calc(100vh-6rem)] flex-col overflow-hidden rounded-panel border border-border bg-surface lg:flex">
           <h2 className="border-b border-border px-4 py-3 text-sm font-medium text-ink">
-            Queue <span className="font-normal text-muted">({waitingCount} waiting)</span>
+            Queue <span className="font-normal text-muted">({waiting} waiting)</span>
           </h2>
           <div className="min-h-0 flex-1 overflow-y-auto p-2">{queuePanel}</div>
         </aside>
       )}
       </div>
-      <Drawer open={panelOpen && !sideBySide} title={`Queue (${waitingCount} waiting)`} onClose={() => setPanelOpen(false)}>
+      <Drawer open={panelOpen && !sideBySide} title={`Queue (${waiting} waiting)`} onClose={() => setPanelOpen(false)}>
         {queuePanel}
       </Drawer>
     </Page>
