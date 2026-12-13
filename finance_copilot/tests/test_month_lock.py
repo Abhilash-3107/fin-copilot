@@ -476,7 +476,7 @@ def test_an_auto_sort_job_finishes_with_a_closed_month_present(ledger, client):
     assert not conn.execute(
         "SELECT 1 FROM annotations WHERE transaction_id IN (?, ?)", unsorted_nov
     ).fetchone()
-    for after_rows, before_rows in zip(snapshot(conn), before):
+    for after_rows, before_rows in zip(snapshot(conn), before, strict=True):
         assert [tuple(r) for r in after_rows] == [tuple(r) for r in before_rows]
 
 
