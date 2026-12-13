@@ -1,4 +1,4 @@
-"""Settings > AI & Model > Advanced: how many payments are ready to match, and
+"""Settings > Model > Advanced: how many payments are ready to match, and
 the one "Update now" action that gets the rest ready.
 
 Coverage counts SORTED payments (the same definition Teach Me uses), because

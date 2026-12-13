@@ -26,6 +26,7 @@
     { "pattern": "\\bReset\\b", "flags": "", "use": "Start over" },
     { "pattern": "\\bTeach Me\\b", "flags": "i", "use": "To sort" },
     { "pattern": "\\bDashboard\\b", "flags": "i", "use": "This month" },
-    { "pattern": "\\bAdd Statement\\b", "flags": "", "use": "Statements (the screen) or \"Add statement\" (the action)" }
+    { "pattern": "\\bAdd Statement\\b", "flags": "", "use": "Statements (the screen) or \"Add statement\" (the action)" },
+    { "pattern": "\\bAI & Model\\b", "flags": "", "use": "Model" }
   ]
 }
