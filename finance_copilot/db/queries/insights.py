@@ -712,7 +712,9 @@ def _out_breakdown(
     return {"total": money_out, "extras": extras}
 
 
-def _recurring(conn: sqlite3.Connection, latest_date: str, account_id: str | None = None) -> list[dict]:
+def _recurring(
+    conn: sqlite3.Connection, latest_date: str, account_id: str | None = None, month: str | None = None
+) -> list[dict]:
     """Detect committed money: charges of the same amount from the same
     counterparty across months (SIPs, subscriptions, rent-like transfers).
 
@@ -722,6 +724,10 @@ def _recurring(conn: sqlite3.Connection, latest_date: str, account_id: str | Non
     charged more than ~1.5 times per active month are habitual spending at a
     fixed price point (canteens, metro fares), not commitments, and are dropped.
     With an account, only its payments are looked at and `latest_date` is its newest.
+
+    `month` adds what the month page marks: `paid_on`, the day this unit was paid in that
+    month (None while it is still to come), and `usual_day`, the day of the month it
+    usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th".
     """
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
@@ -780,6 +786,8 @@ def _recurring(conn: sqlite3.Connection, latest_date: str, account_id: str | Non
             "months_span": span,
             "cadence": "monthly" if gaps and 25 <= median(gaps) <= 35 else "irregular",
             "last_date": last_date,
+            "paid_on": next((d for d in dates if month and d[:7] == month), None),
+            "usual_day": int(median(int(d[8:10]) for d in dates)),
             "active": _days_between(last_date, latest_date) <= STOPPED_AFTER_DAYS,
         })
     items.sort(key=lambda i: -i["amount"])
@@ -946,7 +954,7 @@ def summarize_insights(
         f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params
     ).fetchone()[0]
     verdict = _verdict(conn, whole)
-    recurring = _recurring(conn, latest_date, account_id) if latest_date else []
+    recurring = _recurring(conn, latest_date, account_id, month) if latest_date else []
 
     return {
         "month": month,
