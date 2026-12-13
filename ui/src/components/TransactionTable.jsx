@@ -3,6 +3,7 @@ import Amount from './Amount.jsx'
 import PaymentLabel from './PaymentLabel.jsx'
 import CategoryPill from './CategoryPill.jsx'
 import { sourceLabel } from '../lib/sources.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { Checkbox, DataTable } from './ui'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 
@@ -11,6 +12,9 @@ import { useMediaQuery } from '../lib/useMediaQuery.js'
 // would read as a contradiction; a guess held back is not an answer, so it has none.
 // Colour is for the rows that need a look: below 80% is warning, below 50% negative.
 function SourceLine({ source, confidence }) {
+  const devMode = useDevMode()
+  // Which stage labelled it and how sure it was are internals (dev mode). Whether it is still to sort is not.
+  if (!devMode) return source === 'pending' ? <span className="text-xs text-muted">{sourceLabel(source)}</span> : null
   const sure = confidence != null && Math.round(confidence * 100)
   const tone = confidence >= 0.8 ? 'text-muted' : confidence >= 0.5 ? 'text-warning' : 'text-negative'
   return (

@@ -4,6 +4,7 @@ import { Check, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { annotationSummary } from '../lib/annotationSummary.js'
+import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import Amount, { formatRupees } from '../components/Amount.jsx'
@@ -172,7 +173,7 @@ export default function ReviewQueue() {
   // from the render they were made in.
   const undoRef = useRef([])
   const [undoCount, setUndoCount] = useState(0)
-  const [devMode, setDevMode] = useState(false)
+  const devMode = useDevMode()
   const [propagate, setPropagate] = useState(null) // {annotationId, label, items}
   const [applying, setApplying] = useState(false)
   const [counts, setCounts] = useState(NO_COUNTS)
@@ -243,7 +244,6 @@ export default function ReviewQueue() {
 
       // Fetch fresh each mount so a toggle on the Settings page takes effect.
       api.get('/config').then(cfg => {
-        setDevMode(!!cfg.dev_mode)
         setAiActive(!!cfg.ai_active)
       }).catch(e => note('your settings', e)),
 
@@ -700,7 +700,7 @@ export default function ReviewQueue() {
     setSorting(true)
     try {
       const result = await startAnnotation({})
-      const summary = annotationSummary(result)
+      const summary = annotationSummary(result, devMode)
       toast(summary.message, summary.type)
       setSortRan(true)
     } catch (e) {

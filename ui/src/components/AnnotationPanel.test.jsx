@@ -19,6 +19,7 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { DevModeOn } from '../test/devMode.jsx'
 import AnnotationPanel from './AnnotationPanel.jsx'
 
 const CATEGORIES = [
@@ -52,14 +53,15 @@ beforeEach(() => {
   mockApi.patch.mockResolvedValue({})
 })
 
-function renderPanel(props) {
-  return render(
+function renderPanel({ devMode = true, ...props } = {}) {
+  const panel = (
     <PrivacyProvider>
       <ToastProvider>
         <AnnotationPanel txn={TXN} onClose={() => {}} onSaved={() => {}} {...props} />
       </ToastProvider>
     </PrivacyProvider>
   )
+  return render(devMode ? <DevModeOn>{panel}</DevModeOn> : panel)
 }
 
 describe('AnnotationPanel', () => {
@@ -646,5 +648,12 @@ describe('AnnotationPanel as a drawer', () => {
     await act(async () => {})
     expect(screen.getByText('guess')).toBeInTheDocument()
     expect(screen.getByText('50%')).toBeInTheDocument()
+  })
+
+  it('names no source and shows no confidence with dev mode off', async () => {
+    renderPanel({ devMode: false, annotation: { id: 5, category: 'Food', subcategory: '', tags: [], source: 'llm', confidence: 0.5 } })
+    await act(async () => {})
+    expect(screen.queryByText('guess')).not.toBeInTheDocument()
+    expect(screen.queryByText('50%')).not.toBeInTheDocument()
   })
 })

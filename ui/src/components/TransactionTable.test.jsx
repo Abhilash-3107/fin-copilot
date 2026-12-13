@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { DevModeOn } from '../test/devMode.jsx'
 import TransactionTable from './TransactionTable.jsx'
 
 const BASE = {
@@ -93,7 +94,7 @@ describe('TransactionTable paired rows', () => {
 
   it('shows no confidence for a pair, as for a hand label', () => {
     const annotationMap = { p1: { category: 'Self Transfers', subcategory: 'Self Transfer', source: 'pair', confidence: 1 } }
-    render(<PrivacyProvider><Component transactions={PAIRED} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider>)
+    render(<DevModeOn><PrivacyProvider><Component transactions={PAIRED} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider></DevModeOn>)
     expect(screen.getByText('paired')).toBeInTheDocument()
     expect(screen.queryByText('100%')).not.toBeInTheDocument()
   })
@@ -195,7 +196,7 @@ describe('TransactionTable from the keyboard and a screen reader', () => {
       c: { category: 'Food', source: 'llm', confidence: 0.3 },
       d: { category: 'Food', source: 'manual', confidence: 1 },
     }
-    render(<PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider>)
+    render(<DevModeOn><PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider></DevModeOn>)
     const sure = name => within(screen.getByText(name).closest('tr')).queryByText(/^\d+%$/)
     expect(sure('Alpha')).toHaveClass('text-muted')
     expect(sure('Beta')).toHaveClass('text-warning')
@@ -302,5 +303,30 @@ describe('TransactionTable on a mid-width screen', () => {
     expect(within(first).getByText('Food › Cafe')).toBeInTheDocument()
     expect(within(first).getByText('Kotak savings')).toBeInTheDocument()
     expect(within(first).getByText('−₹250.00')).toBeInTheDocument()
+  })
+})
+
+describe('TransactionTable internals', () => {
+  const rows = [{ ...BASE, id: 'a', payee: 'Alpha' }, { ...BASE, id: 'b', payee: 'Beta' }, { ...BASE, id: 'w', payee: 'Waiting', waiting_on_pair: true }]
+  const annotationMap = {
+    a: { category: 'Food', source: 'llm', confidence: 0.9 },
+    b: { category: 'Food', source: 'rag_direct', confidence: 0.8 },
+    w: { category: 'Food', source: 'llm', confidence: 0.7 },
+  }
+  const table = <PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider>
+
+  it('names no source and no confidence with dev mode off, and still says what is not sorted', () => {
+    render(table)
+    expect(screen.queryByText('guess')).not.toBeInTheDocument()
+    expect(screen.queryByText('from history')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^\d+%$/)).not.toBeInTheDocument()
+    expect(screen.getByText('not sorted')).toBeInTheDocument()
+  })
+
+  it('shows the source and confidence with dev mode on', () => {
+    render(<DevModeOn>{table}</DevModeOn>)
+    expect(screen.getAllByText('guess').length).toBeGreaterThan(0)
+    expect(screen.getByText('from history')).toBeInTheDocument()
+    expect(screen.getByText('90%')).toBeInTheDocument()
   })
 })

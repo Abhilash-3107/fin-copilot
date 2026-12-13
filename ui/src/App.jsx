@@ -5,6 +5,7 @@ import { LedgerProvider } from './contexts/LedgerContext.jsx'
 import { PrivacyProvider } from './contexts/PrivacyContext.jsx'
 import { PeriodProvider } from './contexts/PeriodContext.jsx'
 import { AnnotationJobProvider } from './contexts/AnnotationJobContext.jsx'
+import { DevModeProvider } from './contexts/DevModeContext.jsx'
 import { DemoDataProvider } from './contexts/DemoDataContext.jsx'
 import { ROUTER_FUTURE } from './lib/routerFuture.js'
 import Layout from './components/Layout.jsx'
@@ -38,6 +39,7 @@ export default function App() {
     <TokenGate>
     <PrivacyProvider>
     <ToastProvider>
+      <DevModeProvider>
       <LedgerProvider>
       <PeriodProvider>
       <AnnotationJobProvider>
@@ -62,6 +64,7 @@ export default function App() {
       </AnnotationJobProvider>
       </PeriodProvider>
       </LedgerProvider>
+      </DevModeProvider>
     </ToastProvider>
     </PrivacyProvider>
     </TokenGate>
