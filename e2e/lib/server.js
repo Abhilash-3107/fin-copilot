@@ -206,7 +206,7 @@ export function makeApi(url) {
     put: (route, body) => call('PUT', route, body),
     patch: (route, body) => call('PATCH', route, body),
     delete: (route) => call('DELETE', route),
-    /** Multipart upload of one file field, as the Add Statement page sends it. */
+    /** Multipart upload of one file field, as the Statements page sends it. */
     async upload(route, fileName, bytes, type) {
       const form = new FormData()
       form.append('file', new Blob([bytes], { type }), fileName)

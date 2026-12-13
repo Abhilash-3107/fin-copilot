@@ -3,7 +3,7 @@
 // state, because "No transactions" and "Nothing here yet" tell a person with a
 // full ledger that their data is gone.
 import { test, expect } from '../fixtures.js'
-import { open, openSettingsTab, waitForRows } from '../lib/ui.js'
+import { open, openSettingsView, waitForRows } from '../lib/ui.js'
 
 /**
  * Make every request whose URL matches `pattern` fail with a 503, until `heal()`.
@@ -30,21 +30,21 @@ test.describe('J9 failure states', () => {
 
   test('Dashboard says it could not load, never "Welcome", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/insights/)
-    await page.goto('/#/dashboard')
-    await expect(alertWith(page, "Couldn't load your dashboard.")).toBeVisible()
+    await page.goto('/#/month')
+    await expect(alertWith(page, "Couldn't load your month.")).toBeVisible()
     await expect(page.getByText(/Welcome!/)).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Load demo data' })).toHaveCount(0)
 
     api.heal()
-    await alertWith(page, "Couldn't load your dashboard.").getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByRole('heading', { name: 'Your money at a glance' })).toBeVisible()
+    await alertWith(page, "Couldn't load your month.").getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByRole('heading', { name: 'This month' })).toBeVisible()
     await expect(page.getByText('Needs your attention')).toBeVisible()
     await expect(failures(page)).toHaveCount(0)
   })
 
   test('a Dashboard block that fails says so in its own place while the rest stays', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/annotations\/accuracy/)
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await expect(alertWith(page, "Couldn't load the accuracy figures.")).toBeVisible()
     await expect(page.getByText('Needs your attention')).toBeVisible()
     await expect(page.getByText(/Not enough answers yet/)).toHaveCount(0)
@@ -68,7 +68,7 @@ test.describe('J9 failure states', () => {
     page.on('request', (request) => {
       if (/\/api\/transactions\?/.test(request.url())) lists.push(request.url())
     })
-    await page.goto('/#/transactions')
+    await page.goto('/#/ledger')
     await expect(alertWith(page, "Couldn't load your payments.")).toBeVisible()
     await expect(page.getByText('No payments')).toHaveCount(0)
     // One failed ask, not one before the accounts arrived and another after.
@@ -81,9 +81,9 @@ test.describe('J9 failure states', () => {
     expect(lists).toHaveLength(2)
   })
 
-  test('Teach Me says the list could not load, never "all done", and recovers', async ({ page, tolerate }) => {
+  test('To sort says the list could not load, never "all done", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/annotations\/review-queue(\?|$)/)
-    await page.goto('/#/review')
+    await page.goto('/#/sort')
     await expect(alertWith(page, "Couldn't load your review list.")).toBeVisible()
     await expect(page.getByText("You're all done!")).toHaveCount(0)
 
@@ -110,8 +110,8 @@ test.describe('J9 failure states', () => {
   // person (or a test) holding the error saw its Retry vanish.
   for (const [name, route, text, pattern] of [
     ['Money Map', '/#/insights', "Couldn't load your Money Map.", /\/api\/insights/],
-    ['Dashboard', '/#/dashboard', "Couldn't load your dashboard.", /\/api\/insights/],
-    ['Transactions', '/#/transactions', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
+    ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/],
+    ['Ledger', '/#/ledger', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
   ]) {
     test(`${name} asks once, so a slow account list never replaces its error`, async ({ page, tolerate }) => {
       const asked = []
@@ -161,9 +161,9 @@ test.describe('J9 failure states', () => {
     await expect(failures(page)).toHaveCount(0)
   })
 
-  test('Add Statement says the statement list could not load, never "No statements yet", and recovers', async ({ page, tolerate }) => {
+  test('Statements says the statement list could not load, never "No statements yet", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/statements(\?|$)/)
-    await page.goto('/#/upload')
+    await page.goto('/#/statements')
     await expect(alertWith(page, "Couldn't load your statements.")).toBeVisible()
     await expect(page.getByText(/No statements yet/)).toHaveCount(0)
     // One message, not one here and another in the page frame.
@@ -180,7 +180,7 @@ test.describe('J9 failure states', () => {
     // A rule of the user's own, so that the recovered list differs from the empty one.
     await app.api.post('/rules', { pattern: 'bookstore', category: 'Shopping', subcategory: 'General Retail' })
     const api = await breakApi(page, tolerate, /\/api\/rules(\?|$)/)
-    await openSettingsTab(page, 'Rules')
+    await openSettingsView(page, 'Rules')
     await expect(alertWith(page, "Couldn't load your rules.")).toBeVisible()
     await expect(page.getByText(/No rules yet/)).toHaveCount(0)
 
@@ -192,7 +192,7 @@ test.describe('J9 failure states', () => {
 
   test('Settings does not show default values when the settings could not load', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/config$/)
-    await page.goto('/#/settings')
+    await page.goto('/#/settings/developer')
     await expect(alertWith(page, "Couldn't load your settings.")).toBeVisible()
     await expect(page.getByText('Developer mode')).toHaveCount(0)
 
@@ -202,7 +202,7 @@ test.describe('J9 failure states', () => {
   })
 
   test('the search says it could not search, quietly, and Retry works', async ({ page, tolerate }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     const api = await breakApi(page, tolerate, /\/api\/transactions\?q=/)
     await page.getByRole('button', { name: 'Search' }).click()
     await page.getByRole('combobox', { name: 'Search' }).fill('swiggy')
@@ -217,8 +217,8 @@ test.describe('J9 failure states', () => {
   test('an unknown address says the page is not found, and links home', async ({ page }) => {
     await page.goto('/#/nope')
     await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
-    await page.getByRole('link', { name: 'Back to the Dashboard' }).click()
-    await expect(page.getByRole('heading', { name: 'Your money at a glance' })).toBeVisible()
+    await page.getByRole('link', { name: 'Back to This month' }).click()
+    await expect(page.getByRole('heading', { name: 'This month' })).toBeVisible()
   })
 
   test('closing a payment opened from the search waits for a slow list and lands on its row', async ({ page, app }) => {
@@ -233,9 +233,9 @@ test.describe('J9 failure states', () => {
       if (lists > 1) await new Promise((resolve) => setTimeout(resolve, 2500))
       await route.fallback()
     })
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await waitForRows(page)
-    await page.goto(`/#/transactions?txn=${oldest.id}`)
+    await page.goto(`/#/ledger?txn=${oldest.id}`)
     const drawer = page.getByRole('dialog')
     await expect(drawer).toBeVisible()
     // Close it while the new month's list is still on its way.

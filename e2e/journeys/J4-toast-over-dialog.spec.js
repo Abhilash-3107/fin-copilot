@@ -21,10 +21,10 @@ test.describe('J4 toast over a dialog', () => {
     await app.loadDemo()
   })
 
-  // An Undo toast from Teach Me outlives the screen: the provider is above the router.
+  // An Undo toast from To sort outlives the screen: the provider is above the router.
   // Walk to People and open its confirm dialog (a native modal) with the toast on screen.
   async function undoToastUnderConfirm(page) {
-    await open(page, '/review')
+    await open(page, '/sort')
     // The page's keys work once the first card has focus.
     await expect(page.getByRole('group', { name: /^Payment to / })).toBeFocused()
     await page.keyboard.press('s')

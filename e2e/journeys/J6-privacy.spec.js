@@ -2,7 +2,7 @@
 // a percentage of money: not in the text, a tooltip, a toast, the command
 // palette, a chart, a field, the accessibility tree, or a title or aria-label.
 import { test, expect } from '../fixtures.js'
-import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsTab, skipToPayment, withFilters } from '../lib/ui.js'
+import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsView, skipToPayment, withFilters } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
@@ -16,7 +16,7 @@ const figuresLoaded = (page) => expect(page.getByText('₹').first()).toBeVisibl
 
 // A policy limit ("small payments to people up to 500") is a rule setting, not
 // a money figure, so it stays readable with amounts hidden: in its fields, in
-// the toast that confirms it, and in Teach Me's offer of a policy. Nothing else
+// the toast that confirms it, and in To sort's offer of a policy. Nothing else
 // is excused, and the allowance names exactly these.
 const POLICY_LIMIT = {
   fields: ['Amount limit', 'Payments to people up to'],
@@ -35,19 +35,19 @@ async function addPolicy(app) {
 // What proves each screen has its content, so it is read after it has loaded and not before.
 const CONTENT = {
   '/insights': (page) => figuresLoaded(page),
-  '/transactions': (page) => figuresLoaded(page),
+  '/ledger': (page) => figuresLoaded(page),
   '/people': (page) => figuresLoaded(page),
   '/groups': (page) => figuresLoaded(page),
-  '/review': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
+  '/sort': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
   // A statement row, under the table's header row.
-  '/upload': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
+  '/statements': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
 }
 
 // Every Settings tab, and a line that shows it has loaded.
 const SETTINGS_TABS = {
-  General: (page) => expect(page.getByText('Developer mode', { exact: true })).toBeVisible(),
-  'AI & Model': (page) => expect(page.getByRole('heading', { name: 'AI model' })).toBeVisible(),
-  'Teach Me': (page) => expect(page.getByRole('heading', { name: 'When to ask you' })).toBeVisible(),
+  Developer: (page) => expect(page.getByText('Developer mode', { exact: true })).toBeVisible(),
+  Model: (page) => expect(page.getByRole('heading', { name: 'AI model' })).toBeVisible(),
+  Sorting: (page) => expect(page.getByRole('heading', { name: 'When to ask you' })).toBeVisible(),
   Categories: (page) => expect(page.getByRole('heading', { name: 'Categories', exact: true })).toBeVisible(),
   // The policy row is the only one whose figure is a field.
   Rules: (page) => expect(page.getByLabel('Amount limit')).toBeVisible(),
@@ -60,7 +60,7 @@ test.describe('J6 privacy mode', () => {
   })
 
   test('the screens show no amount once hidden', async ({ page }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await figuresLoaded(page)
     // Before hiding, the check must see the figures it is meant to catch.
     expect((await moneyLeaks(page)).length, 'figures on the Dashboard with amounts shown').toBeGreaterThan(0)
@@ -70,11 +70,11 @@ test.describe('J6 privacy mode', () => {
 
     for (const [route, name] of [
       ['/insights', 'Money Map'],
-      ['/transactions', 'Transactions'],
-      ['/review', 'Teach Me'],
+      ['/ledger', 'Ledger'],
+      ['/sort', 'To sort'],
       ['/people', 'People'],
       ['/groups', 'Groups'],
-      ['/upload', 'Add Statement'],
+      ['/statements', 'Statements'],
     ]) {
       await open(page, route)
       await CONTENT[route](page)
@@ -84,19 +84,19 @@ test.describe('J6 privacy mode', () => {
 
   test('every Settings tab shows no amount once hidden, bar the policy limit', async ({ page, app }) => {
     await addPolicy(app)
-    await openSettingsTab(page, 'Rules')
+    await openSettingsView(page, 'Rules')
     await SETTINGS_TABS.Rules(page)
     // The check reads fields: without the allowance it must see the limit.
     expect(await moneyLeaks(page), 'the policy limit field with amounts shown').not.toEqual([])
     await hideWithButton(page)
 
     for (const [tab, loaded] of Object.entries(SETTINGS_TABS)) {
-      await page.getByRole('tab', { name: tab, exact: true }).click()
+      await openSettingsView(page, tab)
       await loaded(page)
       await expectNoLeaks(page, `Settings > ${tab}`)
     }
     // The limit is still there to read.
-    await page.getByRole('tab', { name: 'Rules', exact: true }).click()
+    await openSettingsView(page, 'Rules')
     await expect(page.getByLabel('Amount limit')).toHaveValue('500')
   })
 
@@ -106,7 +106,7 @@ test.describe('J6 privacy mode', () => {
     expect((await accessibleMoneyLeaks(page)).length, 'figures in the accessibility tree with amounts shown').toBeGreaterThan(0)
     await hideWithButton(page)
 
-    for (const route of ['/insights', '/dashboard', '/transactions']) {
+    for (const route of ['/insights', '/month', '/ledger']) {
       await open(page, route)
       await figuresLoaded(page)
       expect(await accessibleMoneyLeaks(page), `money read out on ${route} with amounts hidden`).toEqual([])
@@ -130,7 +130,7 @@ test.describe('J6 privacy mode', () => {
   })
 
   test('the command palette hides the amount of a payment it finds', async ({ page }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await hideWithButton(page)
     await page.keyboard.press('ControlOrMeta+k')
     const search = page.getByPlaceholder(/Search payments/)
@@ -167,7 +167,7 @@ test.describe('J6 privacy mode', () => {
       return (await drawn()).length === before
     }, 'chart settled').toBe(true)
 
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await figuresLoaded(page)
     await expect(page.locator('canvas').first()).toBeVisible()
     // The fixture holds Date.now still, and Chart.js times its animations with it,
@@ -199,7 +199,7 @@ test.describe('J6 privacy mode', () => {
   // a policy limit, which stays readable. So this is the one toast to trigger.
   test('the toast that confirms a policy limit keeps the limit and adds no other amount', async ({ page, app }) => {
     await addPolicy(app)
-    await openSettingsTab(page, 'Rules')
+    await openSettingsView(page, 'Rules')
     await hideWithButton(page)
     const limit = page.getByLabel('Amount limit')
     await limit.fill('700')
@@ -212,7 +212,7 @@ test.describe('J6 privacy mode', () => {
   // are blurred like any other figure. The range sits in the bar from 1280px and in the filter
   // sheet below that, so the journey meets whichever the width gives it.
   test('an amount typed in the range filter is blurred, and stays editable', async ({ page }) => {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await figuresLoaded(page)
     await withFilters(page, async (where) => {
       await where.getByLabel('Minimum amount').fill('500')
@@ -235,7 +235,7 @@ test.describe('J6 privacy mode', () => {
   })
 
   test('the toggle tooltip stays inside the window and in one piece', async ({ page }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     const button = page.getByRole('button', { name: 'Hide amounts' })
     // The sample-data banner arrives after the page and moves the button down; a hover that
     // began before that sits on empty space and never sees the pointer enter the button.
@@ -271,12 +271,12 @@ test.describe('J6 privacy mode', () => {
 })
 
 test.describe('J6 privacy mode on a card the model sorted', () => {
-  test('the Why line on a Teach Me card keeps its clean sentence and carries no digit, with amounts hidden', async ({ page, app }) => {
+  test('the Why line on a To sort card keeps its clean sentence and carries no digit, with amounts hidden', async ({ page, app }) => {
     await sortedByServer(app.api, (await uploadFixture(app.api)).id)
     const queue = await app.api.get('/annotations/review-queue')
     const item = queue.find((i) => i.suggestions.some((s) => s.why))
     expect(item, 'a payment the model sorted with a reason').toBeTruthy()
-    await open(page, '/review')
+    await open(page, '/sort')
     await hideWithButton(page)
     const card = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
     const why = card.locator('span', { hasText: /^Why: / }).first()

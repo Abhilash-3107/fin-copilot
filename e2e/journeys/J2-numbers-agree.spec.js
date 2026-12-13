@@ -92,7 +92,7 @@ for (const scope of SCOPES) {
     })
 
     test('Kept is one figure on the Dashboard headline, the Dashboard tile and Money Map', async ({ page }) => {
-      await open(page, '/dashboard')
+      await open(page, '/month')
       const sentence = await page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
       // The headline words a shortfall as a positive amount; the tiles show it as a negative.
       // With nothing in, it says where the money went and states no Kept figure of its own.
@@ -131,7 +131,7 @@ for (const scope of SCOPES) {
     test('the recurring header total equals what the Dashboard says is committed each month', async ({ page }) => {
       await open(page, '/insights')
       const { header, monthlyRows } = await recurringPanel(page)
-      await open(page, '/dashboard')
+      await open(page, '/month')
       // The figures arrive after the heading: wait for the headline before judging the card.
       await expect(page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first()).toBeVisible()
       const committed = (await page.getByText('No monthly commitments spotted yet').count()) === 0
@@ -142,7 +142,7 @@ for (const scope of SCOPES) {
     })
 
     test('the Dashboard uncategorised figure equals the Money Map row and the transactions behind it', async ({ page }) => {
-      await open(page, '/dashboard')
+      await open(page, '/month')
       // Where this link goes is not judged here, only the figure it states.
       const item = page.getByRole('link', { name: /(aren't|isn't) sorted yet/i })
       // The headline arrives with the figures: wait for it before judging the link absent.
@@ -156,7 +156,7 @@ for (const scope of SCOPES) {
       await row.item.getByRole('button').click()
       await row.item.getByRole('link', { name: /View payments/ }).click()
 
-      await expect(page).toHaveURL(/#\/transactions/)
+      await expect(page).toHaveURL(/#\/ledger/)
       await waitForRows(page)
       const listed = await visibleSpend(page)
       // The Transactions summary line states money out when the page has one.
@@ -176,7 +176,7 @@ for (const scope of SCOPES) {
       await row.click()
       await page.getByRole('link', { name: /View payments/ }).first().click()
 
-      await expect(page).toHaveURL(/#\/transactions/)
+      await expect(page).toHaveURL(/#\/ledger/)
       await waitForRows(page)
       expect(await visibleSpend(page)).toBe(claimed)
     })
@@ -229,7 +229,7 @@ test.describe('J2 renaming', () => {
 
   /** Open a payment's panel from the Ledger and start renaming it. */
   async function startRename(page, rowName) {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await waitForRows(page)
     await page.getByRole('row', { name: rowName }).first().click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
@@ -241,7 +241,7 @@ test.describe('J2 renaming', () => {
     const before = await recurringPanel(page)
     expect(before.all.some((r) => r.text.includes('Amit Kumar')), 'the landlord among the recurring rows').toBe(true)
 
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await waitForRows(page)
     // Two lines: the payee, then the note and the channel. The bank line is not on the row.
     const row = page.getByRole('row', { name: /Amit Kumar/ }).first()
@@ -279,12 +279,12 @@ test.describe('J2 renaming', () => {
       header: before.header, amounts: before.all.map((r) => r.amount),
     })
 
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await expect(page.getByRole('main')).toContainText('Rent')
     await expect(page.getByRole('main')).not.toContainText('Amit Kumar')
 
     // The name is searchable: every row the search finds is paid to Rent (the header row is the one extra).
-    await open(page, '/transactions?q=Rent')
+    await open(page, '/ledger?q=Rent')
     await waitForRows(page)
     const found = await page.getByRole('row').count()
     expect(found).toBeGreaterThan(1)
@@ -365,7 +365,7 @@ test.describe('J2 renaming', () => {
     expect(await figures()).toEqual(before)
 
     // The palette finds the payment by the note, and the Ledger search lists it.
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('zebra crossing')
     await page.getByRole('option', { name: /Swiggy/ }).click()
@@ -373,7 +373,7 @@ test.describe('J2 renaming', () => {
     await expect(panel).toContainText(swiggy.raw_description)
     await expect(panel).toContainText('Zebra crossing party')
     await page.keyboard.press('Escape')
-    await open(page, '/transactions?q=zebra')
+    await open(page, '/ledger?q=zebra')
     await waitForRows(page)
     await expect(page.getByRole('row')).toHaveCount(2)
 
@@ -389,7 +389,7 @@ test.describe('J2 renaming', () => {
 })
 
 // Two accounts with a same-amount pair that nothing says is the user's own money: it waits for an
-// answer in Teach Me, and until then it is not sorted, in every figure and every list. The same
+// answer in To sort, and until then it is not sorted, in every figure and every list. The same
 // holds looking at all accounts and at each account alone: the debit's account loses the amount
 // from its unsorted money and its Out, the credit's account loses it from its In, and the screens
 // agree with each other before and after.
@@ -401,7 +401,7 @@ for (const [title, side] of WHICH) {
 
     /** The unsorted money as the Dashboard, the Money Map row and the Transactions list behind it state it. */
     async function unsortedEverywhere(page) {
-      await open(page, '/dashboard')
+      await open(page, '/month')
       // The figures arrive after the heading: wait for the headline before judging a link absent.
       await expect(page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first()).toBeVisible()
       const link = page.getByRole('link', { name: /(aren't|isn't) sorted yet/i })
@@ -415,7 +415,7 @@ for (const [title, side] of WHICH) {
         moneyMap = row.amount
         await row.item.getByRole('button').click()
         await row.item.getByRole('link', { name: /View payments/ }).click()
-        await expect(page).toHaveURL(/#\/transactions/)
+        await expect(page).toHaveURL(/#\/ledger/)
         await waitForRows(page)
         const summary = page.getByText(/payments? · ₹[\d,]+ out/)
         await expect(summary).toBeVisible()
@@ -454,7 +454,7 @@ for (const [title, side] of WHICH) {
       const drop = drops(amount)
       if (drop.unsorted) expect(before.dashboard, `the ${amount} waits for an answer, so it is unsorted`).toBeGreaterThanOrEqual(amount)
 
-      await open(page, '/review')
+      await open(page, '/sort')
       await skipToPayment(page, payee)
       await page.keyboard.press('1')
       await page.keyboard.press('Enter')
@@ -494,7 +494,7 @@ for (const [title, side] of WHICH) {
       expect([lone.transfer, arrived.transfer], 'nothing pairs without a sign').toEqual([null, null])
       expect([lone.waiting_on_pair, arrived.waiting_on_pair], 'the guess is held back').toEqual([true, true])
       expect((await app.api.get('/transactions/facets?month=2026-10')).categories, 'a filter offers only what it can return').not.toContain('Transfers')
-      await open(page, '/transactions?month=2026-10&category=Uncategorized')
+      await open(page, '/ledger?month=2026-10&category=Uncategorized')
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
       const waiting = page.getByRole('row').filter({ hasText: 'Not sorted - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)
@@ -502,7 +502,7 @@ for (const [title, side] of WHICH) {
 
       // That link cleared the account filter: look at the account this run is about from here on,
       // from a page whose address no longer names a slice (a reload would read the link again).
-      await open(page, '/dashboard')
+      await open(page, '/month')
       const view = await lookAt(page, app, side === 'credit' ? arrived : lone)
       const held = await view.insights()
       await answer(page, 25000, /^Payment to .*abhi b/i, held, view)

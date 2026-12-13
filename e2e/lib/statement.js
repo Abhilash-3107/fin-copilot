@@ -24,7 +24,7 @@ export const FIXTURE_PDF_OVERLAP = path.resolve(here, '../../finance_copilot/tes
  * Two accounts of one person (October 2026, two fictional banks). Rs 12,000 leaves the first on the
  * 14th with "TO OWN ACCOUNT XX1234" and lands in the second on the 15th: it pairs by itself.
  * Rs 7,000 leaves on the 20th and lands on the 21st with nothing that says it is their own money:
- * it does not pair, and Teach Me offers the candidate.
+ * it does not pair, and To sort offers the candidate.
  */
 export const FIXTURE_PDF_TRANSFER_OUT = path.resolve(here, '../../finance_copilot/tests/fixtures/sample_statement_transfer_out.pdf')
 export const FIXTURE_PDF_TRANSFER_IN = path.resolve(here, '../../finance_copilot/tests/fixtures/sample_statement_transfer_in.pdf')
@@ -85,7 +85,7 @@ export async function sortedByServer(api, statementId) {
 }
 
 /**
- * Add the two transfer statements the way the Add Statement page does and wait until the server has
+ * Add the two transfer statements the way the Statements page does and wait until the server has
  * finished sorting both. Their 12,000 pair pairs by itself; their 7,000 pair has no sign, so it waits.
  */
 export async function uploadTransferFixtures(api) {
@@ -96,7 +96,7 @@ export async function uploadTransferFixtures(api) {
 }
 
 /**
- * Add the two NEFT statements the way the Add Statement page does and wait until the server has
+ * Add the two NEFT statements the way the Statements page does and wait until the server has
  * finished sorting both. Their 25,000 pair has no sign and the merchant catalog has labelled both
  * sides Transfers / Peer Transfer, so it waits for an answer.
  */
