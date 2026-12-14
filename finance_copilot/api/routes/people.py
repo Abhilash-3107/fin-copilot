@@ -86,6 +86,19 @@ def list_all(q: str = "", conn: sqlite3.Connection = Depends(get_db)):
         owed = balances.get(p["id"])
         p["balance"] = owed["balance"] if owed else 0
         p["balance_by_group"] = owed["by_group"] if owed else []
+        p["tag_only"] = False
+    # A tag with no person row (it predates the people table, or the person was deleted)
+    # still carries a balance: it is listed read-only under its text.
+    listed = {p["id"] for p in people}
+    wanted = q.strip().casefold()
+    for key, owed in sorted(balances.items(), key=lambda kv: kv[1]["name"].casefold()):
+        if key in listed or (wanted and wanted not in owed["name"].casefold()):
+            continue
+        people.append({
+            "id": f"tag:{key}", "name": owed["name"], "upi": None, "relationship": None,
+            "stats": {"matched": 0, "sent": 0, "received": 0},
+            "balance": owed["balance"], "balance_by_group": owed["by_group"], "tag_only": True,
+        })
     return people
 
 

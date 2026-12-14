@@ -322,10 +322,11 @@ def person_balances(conn: sqlite3.Connection) -> dict[str, dict]:
     """One balance per person over every group they are tagged on.
 
     Returns {person: {name, balance, by_group: [{group_id, group_name, net}]}}.
-    Each part is that group's `_group_nets` figure, the same one its settle-up
-    card shows, and the balance is the sum of the parts rounded once, so the
-    parts always add up to the balance to the paisa. Positive means they owe
-    you. A tag that predates the people table is keyed and named by its raw text.
+    Each part is the line that group's settle-up card shows (`_settle_up`, so a part
+    under half a rupee is left out of both), and the balance is the sum of the parts
+    rounded once: the parts always add up to the balance to the paisa and a card
+    can never disagree with it. Positive means they owe you. A tag that predates the
+    people table (or whose person was deleted) is keyed and named by its raw text.
     """
     groups = {g["id"]: g["name"] for g in list_groups(conn)}
     members_by_group = _members_for_groups(conn, list(groups))
@@ -334,17 +335,31 @@ def person_balances(conn: sqlite3.Connection) -> dict[str, dict]:
     )
     result: dict[str, dict] = {}
     for group_id, members in members_by_group.items():
-        for person, net in _group_nets(members).items():
-            if net == 0:
-                continue
+        for line in _settle_up(members, names):
             entry = result.setdefault(
-                person, {"name": names.get(person, person), "balance": 0.0, "by_group": []}
+                line["person"], {"name": line["name"], "balance": 0.0, "by_group": []}
             )
-            entry["by_group"].append({"group_id": group_id, "group_name": groups[group_id], "net": net})
+            entry["by_group"].append(
+                {"group_id": group_id, "group_name": groups[group_id], "net": line["net"]}
+            )
     for entry in result.values():
         entry["by_group"].sort(key=lambda g: (-abs(g["net"]), g["group_name"]))
         entry["balance"] = round(sum(g["net"] for g in entry["by_group"]), 2)
     return result
+
+
+def group_of_transaction(
+    conn: sqlite3.Connection, transaction_id: str, exclude_group_id: str | None = None
+) -> dict | None:
+    """The group this payment is in (id, name), ignoring `exclude_group_id`. A payment
+    belongs to at most one group, because every group's share of it would count again."""
+    row = conn.execute(
+        """SELECT g.id, g.name FROM transaction_group_members m
+           JOIN transaction_groups g ON g.id = m.group_id
+           WHERE m.transaction_id = ? AND g.id IS NOT ? LIMIT 1""",
+        (transaction_id, exclude_group_id),
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def _person_names(conn: sqlite3.Connection, person_ids: list[str]) -> dict[str, str]:
