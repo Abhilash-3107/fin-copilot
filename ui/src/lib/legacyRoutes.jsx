@@ -1,4 +1,5 @@
-import { Navigate, Route, useLocation } from 'react-router-dom'
+import { MONTH_PATTERN } from './months.js'
+import { Navigate, Route, useLocation, useSearchParams } from 'react-router-dom'
 
 // The screens that were renamed in R6: old path (no slash) to the new one. Bookmarks,
 // deep links and links in older versions keep working: the query string and hash
@@ -14,6 +15,16 @@ export const LEGACY_REDIRECTS = {
 function Renamed({ to }) {
   const { search, hash } = useLocation()
   return <Navigate to={{ pathname: to, search, hash }} replace />
+}
+
+// Money Map is gone: its figures are on This month. /insights?month=2026-10 lands on
+// /month/2026-10; with no month, on /month. Other params are dropped (the account filter
+// has no place on This month).
+export function InsightsRedirect() {
+  const [params] = useSearchParams()
+  const month = params.get('month')
+  const to = month && MONTH_PATTERN.test(month) ? `/month/${month}` : '/month'
+  return <Navigate to={to} replace />
 }
 
 // Routes for <Routes>; a function, not a component, because <Routes> only reads

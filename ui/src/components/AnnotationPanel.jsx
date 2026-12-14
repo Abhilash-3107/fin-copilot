@@ -14,6 +14,8 @@ import { couldnt } from '../lib/errors.js'
 import { noteLabel } from './PayeeHeading.jsx'
 import { WAITING_WORDS, categoryText } from './CategoryPill.jsx'
 import { capCharacters } from '../lib/text.js'
+import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
+import { closedMessage, monthOf } from '../lib/months.js'
 
 // Same limits as the API, counted in characters the same way.
 const MAX_NAME = 80
@@ -337,6 +339,10 @@ export default function AnnotationPanel(props) {
 function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, onUnpair, loadError = null, onRetryLoad }) {
   const toast = useToast()
   const devMode = useDevMode()
+  // A closed month keeps its figures: the category, tags and groups wait for a reopen. The
+  // name and the note are words, and still change.
+  const month = monthOf(txn.txn_date)
+  const locked = useMonthStates().isClosed(month)
   const [renaming, setRenaming] = useState(false)
   const [noting, setNoting] = useState(false)
   const renameButton = useRef(null)
@@ -457,7 +463,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         <>
           <Button onClick={onClose}>{loadError ? 'Close' : 'Cancel'}</Button>
           {!loadError && (
-            <Button variant="primary" onClick={handleSave} loading={saving}>
+            <Button variant="primary" onClick={handleSave} loading={saving} disabled={locked}>
               {saving ? 'Saving…' : annotation ? 'Update' : 'Save'}
             </Button>
           )}
@@ -565,18 +571,22 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
           <InlineError what="this payment's details" error={loadError} onRetry={onRetryLoad} />
         ) : (
           <>
-            <CategoryPicker
-              category={form.category}
-              subcategory={form.subcategory}
-              onChange={vals => setForm(f => ({ ...f, ...vals }))}
-            />
+            {locked && <p className="text-sm text-muted" data-closed-note>{closedMessage(month)}</p>}
+            {/* A disabled fieldset disables everything inside it: the category, the tags and the groups. */}
+            <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
+              <CategoryPicker
+                category={form.category}
+                subcategory={form.subcategory}
+                onChange={vals => setForm(f => ({ ...f, ...vals }))}
+              />
 
-            <div className="grid gap-1.5">
-              <span className="text-sm font-medium text-ink">Tags</span>
-              <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
-            </div>
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium text-ink">Tags</span>
+                <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
+              </div>
 
-            <GroupsSection txnId={txn.id} />
+              <GroupsSection txnId={txn.id} />
+            </fieldset>
           </>
         )}
       </div>

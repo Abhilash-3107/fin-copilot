@@ -6,6 +6,7 @@ vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class ApiError extends
 
 import { LedgerProvider } from '../contexts/LedgerContext.jsx'
 import { PeriodProvider } from '../contexts/PeriodContext.jsx'
+import { MonthStatesProvider } from '../contexts/MonthStatesContext.jsx'
 import PeriodPicker from './PeriodPicker.jsx'
 
 // Statements say Nov is the latest statement month, but the server's ledger
@@ -77,5 +78,21 @@ describe('PeriodPicker on a screen with no month of its own', () => {
     renderPicker({})
     const picker = await screen.findByRole('combobox', { name: 'Period' })
     await waitFor(() => expect(within(picker).getAllByRole('option').map(o => o.value)).toContain('2026-11'))
+  })
+})
+
+describe('PeriodPicker with closed months', () => {
+  it('marks a closed month in the list', async () => {
+    mockApi.get.mockImplementation(path => Promise.resolve(
+      path === '/months' ? { current: '2026-10', months: [{ month: '2026-09', state: 'closed' }, { month: '2026-10', state: 'open' }] }
+        : path === '/transactions/months' ? { months: ['2026-09', '2026-10'] } : [],
+    ))
+    render(
+      <LedgerProvider><PeriodProvider><MonthStatesProvider>
+        <PeriodPicker allowAll={false} shown="2026-10" months={['2026-09', '2026-10']} />
+      </MonthStatesProvider></PeriodProvider></LedgerProvider>,
+    )
+    const picker = await screen.findByRole('combobox', { name: 'Period' })
+    await waitFor(() => expect(within(picker).getAllByRole('option').map(o => o.textContent)).toEqual(['Oct 2026', 'Sep 2026 (closed)']))
   })
 })

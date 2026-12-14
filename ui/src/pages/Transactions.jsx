@@ -18,6 +18,8 @@ import { sourceFilterOptions } from '../lib/sources.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
+import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
+import { closedMessage, monthOf } from '../lib/months.js'
 
 const PAGE_SIZE = 500
 
@@ -324,6 +326,11 @@ export default function Transactions() {
   }
 
   const [bulkCategory, setBulkCategory] = useState('')
+  // A selection that reaches into a closed month cannot be sorted: say which month.
+  const { isClosed } = useMonthStates()
+  const closedInSelection = selected.size > 0
+    ? transactions.filter(t => selected.has(t.id) && isClosed(monthOf(t.txn_date))).map(t => monthOf(t.txn_date)).sort()[0] ?? null
+    : null
   const [bulkApplying, setBulkApplying] = useState(false)
 
   // The bulk bar leaves the page when its Clear or Apply empties the selection, and focus
@@ -865,7 +872,8 @@ export default function Transactions() {
                 {bulkOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
               </Select>
             </div>
-            <Button variant="primary" onClick={applyBulkCategory} disabled={!bulkCategory} loading={bulkApplying}>
+            {closedInSelection && <span className="text-sm text-muted" data-closed-note>{closedMessage(closedInSelection)}</span>}
+            <Button variant="primary" onClick={applyBulkCategory} disabled={!bulkCategory || Boolean(closedInSelection)} loading={bulkApplying}>
               {bulkApplying ? 'Applying…' : 'Apply'}
             </Button>
           </div>

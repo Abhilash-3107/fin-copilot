@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard, List, ClipboardCheck,
-  Users, Upload, BarChart2, Settings,
+  Users, Upload, Settings,
 } from 'lucide-react'
 import { Drawer, Mark } from './ui'
 import { cx } from './ui/cx.js'
@@ -13,7 +13,6 @@ const NAV = [
   { to: '/ledger',       icon: List,             label: 'Ledger' },
   { to: '/people',       icon: Users,            label: 'People' },
   { to: '/statements',   icon: Upload,           label: 'Statements' },
-  { to: '/insights',     icon: BarChart2,        label: 'Money Map' },
 ]
 
 // The same width as Tailwind's `lg` breakpoint, used below: from here up the menu is a

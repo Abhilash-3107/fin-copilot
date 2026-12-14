@@ -24,7 +24,7 @@ describe('Sidebar', () => {
     renderSidebar()
     const nav = screen.getByRole('navigation', { name: 'Main' })
     expect(within(nav).getByRole('link', { name: 'This month' })).toHaveAttribute('aria-current', 'page')
-    expect(within(nav).getByRole('link', { name: 'Money Map' })).not.toHaveAttribute('aria-current')
+    expect(within(nav).getByRole('link', { name: 'To sort' })).not.toHaveAttribute('aria-current')
     expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/month')
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument()
   })
@@ -39,7 +39,6 @@ describe('Sidebar', () => {
       ['Ledger', '/ledger'],
       ['People', '/people'],
       ['Statements', '/statements'],
-      ['Money Map', '/insights'],
       ['Settings', '/settings'],
     ])
   })

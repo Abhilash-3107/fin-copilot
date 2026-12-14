@@ -263,3 +263,15 @@ describe('BooksGrid', () => {
     expect(container).toBeEmptyDOMElement()
   })
 })
+
+describe('closed months in the books', () => {
+  it('marks a closed month by name and with the double rule, and leaves open months bare', () => {
+    const books = { ...BOOKS, month_states: { '2026-09': 'closed', '2026-10': 'ready', '2026-11': 'open' } }
+    render(<MemoryRouter><PrivacyProvider><BooksGrid books={books} selected={null} onShowStatements={vi.fn()} onRename={vi.fn()} /></PrivacyProvider></MemoryRouter>)
+    const sep = screen.getByRole('columnheader', { name: /Sep 2026/ })
+    expect(sep).toHaveTextContent('Closed')
+    expect(sep.className).toMatch(/border-double/)
+    expect(screen.getByRole('columnheader', { name: /Oct 2026/ })).not.toHaveTextContent('Closed')
+    expect(screen.getByRole('columnheader', { name: /Nov 2026/ })).not.toHaveTextContent('Closed')
+  })
+})
