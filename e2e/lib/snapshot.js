@@ -122,7 +122,8 @@ export async function storedFacts(api, { ignore = [], version } = {}) {
     transactions: transactions.sort(byId),
     // A balance is worked out from the groups, so it is read as a figure (derivedFigures), not stored.
     people: people.filter((p) => !p.tag_only).map(({ balance: _b, balance_by_group: _g, tag_only: _t, ...stored }) => stored).sort(byId),
-    groups: groups.map((g) => ({ ...g, members: [...g.members].sort((a, b) => (a.transaction_id < b.transaction_id ? -1 : 1)) })).sort(byId),
+    // `locked` follows the month's state, so it is not a fact the group stores.
+    groups: groups.map((g) => ({ ...g, members: g.members.map(({ locked: _l, ...m }) => m).sort((a, b) => (a.transaction_id < b.transaction_id ? -1 : 1)) })).sort(byId),
     rules: rules.sort(byId),
     policies: policies === null ? null : policies.sort(byId),
     categories: categories.sort(byId),
