@@ -65,7 +65,35 @@ describe('People', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Karabi' })
     expect(within(dialog).getAllByText(/Karabi owes you/)[0]).toHaveTextContent('Karabi owes you ₹440')
     expect(within(dialog).getByRole('link', { name: 'Coorg stay' })).toHaveAttribute('href', '/people/groups?group=g1')
+    expect(within(dialog).getByText(/^owes you/)).toHaveTextContent('owes you ₹440')
     expect(within(dialog).getByRole('button', { name: /3 payments in the ledger/ })).toBeInTheDocument()
+  })
+
+  it('lists a name that is only a tag read-only, with its balance and no way to edit or delete it', async () => {
+    mockApi.get.mockResolvedValue([
+      ...PEOPLE,
+      { id: 'tag:Alice', name: 'Alice', tag_only: true, upi: null, relationship: null, balance: 150, balance_by_group: [{ group_id: 'g2', group_name: 'Dinner', net: 150 }], stats: { matched: 0, sent: 0, received: 0 } },
+    ])
+    renderPeople()
+    expect(await screen.findByText(/Alice owes you/)).toHaveTextContent('Alice owes you ₹150')
+    expect(screen.queryByRole('button', { name: 'Delete Alice' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Relationship for Alice' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Alice' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Alice' })
+    expect(within(dialog).getByRole('link', { name: 'Dinner' })).toBeInTheDocument()
+  })
+
+  it('keeps focus on the link pressed when the view changes, and the Groups view keeps its count', async () => {
+    mockApi.get.mockImplementation(path => Promise.resolve(path.startsWith('/groups') ? [{ id: 'g1', name: 'Goa', labels: [], summary: { member_count: 0, settle_up: [] } }] : PEOPLE))
+    renderPeople()
+    await screen.findByText('Karabi')
+    expect(screen.getByText('2 people')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'Groups' })
+    link.focus()
+    fireEvent.click(link)
+    expect(await screen.findByText('Goa')).toBeInTheDocument()
+    expect(screen.getByText('1 group')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Groups' })).toHaveFocus()
   })
 
   it('switches between People and Groups with links, and keeps one h1', async () => {
