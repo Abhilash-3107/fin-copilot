@@ -14,7 +14,6 @@ const SCREENS = [
   ['Groups', '/people/groups'],
   ['People', '/people'],
   ['Statements', '/statements'],
-  ['Money Map', '/insights'],
   ['Settings', '/settings'],
 ]
 
@@ -95,10 +94,18 @@ test.describe('J7 narrow screens', () => {
     expect(await rowsWithoutAmount(rows), `${what}: rows with no amount in view`).toEqual([])
   }
 
-  test('Dashboard shows an amount on every row of its lists', async ({ page }) => {
+  test('This month shows an amount on every row of its lists', async ({ page }) => {
     await open(page, '/month')
+    await expectAmounts(sectionOf(page, /^Spoken for each month/).locator(':scope > ul > li'), 'Spoken for each month')
+    await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
+    await expectAmounts(sectionOf(page, /^Kept each month/).locator(':scope > ul > li'), 'Kept each month')
+  })
+
+  test('the month summary shows an amount on every row of its lists', async ({ page, app }) => {
+    const { month } = await app.api.get('/insights')
+    await open(page, `/month/${month}/summary`)
+    await expectAmounts(sectionOf(page, /^Where it went/).locator('ul > li'), 'Where it went')
     await expectAmounts(sectionOf(page, /^Spoken for each month/).locator('ul > li'), 'Spoken for each month')
-    await expectAmounts(sectionOf(page, /^Where \w+'s money went/).locator('ul > li'), 'Where the money went')
   })
 
   test('Transactions shows the amount of every payment', async ({ page }) => {
@@ -130,14 +137,6 @@ test.describe('J7 narrow screens', () => {
     await open(page, '/statements')
     await expectAmounts(page.getByRole('table', { name: 'Your books' }).locator('tbody tr'), 'the books')
     await expectAmounts(sectionOf(page, /^Moved between your accounts/).locator('ul > li'), 'the moves between accounts')
-  })
-
-  test('Money Map shows an amount on every row of its lists', async ({ page }) => {
-    await open(page, '/insights')
-    await expectAmounts(sectionOf(page, /^What changed vs/).locator('ul > li'), 'What changed')
-    await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
-    await expectAmounts(page.getByRole('table', { name: 'Monthly charges' }).locator('tbody tr'), 'Monthly charges')
-    await expectAmounts(page.getByRole('table', { name: /^Top payees/ }).locator('tbody tr'), 'Top payees')
   })
 
   test('the ledger checkbox sits level with the first line of its payment', async ({ page }) => {

@@ -34,7 +34,6 @@ async function addPolicy(app) {
 
 // What proves each screen has its content, so it is read after it has loaded and not before.
 const CONTENT = {
-  '/insights': (page) => figuresLoaded(page),
   '/ledger': (page) => figuresLoaded(page),
   '/people': (page) => figuresLoaded(page),
   '/people/groups': (page) => figuresLoaded(page),
@@ -59,17 +58,18 @@ test.describe('J6 privacy mode', () => {
     await app.loadDemo()
   })
 
-  test('the screens show no amount once hidden', async ({ page }) => {
+  test('the screens show no amount once hidden', async ({ page, app }) => {
+    const { month } = await app.api.get('/insights')
     await open(page, '/month')
     await figuresLoaded(page)
     // Before hiding, the check must see the figures it is meant to catch.
-    expect((await moneyLeaks(page)).length, 'figures on the Dashboard with amounts shown').toBeGreaterThan(0)
+    expect((await moneyLeaks(page)).length, 'figures on This month with amounts shown').toBeGreaterThan(0)
     await hideWithButton(page)
 
-    await expectNoLeaks(page, 'the Dashboard')
+    await expectNoLeaks(page, 'This month')
 
     for (const [route, name] of [
-      ['/insights', 'Money Map'],
+      [`/month/${month}/summary`, 'the month summary'],
       ['/ledger', 'Ledger'],
       ['/sort', 'To sort'],
       ['/people', 'People'],
@@ -77,7 +77,7 @@ test.describe('J6 privacy mode', () => {
       ['/statements', 'Statements'],
     ]) {
       await open(page, route)
-      await CONTENT[route](page)
+      await (CONTENT[route] ?? figuresLoaded)(page)
       await expectNoLeaks(page, name)
     }
   })
@@ -100,13 +100,14 @@ test.describe('J6 privacy mode', () => {
     await expect(page.getByLabel('Amount limit')).toHaveValue('500')
   })
 
-  test('a screen reader is told a figure is hidden, and never given it', async ({ page }) => {
-    await open(page, '/insights')
+  test('a screen reader is told a figure is hidden, and never given it', async ({ page, app }) => {
+    const { month } = await app.api.get('/insights')
+    await open(page, '/month')
     await figuresLoaded(page)
     expect((await accessibleMoneyLeaks(page)).length, 'figures in the accessibility tree with amounts shown').toBeGreaterThan(0)
     await hideWithButton(page)
 
-    for (const route of ['/insights', '/month', '/ledger']) {
+    for (const route of ['/month', `/month/${month}/summary`, '/ledger']) {
       await open(page, route)
       await figuresLoaded(page)
       expect(await accessibleMoneyLeaks(page), `money read out on ${route} with amounts hidden`).toEqual([])
@@ -115,15 +116,15 @@ test.describe('J6 privacy mode', () => {
   })
 
   test('Shift+P hides and shows them, and the choice survives a reload', async ({ page }) => {
-    await open(page, '/insights')
+    await open(page, '/month')
     await figuresLoaded(page)
     await page.keyboard.press('Shift+P')
     await expect(page.getByRole('button', { name: 'Show amounts' })).toBeVisible()
-    await expectNoLeaks(page, 'Money Map')
+    await expectNoLeaks(page, 'This month')
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Money Map' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /\d{4}/ })).toBeVisible()
     await figuresLoaded(page)
-    await expectNoLeaks(page, 'Money Map after a reload')
+    await expectNoLeaks(page, 'This month after a reload')
     await page.keyboard.press('Shift+P')
     await expect(page.getByRole('button', { name: 'Hide amounts' })).toBeVisible()
     expect((await moneyLeaks(page)).length).toBeGreaterThan(0)
@@ -159,7 +160,7 @@ test.describe('J6 privacy mode', () => {
       await page.mouse.move(box.x + box.width / 2 + 5, box.y + box.height / 2)
     }
     const MONEY = /₹\s*[-−]?\d/
-    const TOOLTIP_TITLE = /^\d{1,2} \w{3} \d{4}$/
+    const TOOLTIP_TITLE = /^Day \d{1,2}$/
     // A chart animates for about a second after its options change; wait for that to end.
     const settled = () => expect.poll(async () => {
       const before = (await drawn()).length
@@ -187,7 +188,7 @@ test.describe('J6 privacy mode', () => {
     await settled()
     await page.evaluate(() => { window.__canvasText = [] })
     await hover()
-    // The date heading of the tooltip is there, so it was drawn.
+    // The day heading of the tooltip is there, so it was drawn.
     await expect.poll(async () => (await drawn()).some((t) => TOOLTIP_TITLE.test(t)), 'tooltip drawn while hidden').toBe(true)
     const texts = await drawn()
     expect(texts.filter((t) => MONEY.test(t)), 'amounts drawn on the chart while hidden').toEqual([])

@@ -1,9 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useId } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Printer } from 'lucide-react'
 import dayjs from 'dayjs'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
 import Amount, { Percent } from '../components/Amount.jsx'
+import OtherInNote from '../components/OtherInNote.jsx'
 import { accountWords, categoryLabel, commitments, commitmentStatus, KeptFigure } from '../components/month/parts.jsx'
 import { Button, InlineError, Page, PageHeader, Skeleton } from '../components/ui'
 import { comparisonLabel } from '../lib/period.js'
@@ -17,10 +18,11 @@ import { count } from '../lib/plural.js'
 // "Not closed yet". Amounts follow the Hide amounts setting, on screen and in print.
 
 function Part({ title, meta, children }) {
+  const id = useId()
   return (
-    <section className="break-inside-avoid border-t border-border py-4 first:border-t-0 print:border-black/40">
+    <section aria-labelledby={id} className="break-inside-avoid border-t border-border py-4 first:border-t-0">
       <div className="mb-2 flex items-baseline justify-between gap-3">
-        <h2 className="text-base font-medium text-ink">{title}</h2>
+        <h2 id={id} className="text-base font-medium text-ink">{title}</h2>
         {meta && <span className="text-sm text-muted">{meta}</span>}
       </div>
       {children}
@@ -82,7 +84,13 @@ export default function MonthSummary() {
                 <dt className="font-medium text-ink">Kept</dt>
                 <dd className="num text-2xl font-bold text-ink"><KeptFigure value={verdict.kept} closed={closed} /></dd>
               </div>
-              <div className={LINE}><dt>Came in</dt><dd><Amount value={verdict.money_in} decimals={0} /></dd></div>
+              <div className={LINE}>
+                <dt>Came in</dt>
+                <dd className="text-right">
+                  <Amount value={verdict.money_in} decimals={0} />
+                  <OtherInNote amount={verdict.other_in} unsorted={verdict.unsorted_in} className="text-xs text-muted" />
+                </dd>
+              </div>
               <div className={LINE}><dt>Went out</dt><dd><Amount value={verdict.money_out} decimals={0} /></dd></div>
               <div className={LINE}><dt>Invested</dt><dd><Amount value={verdict.invested} decimals={0} /></dd></div>
               {verdict.kept_rate != null && (

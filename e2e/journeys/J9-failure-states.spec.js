@@ -28,7 +28,7 @@ test.describe('J9 failure states', () => {
     await app.loadDemo()
   })
 
-  test('Dashboard says it could not load, never "Welcome", and recovers', async ({ page, tolerate }) => {
+  test('This month says it could not load, never "Welcome", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/insights/)
     await page.goto('/#/month')
     await expect(alertWith(page, "Couldn't load your month.")).toBeVisible()
@@ -37,22 +37,23 @@ test.describe('J9 failure states', () => {
 
     api.heal()
     await alertWith(page, "Couldn't load your month.").getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByRole('heading', { name: 'This month' })).toBeVisible()
-    await expect(page.getByText('Needs your attention')).toBeVisible()
+    await expect(page.getByText('Where it went')).toBeVisible()
     await expect(failures(page)).toHaveCount(0)
   })
 
-  test('a Dashboard block that fails says so in its own place while the rest stays', async ({ page, tolerate }) => {
-    const api = await breakApi(page, tolerate, /\/api\/annotations\/accuracy/)
+  test('the checklist of This month that fails says so in its own place while the figures stay', async ({ page, tolerate }) => {
+    const api = await breakApi(page, tolerate, /\/api\/months\/\d{4}-\d{2}$/)
     await open(page, '/month')
-    await expect(alertWith(page, "Couldn't load the accuracy figures.")).toBeVisible()
-    await expect(page.getByText('Needs your attention')).toBeVisible()
-    await expect(page.getByText(/Not enough answers yet/)).toHaveCount(0)
+    await expect(alertWith(page, "Couldn't load the checklist for this month.")).toBeVisible()
+    await expect(page.getByText('Where it went')).toBeVisible()
+    await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
+    // With the checklist unknown the month cannot be closed from here.
+    await expect(page.getByRole('button', { name: /^Close / })).toHaveCount(0)
 
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
     await expect(failures(page)).toHaveCount(0)
-    await expect(page.getByText('Where your help matters most')).toBeVisible()
+    await expect(page.getByText(/\d of 4 done/)).toBeVisible()
   })
 
   test('Transactions says the list could not load, never "No payments", and recovers', async ({ page, tolerate }) => {
@@ -93,23 +94,10 @@ test.describe('J9 failure states', () => {
     await expect(failures(page)).toHaveCount(0)
   })
 
-  test('Money Map says it could not load, never "Nothing here yet", and recovers', async ({ page, tolerate }) => {
-    const api = await breakApi(page, tolerate, /\/api\/insights/)
-    await page.goto('/#/insights')
-    await expect(alertWith(page, "Couldn't load your Money Map.")).toBeVisible()
-    await expect(page.getByText(/Nothing here yet/)).toHaveCount(0)
-
-    api.heal()
-    await failures(page).getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByText(/Where it went/)).toBeVisible()
-    await expect(failures(page)).toHaveCount(0)
-  })
-
   // The pages that ask for "the period" used to ask once with no month and again when the
   // ledger (accounts and months) arrived and chose one. The second answer replaced the first, so a
   // person (or a test) holding the error saw its Retry vanish.
   for (const [name, route, text, pattern] of [
-    ['Money Map', '/#/insights', "Couldn't load your Money Map.", /\/api\/insights/],
     ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/],
     ['Ledger', '/#/ledger', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
   ]) {
@@ -218,7 +206,7 @@ test.describe('J9 failure states', () => {
     await page.goto('/#/nope')
     await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
     await page.getByRole('link', { name: 'Back to This month' }).click()
-    await expect(page.getByRole('heading', { name: 'This month' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^(This month|[A-Z][a-z]+ \d{4})/ })).toBeVisible()
   })
 
   test('closing a payment opened from the search waits for a slow list and lands on its row', async ({ page, app }) => {

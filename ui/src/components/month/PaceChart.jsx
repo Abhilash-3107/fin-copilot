@@ -37,7 +37,7 @@ export default function PaceChart({ pace, month, previousMonth, className = 'h-5
       tooltip: {
         callbacks: {
           title: items => `Day ${items[0].label}`,
-          label: item => `${item.dataset.label}: ${money(item.raw, { decimals: 0 })}`,
+          label: item => money(item.raw, { decimals: 0 }),
         },
       },
     },
