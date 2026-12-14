@@ -51,7 +51,7 @@ async function commitments(page) {
 
 /** What the sentence under the month's name says Kept is: a shortfall is read as negative. */
 async function keptInSentence(page) {
-  const sentence = await page.getByText(/You (have )?kept|You spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
+  const sentence = await page.getByText(/[Yy]ou (have )?kept|You spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
   if (/No money came in/.test(sentence)) return null
   return /more than came in/.test(sentence) ? -firstRupees(sentence) : firstRupees(sentence)
 }
