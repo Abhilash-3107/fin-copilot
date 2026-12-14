@@ -9,6 +9,7 @@ import { open, sectionOf } from '../lib/ui.js'
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
   ['This month', '/month'],
+  ['Money Map', '/money-map'],
   ['Ledger', '/ledger'],
   ['To sort', '/sort'],
   ['Groups', '/people/groups'],
@@ -30,7 +31,7 @@ test.describe('J7 narrow screens', () => {
 
   // Every route a bookmark or an older version may hold still arrives, with its query.
   for (const [from, to] of [
-    ['/dashboard', '/month'], ['/review', '/sort'], ['/transactions?month=2026-10', '/ledger?month=2026-10'],
+    ['/dashboard', '/month'], ['/insights?month=2026-10', '/money-map/2026-10'], ['/review', '/sort'], ['/transactions?month=2026-10', '/ledger?month=2026-10'],
     ['/upload', '/statements'], ['/groups?x=1', '/people/groups?x=1'], ['/settings', '/settings/model'], ['/settings?tab=ai', '/settings/model'],
     ['/settings?tab=general', '/settings/developer'], ['/settings?tab=teach', '/settings/sorting'],
   ]) {
@@ -98,6 +99,12 @@ test.describe('J7 narrow screens', () => {
     await open(page, '/month')
     await expectAmounts(sectionOf(page, /^Spoken for each month/).locator(':scope > ul > li'), 'Spoken for each month')
     await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
+  })
+
+  test('Money Map shows an amount on every row of its lists', async ({ page }) => {
+    await open(page, '/money-map')
+    await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
+    await expectAmounts(sectionOf(page, /^Top payees/).locator(':scope > ul > li'), 'Top payees')
     await expectAmounts(sectionOf(page, /^Kept each month/).locator(':scope > ul > li'), 'Kept each month')
   })
 

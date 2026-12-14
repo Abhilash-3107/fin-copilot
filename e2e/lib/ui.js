@@ -48,6 +48,7 @@ const ARRIVED = {
   // The month page names its month once the figures are in; before that, and on an empty ledger, "This month".
   '/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
   '/month/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
+  '/money-map': (page) => page.getByRole('heading', { level: 1, name: 'Money Map', exact: true }),
   '/month/summary': (page) => page.getByRole('heading', { level: 1, name: /summary$/ }),
   '/people': (page) => page.getByRole('heading', { name: 'People', exact: true }),
   // The Groups view is People with the Groups link current.
@@ -63,7 +64,7 @@ const ARRIVED = {
 export async function open(page, route) {
   const key = route.split('?')[0]
   // Every Settings view has the Settings heading; a month by its address (/month/2026-10, /month/2026-10/summary).
-  const generic = key.startsWith('/settings/') ? '/settings' : key.replace(/^\/month\/\d{4}-\d{2}(\/summary)?$/, (m, s) => (s ? '/month/summary' : '/month/month'))
+  const generic = key.startsWith('/settings/') ? '/settings' : key.replace(/^\/month\/\d{4}-\d{2}(\/summary)?$/, (m, s) => (s ? '/month/summary' : '/month/month')).replace(/^\/money-map\/\d{4}-\d{2}$/, '/money-map')
   const arrived = ARRIVED[generic]
   if (arrived === undefined) throw new Error(`open(): no landmark known for ${key}. Add it to ARRIVED in lib/ui.js.`)
   // Hash navigation inside the page does not reload it, so a route that is

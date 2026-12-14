@@ -206,15 +206,6 @@
       "ledger": "sample"
     },
     {
-      "id": "derived-top-payees-removed",
-      "scope": "derived",
-      "path": "months.*.topPayees[*]",
-      "kinds": [
-        "removed"
-      ],
-      "reason": "Money Map is gone, and its top payees with it. The list is no longer sent."
-    },
-    {
       "id": "derived-what-changed-removed",
       "scope": "derived",
       "path": "months.*.whatChanged[*]",
@@ -222,6 +213,16 @@
         "removed"
       ],
       "reason": "\"What changed\" is no longer a list of its own: where it went carries each category's change from the month before. The list is no longer sent."
+    },
+    {
+      "id": "derived-top-payees-longer",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.*.topPayees[*]",
+      "kinds": [
+        "added"
+      ],
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight. The first eight are unchanged (any change to them fails the journey); the ninth and tenth of a month are new."
     }
   ]
 }

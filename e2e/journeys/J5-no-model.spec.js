@@ -52,10 +52,9 @@ test.describe('J5 no model connected', () => {
 
     test('rows that got no category appear in To sort', async ({ page }) => {
       await openTeachMe(page)
-      const progressText = page.getByText(/^\d+\s*\/\s*\d+$/).first()
-      await expect(progressText, 'To sort should show a queue').toBeVisible({ timeout: 3000 })
-      const progress = await progressText.innerText()
-      const total = Number(progress.split('/')[1])
+      const progress = page.getByRole('progressbar', { name: 'To sort progress' })
+      await expect(progress, 'To sort should show a queue').toBeVisible({ timeout: 3000 })
+      const total = Number(await progress.getAttribute('aria-valuemax'))
       expect(total).toBeGreaterThanOrEqual(unsorted.length)
     })
 

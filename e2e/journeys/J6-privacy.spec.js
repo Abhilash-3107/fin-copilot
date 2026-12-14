@@ -69,6 +69,7 @@ test.describe('J6 privacy mode', () => {
     await expectNoLeaks(page, 'This month')
 
     for (const [route, name] of [
+      ['/money-map', 'Money Map'],
       [`/month/${month}/summary`, 'the month summary'],
       ['/ledger', 'Ledger'],
       ['/sort', 'To sort'],
@@ -107,7 +108,7 @@ test.describe('J6 privacy mode', () => {
     expect((await accessibleMoneyLeaks(page)).length, 'figures in the accessibility tree with amounts shown').toBeGreaterThan(0)
     await hideWithButton(page)
 
-    for (const route of ['/month', `/month/${month}/summary`, '/ledger']) {
+    for (const route of ['/month', '/money-map', `/month/${month}/summary`, '/ledger']) {
       await open(page, route)
       await figuresLoaded(page)
       expect(await accessibleMoneyLeaks(page), `money read out on ${route} with amounts hidden`).toEqual([])
@@ -168,7 +169,8 @@ test.describe('J6 privacy mode', () => {
       return (await drawn()).length === before
     }, 'chart settled').toBe(true)
 
-    await open(page, '/month')
+    // The spending pace chart is on Money Map.
+    await open(page, '/money-map')
     await figuresLoaded(page)
     await expect(page.locator('canvas').first()).toBeVisible()
     // The fixture holds Date.now still, and Chart.js times its animations with it,
