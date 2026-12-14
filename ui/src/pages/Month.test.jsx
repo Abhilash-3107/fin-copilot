@@ -44,7 +44,6 @@ const INSIGHTS = {
   pace: { days: 31, through: 31, current: Array.from({ length: 31 }, (_, i) => (i + 1) * 40000 / 31), previous: Array.from({ length: 30 }, (_, i) => (i + 1) * 1000) },
   kept_trend: [{ month: '2026-09', kept: 30000, money_in: 90000 }, { month: '2026-10', kept: 50000, money_in: 100000 }],
 }
-const done = { done: true }
 const CHECKLIST_OPEN = {
   statements: { done: true, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', from: '2026-10-01', through: '2026-10-31', balanced: true }] },
   uncategorised: { done: false, count: 2, amount: 5000 },
