@@ -107,6 +107,24 @@ class TestMachineGuess:
 
         assert _guess_reason({"source": source, "confidence": 0.68}) == reason
 
+    @pytest.mark.parametrize(
+        ("category", "sub", "confidence"),
+        [("Miscellaneous", "Unknown", 0.7), ("Shopping", None, 0.3), ("Shopping", None, 0.49)],
+    )
+    def test_a_weak_guess_is_called_weak_not_the_best_match(self, client, conn, category, sub, confidence):
+        _pay(conn, "q", "CHAI WALA", category, sub=sub, source="llm", confidence=confidence)
+        assert _suggestions(client)[0]["reason"] == "A weak guess"
+
+    def test_a_weak_guess_from_a_remembered_source_keeps_its_own_reason(self):
+        from finance_copilot.pipeline.suggestions import _guess_reason
+
+        assert _guess_reason({"source": "learned_rule", "confidence": 0.2, "subcategory": None}) == "Remembered payee"
+
+    def test_a_missing_confidence_is_not_weak(self):
+        from finance_copilot.pipeline.suggestions import _guess_reason
+
+        assert _guess_reason({"source": "llm", "confidence": None, "subcategory": None}) == "Best match for this kind of payment"
+
     def test_a_guess_of_uncategorized_is_not_offered(self, client, conn):
         _pay(conn, "q", "CHAI WALA", "Uncategorized", source="llm", confidence=0.9)
         assert _suggestions(client) == []

@@ -11,7 +11,7 @@ export const noteLabel = item => (item.note_is_yours || item.debit_credit !== 'c
 export default function PayeeHeading({ item }) {
   return (
     <div className="min-w-0">
-      <h2 className="break-words text-2xl font-medium leading-snug text-ink">{payeeName(item)}</h2>
+      <h2 title={payeeName(item)} className="line-clamp-2 break-words text-2xl font-medium leading-snug text-ink">{payeeName(item)}</h2>
       {item.note && (
         <p className="mt-1 break-words text-sm text-muted">
           {noteLabel(item)}: <span className="text-ink">{item.note}</span>

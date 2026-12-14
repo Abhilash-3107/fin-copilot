@@ -79,9 +79,22 @@ def _verified_history(conn: sqlite3.Connection, items: list[dict]) -> dict[tuple
     return history
 
 
+# A model's guess below this sure, or one that says "Unknown", is not "the best match": it is
+# a weak guess, and says so.
+WEAK_GUESS_BELOW = 0.5
+
+
+def _is_weak(item: dict) -> bool:
+    confidence = item.get("confidence")
+    unknown = "Unknown" in (item.get("category"), item.get("subcategory"))
+    return unknown or (confidence is not None and confidence < WEAK_GUESS_BELOW)
+
+
 def _guess_reason(item: dict) -> str:
     source = item["source"]
     if source in ("llm", "model", "rag_prompted"):
+        if _is_weak(item):
+            return "A weak guess"
         # rag_prompted is a model's answer given similar payments as context: still a guess.
         return "Best match for this kind of payment"
     if source == "rag_direct":

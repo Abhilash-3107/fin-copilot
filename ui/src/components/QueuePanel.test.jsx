@@ -19,6 +19,20 @@ const renderPanel = (props = {}) => render(
 )
 
 describe('QueuePanel', () => {
+  it('truncates a long payee with an ellipsis and keeps the full name on hover', () => {
+    const long = 'A very long payee name that cannot fit in the narrow queue column'
+    renderPanel({ entries: [{ item: item('z', long), state: 'waiting' }] })
+    const name = screen.getByText(long)
+    expect(name).toHaveClass('truncate')
+    expect(name).toHaveAttribute('title', long)
+  })
+
+  it('gives the amount a fixed right-aligned column in the muted colour', () => {
+    renderPanel()
+    const amount = screen.getAllByText(/₹250/)[0]
+    expect(amount).toHaveClass('w-24', 'text-right', 'text-muted')
+  })
+
   it('gives every date the same width, in tabular figures, so the column lines up', () => {
     renderPanel()
     const dates = screen.getAllByText(/^\d\d \w{3}$/)
