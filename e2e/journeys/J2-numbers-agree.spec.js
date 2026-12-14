@@ -27,7 +27,7 @@ async function readRow(item) {
 const rowsPaidTo = (page, name) =>
   page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
-/** The "Where it went" card of This month and its top-level rows, one per category or reconciling line. */
+/** The "Where it went" card of Money Map and its top-level rows, one per category or reconciling line. */
 async function breakdownRows(page) {
   const card = sectionOf(page, /^Where it went/)
   await expect(card).toBeVisible()
@@ -77,10 +77,11 @@ test.describe('J2 numbers agree', () => {
     expect({ headline: headline ?? tile, tile, summary }).toEqual({ headline: tile, tile, summary: tile })
   })
 
-  test('the category breakdown sums to Went out', async ({ page }) => {
+  test('the category breakdown on Money Map sums to the Went out of This month', async ({ page }) => {
     await open(page, '/month')
     const out = await figureNear(page, 'Went out')
 
+    await open(page, '/money-map')
     const rows = await breakdownRows(page)
     const total = rows.filter((r) => /^(total( out)?|went out)$/i.test(r.label))
     expect(total, 'a closing "Went out" row').toHaveLength(1)
@@ -92,8 +93,8 @@ test.describe('J2 numbers agree', () => {
     expect(total[0].amount).toBe(out)
   })
 
-  test('the summary breakdown is the same rows as This month', async ({ page, app }) => {
-    await open(page, '/month')
+  test('the summary breakdown is the same rows as Money Map', async ({ page, app }) => {
+    await open(page, '/money-map')
     const onPage = (await breakdownRows(page)).map(({ label, amount }) => ({ label, amount }))
     await open(page, `/month/${await latestMonth(app)}/summary`)
     await expect(page.getByText('Where it landed')).toBeVisible()
@@ -127,8 +128,7 @@ test.describe('J2 numbers agree', () => {
 
   test('the Not sorted yet row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
     const unexplained = (await app.api.get('/insights')).unexplained.total
-    await open(page, '/month')
-    await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
+    await open(page, '/money-map')
     const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
     if (unexplained === 0 && !row) return // everything sorted: nothing unsorted anywhere
     expect(row, 'a Not sorted yet row on This month').toBeDefined()
@@ -144,8 +144,8 @@ test.describe('J2 numbers agree', () => {
     expect({ api: unexplained, month: row.amount, summaryOut }).toEqual({ api: listed, month: listed, summaryOut: listed })
   })
 
-  test('a category drill-through from This month lists rows that sum to the figure clicked', async ({ page }) => {
-    await open(page, '/month')
+  test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page }) => {
+    await open(page, '/money-map')
     const rows = await breakdownRows(page)
     const row = rows.find((r) => r.label === 'Food & Dining')
     expect(row, 'Food & Dining among the rows').toBeDefined()
@@ -416,8 +416,7 @@ for (const [title, side] of WHICH) {
     async function unsortedEverywhere(page, app) {
       // The screens round to the rupee.
       const api = Math.round((await app.api.get('/insights?month=2026-10')).unexplained.total)
-      await open(page, '/month')
-      await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
+      await open(page, '/money-map')
       const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
       let month = 0
       let behind = 0

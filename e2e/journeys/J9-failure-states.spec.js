@@ -53,7 +53,7 @@ test.describe('J9 failure states', () => {
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
     await expect(failures(page)).toHaveCount(0)
-    await expect(page.getByText(/\d of 4 done/)).toBeVisible()
+    await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
   })
 
   test('Transactions says the list could not load, never "No payments", and recovers', async ({ page, tolerate }) => {
@@ -99,6 +99,7 @@ test.describe('J9 failure states', () => {
   // person (or a test) holding the error saw its Retry vanish.
   for (const [name, route, text, pattern] of [
     ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/],
+    ['Money Map', '/#/money-map', "Couldn't load your money map.", /\/api\/insights/],
     ['Ledger', '/#/ledger', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
   ]) {
     test(`${name} asks once, so a slow account list never replaces its error`, async ({ page, tolerate }) => {

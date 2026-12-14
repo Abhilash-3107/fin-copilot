@@ -31,7 +31,7 @@ test.describe('J1 first run', () => {
     const waiting = checklist.uncategorised.count + checklist.to_confirm.count
     expect(waiting, 'payments of the month waiting in the demo').toBeGreaterThan(0)
     await expect(page.getByRole('link', { name: `Sort ${waiting} ${waiting === 1 ? 'payment' : 'payments'}` })).toBeVisible()
-    await expect(page.getByText(/\d of 4 done/)).toBeVisible()
+    await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
   })
 
   test('Settings > Categories shows no tidy-up warnings', async ({ page, app }) => {
@@ -160,7 +160,7 @@ test.describe('J1 first run', () => {
       if (found.length) seen[where] = found.slice(0, 3)
     }
 
-    for (const route of ['/month', '/ledger', '/sort', '/people', '/people/groups', '/statements', `/month/${month}/summary`]) {
+    for (const route of ['/month', '/money-map', '/ledger', '/sort', '/people', '/people/groups', '/statements', `/month/${month}/summary`]) {
       await open(page, route)
       await check(route)
     }

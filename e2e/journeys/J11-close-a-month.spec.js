@@ -47,7 +47,7 @@ test.describe('J11 close a month', () => {
 
     // The checklist says what is left, and Close waits with the reason in words.
     await open(page, `/month/${MONTH}`)
-    await expect(page.getByText('3 of 4 done')).toBeVisible()
+    await expect(page.getByText(/^3 of 4 done: /)).toBeVisible()
     await expect(page.getByText('1 payment has no category')).toBeVisible()
     await expect(closeButtons(page)).toHaveCount(1)
     await expect(closeButtons(page)).toBeDisabled()
@@ -72,7 +72,7 @@ test.describe('J11 close a month', () => {
 
     // Four of four: the month is ready, with one primary action.
     await open(page, `/month/${MONTH}`)
-    await expect(page.getByText('4 of 4 done')).toBeVisible()
+    await expect(page.getByText(/^4 of 4 done: /)).toBeVisible()
     await expect(closeButtons(page)).toHaveCount(1)
     await expect(closeButtons(page)).toBeEnabled()
     await expect(page.getByRole('link', { name: /^Sort \d+/ })).toHaveCount(0)
