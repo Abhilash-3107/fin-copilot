@@ -2,7 +2,7 @@
 // see sorting start by itself, and follow the way on to To sort.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { goTo, open, skipToPayment, withFilters } from '../lib/ui.js'
+import { figureNear, goTo, open, skipToPayment, withFilters } from '../lib/ui.js'
 import {
   FIXTURE_PDF, FIXTURE_PDF_NOV, FIXTURE_PDF_OTHER_BANK, FIXTURE_PDF_OVERLAP, FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT,
 } from '../lib/statement.js'
@@ -713,14 +713,18 @@ test.describe('J3 the books', () => {
     expect((await app.api.get('/accounts')).map((a) => a.account_label)).toContain('Joint SBI')
   })
 
-  test('the account filter appears with two accounts and follows the user between the screens', async ({ page }) => {
+  test('the account filter appears with two accounts and follows the user between the screens', async ({ page, app }) => {
+    await open(page, '/ledger')
+    await withFilters(page, async (where) => {
+      const filter = where.getByRole('combobox', { name: 'Account' })
+      await expect(filter.locator('option')).toHaveText(['All accounts', 'Kotak savings', 'SBI savings'])
+      await filter.selectOption({ label: 'SBI savings' })
+    })
+    // This month has no account filter: it counts every account, whichever one the Ledger looks at.
     await open(page, '/month')
-    const filter = page.getByRole('combobox', { name: 'Account' })
-    await expect(filter.locator('option')).toHaveText(['All accounts', 'Kotak savings', 'SBI savings'])
-    await filter.selectOption({ label: 'SBI savings' })
-    await expect(page.getByText('Showing', { exact: false })).toHaveCount(0)
-    await open(page, '/insights')
-    await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
+    await expect(page.getByRole('combobox', { name: 'Account' })).toHaveCount(0)
+    const out = (await app.api.get('/insights')).verdict.money_out
+    await expect.poll(async () => Math.abs((await figureNear(page, 'Went out')) - out) <= 0.5).toBe(true)
     await open(page, '/ledger')
     await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings'))
     // One account's payments carry one running balance; several do not. The columns are there from

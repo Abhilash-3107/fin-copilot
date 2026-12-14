@@ -20,16 +20,18 @@ test.describe('J1 first run', () => {
     await open(page, '/month')
     await page.getByRole('button', { name: 'Load demo data' }).click()
 
-    for (const label of ['In', 'Out', 'Kept']) {
+    for (const label of ['Came in', 'Went out', 'Kept']) {
       expect(await figureNear(page, label), `${label} figure`).toBeGreaterThan(0)
     }
     await expect(page.getByRole('button', { name: 'Load demo data' })).toHaveCount(0)
 
     // The counts and accuracy refresh with it: the page does not keep what it fetched when it was empty.
-    const { unsorted, guesses } = await app.api.get('/annotations/review-queue/counts')
-    expect(unsorted + guesses, 'payments waiting in the demo').toBeGreaterThan(0)
-    await expect(page.getByRole('link', { name: /sorted yet|to check/ }).first()).toBeVisible()
-    if (guesses > 0) await expect(page.getByRole('link', { name: new RegExp(`${guesses} guess(es)? to check`) })).toBeVisible()
+    const { month } = await app.api.get('/insights')
+    const { checklist } = await app.api.get(`/months/${month}`)
+    const waiting = checklist.uncategorised.count + checklist.to_confirm.count
+    expect(waiting, 'payments of the month waiting in the demo').toBeGreaterThan(0)
+    await expect(page.getByRole('link', { name: `Sort ${waiting} ${waiting === 1 ? 'payment' : 'payments'}` })).toBeVisible()
+    await expect(page.getByText(/\d of 4 done/)).toBeVisible()
   })
 
   test('Settings > Categories shows no tidy-up warnings', async ({ page, app }) => {
@@ -79,7 +81,7 @@ test.describe('J1 first run', () => {
     await openSettingsView(page, 'Data')
     await page.getByRole('main').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Remove sample data', exact: true }).click()
-    // The app returns to the Dashboard by itself once the data is gone.
+    // The app returns to This month by itself once the data is gone.
     await expect(page.getByRole('button', { name: 'Load demo data' })).toBeVisible()
 
     expect(await app.api.get('/statements')).toEqual([])
@@ -143,6 +145,7 @@ test.describe('J1 first run', () => {
   // and labels included, which the source guard cannot see for text the server sends.
   test('no screen speaks the machine room\'s words', async ({ page, app, tolerate }) => {
     await app.loadDemo()
+    const { month } = await app.api.get('/insights')
     const spoken = () => page.evaluate(() => {
       const text = [document.body.innerText]
       for (const el of document.querySelectorAll('[title],[aria-label],[placeholder],[alt]')) {
@@ -157,7 +160,7 @@ test.describe('J1 first run', () => {
       if (found.length) seen[where] = found.slice(0, 3)
     }
 
-    for (const route of ['/month', '/ledger', '/sort', '/people', '/people/groups', '/statements', '/insights']) {
+    for (const route of ['/month', '/ledger', '/sort', '/people', '/people/groups', '/statements', `/month/${month}/summary`]) {
       await open(page, route)
       await check(route)
     }
@@ -192,13 +195,13 @@ test.describe('J1 first run', () => {
     await check('a dialog')
     await page.getByRole('button', { name: 'Cancel' }).click()
 
-    // An error state: the accuracy block when its request fails.
-    tolerate(/\/api\/annotations\/accuracy/, 503)
-    await page.route(/\/api\/annotations\/accuracy/, (route) => route.fulfill({
+    // An error state: the checklist of This month when its request fails.
+    tolerate(/\/api\/months\/\d{4}-\d{2}$/, 503)
+    await page.route(/\/api\/months\/\d{4}-\d{2}$/, (route) => route.fulfill({
       status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'down for the test' }),
     }))
     await open(page, '/month')
-    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the accuracy figures." })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the checklist for this month." })).toBeVisible()
     await check('an error state')
 
     expect(seen, 'lines that use a word from the machine room').toEqual({})

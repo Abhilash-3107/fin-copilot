@@ -43,9 +43,12 @@ export function sectionOf(page, heading) {
  * A route with a heading names it. The Ledger waits for its search box. To sort
  * has neither, so open() waits for the request only that page makes, its queue.
  */
+const MONTH_HEADING = /^(This month|(January|February|March|April|May|June|July|August|September|October|November|December) \d{4})/
 const ARRIVED = {
-  '/month': (page) => page.getByRole('heading', { name: 'This month' }),
-  '/insights': (page) => page.getByRole('heading', { name: 'Money Map' }),
+  // The month page names its month once the figures are in; before that, and on an empty ledger, "This month".
+  '/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
+  '/month/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
+  '/month/summary': (page) => page.getByRole('heading', { level: 1, name: /summary$/ }),
   '/people': (page) => page.getByRole('heading', { name: 'People', exact: true }),
   // The Groups view is People with the Groups link current.
   '/people/groups': (page) => page.getByRole('navigation', { name: 'People views' }).getByRole('link', { name: 'Groups', exact: true }).and(page.locator('[aria-current="page"]')),
@@ -59,8 +62,9 @@ const ARRIVED = {
 /** Go to a route and wait until that page, not the one before it, is on screen. */
 export async function open(page, route) {
   const key = route.split('?')[0]
-  // Every Settings view has the Settings heading.
-  const arrived = ARRIVED[key.startsWith('/settings/') ? '/settings' : key]
+  // Every Settings view has the Settings heading; a month by its address (/month/2026-10, /month/2026-10/summary).
+  const generic = key.startsWith('/settings/') ? '/settings' : key.replace(/^\/month\/\d{4}-\d{2}(\/summary)?$/, (m, s) => (s ? '/month/summary' : '/month/month'))
+  const arrived = ARRIVED[generic]
   if (arrived === undefined) throw new Error(`open(): no landmark known for ${key}. Add it to ARRIVED in lib/ui.js.`)
   // Hash navigation inside the page does not reload it, so a route that is
   // already showing would keep its old data. Reload for a fresh read.

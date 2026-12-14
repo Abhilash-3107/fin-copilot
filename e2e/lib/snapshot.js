@@ -200,9 +200,11 @@ const FIGURES_FROM_INSIGHTS = {
     recurringHeader: i.recurring_summary.monthly_total,
     committedEachMonth: i.recurring_summary.monthly_total,
     recurring: pickRecurring(i.recurring),
-    people: pickPeople(i.people.items),
+    // From R6 the month page has no people panel and no top payees: the payload no longer carries
+    // them (People holds the balances), so a release that does not say nothing about either.
+    people: [],
     unexplained: i.unexplained,
-    topPayees: pickTopPayees(i.merchants),
+    topPayees: [],
   }),
 }
 
