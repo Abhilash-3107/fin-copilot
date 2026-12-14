@@ -221,18 +221,25 @@ test.describe('J2 numbers agree', () => {
 
   test('one balance per person: the People list, the person view and the group cards agree', async ({ page, app }) => {
     const signed = (text) => (/you owe/i.test(text) ? -1 : 1) * Math.abs(firstRupees(text))
-    // The demo's one trip is settled, so two more groups give Rahul a balance in two groups and Neha a debt.
+    // The demo's one trip is settled, so more groups give Rahul a balance in two groups, a part under
+    // half a rupee that no card shows, and Neha a debt. A payment is in one group, so each group has its own.
     const all = await app.api.get('/people')
     const rahul = all.find((p) => p.name.startsWith('Rahul'))
     const neha = all.find((p) => p.name.startsWith('Neha'))
     const rows = await app.api.get('/transactions?limit=200')
-    const debit = rows.find((r) => r.debit_credit === 'debit' && r.amount >= 1000)
+    const debits = rows.filter((r) => r.debit_credit === 'debit' && r.amount >= 1000)
     const credit = rows.find((r) => r.debit_credit === 'credit')
-    for (const [name, txn, person, type] of [['Weekend', debit, rahul, 'split'], ['Cab home', debit, rahul, 'transfer'], ['Paid back', credit, neha, 'refund']]) {
+    const tiny = rows.find((r) => r.debit_credit === 'debit' && r.amount <= 0.9) ?? null
+    const plan = [['Weekend', debits[0], rahul, 'split'], ['Cab home', debits[1], rahul, 'transfer'], ['Paid back', credit, neha, 'refund']]
+    for (const [name, txn, person, type] of plan) {
       const group = await app.api.post('/groups', { name })
       await app.api.post(`/groups/${group.id}/members`, { transaction_id: txn.id, people: [person.id], txn_type: type })
     }
-    const people = (await app.api.get('/people')).filter((p) => Math.abs(p.balance) >= 0.5)
+    if (tiny) {
+      const group = await app.api.post('/groups', { name: 'Loose change' })
+      await app.api.post(`/groups/${group.id}/members`, { transaction_id: tiny.id, people: [rahul.id], txn_type: 'transfer' })
+    }
+    const people = (await app.api.get('/people')).filter((p) => p.balance !== 0 || p.name === rahul.name)
     expect(people.map((p) => p.name), 'a balance each way').toEqual(expect.arrayContaining([rahul.name, neha.name]))
     const groups = await app.api.get('/groups')
     const fromCards = {}
@@ -240,7 +247,7 @@ test.describe('J2 numbers agree', () => {
       await open(page, `/people/groups?group=${g.id}`)
       const card = page.locator(`[data-group-id="${g.id}"]`)
       await expect(card.getByRole('heading', { name: 'Settle up' }).or(card.getByText('No payments yet'))).toBeVisible()
-      for (const chip of await card.locator('div.rounded-control').filter({ hasText: /in this group/ }).all()) {
+      for (const chip of await card.getByRole('listitem').filter({ hasText: /in this group/ }).all()) {
         const text = await chip.innerText()
         const name = text.split('\n')[0].trim()
         fromCards[name] = sum([fromCards[name] ?? 0, signed(text)])
@@ -252,6 +259,7 @@ test.describe('J2 numbers agree', () => {
       const listed = signed(await row.getByText(/owes you|You owe/).first().innerText())
       await row.getByRole('button', { name: `Open ${p.name}` }).click()
       const dialog = page.getByRole('dialog', { name: p.name })
+      await expect(dialog.getByRole('listitem').first()).toBeVisible()
       const viewed = signed(await dialog.locator('p').first().innerText())
       const parts = sum((await dialog.locator('li').allInnerTexts()).map(signed))
       expect({ listed, viewed, parts, cards: fromCards[p.name] }).toEqual({ listed: p.balance, viewed: p.balance, parts: p.balance, cards: p.balance })

@@ -398,7 +398,10 @@ test.describe('J4 the card, the category list and the queue', () => {
     await open(page, '/sort')
     const aside = page.getByRole('complementary', { name: 'Queue' })
     const sheetButton = page.getByRole('button', { name: 'Queue', exact: true })
-    const beside = await aside.isVisible()
+    // The panel sits beside the card from 1024 up and is a sheet below: judged from the width,
+    // then waited for, never read once while the page is still arranging itself.
+    const beside = (page.viewportSize()?.width ?? 0) >= 1024
+    await expect(beside ? aside : sheetButton).toBeVisible()
     const lines = async () => {
       if (beside) return aside.getByRole('list', { name: 'Payments in this session' }).getByRole('button')
       await sheetButton.click()
