@@ -608,9 +608,12 @@ function everyLockTriggerIsInPlace(before, after) {
 /** One balance per person, and it is made of the parts shown on the groups: they add up to it to the paisa. */
 function personBalanceIsTheSumOfItsGroups(before, after) {
   const problems = []
+  const groupIds = new Set(after.figures.groups.map((g) => g.id))
   for (const p of after.figures.people) {
     if (p.balance === undefined || typeof p.balanceByGroup !== 'object' || p.balanceByGroup === null) {
       problems.push(`person ${p.id} has no balance or no list of the groups it is made of`)
+    } else if (Object.keys(p.balanceByGroup).some((id) => !groupIds.has(id))) {
+      problems.push(`person ${p.id}: the balance is made of ${Object.keys(p.balanceByGroup).filter((id) => !groupIds.has(id)).join(', ')}, which is not a group`)
     } else if (cents(p.balance) !== sum(Object.values(p.balanceByGroup), (net) => net)) {
       problems.push(`person ${p.id}: the balance is ${p.balance}, the groups add up to ${sum(Object.values(p.balanceByGroup), (net) => net)}`)
     }
@@ -619,30 +622,46 @@ function personBalanceIsTheSumOfItsGroups(before, after) {
 }
 
 /**
- * The spending pace is drawn from the same payments as the verdict: this month's line ends at Went out,
- * and the previous month's line exists only when the strip compares with a previous month.
+ * The spending pace is drawn from the same payments as the verdict. This month's line has one value per
+ * day up to `through`, never falls, and ends at Went out. The previous month's line exists exactly when
+ * the strip compares with a previous month, and ends at that month's Went out. `days` is the month's length.
  */
 function paceAgreesWithTheVerdict(before, after) {
   const problems = []
   for (const [month, m] of Object.entries(after.figures.months)) {
-    if (!m.pace) {
+    const pace = m.pace
+    if (!pace) {
       problems.push(`${month}: no spending pace`)
       continue
     }
-    const end = m.pace.current.at(-1) ?? 0
+    const [year, mm] = month.split('-').map(Number)
+    const length = new Date(Date.UTC(year, mm, 0)).getUTCDate()
+    if (pace.days !== length) problems.push(`${month}: the pace says the month has ${pace.days} days, it has ${length}`)
+    if (pace.current.length !== pace.through) problems.push(`${month}: the pace runs through day ${pace.through} but has ${pace.current.length} values`)
+    if (pace.current.some((v, i) => i > 0 && cents(v) < cents(pace.current[i - 1]))) problems.push(`${month}: the pace falls from one day to the next`)
+    const end = pace.current.at(-1) ?? 0
     if (cents(end) !== cents(m.out)) problems.push(`${month}: the pace ends at ${end}, Went out is ${m.out}`)
-    if (m.comparison === null && m.pace.previous !== null) problems.push(`${month}: the pace has a previous month's line, the month has no comparison`)
+    if ((pace.previous === null) !== (m.comparison === null)) {
+      problems.push(`${month}: the pace ${pace.previous === null ? 'has no' : 'has a'} previous month's line, the month ${m.comparison === null ? 'has no' : 'has a'} comparison`)
+    } else if (pace.previous !== null && cents(pace.previous.at(-1) ?? 0) !== cents(m.comparison.out)) {
+      problems.push(`${month}: the previous line ends at ${pace.previous.at(-1)}, the previous month's Went out is ${m.comparison.out}`)
+    }
   }
   return problems
 }
 
-/** The Kept of the month shown in the trend is the Kept of that month's verdict. */
+/** The kept trend lists exactly the ledger's months, each with that month's Kept. */
 function keptTrendAgreesWithTheVerdict(before, after) {
   const problems = []
+  const months = Object.keys(after.figures.months)
   for (const [month, m] of Object.entries(after.figures.months)) {
-    const row = m.keptTrend?.[month]
-    if (row === undefined) problems.push(`${month}: the kept trend has no row for the month`)
-    else if (cents(row) !== cents(m.kept)) problems.push(`${month}: the kept trend says ${row}, Kept is ${m.kept}`)
+    const trend = m.keptTrend ?? {}
+    const keys = Object.keys(trend)
+    for (const k of months) {
+      if (trend[k] === undefined) problems.push(`${month}: the kept trend has no row for ${k}`)
+      else if (cents(trend[k]) !== cents(after.figures.months[k].kept)) problems.push(`${month}: the kept trend says ${trend[k]} for ${k}, Kept is ${after.figures.months[k].kept}`)
+    }
+    for (const k of keys) if (!months.includes(k)) problems.push(`${month}: the kept trend has a row for ${k}, which is not a month of the ledger`)
   }
   return problems
 }

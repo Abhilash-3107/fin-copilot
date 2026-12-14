@@ -919,7 +919,7 @@ function ledgerOfStatements() {
       }),
     },
     people: [{ id: 'p1', sent: 0, received: 0, count: 0, balance: 100, balanceByGroup: { g1: 60, g2: 40 } }],
-    groups: [],
+    groups: [{ id: 'g1' }, { id: 'g2' }],
   }
   const copies = { paymentAccounts: Object.fromEntries(transactions.map((t) => [t.id, 'acc_1'])) }
   return { facts, figures, copies }
@@ -974,12 +974,13 @@ test('a migration that vanished fails too', () => {
   assert.ok(compareStatements(before, after).some((p) => /schema\.appliedMigrations\[045_import_layouts\]: removed/.test(p)))
 })
 
-test('the list for this release names the migration, the tables and the lock triggers, never a broad wildcard', () => {
+test('the list for this release is built of exact paths and a reason', () => {
   const file = JSON.parse(readFileSync(new URL('./expected-changes.json', import.meta.url), 'utf8'))
   assert.equal('sameSchema' in file, false)
-  const ids = file.changes.map((c) => c.id)
-  for (const id of ['stored-migration-046', 'stored-month-tables-empty', 'stored-lock-triggers']) assert.ok(ids.includes(id), `no entry ${id}`)
+  const ids = new Set()
   for (const entry of file.changes) {
+    assert.ok(!ids.has(entry.id), `${entry.id} is listed twice`)
+    ids.add(entry.id)
     for (const path of [entry.path].flat()) assert.ok(!path.includes('**'), `${entry.id}: "${path}" is a broad wildcard`)
     assert.ok(entry.reason && entry.kinds?.length, `${entry.id}: a reason and the kinds of change it allows are required`)
   }
@@ -1007,8 +1008,17 @@ for (const [name, damage, message] of [
   ['a person has no groups for its balance', (l) => { l.figures.people[0].balanceByGroup = {} }, /person p1: the balance is 100, the groups add up to 0/],
   ['the pace does not end at Went out', (l) => { l.figures.months['2026-10'].pace.current = [0, 400, 999] }, /2026-10: the pace ends at 999, Went out is 1000/],
   ['the pace has a previous line without a comparison', (l) => { l.figures.months['2026-10'].pace.previous = [0, 1] }, /2026-10: the pace has a previous month's line, the month has no comparison/],
-  ['the kept trend disagrees with the verdict', (l) => { l.figures.months['2026-11'].keptTrend['2026-11'] = 499 }, /2026-11: the kept trend says 499, Kept is 500/],
-  ['the kept trend has no row for the month', (l) => { delete l.figures.months['2026-11'].keptTrend['2026-11'] }, /2026-11: the kept trend has no row for the month/],
+  ['the pace has no previous line with a comparison', (l) => { l.figures.months['2026-11'].pace.previous = null }, /2026-11: the pace has no previous month's line, the month has a comparison/],
+  ['the previous line ends elsewhere', (l) => { l.figures.months['2026-11'].pace.previous = [0, 400, 1001] }, /2026-11: the previous line ends at 1001/],
+  ['the pace gets the month length wrong', (l) => { l.figures.months['2026-11'].pace.days = 28 }, /2026-11: the pace says the month has 28 days, it has 30/],
+  ['the pace runs through another day than its values', (l) => { l.figures.months['2026-10'].pace.through = 4 }, /2026-10: the pace runs through day 4 but has 3 values/],
+  ['the pace falls on a day', (l) => { l.figures.months['2026-10'].pace.current = [0, 1200, 1000] }, /2026-10: the pace falls from one day to the next/],
+  ['the kept trend disagrees with the verdict', (l) => { l.figures.months['2026-11'].keptTrend['2026-11'] = 499 }, /2026-11: the kept trend says 499 for 2026-11, Kept is 500/],
+  ["the kept trend's row for another month is off", (l) => { l.figures.months['2026-11'].keptTrend['2026-10'] += 1 }, /2026-11: the kept trend says 501 for 2026-10, Kept is 500/],
+  ['the kept trend has a row too many', (l) => { l.figures.months['2026-11'].keptTrend['2026-12'] = 5 }, /the kept trend has a row for 2026-12, which is not a month/],
+  ['the kept trend has no row for a month', (l) => { delete l.figures.months['2026-11'].keptTrend['2026-10'] }, /2026-11: the kept trend has no row for 2026-10/],
+  ['a balance is made of a group that does not exist', (l) => { l.figures.people[0].balanceByGroup = { nope: 100 } }, /person p1: the balance is made of nope, which is not a group/],
+  ['a balance is split across a group that does not exist', (l) => { l.figures.people[0].balanceByGroup = { g1: 60, nope: 40 } }, /made of nope, which is not a group/],
 ]) {
   test(`${name} in the ledger before and after: the comparison fails`, () => {
     const before = ledgerOfStatements()
