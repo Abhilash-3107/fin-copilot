@@ -219,7 +219,7 @@ export default function Month() {
             <Learned learned={state.data.summary.learned} month={month} />
           )}
 
-          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[3fr_2fr]">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[3fr_2fr]">
             <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={data.month} />
             <SpokenFor recurring={figures.recurring} summary={figures.recurring_summary} month={data.month} over={checklist?.month_over.done ?? false} />
           </div>

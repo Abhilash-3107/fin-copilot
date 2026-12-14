@@ -85,7 +85,7 @@ export function WhereItWent({ categories, breakdown, month }) {
   const max = Math.max(1, ...categories.map(c => Math.abs(c.net)))
   const empty = categories.length === 0 && breakdown.extras.length === 0
   return (
-    <Block title="Where it went" meta={<Amount value={breakdown.total} decimals={0} className="font-medium text-ink" />} className="h-full">
+    <Block title="Where it went" meta={<Amount value={breakdown.total} decimals={0} className="font-medium text-ink" />}>
       {empty ? (
         <p className="px-5 pb-4 text-sm text-muted">Nothing went out this month.</p>
       ) : (
@@ -173,7 +173,7 @@ export function commitmentStatus(c, { over = false, month = null } = {}) {
   return { paid: false, text: `Still to come, around the ${ordinal(c.usualDay)}` }
 }
 
-export function SpokenFor({ recurring, summary, month, over = false, limit = 6 }) {
+export function SpokenFor({ recurring, summary, month, over = false, limit = 12 }) {
   const rows = commitments(recurring)
   const shown = rows.slice(0, limit)
   const rest = rows.slice(limit)
@@ -182,7 +182,6 @@ export function SpokenFor({ recurring, summary, month, over = false, limit = 6 }
     <Block
       title="Spoken for each month"
       meta={rows.length > 0 && <Amount value={summary.monthly_total} decimals={0} className="font-medium text-ink" />}
-      className="h-full"
     >
       {rows.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">

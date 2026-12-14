@@ -10,7 +10,7 @@ import Chart from '../ui/Chart.jsx'
 //
 // pace: insights.pace = { days, through, current: [..through], previous: [..] | null }
 // month: 'YYYY-MM'. Amounts are hidden (ticks, tooltip, summary, table) in privacy mode.
-export default function PaceChart({ pace, month, previousMonth, className = 'min-h-52 flex-1' }) {
+export default function PaceChart({ pace, month, previousMonth, className = 'min-h-52 flex-1 lg:min-h-[22rem]' }) {
   const { hidden } = usePrivacy()
   const { money, compact } = useMoney()
   const { tokens } = useChartTheme()
