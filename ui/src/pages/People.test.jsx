@@ -87,12 +87,13 @@ describe('People', () => {
     mockApi.get.mockImplementation(path => Promise.resolve(path.startsWith('/groups') ? [{ id: 'g1', name: 'Goa', labels: [], summary: { member_count: 0, settle_up: [] } }] : PEOPLE))
     renderPeople()
     await screen.findByText('Karabi')
-    expect(screen.getByText('2 people')).toBeInTheDocument()
+    // The count reaches the header a render after the list: wait for it.
+    expect(await screen.findByText('2 people')).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Groups' })
     link.focus()
     fireEvent.click(link)
     expect(await screen.findByText('Goa')).toBeInTheDocument()
-    expect(screen.getByText('1 group')).toBeInTheDocument()
+    expect(await screen.findByText('1 group')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Groups' })).toHaveFocus()
   })
 
