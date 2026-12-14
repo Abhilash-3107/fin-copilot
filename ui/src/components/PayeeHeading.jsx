@@ -8,13 +8,18 @@ export const groupName = item => item.payee_all || payeeName(item)
 // theirs too; money in carries what the sender typed.
 export const noteLabel = item => (item.note_is_yours || item.debit_credit !== 'credit' ? 'Your note' : 'Note')
 
-export default function PayeeHeading({ item }) {
+// `aside` (the amount) shares the name's line from 640px and sits under it below that, ahead
+// of the note, so the amount always reads with the name.
+export default function PayeeHeading({ item, aside }) {
   return (
     <div className="min-w-0">
-      <h2 className="text-xl font-medium text-[#e2e8f0] leading-snug break-words">{payeeName(item)}</h2>
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+        <h2 title={payeeName(item)} className="line-clamp-2 min-w-0 break-words text-2xl font-medium leading-snug text-ink">{payeeName(item)}</h2>
+        {aside}
+      </div>
       {item.note && (
-        <p className="mt-1 text-sm text-[#94a3b8] break-words">
-          {noteLabel(item)}: <span className="text-[#cbd5e1]">{item.note}</span>
+        <p className="mt-1 break-words text-sm text-muted">
+          {noteLabel(item)}: <span className="text-ink">{item.note}</span>
         </p>
       )}
     </div>

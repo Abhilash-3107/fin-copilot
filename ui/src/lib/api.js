@@ -66,6 +66,11 @@ export async function apiFetch(path, options = {}) {
       detail = parsed.detail ?? text
       body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
     } catch (_) {}
+    // A write into a closed month means this screen's idea of the month is stale: tell the screens
+    // that keep month states, so a drawer locks at once instead of failing again.
+    if (res.status === 409 && body?.code === 'month_closed' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('fc:month-closed'))
+    }
     throw new ApiError(res.status, detail, body)
   }
 

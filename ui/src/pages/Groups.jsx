@@ -1,28 +1,44 @@
-import { useCallback, useState } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { Plus } from 'lucide-react'
 import { api } from '../lib/api.js'
-import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import GroupCard from '../components/GroupCard.jsx'
-import EmptyState from '../components/EmptyState.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
-import InlineError from '../components/InlineError.jsx'
+import { Button, EmptyState, InlineError, Input, SearchInput, Skeleton } from '../components/ui'
+import { count } from '../lib/plural.js'
 import { useLoad } from '../lib/useLoad.js'
 import { couldnt } from '../lib/errors.js'
 
-export default function Groups() {
+// The Groups view of People: the group cards, searchable, with a create field. A link with
+// ?group=<id> (from a person's balance) opens that group's card and brings it into view.
+export default function Groups({ onSubtitle }) {
+  const location = useLocation()
+  const [params] = useSearchParams()
+  const openId = params.get('group')
+  const listRef = useRef(null)
   const toast = useToast()
   const [search, setSearch] = useState('')
   const [newName, setNewName] = useState('')
   const [createError, setCreateError] = useState('')
   const [creating, setCreating] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
 
   // The list follows the search box; an answer to an older keystroke is dropped.
   const { data, error, reload, setData } = useLoad(useCallback(
     () => api.get(`/groups${search ? `?q=${encodeURIComponent(search)}` : ''}`), [search],
   ))
   const groups = data ?? []
+
+  const listed = data != null
+  const total = data?.length
+  useEffect(() => {
+    onSubtitle?.(total == null ? null : count(total, 'group'))
+  }, [total, onSubtitle])
+  useEffect(() => {
+    if (listed && openId) listRef.current?.querySelector(`[data-group-id="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [listed, openId, location.key])
 
   async function createGroup(e) {
     e.preventDefault()
@@ -50,66 +66,57 @@ export default function Groups() {
       toast(`Deleted "${deleteTarget.name}"`, 'info')
       setDeleteTarget(null)
     } catch (e) {
-      toast(couldnt('delete', e), 'error')
+      // The reason (a closed month, say) is shown in the dialog the person is looking at.
+      setDeleteError(couldnt('delete it', e))
     }
   }
 
   return (
-    <div className="px-6 py-5 space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-base font-semibold text-[#e2e8f0]">Groups</h1>
-        {data != null && <span className="text-xs text-[#94a3b8]">{count(groups.length, 'group')}</span>}
-      </div>
-
+    <>
       {/* Search + create */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex items-center gap-2 flex-1 bg-[#13151f] border border-[#2d3148] rounded-md px-3 py-2 focus-within:border-[#6366f1] transition-colors">
-          <Search size={14} className="text-[#94a3b8] shrink-0" />
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search groups…"
-            className="bg-transparent border-none outline-none text-sm text-[#e2e8f0] flex-1 placeholder:text-[#94a3b8]"
-          />
-        </div>
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row">
+        <SearchInput
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          onClear={() => setSearch('')}
+          aria-label="Search groups"
+          placeholder="Search groups…"
+          className="lg:flex-1"
+        />
         <form onSubmit={createGroup} className="flex gap-2">
-          <input
+          <Input
             value={newName}
             aria-label="New group name"
             onChange={e => { setNewName(e.target.value); setCreateError('') }}
             placeholder="New group name…"
-            className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-3 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] flex-1 sm:flex-none sm:w-52 min-w-0 placeholder:text-[#94a3b8]"
+            className="min-w-0 flex-1 lg:w-56 lg:flex-none"
           />
-          <button
-            type="submit"
-            disabled={creating || !newName.trim()}
-            className="flex items-center gap-1.5 bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            <Plus size={14} />
+          <Button type="submit" variant="primary" icon={Plus} loading={creating} disabled={!newName.trim()}>
             {creating ? 'Creating…' : 'Create'}
-          </button>
+          </Button>
         </form>
       </div>
 
-      {createError && <p role="alert" className="text-sm text-[#fca5a5]">{createError}</p>}
+      {createError && <p role="alert" className="mb-4 text-sm text-negative">{createError}</p>}
 
       {/* Group list */}
       {error ? (
         <InlineError what="your groups" error={error} onRetry={reload} />
       ) : data == null ? (
-        <p className="text-sm text-[#94a3b8]">Loading…</p>
+        <Skeleton label="Loading your groups…" lines={3} />
       ) : groups.length === 0 ? (
         <EmptyState
           title="No groups yet"
           description="Create a group to organize related payments: trips, shared expenses, recurring splits."
         />
       ) : (
-        <div className="space-y-3">
+        <div ref={listRef} className="space-y-3">
           {groups.map(g => (
             <GroupCard
-              key={g.id}
+              key={g.id === openId ? `${g.id}:${location.key}` : g.id}
               group={g}
-              onDelete={setDeleteTarget}
+              defaultOpen={g.id === openId}
+              onDelete={g => { setDeleteError(''); setDeleteTarget(g) }}
               onUpdate={updated => setData(gs => (gs ?? []).map(x => (x.id === updated.id ? { ...x, ...updated } : x)))}
             />
           ))}
@@ -122,9 +129,10 @@ export default function Groups() {
         description={`This will delete "${deleteTarget?.name}" and remove all its member associations.`}
         confirmLabel="Delete"
         onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        error={deleteError}
+        onCancel={() => { setDeleteTarget(null); setDeleteError('') }}
         danger
       />
-    </div>
+    </>
   )
 }

@@ -1,9 +1,9 @@
 // Every keyboard shortcut the app has, in one list: the `?` sheet renders it, so
 // a shortcut added here shows up there. The handlers live beside what they do
-// (the palette, Teach Me, the Transactions page) and are described here.
+// (the palette, To sort, the Ledger) and are described here.
 
 // The keys themselves. A handler reads its key from here, and so do the
-// legends that name it (the sheet, Teach Me's footer, the card's buttons), so
+// legends that name it (the sheet, To sort's footer, the card's buttons), so
 // a key changed here changes everywhere. Letters are lowercase; `keyLabel` shows them.
 export const PALETTE_KEY = 'k' // with the modifier
 export const PRIVACY_KEY = 'p' // with Shift
@@ -15,6 +15,8 @@ export const TEACH_ME_KEYS = {
   skip: 's',
   undo: 'z',
   group: 'a',
+  previous: 'p',
+  next: 'n',
 }
 export const LEDGER_KEYS = { closePanel: 'Escape' }
 
@@ -62,7 +64,7 @@ export function shortcutScopes() {
       ],
     },
     {
-      scope: 'Teach Me',
+      scope: 'To sort',
       items: [
         { keys: t.choose.map(keyLabel), label: 'Choose a suggested category' },
         { keys: [keyLabel(t.confirm)], label: 'Confirm the highlighted category' },
@@ -70,10 +72,11 @@ export function shortcutScopes() {
         { keys: [keyLabel(t.skip)], label: 'Skip this payment' },
         { keys: [keyLabel(t.undo)], label: 'Undo the last answer' },
         { keys: [keyLabel(t.group)], label: 'Apply to every payment from this payee' },
+        { keys: [keyLabel(t.previous), keyLabel(t.next)], label: 'Go to the previous or next payment without answering' },
       ],
     },
     {
-      scope: 'Transactions',
+      scope: 'Ledger',
       items: [
         { keys: [keyLabel(LEDGER_KEYS.closePanel)], label: 'Close the open payment' },
       ],

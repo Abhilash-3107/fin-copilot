@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { nb } from './months.js'
 
 // Wording for the window a month screen covers and the window it is compared
 // with, in one place so Dashboard and Money Map say the same thing about the
@@ -57,6 +58,10 @@ export function coverageLabel(period, today) {
 // compared over its own days (the accounts are covered to different days). Null when there is
 // nothing to compare with, which is also the cue to render no delta at all.
 export function comparisonLabel(comparison) {
+  return nbLabel(rawComparisonLabel(comparison))
+}
+
+function rawComparisonLabel(comparison) {
   if (!comparison) return null
   if (comparison.uniform === false) return `${dayjs(comparison.start).format('MMMM')}, same days for each account`
   const end = dayjs(comparison.end)
@@ -103,3 +108,5 @@ export function insightsPath(month, accountId) {
   const query = params.toString()
   return query ? `/insights?${query}` : '/insights'
 }
+
+const nbLabel = label => (label == null ? label : nb(label))

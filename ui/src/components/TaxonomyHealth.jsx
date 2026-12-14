@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { GitMerge, ArrowRight, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { Button, Card, CardHeader, Select } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
@@ -69,41 +70,36 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
   }
 
   return (
-    <div className="bg-[#1a1830] border border-[#4f46e5]/30 rounded-xl overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-[#4f46e5]/20">
-        <span className="text-sm font-medium text-[#e2e8f0]">Tidy up</span>
-        <p className="text-xs text-[#94a3b8] mt-0.5">
+    <Card as="section" aria-labelledby="tidy-title" padded={false} className="overflow-hidden">
+      <div className="px-4 pt-3">
+        <CardHeader id="tidy-title" title="Tidy up" level={3} className="mb-0.5" />
+        <p className="pb-3 text-sm text-muted">
           Splitting one kind of spending across two subcategories makes your totals harder to read.
         </p>
       </div>
-      <ul className="divide-y divide-[#2d3148]">
+      <ul className="divide-y divide-rule border-t border-border">
         {duplicates.map(d => (
           <li key={pairKey(d)} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
-            <span className="text-[#cbd5e1] flex-1 min-w-[14rem]">
-              <span className="text-[#94a3b8]">{d.category} › </span>
-              "{d.merge.name}" <span className="text-[#94a3b8]">({d.merge.uses})</span>
+            <span className="min-w-56 flex-1 text-ink">
+              <span className="text-muted">{d.category} › </span>
+              "{d.merge.name}" <span className="text-muted">({d.merge.uses})</span>
               {d.same_name ? ' is a duplicate of ' : ' looks like '}
-              "{d.keep.name}" <span className="text-[#94a3b8]">({d.keep.uses})</span>
+              "{d.keep.name}" <span className="text-muted">({d.keep.uses})</span>
             </span>
-            <button
+            <Button
+              size="sm"
+              variant={confirming === pairKey(d) ? 'danger' : 'secondary'}
+              icon={GitMerge}
               onClick={() => merge(d)}
               disabled={busy === pairKey(d)}
-              className={`flex items-center gap-1.5 text-xs disabled:opacity-40 transition-colors ${
-                confirming === pairKey(d) ? 'text-[#fca5a5] hover:text-white' : 'text-[#a5b4fc] hover:text-white'
-              }`}
             >
-              <GitMerge size={13} />
               {confirming === pairKey(d)
                 ? `Move ${count(d.merge.uses, 'payment')} and delete "${d.merge.name}"?`
                 : `Merge into "${d.keep.name}"`}
-            </button>
-            <button
-              onClick={() => keepBoth(d)}
-              disabled={busy === pairKey(d)}
-              className="flex items-center gap-1 text-xs text-[#94a3b8] hover:text-[#cbd5e1] disabled:opacity-40 transition-colors"
-            >
-              <X size={12} /> Keep both
-            </button>
+            </Button>
+            <Button size="sm" variant="ghost" icon={X} onClick={() => keepBoth(d)} disabled={busy === pairKey(d)}>
+              Keep both
+            </Button>
           </li>
         ))}
         {orphans.map(o => {
@@ -112,33 +108,30 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
           const value = targets[key] ?? o.suggestion?.id ?? ''
           return (
             <li key={key} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
-              <span className="text-[#cbd5e1] flex-1 min-w-[14rem]">
+              <span className="min-w-56 flex-1 text-ink">
                 {count(o.count, 'payment')} in {o.category} use "{o.subcategory}",
-                <span className="text-[#94a3b8]"> which isn't one of its subcategories</span>
+                <span className="text-muted"> which isn't one of its subcategories</span>
               </span>
               <div className="flex items-center gap-2">
-                <ArrowRight size={13} className="text-[#94a3b8]" />
-                <select
-                  aria-label={`Move "${o.subcategory}" to`}
-                  value={value}
-                  onChange={e => setTargets(t => ({ ...t, [key]: e.target.value }))}
-                  className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] text-xs rounded-md px-2 py-1.5 focus:outline-none focus:border-[#6366f1]"
-                >
-                  <option value="">Choose…</option>
-                  {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-                <button
-                  onClick={() => mapOrphan(o)}
-                  disabled={!value || busy === key}
-                  className="text-xs text-[#a5b4fc] hover:text-white disabled:opacity-40 transition-colors"
-                >
+                <ArrowRight size={16} aria-hidden="true" className="text-muted" />
+                <div className="w-44">
+                  <Select
+                    aria-label={`Move "${o.subcategory}" to`}
+                    value={value}
+                    onChange={e => setTargets(t => ({ ...t, [key]: e.target.value }))}
+                  >
+                    <option value="">Choose…</option>
+                    {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </Select>
+                </div>
+                <Button size="sm" onClick={() => mapOrphan(o)} disabled={!value || busy === key}>
                   Move
-                </button>
+                </Button>
               </div>
             </li>
           )
         })}
       </ul>
-    </div>
+    </Card>
   )
 }

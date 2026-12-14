@@ -1,8 +1,9 @@
 import { Sparkles } from 'lucide-react'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
+import { Button } from './ui'
 import RemoveSampleData from './RemoveSampleData.jsx'
 
-const strip = 'flex items-center justify-center gap-3 bg-[#1e1b4b] border-b border-[#312e81] px-4 py-2 text-xs text-[#c7d2fe]'
+const strip = 'flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-border bg-raised px-4 py-2 text-sm text-ink'
 
 // The persistent strip above every page while the ledger holds sample data.
 // On the hosted demo instance it is the local-first promise stated plainly:
@@ -15,25 +16,26 @@ export default function DemoBanner() {
   if (hosted) {
     return (
       <div className={strip}>
-        <Sparkles size={13} className="shrink-0 text-[#818cf8]" />
+        <Sparkles size={14} aria-hidden="true" className="shrink-0 text-muted" />
         <span>Sample data. You can't add your own statements to this demo.</span>
-        <a
+        <Button
+          as="a"
+          size="sm"
           href="https://github.com/Abhilash-3107/fin-copilot#finance-copilot"
           target="_blank"
           rel="noreferrer"
-          className="shrink-0 rounded-md bg-[#4f46e5] px-2.5 py-1 font-semibold text-white transition-opacity hover:opacity-90"
         >
           Run it locally
-        </a>
+        </Button>
       </div>
     )
   }
   if (!removable) return null
   return (
     <div className={strip}>
-      <Sparkles size={13} className="shrink-0 text-[#818cf8]" />
+      <Sparkles size={14} aria-hidden="true" className="shrink-0 text-muted" />
       <span>{mixed ? 'Sample data is mixed in with your statements.' : "You're looking at sample data."}</span>
-      <RemoveSampleData className="shrink-0 rounded-md border border-[#4f46e5] px-2.5 py-1 font-semibold text-[#e0e7ff] transition-colors hover:bg-[#312e81] disabled:opacity-50" />
+      <RemoveSampleData className="inline-flex h-7 shrink-0 items-center rounded-control border border-control bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-base hover:bg-raised disabled:cursor-not-allowed disabled:text-muted pointer-coarse:min-h-11" />
     </div>
   )
 }

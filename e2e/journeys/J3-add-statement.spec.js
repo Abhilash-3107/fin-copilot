@@ -1,14 +1,14 @@
 // J3 - Add statements. Drop the fixture statements, see the balance check pass,
-// see sorting start by itself, and follow the way on to Teach Me.
+// see sorting start by itself, and follow the way on to To sort.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { open, openMenu, skipToPayment } from '../lib/ui.js'
+import { figureNear, goTo, open, skipToPayment, withFilters } from '../lib/ui.js'
 import {
   FIXTURE_PDF, FIXTURE_PDF_NOV, FIXTURE_PDF_OTHER_BANK, FIXTURE_PDF_OVERLAP, FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT,
 } from '../lib/statement.js'
 
 async function drop(page, files) {
-  await open(page, '/upload')
+  await open(page, '/statements')
   await page.locator('input[type=file]').setInputFiles(files)
   await page.getByRole('button', { name: /^Add (\d+ statements|statement)$/ }).click()
 }
@@ -23,7 +23,7 @@ const statementRows = (page) => page.getByRole('row').filter({ hasText: 'Bank ·
 
 test.describe('J3 add a statement', () => {
   test('the page says what it supports before the first upload', async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await expect(page.getByText(/Works with Kotak statements/)).toBeVisible()
     await expect(page.getByText(/running-balance column/)).toBeVisible()
     await expect(page.getByText(/Password-protected PDFs work/)).toBeVisible()
@@ -52,7 +52,7 @@ test.describe('J3 add a statement', () => {
     const row = statementRows(page).first()
     await expect(row.getByRole('button', { name: /Sort again/ })).toBeVisible()
     await expect(page.getByText(/memory|rebuild/i)).toHaveCount(0)
-    await openMenu(row.getByRole('button', { name: /^More for / }))
+    await row.getByRole('button', { name: /^More for / }).click()
     await expect(page.getByRole('menuitem')).toHaveText(['Name this account', 'Start over', 'Delete'])
     // The keys work: Escape closes the menu and puts focus back on its button.
     await page.keyboard.press('Escape')
@@ -72,14 +72,14 @@ test.describe('J3 add a statement', () => {
     expect(job.status).toBe('completed')
     expect(job.result.ai_active, 'the run reports the model as active').toBe(true)
 
-    // The table counts "sorted" the way Teach Me does: what it is not waiting on.
+    // The table counts "sorted" the way To sort does: what it is not waiting on.
     const [statement] = await app.api.get('/statements')
     const queue = await app.api.get('/annotations/review-queue')
     expect(statement.sorted_count + queue.length).toBe(statement.txn_count)
     await expect(statementRows(page)).toContainText(`${statement.sorted_count}/${statement.txn_count}`)
   })
 
-  test('the page says what happened and leads to Teach Me, where the rest waits', async ({ page, app }) => {
+  test('the page says what happened and leads to To sort, where the rest waits', async ({ page, app }) => {
     await drop(page, FIXTURE_PDF)
     const summary = summaryOf(page)
     await expect(summary).toContainText(/Finished: \d+ sorted, \d+ needs? you/)
@@ -87,11 +87,11 @@ test.describe('J3 add a statement', () => {
     // Whatever the model was not sure about waits for the user.
     const queue = await app.api.get('/annotations/review-queue')
     expect(queue.length, 'rows waiting in the queue').toBeGreaterThan(0)
-    await summary.getByRole('link', { name: /Teach Me/ }).click()
-    await expect(page.getByText(new RegExp(`0\\s*/\\s*${queue.length}\\b`))).toBeVisible()
+    await summary.getByRole('link', { name: /Sort the rest/ }).click()
+    await expect(page.getByText(new RegExp(`^${queue.length} payments? from \\d+ payees?\\. 0 done this session\\.`))).toBeVisible()
   })
 
-  // One meaning of "sorted": the summary, the Sorted column and the Teach Me queue
+  // One meaning of "sorted": the summary, the Sorted column and the To sort queue
   // must give the same numbers, even where a job's own counters would not.
   async function expectOneCount(page, app) {
     const [statement] = await app.api.get('/statements')
@@ -101,11 +101,11 @@ test.describe('J3 add a statement', () => {
     await expect(summaryOf(page)).toContainText(`Finished: ${words}`)
     await expect(fileRow(page, 'sample_statement.pdf')).toContainText(words)
     await expect(statementRows(page)).toContainText(`${statement.sorted_count}/${statement.txn_count}`)
-    expect(queue.length, 'payments waiting in Teach Me').toBe(needYou)
+    expect(queue.length, 'payments waiting in To sort').toBe(needYou)
     return statement
   }
 
-  test('the summary, the table and Teach Me agree when the model is sure a payment is Uncategorized', async ({ page, app }) => {
+  test('the summary, the table and To sort agree when the model is sure a payment is Uncategorized', async ({ page, app }) => {
     // A bar low enough that the model's 0.85 passes it: only "Uncategorized" keeps those payments in the queue.
     await app.api.put('/config', { confidence_threshold: 0.5 })
     app.stub.answerUncategorized(/ELECTRICITY|BMRCL/i)
@@ -117,7 +117,7 @@ test.describe('J3 add a statement', () => {
     await expectOneCount(page, app)
   })
 
-  test('the summary, the table and Teach Me agree after the review bar is lowered', async ({ page, app }) => {
+  test('the summary, the table and To sort agree after the review bar is lowered', async ({ page, app }) => {
     // The model's answers (0.81) clear 0.5 but not the config default of 0.85 a job's own counters used.
     await app.api.put('/config', { confidence_threshold: 0.5 })
     await drop(page, FIXTURE_PDF)
@@ -126,7 +126,7 @@ test.describe('J3 add a statement', () => {
     expect(statement.sorted_count, 'sorted at the lowered bar').toBeGreaterThanOrEqual(5)
   })
 
-  test('the summary, the table and Teach Me agree after the review bar is raised', async ({ page, app }) => {
+  test('the summary, the table and To sort agree after the review bar is raised', async ({ page, app }) => {
     await app.api.put('/config', { confidence_threshold: 0.99 })
     await drop(page, FIXTURE_PDF)
     await expect(summaryOf(page)).toContainText(/Finished: \d+ sorted/)
@@ -150,7 +150,7 @@ test.describe('J3 add a statement', () => {
     for (const statement of statements) {
       const job = jobs.find((j) => j.statement_id === statement.id)
       expect(job?.status, `the job for ${statement.statement_month}`).toBe('completed')
-      // "Sorted" in the table is what Teach Me is not waiting on.
+      // "Sorted" in the table is what To sort is not waiting on.
       expect(statement.sorted_count).toBeLessThanOrEqual(statement.txn_count - job.result.llm_failed)
     }
   })
@@ -178,8 +178,53 @@ test.describe('J3 add a statement', () => {
     expect(jobs.map((j) => month(j.statement_id))).toEqual(['2026-10', '2026-11'])
   })
 
+  // The keyboard alone: no click, no hover, no pointer of any kind. Tab moves along the page the way a
+  // person without a mouse does, and the file picker is opened with Enter.
+  test('a statement is added, named and followed to To sort with the keyboard alone', async ({ page, app }) => {
+    /** Press Tab until `target` has focus, as a person without a mouse would. */
+    async function tabTo(target) {
+      for (let presses = 0; presses < 80; presses++) {
+        if (await target.evaluate((el) => el === document.activeElement)) return
+        await page.keyboard.press('Tab')
+      }
+      throw new Error('Tab never reached the control')
+    }
+
+    await open(page, '/statements')
+    // The drop zone is a tab stop, and Enter on it opens the picker.
+    const zone = page.getByLabel(/Drop your bank statements here/)
+    await tabTo(zone)
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')])
+    await chooser.setFiles(FIXTURE_PDF)
+    const item = fileRow(page, 'sample_statement.pdf')
+    await expect(item).toContainText('Ready to add')
+
+    // The one primary action is next along, and Enter adds the statement.
+    await tabTo(page.getByRole('button', { name: /^Add (\d+ statements|statement)$/ }))
+    await page.keyboard.press('Enter')
+    await expect(item).toContainText('8 payments added')
+    await expect(summaryOf(page)).toContainText(/Finished: \d+ sorted/)
+
+    // Name the new account where it was added.
+    await tabTo(item.getByRole('button', { name: 'Name it' }))
+    await page.keyboard.press('Enter')
+    await expect(item.getByRole('textbox', { name: 'Name this account' })).toBeFocused()
+    await page.keyboard.type('Keyboard account')
+    await page.keyboard.press('Enter')
+    await expect(item).toContainText('Added to a new account, Keyboard account.')
+
+    // The way on is a link in the summary, and Enter follows it.
+    await tabTo(summaryOf(page).getByRole('link', { name: /Sort the rest/ }))
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/#\/sort/)
+
+    const [account] = await app.api.get('/accounts')
+    expect(account.name).toBe('Keyboard account')
+    expect(await app.api.get('/statements')).toHaveLength(1)
+  })
+
   test('a file that is not a PDF is refused up front and the PDF beside it still goes in', async ({ page, app }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.locator('input[type=file]').setInputFiles([
       { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a statement') },
       asUpload('sample_statement.pdf', FIXTURE_PDF),
@@ -196,7 +241,7 @@ test.describe('J3 add a statement', () => {
     await tolerate(/\/api\/statements\/upload/, 422)
     // A PDF the parser cannot read: right bytes at the front, no table inside.
     const blank = { name: 'blank.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') }
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.locator('input[type=file]').setInputFiles([blank, asUpload('sample_statement.pdf', FIXTURE_PDF)])
     await page.getByRole('button', { name: /^Add (\d+ statements|statement)$/ }).click()
 
@@ -214,19 +259,19 @@ test.describe('J3 with no model connected', () => {
     const summary = summaryOf(page)
     await expect(summary).toContainText(/Finished: \d+ sorted, [1-9]\d* needs? you/)
     await expect(summary).toContainText('No model is connected')
-    await expect(summary.getByRole('link', { name: /Settings › AI & Model/ })).toBeVisible()
+    await expect(summary.getByRole('link', { name: /Settings › Model/ })).toBeVisible()
 
     const unsorted = await app.api.get('/transactions?unannotated=true')
     expect(unsorted.length, 'rows nobody decided').toBeGreaterThan(0)
-    await summary.getByRole('link', { name: /Teach Me/ }).click()
-    await expect(page.getByText(new RegExp(`0\\s*/\\s*\\d+`))).toBeVisible()
+    await summary.getByRole('link', { name: /Sort the rest/ }).click()
+    await expect(page.getByText(/^\d+ payments? from \d+ payees?\. 0 done this session\./)).toBeVisible()
   })
 })
 
 test.describe('J3 accounts', () => {
   const accountRows = (page) => page.getByRole('row').filter({ has: page.getByRole('button', { name: /^More for / }) })
 
-  test('a statement lands in a new account that can be named on its row, and the name follows it to Transactions', async ({ page, app }) => {
+  test('a statement lands in a new account that can be named on its row, and the name follows it to the Ledger', async ({ page, app }) => {
     await drop(page, FIXTURE_PDF)
     const row = fileRow(page, 'sample_statement.pdf')
     await expect(row).toContainText('Added to a new account, Bank ··0000.')
@@ -250,9 +295,9 @@ test.describe('J3 accounts', () => {
 
     // Move on inside the app, without a reload: with one account there is nothing to filter by,
     // and the statement picker and Sort again are gone from the ledger (Sort again lives on this page).
-    await page.getByRole('link', { name: 'Transactions' }).first().click()
+    await goTo(page, 'Ledger')
     await expect(page.getByRole('searchbox')).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Account' })).toHaveCount(0)
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' })).toHaveCount(0))
     await expect(page.getByRole('button', { name: 'Sort again' })).toHaveCount(0)
   })
 
@@ -290,7 +335,7 @@ test.describe('J3 accounts', () => {
     await expect(fileRow(page, 'sample_statement_nov.pdf')).toContainText('Added to Bank ··0000')
     expect(await app.api.get('/accounts')).toHaveLength(1)
 
-    await openMenu(page.getByRole('button', { name: 'More for Bank ··0000 - 1 Nov to 8 Nov' }))
+    await page.getByRole('button', { name: 'More for Bank ··0000 - 1 Nov to 8 Nov' }).click()
     await page.getByRole('menuitem', { name: 'Move to account…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Move to account' })
     await expect(dialog.getByText('A new account', { exact: true })).toBeVisible()
@@ -365,7 +410,7 @@ test.describe('J3 accounts', () => {
     expect([other.period_start, other.period_end]).toEqual(['2026-10-02', '2026-10-12'])
 
     // Move the other bank's statement into the first account: the emptied account goes away.
-    await openMenu(accountRows(page).filter({ hasText: 'HDFC ··4321' }).getByRole('button', { name: /^More for / }))
+    await accountRows(page).filter({ hasText: 'HDFC ··4321' }).getByRole('button', { name: /^More for / }).click()
     await page.getByRole('menuitem', { name: 'Move to account…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Move to account' })
     await expect(dialog.getByRole('button', { name: 'HDFC ··4321' })).toHaveCount(0)
@@ -426,11 +471,13 @@ test.describe('J3 overlapping statements', () => {
   test('every month a statement runs into is on offer, and the statement can be picked in it', async ({ page }) => {
     await drop(page, FIXTURE_PDF_OVERLAP)
     await expect(summaryOf(page)).toContainText('Finished:')
-    await page.getByRole('link', { name: 'Transactions' }).first().click()
+    await goTo(page, 'Ledger')
     await expect(page.getByRole('searchbox')).toBeVisible()
-    const period = page.getByRole('combobox', { name: 'Period' })
-    await expect(period.locator('option')).toHaveText(['All time', 'Nov 2026', 'Oct 2026'])
-    await period.selectOption('2026-11')
+    await withFilters(page, async (where) => {
+      const period = where.getByRole('combobox', { name: 'Period' })
+      await expect(period.locator('option')).toHaveText(['All time', 'Nov 2026', 'Oct 2026'])
+      await period.selectOption('2026-11')
+    })
     // The month is the unit: the list is the account's November payments, whichever statement brought them.
     await expect(page.getByText(/^11 payments/)).toBeVisible()
   })
@@ -445,7 +492,7 @@ test.describe('J3 overlapping statements', () => {
     await drop(page, FIXTURE_PDF_OVERLAP)
     await expect(fileRow(page, 'sample_statement_overlap.pdf')).toContainText('7 new payments, 8 already in your ledger')
 
-    await openMenu(accountRows(page).filter({ hasText: '5 Oct to 15 Nov' }).getByRole('button', { name: /^More for / }))
+    await accountRows(page).filter({ hasText: '5 Oct to 15 Nov' }).getByRole('button', { name: /^More for / }).click()
     await page.getByRole('menuitem', { name: 'Move to account…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Move to account' })
     await dialog.getByRole('button', { name: 'Bank ··0000' }).first().click()
@@ -467,7 +514,7 @@ test.describe('J3 overlapping statements', () => {
 })
 
 // Two accounts of one person: a transfer between them is not spending. No model, so
-// what pairing does not settle is left for Teach Me.
+// what pairing does not settle is left for To sort.
 test.describe('J3 a transfer between your own accounts', () => {
   test.use({ modelMode: 'none' })
 
@@ -501,23 +548,23 @@ test.describe('J3 a transfer between your own accounts', () => {
     expect(verdict.money_out, 'the 12,000 is not spending').toBeLessThan(spent + 12000)
 
     // The ledger says it on both rows, in words.
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await expect(page.getByRole('row').filter({ hasText: 'Moved to Axis ··1234' })).toHaveCount(1)
     await expect(page.getByRole('row').filter({ hasText: 'Moved from ICICI ··7788' })).toHaveCount(1)
   })
 
-  test('Unpair takes both payments back to Teach Me, and Undo pairs them again', async ({ page, app }) => {
+  test('Unpair takes both payments back to To sort, and Undo pairs them again', async ({ page, app }) => {
     await drop(page, both)
     await expect(fileRow(page, 'sample_statement_transfer_in.pdf')).toContainText('1 transfer paired')
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await page.getByRole('row').filter({ hasText: 'Moved to Axis ··1234' }).click()
 
-    const panel = page.locator('aside').filter({ hasText: 'As printed on the statement' })
+    const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Paired with the payment on 15 Oct in Axis ··1234. Not counted as spending or income.')
     await panel.getByRole('button', { name: 'Unpair' }).click()
     await expect(panel.getByRole('button', { name: 'Unpair' })).toHaveCount(0)
     await expect(panel).toContainText('Sort this payment')
-    const toast = page.getByRole('status').filter({ hasText: 'Unpaired. Both payments are waiting in Teach Me.' })
+    const toast = page.getByRole('status').filter({ hasText: 'Unpaired. Both payments are waiting in To sort.' })
     await expect(toast).toBeVisible()
 
     let all = await rows(app)
@@ -536,14 +583,14 @@ test.describe('J3 a transfer between your own accounts', () => {
     expect(byAmount(all, 'debit', 12000).source).toBe('pair')
   })
 
-  test('a same-amount pair with no sign is offered in Teach Me and paired from the keyboard', async ({ page, app }) => {
+  test('a same-amount pair with no sign is offered in To sort and paired from the keyboard', async ({ page, app }) => {
     await drop(page, both)
     await expect(fileRow(page, 'sample_statement_transfer_in.pdf')).toContainText('1 transfer paired')
     const all = await rows(app)
     const lone = byAmount(all, 'debit', 7000)
     expect(lone.transfer, 'nothing pairs without a sign').toBeNull()
 
-    await open(page, '/review')
+    await open(page, '/sort')
     // Skip to the 7,000 payment to Quartz Infra; the other cards are not this journey's business.
     const quartz = await skipToPayment(page, /^Payment to .*quartz infra/i)
 
@@ -590,7 +637,7 @@ test.describe('J3 the books', () => {
 
   test('every account has a row and every month a column, and a month with no statement reads as a gap', async ({ page, app }) => {
     await deleteSbiMonth(app, '2026-10')
-    await open(page, '/upload')
+    await open(page, '/statements')
 
     await expect(page.getByRole('rowheader', { name: /Kotak savings/ })).toBeVisible()
     await expect(page.getByRole('rowheader', { name: /SBI savings/ })).toBeVisible()
@@ -606,7 +653,7 @@ test.describe('J3 the books', () => {
   })
 
   test('a cell says what the account has that month, how much of it is covered and whether the balances check out', async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     const october = page.getByRole('link', { name: /^Kotak savings, October 2026, \d+ payments?, Full month, \d+ of \d+ balances? checks? out$/ })
     // The cell is short, its name is the whole sentence (and its hover title too).
     await expect(october).toContainText('Full')
@@ -619,7 +666,7 @@ test.describe('J3 the books', () => {
   })
 
   test('a cell opens Transactions for its account and month, and the list is what the cell counted', async ({ page, app }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     const cell = page.getByRole('link', { name: /^SBI savings, October 2026, / })
     const counted = Number((await cell.getAttribute('aria-label')).match(/(\d+) payments?/)[1])
     // Reachable from the keyboard, and Enter follows it.
@@ -627,17 +674,19 @@ test.describe('J3 the books', () => {
     await expect(cell).toBeFocused()
     await page.keyboard.press('Enter')
 
-    await expect(page).toHaveURL(/#\/transactions/)
+    await expect(page).toHaveURL(/#\/ledger/)
     await expect(page.getByRole('searchbox')).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
-    await expect(page.getByRole('combobox', { name: 'Period' }).locator('option:checked')).toHaveText('Oct 2026')
+    await withFilters(page, async (where) => {
+      await expect(where.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
+      await expect(where.getByRole('combobox', { name: 'Period' }).locator('option:checked')).toHaveText('Oct 2026')
+    })
     await expect(page.getByText(new RegExp(`^${counted} payments?`))).toBeVisible()
     const sbi = (await app.api.get('/accounts')).find((a) => a.account_label === 'SBI savings')
     expect(await app.api.get(`/transactions?month=2026-10&account_id=${sbi.id}&limit=1000`)).toHaveLength(counted)
   })
 
   test('a cell\'s statements are picked out below, with the actions every statement has', async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.getByRole('button', { name: 'Statements in Kotak savings, October 2026' }).click()
     await expect(page.getByText('Showing the statements in Kotak savings, October 2026')).toBeVisible()
     const rows = page.getByRole('row').filter({ has: page.getByRole('button', { name: /^More for / }) })
@@ -648,12 +697,12 @@ test.describe('J3 the books', () => {
   })
 
   test('the moves between the accounts are listed, and say they are not counted', async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await expect(page.getByText(/Moved ₹10,000 from Kotak savings to SBI savings on 28 Oct, not counted/)).toBeVisible()
   })
 
   test('an account is renamed from its row in the books, and the name is the one everywhere', async ({ page, app }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.getByRole('button', { name: 'Rename SBI savings' }).click()
     const name = page.getByRole('textbox', { name: 'Name this account' })
     await expect(name).toBeFocused()
@@ -664,20 +713,34 @@ test.describe('J3 the books', () => {
     expect((await app.api.get('/accounts')).map((a) => a.account_label)).toContain('Joint SBI')
   })
 
-  test('the account filter appears with two accounts and follows the user between the screens', async ({ page }) => {
-    await open(page, '/dashboard')
-    const filter = page.getByRole('combobox', { name: 'Account' })
-    await expect(filter.locator('option')).toHaveText(['All accounts', 'Kotak savings', 'SBI savings'])
-    await filter.selectOption({ label: 'SBI savings' })
-    await expect(page.getByText('Showing', { exact: false })).toHaveCount(0)
-    await open(page, '/insights')
-    await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
-    await open(page, '/transactions')
-    await expect(page.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings')
-    // One account's payments carry one running balance; several do not.
-    await expect(page.getByRole('columnheader', { name: 'Balance' })).toBeVisible()
-    await page.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'All accounts' })
-    await expect(page.getByRole('columnheader', { name: 'Account' })).toBeVisible()
+  test('the account filter appears with two accounts and follows the user between the screens', async ({ page, app }) => {
+    await open(page, '/ledger')
+    await withFilters(page, async (where) => {
+      const filter = where.getByRole('combobox', { name: 'Account' })
+      await expect(filter.locator('option')).toHaveText(['All accounts', 'Kotak savings', 'SBI savings'])
+      await filter.selectOption({ label: 'SBI savings' })
+    })
+    // This month has no account filter: it counts every account, whichever one the Ledger looks at.
+    await open(page, '/month')
+    await expect(page.getByRole('combobox', { name: 'Account' })).toHaveCount(0)
+    const out = (await app.api.get('/insights')).verdict.money_out
+    await expect.poll(async () => Math.abs((await figureNear(page, 'Went out')) - out) <= 0.5).toBe(true)
+    await open(page, '/ledger')
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option:checked')).toHaveText('SBI savings'))
+    // One account's payments carry one running balance; several do not. The columns are there from
+    // 1024px; below that there is no Balance, and the account moves into the payee's cell.
+    const wide = page.viewportSize().width >= 1024
+    if (wide) await expect(page.getByRole('columnheader', { name: 'Balance' })).toBeVisible()
+    await withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'All accounts' }))
     await expect(page.getByRole('columnheader', { name: 'Balance' })).toHaveCount(0)
+    if (wide) {
+      await expect(page.getByRole('columnheader', { name: 'Account' })).toBeVisible()
+    } else {
+      await expect(page.getByRole('columnheader', { name: 'Account' })).toHaveCount(0)
+      const payees = page.getByRole('table', { name: 'Payments' }).getByRole('rowheader')
+      for (const account of ['Kotak savings', 'SBI savings']) {
+        await expect(payees.filter({ hasText: account }).first(), `a payee's cell names ${account}`).toBeVisible()
+      }
+    }
   })
 })

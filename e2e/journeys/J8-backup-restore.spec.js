@@ -2,9 +2,9 @@
 import { test, expect } from '../fixtures.js'
 import { derivedFigures, storedFacts } from '../lib/snapshot.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
-import { figureNear, open, openSettingsTab } from '../lib/ui.js'
+import { figureNear, open, openSettingsView } from '../lib/ui.js'
 
-const openDataSettings = (page) => openSettingsTab(page, 'Data')
+const openDataSettings = (page) => openSettingsView(page, 'Data')
 
 /**
  * A ledger with a little of everything, built the way a user builds one: a real
@@ -57,7 +57,7 @@ test('a backup restores the ledger exactly after everything is deleted', async (
   expect(original.statements[0]).not.toHaveProperty('account_ref')
   expect(originalFigures.groups[0].settleUp).toBeTruthy()
   expect(original.transactions.some((t) => t.source === 'manual')).toBe(true)
-  await open(page, '/dashboard')
+  await open(page, '/month')
   const keptBefore = await figureNear(page, 'Kept')
 
   // Back up.
@@ -84,6 +84,6 @@ test('a backup restores the ledger exactly after everything is deleted', async (
 
   expect(await storedFacts(app.api)).toEqual(original)
   expect(await derivedFigures(app.api)).toEqual(originalFigures)
-  await open(page, '/dashboard')
+  await open(page, '/month')
   expect(await figureNear(page, 'Kept')).toBe(keptBefore)
 })

@@ -17,6 +17,7 @@ import sqlite3
 import pytest
 import ulid
 from fastapi.testclient import TestClient
+from test_insights import what_changed
 
 from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.accounts import create_account
@@ -196,7 +197,7 @@ class TestIdentitiesHoldForAllAndForEachAccount:
             assert (s["verdict"]["prev"] is not None) is has
             assert all((c["delta"] is not None) is has for c in s["categories"])
             if not has:
-                assert s["what_changed"] == []
+                assert what_changed(s) == []
 
     def test_the_drill_through_of_each_money_figure_totals_the_figure(self, conn, seed_value):
         for month, acct, s in self._views(conn, seed_value):
@@ -221,20 +222,6 @@ class TestIdentitiesHoldForAllAndForEachAccount:
                 for c in p["categories"]:
                     net[c["category"]] = net.get(c["category"], 0) + c["net"]
             assert {k: cents(v) for k, v in net.items()} == {c["category"]: c["net"] for c in whole["categories"]}
-            assert sum(p["annotation"]["total"] for p in parts) == whole["annotation"]["total"]
-
-    def test_the_people_ledger_adds_up(self, conn, seed_value):
-        accounts = three_account_ledger(conn, seed_value)
-        for name in ("alpha", "beta", "gamma"):
-            conn.execute("INSERT INTO people (id, name, upi, relationship) VALUES (?, ?, ?, 'friend')", (f"p_{name}", name, name))
-        for month in months_of(conn):
-            whole = summarize_insights(conn, month)["people"]
-            parts = [summarize_insights(conn, month, account_id=a)["people"] for a in accounts]
-            for key in ("sent", "received", "count"):
-                assert cents(sum(p["unmatched"][key] for p in parts)) == whole["unmatched"][key], (month, key)
-                for item in whole["items"]:
-                    got = sum(i[key] for p in parts for i in p["items"] if i["id"] == item["id"])
-                    assert cents(got) == item[key], (month, item["id"], key)
 
     def test_the_comparison_adds_up_too(self, conn, seed_value):
         """When all accounts are compared, each account is compared too, over its own windows, so
@@ -243,7 +230,7 @@ class TestIdentitiesHoldForAllAndForEachAccount:
         for month in months_of(conn):
             whole = summarize_insights(conn, month)
             if whole["comparison"] is None:
-                assert whole["verdict"]["prev"] is None and whole["what_changed"] == []
+                assert whole["verdict"]["prev"] is None and what_changed(whole) == []
                 continue
             parts = [summarize_insights(conn, month, account_id=a) for a in accounts]
             held = [p["verdict"]["prev"] for p in parts if p["verdict"]["prev"] is not None]
@@ -269,7 +256,7 @@ class TestIdentitiesHoldForAllAndForEachAccount:
                 assert s["verdict"]["prev"] is not None and s["comparison_note"] == []
                 for c in s["categories"]:
                     assert c["delta"] == cents(c["net"] - c["prev_net"]), (month, account_id, c["category"])
-                for item in s["what_changed"]:
+                for item in what_changed(s):
                     assert item["delta"] == cents(item["current"] - item["previous"])
 
     def test_every_payment_is_in_one_account_filter(self, conn, seed_value):
@@ -473,77 +460,11 @@ class TestOffsetsLandInTheAccountOfTheDebitTheyPayBack:
 
 
 class TestEveryFigureFollowsTheFilter:
-    def test_recurring_merchants_people_and_balance_belong_to_the_account(self, conn):
-        a, b = add_account(conn, "a"), add_account(conn, "b", "sbi")
-        for month in (8, 9, 10):
-            seed(conn, "st_a", f"2026-{month:02d}-05", 649, "debit", category="Subscriptions", counterparty="NETFLIX")
-            seed(conn, "st_b", f"2026-{month:02d}-09", 119, "debit", category="Subscriptions", counterparty="SPOTIFY")
-        seed(conn, "st_a", "2026-10-12", 800, "debit", category="Food & Dining", counterparty="ZOMATO")
-        seed(conn, "st_b", "2026-10-13", 300, "debit", category="Food & Dining", counterparty="SWIGGY")
-        conn.execute("INSERT INTO people (id, name, upi, relationship) VALUES ('p1', 'neha', 'neha', 'friend')")
-        seed(conn, "st_a", "2026-10-14", 440, "debit", category="Transfers", merchant="neha")
-
-        whole = summarize_insights(conn, "2026-10")
-        mine = summarize_insights(conn, "2026-10", account_id=a)
-        theirs = summarize_insights(conn, "2026-10", account_id=b)
-
-        assert sorted(r["amount"] for r in whole["recurring"]) == [119, 649]
-        assert [r["amount"] for r in mine["recurring"]] == [649]
-        assert [r["amount"] for r in theirs["recurring"]] == [119]
-        assert mine["recurring_summary"]["monthly_total"] == 649 and theirs["recurring_summary"]["monthly_total"] == 119
-        assert [m["total"] for m in mine["merchants"]] == [800, 649]
-        assert [m["total"] for m in theirs["merchants"]] == [300, 119]
-        assert mine["people"]["items"][0]["sent"] == 440 and theirs["people"]["items"] == []
-        assert theirs["people"]["unmatched"]["count"] == 0
-
-    def test_the_balance_line_is_the_selected_accounts_and_all_shows_the_busiest(self, conn):
-        _, b = add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        for day in (1, 2, 3):
-            conn.execute(
-                "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, running_balance) "
-                "VALUES (?, 'st_a', ?, 10, 'debit', 'X', ?)", (str(ulid.ULID()), f"2026-10-0{day}", 1000 - day))
-        conn.execute(
-            "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, running_balance) "
-            "VALUES (?, 'st_b', '2026-10-02', 10, 'debit', 'X', 50)", (str(ulid.ULID()),))
-        whole = summarize_insights(conn, "2026-10")["balance"]
-        assert whole["account"] == "Kotak savings" and len(whole["series"]) == 3
-        theirs = summarize_insights(conn, "2026-10", account_id=b)["balance"]
-        assert theirs == {"account": "SBI savings", "series": [{"date": "2026-10-02", "balance": 50}], "no_balances": False}
-
     def _balance_rows(self, conn, stmt, days, month="2026-10"):
         for day in days:
             conn.execute(
                 "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, running_balance) "
                 "VALUES (?, ?, ?, 10, 'debit', 'X', 500)", (str(ulid.ULID()), stmt, f"{month}-{day:02d}"))
-
-    def test_with_all_accounts_the_line_is_the_account_with_most_balance_rows_in_the_selected_month(self, conn):
-        add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        # Kotak has the most balances overall (October), SBI the most in November.
-        self._balance_rows(conn, "st_a", (1, 2, 3, 4, 5))
-        self._balance_rows(conn, "st_a", (1,), "2026-11")
-        self._balance_rows(conn, "st_b", (1, 2), "2026-11")
-        assert summarize_insights(conn, "2026-10")["balance"]["account"] == "Kotak savings"
-        november = summarize_insights(conn, "2026-11")["balance"]
-        assert november["account"] == "SBI savings"
-        # The line is still the account's whole history, for the page to narrow to the month.
-        assert [p["date"] for p in november["series"]] == ["2026-11-01", "2026-11-02"]
-
-    def test_a_month_no_account_has_balances_in_falls_back_to_the_busiest_over_all_history(self, conn):
-        add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        self._balance_rows(conn, "st_a", (1, 2, 3))
-        self._balance_rows(conn, "st_b", (1,))
-        seed(conn, "st_b", "2026-11-05", 10, "debit", category="Shopping")
-        assert summarize_insights(conn, "2026-11")["balance"]["account"] == "Kotak savings"
-
-    def test_statements_with_no_running_balance_say_so(self, conn):
-        add_account(conn, "a", name="Kotak savings")
-        seed(conn, "st_a", "2026-10-05", 10, "debit", category="Shopping")
-        assert summarize_insights(conn, "2026-10")["balance"] == {"account": None, "series": [], "no_balances": True}
-
-    def test_an_account_with_no_balances_says_which_account_has_none(self, conn):
-        _, b = add_account(conn, "a", name="Kotak savings"), add_account(conn, "b", "sbi", name="SBI savings")
-        seed(conn, "st_a", "2026-10-02", 10, "debit", category="Food & Dining")
-        assert summarize_insights(conn, "2026-10", account_id=b)["balance"] == {"account": "SBI savings", "series": [], "no_balances": True}
 
     def test_months_stay_the_ledgers_so_the_period_never_loses_a_month(self, conn):
         _, b = add_account(conn, "a"), add_account(conn, "b", "sbi")
@@ -551,13 +472,7 @@ class TestEveryFigureFollowsTheFilter:
         seed(conn, "st_b", "2026-10-05", 10, "debit", category="Food & Dining")
         s = summarize_insights(conn, "2026-09", account_id=b)
         assert s["months"] == ["2026-09", "2026-10"] and s["month"] == "2026-09"
-        assert s["verdict"]["money_out"] == 0 and s["annotation"] == {"total": 0, "annotated": 0}
-
-    def test_the_account_is_named_in_the_answer(self, conn):
-        a = add_account(conn, "a", name="Kotak savings")
-        seed(conn, "st_a", "2026-10-05", 10, "debit", category="Food & Dining")
-        assert summarize_insights(conn, "2026-10", account_id=a)["account"] == {"id": a, "label": "Kotak savings"}
-        assert summarize_insights(conn, "2026-10")["account"] is None
+        assert s["verdict"]["money_out"] == 0
 
     def test_a_ledger_with_no_payments_has_no_account_either(self, conn):
         assert summarize_insights(conn, None, account_id="acc_nobody") == {"months": [], "month": None}
@@ -627,7 +542,7 @@ class TestPartialMonthsAcrossAccounts:
         assert s["verdict"]["money_out"] == 6000
         assert s["comparison"] is None and s["verdict"]["prev"] is None
         assert s["comparison_note"] == [{"account_label": "SBI savings", "reason": "was added in November"}]
-        assert s["what_changed"] == []
+        assert what_changed(s) == []
         assert all(c["prev_net"] is None and c["delta"] is None for c in s["categories"])
         sbi = summarize_insights(conn, "2026-11", account_id=b)
         assert sbi["comparison"] is None
@@ -647,7 +562,7 @@ class TestPartialMonthsAcrossAccounts:
         for month in ("09", "10", "11"):
             seed(conn, "s0", f"2026-{month}-05", 100, "debit", category="Food & Dining")
         s = summarize_insights(conn, "2026-11")
-        assert s["comparison"] is None and s["verdict"]["prev"] is None and s["what_changed"] == []
+        assert s["comparison"] is None and s["verdict"]["prev"] is None and what_changed(s) == []
         assert s["comparison_note"] == [{"account_label": "Kotak savings", "reason": "has no statement for October"}]
         assert summarize_insights(conn, "2026-11", account_id=a)["comparison_note"] == s["comparison_note"]
         # SBI's own view is compared: 100 against 100.
@@ -754,8 +669,8 @@ class TestPartialMonthsAcrossAccounts:
         # Kotak against all of August, SBI against 1 to 12 Aug (its 3 Aug payment only).
         assert s["comparison"] == {"month": "2026-08", "start": "2026-08-01", "end": "2026-08-31", "uniform": False}
         assert s["verdict"]["prev"]["money_out"] == 1100 and s["verdict"]["money_out"] == 1200
-        assert [c["category"] for c in s["what_changed"]] == ["Shopping"]
-        assert s["what_changed"][0]["delta"] == 100
+        assert [c["category"] for c in what_changed(s)] == ["Shopping"]
+        assert what_changed(s)[0]["delta"] == 100
         sbi = summarize_insights(conn, "2026-09", account_id=b)
         assert sbi["period"]["covered_through"] == "2026-09-12"
         assert sbi["comparison"]["end"] == "2026-08-12"
@@ -912,8 +827,8 @@ class TestTheRoutes:
         conn.commit()
         whole = client.get("/api/insights", params={"month": "2026-10"}).json()
         mine = client.get("/api/insights", params={"month": "2026-10", "account_id": a}).json()
-        assert whole["verdict"]["money_out"] == 500 and whole["account"] is None
-        assert mine["verdict"]["money_out"] == 300 and mine["account"] == {"id": a, "label": "Kotak savings"}
+        assert whole["verdict"]["money_out"] == 500
+        assert mine["verdict"]["money_out"] == 300
 
     def test_an_account_that_does_not_exist_is_a_404_not_an_empty_answer(self, api):
         client, conn = api

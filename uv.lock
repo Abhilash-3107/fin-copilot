@@ -417,7 +417,7 @@ wheels = [
 
 [[package]]
 name = "finance-copilot"
-version = "0.3.0"
+version = "0.5.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },

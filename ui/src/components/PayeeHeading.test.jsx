@@ -11,6 +11,17 @@ describe('PayeeHeading', () => {
     expect(screen.getByText(/Your note/)).toHaveTextContent('Your note: dinner')
   })
 
+  it('puts the amount on the name line, before the note, so a phone shows it right under the name', () => {
+    render(<PayeeHeading item={ITEM} aside={<span data-testid="amount">₹100</span>} />)
+    const name = screen.getByRole('heading', { name: 'Swiggy' })
+    const amount = screen.getByTestId('amount')
+    const note = screen.getByText(/Your note/)
+    expect(name.parentElement).toContainElement(amount)
+    expect(name.parentElement).not.toContainElement(note)
+    expect(name.compareDocumentPosition(amount) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(amount.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('shows no note line when there is none', () => {
     render(<PayeeHeading item={{ ...ITEM, note: null }} />)
     expect(screen.queryByText(/note/i)).not.toBeInTheDocument()

@@ -15,19 +15,21 @@ No account, no cloud, no data leaving your computer.
 >
 > On Python 3.15 the app runs with built-in embeddings off, because their runtime has no 3.15 build yet. For the full experience run `uvx --python 3.14 finance-copilot`.
 
-Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, expense groups, people tracking, and insights.
-Add AI when you want it: point Settings › AI & Model at [Ollama](https://ollama.com) or paste any OpenAI-compatible API key.
+Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, a monthly close, expense groups, people tracking, and insights.
+Add AI when you want it: point Settings › Model at [Ollama](https://ollama.com) or paste any OpenAI-compatible API key.
 
 ## Highlights
 
 - **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
 - **Your own rules** - Settings > Rules: a word or phrase and a category, with a live preview of what it matches before you save
-- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (Teach Me): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
+- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (To sort): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **React dashboard** - Transaction management, annotation review, expense groups, and insights/charts
+- **A month you can close** - This month shows what came in, went out and was kept, and a checklist of what is left (statements covering the month, balances that check, every payment sorted). When it is ready you close it: the month is kept as a summary you can print, and its payments are locked until you reopen it
+- **Money Map** - every category, the top payees, the spending pace against the month before, and Kept in each month, one page of detail behind This month
+- **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
 ## How the Pipeline Works
 
@@ -54,7 +56,7 @@ Transaction
 [Stage 4: Plain LLM]      - Cold LLM call without examples
     |  confidence: dynamic    llm_conf × calibrated dampening (base 0.85, adapts with feedback)
     v
- Annotation saved → below threshold (0.85), or Uncategorized? → Review Queue
+ Annotation saved → below threshold (0.85), or Uncategorized? → To sort
 ```
 
 Confidence dampening for Stages 3 and 4 uses Bayesian calibration, starting from static base values but dynamically adjusting per `(source, category)` as human feedback (confirmations, corrections) accumulates.
@@ -67,7 +69,7 @@ See [`docs/annotation-pipeline.md`](https://github.com/Abhilash-3107/fin-copilot
 |-------|-----------|
 | Backend | FastAPI (async Python), Pydantic v2 |
 | Frontend | React 18, React Router, Vite |
-| Styling | Tailwind CSS, Lucide React icons |
+| Styling | Tailwind CSS, Lucide React icons, Geist typeface (self-hosted) |
 | Database | SQLite + sqlite-vec (vectors in the same DB file) |
 | LLM | Ollama (qwen3.5:4b), any OpenAI-compatible API, or a built-in local model via llama.cpp (`finance-copilot[local-llm]`) |
 | Embeddings | Ollama (nomic-embed-text) or built-in fastembed (BAAI/bge-small-en-v1.5) |
@@ -155,7 +157,7 @@ finance_copilot/
 
 ui/
 ├── src/
-│   ├── pages/           # Dashboard, ReviewQueue, Transactions, Upload, Groups, People, Insights
+│   ├── pages/           # Month (This month), MoneyMap, MonthSummary, ReviewQueue (To sort), Transactions (Ledger), Upload (Statements), People, Groups, Settings
 │   ├── components/      # AnnotationPanel, CategoryPicker, TransactionTable, TagInput, ...
 │   ├── contexts/        # StatementContext, ToastContext
 │   └── lib/api.js       # HTTP client wrapper
@@ -180,7 +182,7 @@ Delete any `finance.db-wal` and `finance.db-shm` files next to it first, or SQLi
 
 ## Demo Data
 
-Click "Load demo data" on an empty dashboard to explore with four months of fictional transactions, people, and an expense group.
+Click "Load demo data" on an empty This month page to explore with four months of fictional transactions, people, and an expense group.
 To build a separate demo database instead (it never touches your real ledger):
 
 ```bash
@@ -190,8 +192,8 @@ uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
 
 The demo data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
-- Low-confidence annotations that appear in the review queue
-- Payments not sorted yet, ready for Sort again (until they are sorted they wait in Teach Me too)
+- Low-confidence annotations that appear in To sort
+- Payments not sorted yet, ready for Sort again (until they are sorted they wait in To sort too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
 After seeding, use Sort again on the remaining payments to see the whole sorting process in action.

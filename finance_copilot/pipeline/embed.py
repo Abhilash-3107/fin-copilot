@@ -46,11 +46,11 @@ def matching_unavailable_reason() -> str | None:
     unreachable is only known by trying it, so it is not decided here."""
     provider = settings.embedding_provider
     if provider == "none":
-        return "Matching similar payments is turned off. Turn it on under Advanced in Settings > AI & Model."
+        return "Matching similar payments is turned off. Turn it on under Advanced in Settings > Model."
     if provider == "local" and not local_embeddings_installed():
         return (
             "The built-in matcher isn't available on this Python version. "
-            "Switch to Ollama under Advanced in Settings > AI & Model."
+            "Switch to Ollama under Advanced in Settings > Model."
         )
     return None
 

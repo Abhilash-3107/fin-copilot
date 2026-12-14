@@ -19,6 +19,8 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { DevModeOn } from '../test/devMode.jsx'
+import { MonthStatesProvider } from '../contexts/MonthStatesContext.jsx'
 import AnnotationPanel from './AnnotationPanel.jsx'
 
 const CATEGORIES = [
@@ -52,14 +54,15 @@ beforeEach(() => {
   mockApi.patch.mockResolvedValue({})
 })
 
-function renderPanel(props) {
-  return render(
+function renderPanel({ devMode = true, ...props } = {}) {
+  const panel = (
     <PrivacyProvider>
       <ToastProvider>
         <AnnotationPanel txn={TXN} onClose={() => {}} onSaved={() => {}} {...props} />
       </ToastProvider>
     </PrivacyProvider>
   )
+  return render(devMode ? <DevModeOn>{panel}</DevModeOn> : panel)
 }
 
 describe('AnnotationPanel', () => {
@@ -612,5 +615,92 @@ describe('AnnotationPanel paired transfer', () => {
     expect(screen.getByRole('button', { name: 'Unpair' })).toBeDisabled()
     await act(async () => finish())
     expect(screen.getByRole('button', { name: 'Unpair' })).not.toBeDisabled()
+  })
+})
+
+describe('AnnotationPanel as a drawer', () => {
+  it('is a dialog named by what it is for, and Close and Escape both close it', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    renderPanel({ annotation: null, onClose })
+    await act(async () => {})
+    expect(screen.getByRole('dialog', { name: 'Sort this payment' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('names the button that takes a payment out of a group after the group', async () => {
+    const user = userEvent.setup()
+    mockApi.get.mockImplementation(path => {
+      if (path === '/categories') return Promise.resolve(CATEGORIES)
+      if (path.startsWith('/groups/for-transaction')) return Promise.resolve([{ id: 7, name: 'Goa trip' }])
+      return Promise.resolve(null)
+    })
+    mockApi.delete.mockResolvedValue({})
+    renderPanel({ annotation: null })
+    await user.click(await screen.findByRole('button', { name: 'Remove from Goa trip' }))
+    expect(mockApi.delete).toHaveBeenCalledWith('/groups/7/members/100')
+  })
+
+  it('says how a guess was reached with a source and a confidence bar, for a guess only', async () => {
+    renderPanel({ annotation: { id: 5, category: 'Food', subcategory: '', tags: [], source: 'llm', confidence: 0.5 } })
+    await act(async () => {})
+    expect(screen.getByText('guess')).toBeInTheDocument()
+    expect(screen.getByText('50%')).toBeInTheDocument()
+  })
+
+  it('names no source and shows no confidence with dev mode off', async () => {
+    renderPanel({ devMode: false, annotation: { id: 5, category: 'Food', subcategory: '', tags: [], source: 'llm', confidence: 0.5 } })
+    await act(async () => {})
+    expect(screen.queryByText('guess')).not.toBeInTheDocument()
+    expect(screen.queryByText('50%')).not.toBeInTheDocument()
+  })
+})
+
+describe('a payment in a closed month', () => {
+  async function renderIn(state, { txn = TXN, groups = [] } = {}) {
+    mockApi.get.mockImplementation(path => {
+      if (path === '/categories') return Promise.resolve(CATEGORIES)
+      if (path === '/months') return Promise.resolve({ current: '2026-02', months: [{ month: '2026-01', state }] })
+      if (path.startsWith('/groups/for-transaction')) return Promise.resolve(groups)
+      return Promise.resolve(null)
+    })
+    render(
+      <PrivacyProvider>
+        <MonthStatesProvider>
+          <AnnotationPanel txn={txn} annotation={{ id: 'a1', category: 'Food', subcategory: null, source: 'manual' }} onClose={() => {}} onSaved={() => {}} />
+        </MonthStatesProvider>
+      </PrivacyProvider>,
+    )
+    await screen.findByText('Edit this payment')
+  }
+
+  it('says the month is closed, locks the category, tags and Update, and keeps the name and note', async () => {
+    await renderIn('closed')
+    expect(await screen.findByText('January is closed. Reopen it to change this.')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Category' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Rename|Name/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Edit note' })).toBeEnabled()
+  })
+
+  it('locks Unpair and the group changes on a paired transfer, and leaves the groups readable', async () => {
+    const paired = { ...TXN, transfer: { transaction_id: 'p2', direction: 'to', account_label: 'SBI savings', txn_date: '2026-01-28', text: 'Moved to SBI savings' } }
+    await renderIn('closed', { txn: paired, groups: [{ id: 'g1', name: 'Goa trip' }] })
+    expect(await screen.findByRole('button', { name: 'Unpair' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Unpair' })).toHaveAccessibleDescription(/January is closed/)
+    expect(screen.getByRole('button', { name: /^Groups/ })).toBeEnabled()
+    expect(await screen.findByText('Goa trip')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove from Goa trip' })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: 'Add to group' })).toBeDisabled()
+  })
+
+  it('leaves everything as it was in an open month', async () => {
+    await renderIn('open')
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Category' })).toBeEnabled())
+    expect(screen.queryByText(/is closed/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled()
   })
 })

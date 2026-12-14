@@ -63,9 +63,12 @@ const SORTED = {
 // What GET /statements says once sorting has ended: the one definition of sorted.
 const ledgerRows = (...rows) => rows.map(([id, total, sorted]) => ({ ...stmt, id, txn_count: total, sorted_count: sorted }))
 
+import { DevModeOn } from '../test/devMode.jsx'
 import Upload from './Upload.jsx'
 
-const renderUpload = () => render(<HashRouter><Upload /></HashRouter>)
+const renderUpload = ({ devMode = false } = {}) => render(
+  devMode ? <DevModeOn><HashRouter><Upload /></HashRouter></DevModeOn> : <HashRouter><Upload /></HashRouter>,
+)
 
 // "Add statement" for one file, "Add 2 statements" for two.
 const ADD_BUTTON = /^Add (\d+ statements|statement)$/
@@ -130,11 +133,24 @@ describe('Upload', () => {
     renderUpload()
     fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
     await waitFor(() => expect(jobCtx.startAnnotation).toHaveBeenCalledWith({ statement_id: 's1' }))
-    expect(await screen.findByText('Figured out by AI: 2')).toBeInTheDocument()
+    expect(await screen.findByText('Sorted: 8')).toBeInTheDocument()
+    expect(screen.queryByText(/Figured out by AI|Matched by rules|Matched from history/)).not.toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalledWith('/annotations/auto-annotate', expect.anything())
   })
 
-  it('counts a statement as sorted by what Teach Me is not waiting on', async () => {
+  it('says which stage sorted how many only in dev mode', async () => {
+    ledger.statements = [stmt]
+    jobCtx.startAnnotation.mockResolvedValue({
+      total_processed: 8, rule_matched: 5, rag_direct_annotated: 1, llm_annotated: 2,
+      llm_failed: 0, low_confidence: 0, already_annotated: 2, ai_active: true, llm_error: null,
+    })
+    renderUpload({ devMode: true })
+    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
+    expect(await screen.findByText('Figured out by AI: 2')).toBeInTheDocument()
+    expect(screen.getByText('Matched by rules: 5')).toBeInTheDocument()
+  })
+
+  it('counts a statement as sorted by what To sort is not waiting on', async () => {
     ledger.statements = [{ ...stmt, sorted_count: 6 }]
     renderUpload()
     expect(await screen.findByText(/Partial · 6\/10/)).toBeInTheDocument()
@@ -163,7 +179,7 @@ describe('Upload', () => {
 
   // The page lives under a HashRouter, so a plain href="/settings" opens the
   // dashboard; the links must go through the router and name the tab.
-  it('links to the AI & Model tab of Settings through the router', async () => {
+  it('links to the Model view of Settings through the router', async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, llm_annotated: 0, llm_failed: 3,
@@ -171,11 +187,11 @@ describe('Upload', () => {
     })
     renderUpload()
     fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
-    const link = await screen.findByRole('link', { name: /Settings › AI & Model/ })
-    expect(link.getAttribute('href')).toBe('#/settings?tab=ai')
+    const link = await screen.findByRole('link', { name: /Settings › Model/ })
+    expect(link.getAttribute('href')).toBe('#/settings/model')
   })
 
-  it('links to the AI & Model tab when AI is off', async () => {
+  it('links to the Model view when AI is off', async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, llm_annotated: 0, llm_failed: 3,
@@ -183,8 +199,8 @@ describe('Upload', () => {
     })
     renderUpload()
     fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
-    const link = await screen.findByRole('link', { name: /Settings › AI & Model/ })
-    expect(link.getAttribute('href')).toBe('#/settings?tab=ai')
+    const link = await screen.findByRole('link', { name: /Settings › Model/ })
+    expect(link.getAttribute('href')).toBe('#/settings/model')
   })
 
   it('tells you to remove sample data before adding a statement, and points at the bar', async () => {
@@ -193,12 +209,16 @@ describe('Upload', () => {
     expect(await screen.findByText(/still has sample data/)).toBeInTheDocument()
     // One remove action per screen: the bar's. The notice only explains.
     expect(screen.queryByRole('button', { name: 'Remove sample data' })).not.toBeInTheDocument()
-    // The dropzone is disabled for assistive tech, and its words are not dimmed
-    // (a faded line fails contrast): only the frame goes quiet.
-    const zone = screen.getByText(/Drop your bank statements here/).closest('[aria-disabled]')
-    expect(zone).toHaveAttribute('aria-disabled', 'true')
+    // The zone says why it is off, in readable words, and looks off: a muted ground and
+    // frame from tokens. The label carries no aria-disabled (the disabled input does that).
+    const words = screen.getByText(/Remove the sample data to add your own statements/)
+    expect(screen.queryByText(/Drop your bank statements here/)).not.toBeInTheDocument()
+    const zone = words.closest('label')
+    expect(zone).not.toHaveAttribute('aria-disabled')
+    expect(zone.className).toMatch(/bg-raised/)
+    expect(zone.className).toMatch(/cursor-not-allowed/)
     expect(zone.className).not.toMatch(/opacity-/)
-    expect(zone.querySelector('p').className).not.toMatch(/opacity-/)
+    expect(words.className).not.toMatch(/opacity-/)
     const picker = container.querySelector('input[type="file"]')
     expect(picker).toBeDisabled()
     const open = vi.spyOn(picker, 'click')
@@ -243,6 +263,39 @@ describe('Upload', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/statements/s1/data'))
     await waitFor(() => expect(demoCtx.refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('the statements list says what to look at in words, with the quiet states quiet', async () => {
+    ledger.statements = [
+      { ...stmt, id: 's1', balance_check: { checked: 7, consistent: 7, balanced: true }, txn_count: 10, sorted_count: 10 },
+      { ...stmt, id: 's2', account_label: 'HDFC credit card', balance_check: { checked: 7, consistent: 5, balanced: false }, txn_count: 10, sorted_count: 4 },
+    ]
+    renderUpload()
+    await screen.findByText('Kotak savings')
+    const rows = screen.getAllByRole('row').filter(row => within(row).queryByRole('button', { name: /^More for / }))
+    // The same words for a screen reader whatever the colour: balanced or not, and how much is sorted.
+    expect(within(rows[0]).getByText('Balanced:')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Full · 10/10')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Not balanced:')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Partial · 4/10')).toBeInTheDocument()
+    // A healthy statement is neutral; only the one that needs a look takes the warning tone.
+    expect(within(rows[0]).getByText('Full · 10/10').className).not.toMatch(/text-warning/)
+    expect(within(rows[1]).getByText('Partial · 4/10').className).toMatch(/text-warning/)
+  })
+
+  it('has one primary action at a time: adding what is waiting, then the way on to To sort', async () => {
+    ledger.statements = ledgerRows(['s1', 8, 7])
+    mockApi.upload.mockResolvedValue(uploaded('s1'))
+    pollJob.mockResolvedValueOnce(SORTED)
+    const { container } = renderUpload()
+    fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+    const add = screen.getByRole('button', { name: 'Add statement' })
+    expect(add.className).toMatch(/bg-primary/)
+    fireEvent.click(add)
+    const summary = (await screen.findByText(/^Finished:/)).closest('[role=status]')
+    const next = await within(summary).findByRole('link', { name: /Sort the rest|See your payments/ })
+    expect(next.className).toMatch(/bg-primary/)
+    expect(screen.queryByRole('button', { name: /^Add statement$/ })).not.toBeInTheDocument()
   })
 
   describe('naming an account from the menu', () => {
@@ -371,7 +424,7 @@ describe('Upload', () => {
         transfers: [],
       }
       renderUpload()
-      const table = (await screen.findByText('Your statements')).closest('div')
+      const table = (await screen.findByRole('heading', { name: 'Your statements' })).closest('section')
       await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3))
       fireEvent.click(screen.getByRole('button', { name: 'Statements in Kotak savings, June 2026' }))
       expect(within(table).getAllByRole('row')).toHaveLength(2)
@@ -384,6 +437,14 @@ describe('Upload', () => {
       renderUpload()
       await screen.findByText(/No statements yet/)
       expect(screen.queryByText('Your books')).not.toBeInTheDocument()
+    })
+
+    it('draws the empty statements list inside its card with one frame, not a second dashed one', async () => {
+      renderUpload()
+      await screen.findByText(/No statements yet/)
+      const card = screen.getByRole('region', { name: 'Your statements' })
+      expect(card.querySelector('.border-dashed')).toBeNull()
+      expect(within(card).getByText(/Drop one above to get started/)).toBeInTheDocument()
     })
 
     it('offers Move to account only when there is another account or something to split out', async () => {
@@ -606,7 +667,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 2 payments already there, so left out; your labels and notes on them were kept.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 2 payments already there, so left out; your categories and notes on them were kept.', 'info',
       ))
     })
 
@@ -619,7 +680,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out; your labels and notes on 1 of them were kept.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out; your categories and notes on 1 of them were kept.', 'info',
       ))
     })
 
@@ -632,7 +693,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        "Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out. 1 payment had a different label, note or transfer pair in this account, and the account's own was kept.", 'info',
+        "Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out. 1 payment had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
       ))
     })
 
@@ -645,7 +706,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        "Jul 2026 was not moved: all 8 payments in it were already in HDFC ··5678, so it was removed. 2 payments had a different label, note or transfer pair in this account, and the account's own was kept.", 'info',
+        "Jul 2026 was not moved: all 8 payments in it were already in HDFC ··5678, so it was removed. 2 payments had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
       ))
     })
 
@@ -690,7 +751,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Jul 2026 was not moved: the one payment in it was already in HDFC ··5678, so it was removed; your labels and notes on it were kept.', 'info',
+        'Jul 2026 was not moved: the one payment in it was already in HDFC ··5678, so it was removed; your categories and notes on it were kept.', 'info',
       ))
     })
 
@@ -927,7 +988,7 @@ describe('Upload', () => {
       expect(screen.getAllByText(/Balance checks out/)).toHaveLength(2)
       // One account of the whole drop, with the way on.
       expect(screen.getByRole('status')).toHaveTextContent('Finished: 15 sorted, 1 needs you')
-      expect(screen.getByRole('link', { name: /Teach Me/ }).getAttribute('href')).toBe('#/review')
+      expect(screen.getByRole('link', { name: /Sort the rest/ }).getAttribute('href')).toBe('#/sort')
     })
 
     it('keeps a drop in progress when more files are picked mid-drop', async () => {
@@ -1030,7 +1091,7 @@ describe('Upload', () => {
 
   describe('sorting starts by itself', () => {
     it('reports what the statements table says, not the job counters', async () => {
-      // The job counted 7 of 8 as decided, but by the review bar Teach Me uses
+      // The job counted 7 of 8 as decided, but by the review bar To sort uses
       // only 5 are sorted: the page must agree with the table and the queue.
       ledger.statements = ledgerRows(['s1', 8, 5])
       const { container } = renderUpload()
@@ -1059,7 +1120,7 @@ describe('Upload', () => {
 
       finish(SORTED)
       expect(await screen.findByText('7 sorted, 1 needs you')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Teach Me/ })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /Sort the rest/ })).toBeInTheDocument()
       // The table is reloaded so its Sorted column catches up.
       expect(mockApi.get.mock.calls.filter(([p]) => p === '/statements').length).toBeGreaterThan(1)
     })
@@ -1080,7 +1141,7 @@ describe('Upload', () => {
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText(/No model is connected/)).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › AI & Model/ }).getAttribute('href')).toBe('#/settings?tab=ai')
+      expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
     })
 
     it('says when the model stopped answering partway, with the way to Settings', async () => {
@@ -1090,7 +1151,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText(/Your AI model stopped answering/)).toBeInTheDocument()
       expect(screen.queryByText(/connection refused/)).not.toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › AI & Model/ }).getAttribute('href')).toBe('#/settings?tab=ai')
+      expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
     })
 
     it('reports a sorting job that failed, and keeps the statement', async () => {
@@ -1293,7 +1354,7 @@ describe('Upload with spreadsheets', () => {
       const leave = await screen.findByRole('button', { name: 'Leave it out' })
       await waitFor(() => expect(leave).toHaveFocus())
       fireEvent.keyDown(leave, { key: 'Escape' })
-      await waitFor(() => expect(screen.getByRole('button', { name: /Drop your bank statements here/ })).toHaveFocus())
+      await waitFor(() => expect(screen.getByLabelText(/Drop your bank statements here/)).toHaveFocus())
       expect(document.body).not.toHaveFocus()
     })
 
@@ -1316,27 +1377,28 @@ describe('Upload with spreadsheets', () => {
       fireEvent.click(within(forms[0]).getByRole('button', { name: 'Cancel' }))
       const row = screen.getByText('two.csv').closest('li')
       await waitFor(() => expect(row).toHaveFocus())
-      expect(row.className).toContain('focus-visible:ring-2')
+      expect(row.className).toContain('focus-visible:outline')
     })
 
     it('Remove on a ready file moves focus to the drop zone when it was the last', async () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
       fireEvent.click(screen.getByRole('button', { name: 'Remove export.csv' }))
-      await waitFor(() => expect(screen.getByRole('button', { name: /Drop your bank statements here/ })).toHaveFocus())
+      await waitFor(() => expect(screen.getByLabelText(/Drop your bank statements here/)).toHaveFocus())
     })
 
-    it('the drop zone opens the file picker from the keyboard', async () => {
+    it('the drop zone is a real file input with the zone as its label, so a keyboard reaches it and opens the picker', async () => {
       const { container } = renderUpload()
       await screen.findByText(/No statements yet/)
       const picker = container.querySelector('input[type=file]')
-      const click = vi.spyOn(picker, 'click')
-      const zone = screen.getByRole('button', { name: /Drop your bank statements here/ })
-      fireEvent.keyDown(zone, { key: 'Enter' })
-      expect(click).toHaveBeenCalled()
-      click.mockClear()
-      fireEvent.keyDown(zone, { key: ' ' })
-      expect(click).toHaveBeenCalled()
+      // Named by the zone's words, wrapped by it (a click anywhere on the zone is a click on it),
+      // and hidden by size, not by display, so it keeps its place in the tab order.
+      expect(screen.getByLabelText(/Drop your bank statements here/)).toBe(picker)
+      expect(picker.closest('label')).toHaveTextContent('PDF, CSV, XLSX or XLS')
+      expect(picker.className).toContain('sr-only')
+      expect(picker.className).not.toMatch(/\bhidden\b/)
+      picker.focus()
+      expect(picker).toHaveFocus()
     })
   })
 

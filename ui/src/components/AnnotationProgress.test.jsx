@@ -13,14 +13,14 @@ describe('AnnotationProgress', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
-  it('links the running-job card to the transactions page', () => {
+  it('links the running-job card to the ledger', () => {
     render(
       <MemoryRouter>
         <AnnotationProgress job={{ kind: 'annotate', status: 'running', processed: 40, total: 120 }} />
       </MemoryRouter>
     )
     const link = screen.getByRole('link', { name: /sorting your payments/i })
-    expect(link).toHaveAttribute('href', '/transactions')
+    expect(link).toHaveAttribute('href', '/ledger')
     expect(screen.getByText('40 of 120')).toBeInTheDocument()
   })
 
@@ -30,7 +30,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'reembed', status: 'running', processed: 544, total: 668 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings?tab=ai')
+    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings/model')
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
 
@@ -40,7 +40,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'model_download', status: 'running', processed: 1288490189, total: 2899102925 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings?tab=ai')
+    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings/model')
     expect(screen.getByText('1.2 GB of 2.7 GB')).toBeInTheDocument()
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
@@ -53,5 +53,24 @@ describe('AnnotationProgress', () => {
     )
     expect(screen.getByRole('link', { name: /working in the background/i })).toBeInTheDocument()
     expect(screen.getByText('1 of 4')).toBeInTheDocument()
+  })
+
+  it('is a progress bar to a screen reader, with its value, and none while the batch is not yet counted', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <AnnotationProgress job={{ kind: 'annotate', status: 'running', processed: 40, total: 160 }} />
+      </MemoryRouter>
+    )
+    const bar = screen.getByRole('progressbar', { name: 'Sorting your payments' })
+    expect(bar).toHaveAttribute('aria-valuenow', '25')
+    expect(bar).toHaveAttribute('aria-valuemin', '0')
+    expect(bar).toHaveAttribute('aria-valuemax', '100')
+
+    rerender(
+      <MemoryRouter>
+        <AnnotationProgress job={{ kind: 'annotate', status: 'queued', processed: 0, total: 0 }} />
+      </MemoryRouter>
+    )
+    expect(screen.getByRole('progressbar', { name: 'Sorting your payments' })).not.toHaveAttribute('aria-valuenow')
   })
 })

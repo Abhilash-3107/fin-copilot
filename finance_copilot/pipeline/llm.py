@@ -816,7 +816,7 @@ def _unreachable_detail(provider: str, error: Exception) -> str:
 def test_connection(timeout: float = 10.0) -> dict:
     """Probe the configured LLM provider with a trivial request.
 
-    Returns {ok, detail, models?}. Used by the Settings › AI & Model
+    Returns {ok, detail, models?}. Used by the Settings › Model
     test-connection button so a user can validate a BYOM endpoint before relying
     on it. Never raises - connection/HTTP errors are reported in `detail`.
     """

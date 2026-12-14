@@ -99,12 +99,6 @@ class TestTheUnsignedNeftPair:
         listed = {t["id"] for t in list_transactions(conn, month=MONTH, categories=["Transfers"])}
         assert debit not in listed and credit not in listed
 
-    def test_it_is_not_in_the_people_ledger_or_in_merchants_while_it_waits(self, api):
-        client, conn, debit, credit = _ledger(api)
-        s = summarize_insights(conn, MONTH)
-        assert s["people"]["unmatched"]["count"] == 0 and s["people"]["items"] == []
-        assert [e for e in s["breakdown"]["extras"] if e["key"] == "transfers"] == []
-
     def test_a_refund_linked_to_the_unsorted_debit_never_comes_off_uncategorized(self, api):
         client, conn, debit, credit = _ledger(api)
         k = conn.execute("SELECT id FROM statements WHERE bank_name = 'kotak'").fetchone()[0]

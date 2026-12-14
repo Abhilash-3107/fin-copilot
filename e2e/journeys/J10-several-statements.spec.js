@@ -5,7 +5,7 @@
 // and the account filter shows each account's figures, which add up to All accounts.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open } from '../lib/ui.js'
+import { figureNear, open, withFilters } from '../lib/ui.js'
 import { FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT, FIXTURE_PDF_TRANSFER_OUT_LATE } from '../lib/statement.js'
 
 const upload = (name, path) => ({ name, mimeType: 'application/pdf', buffer: readFileSync(path) })
@@ -20,7 +20,7 @@ test.use({ modelMode: 'none' })
 
 test.describe('J10 several statements in one month', () => {
   test.beforeEach(async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.locator('input[type=file]').setInputFiles([
       upload('first-account-october.pdf', FIXTURE_PDF_TRANSFER_OUT),
       upload('second-account-october.pdf', FIXTURE_PDF_TRANSFER_IN),
@@ -120,9 +120,9 @@ test.describe('J10 several statements in one month', () => {
   })
 
   test('the account filter shows each account, and the lists add up to all of them', async ({ page, app }) => {
-    await open(page, '/transactions')
-    const filter = page.getByRole('combobox', { name: 'Account' })
-    await expect(filter.locator('option')).toHaveText(['All accounts', FIRST, SECOND])
+    await open(page, '/ledger')
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option')).toHaveText(['All accounts', FIRST, SECOND]))
+    const chooseAccount = (label) => withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label }))
     const summary = page.getByText(/^\d+ payments? · /).first()
 
     /** The one-line summary of the list as the page shows it: count, out, in. */
@@ -133,7 +133,7 @@ test.describe('J10 several statements in one month', () => {
     }
     const seen = {}
     for (const [label, expectedCount] of [['All accounts', 12], [FIRST, 7], [SECOND, 5]]) {
-      await filter.selectOption({ label })
+      await chooseAccount(label)
       await expect(summary).toContainText(`${expectedCount} payments`)
       seen[label] = await read()
     }
@@ -142,23 +142,18 @@ test.describe('J10 several statements in one month', () => {
     expect(seen[FIRST].in + seen[SECOND].in).toBeCloseTo(seen['All accounts'].in, 2)
 
     // Both sides of the pair say so in words, whichever account is chosen.
-    await filter.selectOption({ label: 'All accounts' })
+    await chooseAccount('All accounts')
     await expect(page.getByRole('row').filter({ hasText: `Moved to ${SECOND}` })).toHaveCount(1)
     await expect(page.getByRole('row').filter({ hasText: `Moved from ${FIRST}` })).toHaveCount(1)
 
-    // The Money Map for each account, and for all of them, says what the server counts.
-    await open(page, '/insights')
-    const accounts = await app.api.get('/accounts')
-    const scopes = [['All accounts', ''], ...accounts.map((a) => [a.account_label, a.id])]
-    for (const [label, id] of scopes) {
-      await page.getByRole('combobox', { name: 'Account' }).selectOption({ label })
-      const { verdict } = await app.api.get(`/insights?month=2026-10${id ? `&account_id=${id}` : ''}`)
-      // The screen rounds to the rupee.
-      const near = (figure, value) => Math.abs(figure - value) <= 0.5
-      await expect.poll(async () => near(await figureNear(page, 'Out'), verdict.money_out), { message: `Out for ${label}` }).toBe(true)
-      expect(near(await figureNear(page, 'In'), verdict.money_in), `In for ${label}`).toBe(true)
-      expect(near(await figureNear(page, 'Kept'), verdict.kept), `Kept for ${label}`).toBe(true)
-    }
+    // This month counts every account together and says what the server counts.
+    await open(page, '/month')
+    const { verdict } = await app.api.get('/insights?month=2026-10')
+    // The screen rounds to the rupee.
+    const near = (figure, value) => Math.abs(figure - value) <= 0.5
+    await expect.poll(async () => near(await figureNear(page, 'Went out'), verdict.money_out), { message: 'Went out for all accounts' }).toBe(true)
+    expect(near(await figureNear(page, 'Came in'), verdict.money_in), 'Came in for all accounts').toBe(true)
+    expect(near(await figureNear(page, 'Kept'), verdict.kept), 'Kept for all accounts').toBe(true)
   })
 
   test('money in that is not sorted yet is not called a refund or payback', async ({ page, app }) => {
@@ -169,7 +164,7 @@ test.describe('J10 several statements in one month', () => {
     // is either earned or not sorted yet.
     expect(verdict.money_in).toBeCloseTo(verdict.earned + verdict.unsorted_in, 2)
 
-    for (const route of ['/dashboard', '/insights']) {
+    for (const route of ['/month', '/month/2026-10/summary']) {
       await open(page, route)
       await expect(page.getByText(/incl ₹7,000 not sorted yet/)).toBeVisible()
       await expect(page.getByText(/refunds and paybacks/), `${route} calls unsorted money a refund`).toHaveCount(0)

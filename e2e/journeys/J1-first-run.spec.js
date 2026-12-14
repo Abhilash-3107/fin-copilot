@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open, openSettingsTab } from '../lib/ui.js'
+import { figureNear, open, openSettingsView, withFilters } from '../lib/ui.js'
 
 // The words no screen may use: the list the UI and the server guards read too.
 const WORDS = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui/src/lib/bannedWords.json', import.meta.url)), 'utf8'))
@@ -11,37 +11,40 @@ const machineWords = (line) => (WORDS.wholeStringsAllowed.includes(line.trim()) 
 
 test.describe('J1 first run', () => {
   test('a fresh app offers to load demo data', async ({ page }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await expect(page.getByRole('button', { name: 'Load demo data' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Add your first statement' })).toBeVisible()
   })
 
   test('loading demo data fills the home screen', async ({ page, app }) => {
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await page.getByRole('button', { name: 'Load demo data' }).click()
 
-    for (const label of ['In', 'Out', 'Kept']) {
+    for (const label of ['Came in', 'Went out', 'Kept']) {
       expect(await figureNear(page, label), `${label} figure`).toBeGreaterThan(0)
     }
     await expect(page.getByRole('button', { name: 'Load demo data' })).toHaveCount(0)
 
     // The counts and accuracy refresh with it: the page does not keep what it fetched when it was empty.
-    const { unsorted, guesses } = await app.api.get('/annotations/review-queue/counts')
-    expect(unsorted + guesses, 'payments waiting in the demo').toBeGreaterThan(0)
-    await expect(page.getByRole('link', { name: /sorted yet|to check/ }).first()).toBeVisible()
-    if (guesses > 0) await expect(page.getByRole('link', { name: new RegExp(`${guesses} guess(es)? to check`) })).toBeVisible()
+    const { month } = await app.api.get('/insights')
+    const { checklist } = await app.api.get(`/months/${month}`)
+    const waiting = checklist.uncategorised.count + checklist.to_confirm.count
+    expect(waiting, 'payments of the month waiting in the demo').toBeGreaterThan(0)
+    // The checklist names what is waiting and links to To sort; the title row has no Sort button.
+    await expect(page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first()).toHaveAttribute('href', '#/sort')
+    await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
   })
 
   test('Settings > Categories shows no tidy-up warnings', async ({ page, app }) => {
     await app.loadDemo()
-    await openSettingsTab(page, 'Categories')
+    await openSettingsView(page, 'Categories')
     await expect(page.getByText('Refine the subcategories')).toBeVisible()
     await expect(page.getByText('Tidy up')).toHaveCount(0)
   })
 
   test('demo data is visibly marked once loaded', async ({ page, app }) => {
     await app.loadDemo()
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await expect(page.getByText(/demo data|sample data/i).first()).toBeVisible()
   })
 
@@ -60,11 +63,11 @@ test.describe('J1 first run', () => {
     const spent = all.filter((t) => t.debit_credit === 'debit' && !['Self Transfers', 'Investments'].includes(t.category)).reduce((sum, t) => sum + t.amount, 0)
     expect((await app.api.get(`/insights?month=${month}`)).verdict.money_out).toBeCloseTo(spent, 2)
 
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     // The move is on the 28th, which today (the 15th) has not reached: look at every month.
-    await page.getByRole('combobox', { name: 'Period' }).selectOption('all')
+    await withFilters(page, (where) => where.getByRole('combobox', { name: 'Period' }).selectOption('all'))
     await expect(page.getByRole('row').filter({ hasText: 'Moved to SBI savings' }).first()).toBeVisible()
-    await open(page, '/upload')
+    await open(page, '/statements')
     await expect(page.getByText('Kotak savings').first()).toBeVisible()
     await expect(page.getByText('SBI savings').first()).toBeVisible()
   })
@@ -76,10 +79,10 @@ test.describe('J1 first run', () => {
     const rule = await app.api.post('/rules', { pattern: 'bookstore', category: 'Shopping', subcategory: 'General Retail' })
     await app.api.put('/config', { confidence_threshold: 0.7 })
 
-    await openSettingsTab(page, 'Data')
+    await openSettingsView(page, 'Data')
     await page.getByRole('main').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Remove sample data', exact: true }).click()
-    // The app returns to the Dashboard by itself once the data is gone.
+    // The app returns to This month by itself once the data is gone.
     await expect(page.getByRole('button', { name: 'Load demo data' })).toBeVisible()
 
     expect(await app.api.get('/statements')).toEqual([])
@@ -97,7 +100,7 @@ test.describe('J1 first run', () => {
     expect(payment, 'the demo payment noted "September rent"').toBeDefined()
     expect(payment.txn_date.slice(0, 7)).toBe('2026-09')
 
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('September rent')
     await page.getByRole('option', { name: /01 Sep/ }).click()
@@ -106,13 +109,16 @@ test.describe('J1 first run', () => {
     await expect(page.getByText(payment.raw_description)).toBeVisible()
     // The period followed the payment, and its row is on the page behind the panel.
     await expect(page.locator('select').filter({ has: page.locator('option[value="2026-09"]') })).toHaveValue('2026-09')
-    await expect(page.getByRole('row', { name: /01 Sep 26 Amit Kumar September rent/ })).toBeVisible()
+    // The words of the row, not their order: a phone puts the date after the payee.
+    await expect(
+      page.getByRole('row', { name: /Amit Kumar/ }).filter({ hasText: '01 Sep 26' }).filter({ hasText: 'September rent' }),
+    ).toBeVisible()
     await expect(page).not.toHaveURL(/txn=/)
   })
 
   test('search for a person lists their payments across every month', async ({ page, app }) => {
     await app.loadDemo()
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await page.getByRole('button', { name: 'Search' }).click()
     await page.getByRole('combobox', { name: 'Search' }).fill('neha')
     await page.getByRole('option', { name: /Neha Gupta/ }).filter({ hasText: 'person' }).click()
@@ -125,7 +131,7 @@ test.describe('J1 first run', () => {
 
   test('a repeated payee is one result that filters to all of its payments', async ({ page, app }) => {
     await app.loadDemo()
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('swiggy')
     const payee = page.getByRole('option', { name: /Swiggy - all payments/i })
@@ -140,6 +146,7 @@ test.describe('J1 first run', () => {
   // and labels included, which the source guard cannot see for text the server sends.
   test('no screen speaks the machine room\'s words', async ({ page, app, tolerate }) => {
     await app.loadDemo()
+    const { month } = await app.api.get('/insights')
     const spoken = () => page.evaluate(() => {
       const text = [document.body.innerText]
       for (const el of document.querySelectorAll('[title],[aria-label],[placeholder],[alt]')) {
@@ -154,23 +161,23 @@ test.describe('J1 first run', () => {
       if (found.length) seen[where] = found.slice(0, 3)
     }
 
-    for (const route of ['/dashboard', '/transactions', '/review', '/groups', '/people', '/upload', '/insights']) {
+    for (const route of ['/month', '/money-map', '/ledger', '/sort', '/people', '/people/groups', '/statements', `/month/${month}/summary`]) {
       await open(page, route)
       await check(route)
     }
     // A payment open in its panel.
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await page.getByRole('row').nth(1).click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await check('a payment panel')
-    for (const tab of ['General', 'AI & Model', 'Teach Me', 'Categories', 'Rules', 'Data']) {
-      await openSettingsTab(page, tab)
-      if (tab === 'AI & Model') await page.getByRole('button', { name: 'Advanced' }).click()
+    for (const tab of ['Model', 'Sorting', 'Categories', 'Rules', 'Data', 'Developer']) {
+      await openSettingsView(page, tab)
+      if (tab === 'Model') await page.getByRole('button', { name: 'Advanced' }).click()
       await check(`Settings > ${tab}`)
     }
 
     // A toast: turning developer mode on says so, then off again.
-    await openSettingsTab(page, 'General')
+    await openSettingsView(page, 'Developer')
     const developer = page.getByRole('switch')
     await developer.click()
     await expect(page.getByText('Developer mode on')).toBeVisible()
@@ -178,8 +185,9 @@ test.describe('J1 first run', () => {
     await developer.click()
     await expect(page.getByText('Developer mode off')).toBeVisible()
 
-    // The statement menu and a dialog it opens.
-    await open(page, '/upload')
+    // The statement menu and a dialog it opens. A plain click: Playwright scrolls the button
+    // into view as it clicks, and the scroll event that follows must not close the menu.
+    await open(page, '/statements')
     await page.getByRole('button', { name: /^More for / }).first().click()
     await expect(page.getByRole('menu')).toBeVisible()
     await check('the statement menu')
@@ -188,24 +196,24 @@ test.describe('J1 first run', () => {
     await check('a dialog')
     await page.getByRole('button', { name: 'Cancel' }).click()
 
-    // An error state: the accuracy block when its request fails.
-    tolerate(/\/api\/annotations\/accuracy/, 503)
-    await page.route(/\/api\/annotations\/accuracy/, (route) => route.fulfill({
+    // An error state: the checklist of This month when its request fails.
+    tolerate(/\/api\/months\/\d{4}-\d{2}$/, 503)
+    await page.route(/\/api\/months\/\d{4}-\d{2}$/, (route) => route.fulfill({
       status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'down for the test' }),
     }))
-    await open(page, '/dashboard')
-    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the accuracy figures." })).toBeVisible()
+    await open(page, '/month')
+    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the checklist for this month." })).toBeVisible()
     await check('an error state')
 
     expect(seen, 'lines that use a word from the machine room').toEqual({})
   })
 
-  test('Settings opens the Teach Me tab from an old Insights link, and keeps the machine room behind Advanced', async ({ page }) => {
+  test('Settings opens the Sorting view from an old Insights link, and keeps the machine room behind Advanced', async ({ page }) => {
     await page.goto('/#/settings?tab=insights')
     await expect(page.getByRole('heading', { name: 'When to ask you' })).toBeVisible()
-    await expect(page).toHaveURL(/#\/settings\?tab=teach$/)
+    await expect(page).toHaveURL(/#\/settings\/sorting$/)
 
-    await openSettingsTab(page, 'AI & Model')
+    await openSettingsView(page, 'Model')
     // Plain status first, in the app's own words.
     await expect(page.getByRole('status').filter({ hasText: /Sorting uses/ })).toContainText(/through Ollama on your computer/)
     await expect(page.getByRole('heading', { name: 'Matching similar payments' })).toHaveCount(0)
@@ -217,7 +225,7 @@ test.describe('J1 first run', () => {
 
   test('Advanced says how many payments are ready to match, and Update now gets the rest ready', async ({ page, app }) => {
     await app.loadDemo()
-    await openSettingsTab(page, 'AI & Model')
+    await openSettingsView(page, 'Model')
     await page.getByRole('button', { name: 'Advanced' }).click()
     const line = page.getByText(/\d+ of \d+ payments? ready to match/)
     await expect(line).toBeVisible()

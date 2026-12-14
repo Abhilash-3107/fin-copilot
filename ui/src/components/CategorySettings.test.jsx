@@ -31,7 +31,7 @@ describe('CategorySettings when a reload fails after a change', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     failing = true
-    fireEvent.click(screen.getAllByTitle('Merge into another subcategory')[0])
+    fireEvent.click(screen.getAllByRole('button', { name: /^Merge .* into another subcategory$/ })[0])
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'rest' } })
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent("Couldn't load your categories.")
@@ -39,5 +39,37 @@ describe('CategorySettings when a reload fails after a change', () => {
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+})
+
+describe('CategorySettings controls', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockApi.get.mockImplementation(path => Promise.resolve(path === '/categories' ? CATS : { duplicates: [], orphans: [] }))
+    mockApi.post.mockResolvedValue({})
+    mockApi.patch.mockResolvedValue({})
+  })
+
+  it('names every subcategory action and shows it without a hover, so a keyboard or a touch screen can reach it', async () => {
+    render(<CategorySettings />)
+    await screen.findByText('Cafes')
+    // Not hidden until hovered: nothing in the row carries an opacity of zero.
+    const rename = screen.getByRole('button', { name: 'Rename Cafes' })
+    expect(rename.className).not.toMatch(/opacity-0/)
+    expect(rename.parentElement.className).not.toMatch(/opacity-0/)
+    expect(screen.getByRole('button', { name: 'Merge Cafes into another subcategory' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add a subcategory to Food' })).toBeInTheDocument()
+  })
+
+  it('renames in place with a named field and named save and cancel buttons, and Escape cancels', async () => {
+    render(<CategorySettings />)
+    await screen.findByText('Cafes')
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Cafes' }))
+    const field = screen.getByRole('textbox', { name: 'New name for Cafes' })
+    expect(field).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Save name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel rename' })).toBeInTheDocument()
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.queryByRole('textbox', { name: 'New name for Cafes' })).not.toBeInTheDocument()
   })
 })

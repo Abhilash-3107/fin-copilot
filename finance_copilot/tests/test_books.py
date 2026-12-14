@@ -65,7 +65,7 @@ def _grid(conn):
 
 
 def test_a_ledger_with_no_statements_has_no_grid(conn):
-    assert books(conn) == {"months": [], "accounts": [], "transfers": []}
+    assert books(conn) == {"months": [], "month_states": {}, "accounts": [], "transfers": []}
 
 
 def test_one_row_per_account_one_column_per_month_oldest_first(conn, two):

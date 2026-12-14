@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { useLocation } from 'react-router-dom'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { Routes, Route, Link, useLocation } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
 const { mockApi } = vi.hoisted(() => ({
@@ -23,16 +23,22 @@ function Where() {
   return <p data-testid="where">{pathname + search}</p>
 }
 
-function renderSettings(entry = '/settings') {
+function renderSettings(entry = '/settings/model') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <PrivacyProvider>
-        <Settings />
+        <Routes>
+          <Route path="settings/:view?" element={<Settings />} />
+          <Route path="*" element={<p>elsewhere</p>} />
+        </Routes>
       </PrivacyProvider>
+      <Link to="/settings">Settings entry</Link>
       <Where />
     </MemoryRouter>
   )
 }
+
+const settingsNav = () => screen.getByRole('navigation', { name: 'Settings' })
 
 describe('Settings', () => {
   beforeEach(() => {
@@ -47,44 +53,83 @@ describe('Settings', () => {
     mockApi.put.mockResolvedValue({ dev_mode: false, confidence_threshold: 0.7 })
   })
 
-  it('renders tabs and defaults to General', async () => {
-    renderSettings()
-    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /General/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /AI & Model/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Teach Me/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Insights/ })).not.toBeInTheDocument()
+  it('lists the six views as links, not tabs, with the current one marked', async () => {
+    renderSettings('/settings/rules')
+    const links = within(settingsNav()).getAllByRole('link')
+    expect(links.map(l => [l.textContent, l.getAttribute('href')])).toEqual([
+      ['Model', '/settings/model'],
+      ['Sorting', '/settings/sorting'],
+      ['Categories', '/settings/categories'],
+      ['Rules', '/settings/rules'],
+      ['Data', '/settings/data'],
+      ['Developer', '/settings/developer'],
+    ])
+    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, null, 'page', null, null])
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    await screen.findByRole('heading', { name: 'Remembered payees' })
   })
 
-  it('shows when to ask you, as a slider, on the Teach Me tab', async () => {
-    renderSettings()
-    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /Teach Me/ }))
-    expect(screen.getByText('When to ask you')).toBeInTheDocument()
+  it('shows the developer switch on the Developer view', async () => {
+    renderSettings('/settings/developer')
+    expect(await screen.findByText('Developer mode')).toBeInTheDocument()
+    expect(screen.queryByText('AI model')).not.toBeInTheDocument()
+  })
+
+  it('shows when to ask you, as a slider, on the Sorting view', async () => {
+    renderSettings('/settings/sorting')
+    expect(await screen.findByText('When to ask you')).toBeInTheDocument()
     expect(screen.getByRole('slider')).toBeInTheDocument()
-    // Default 85% shown.
     expect(screen.getByText('85% sure')).toBeInTheDocument()
-    expect(screen.getByTestId('where')).toHaveTextContent('/settings?tab=teach')
+    expect(screen.getByText(/in To sort/)).toBeInTheDocument()
   })
 
   it('words the slider and the unsaved hint for a person, with no preview outside developer mode', async () => {
-    renderSettings('/settings?tab=teach')
+    renderSettings('/settings/sorting')
     const slider = await screen.findByRole('slider', { name: 'Ask you about guesses less sure than this' })
     fireEvent.change(slider, { target: { value: '0.7' } })
     expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
     expect(screen.queryByText(/Preview below/)).not.toBeInTheDocument()
   })
 
-  it('still opens the tab from an old ?tab=insights link, and rewrites the address', async () => {
-    renderSettings('/settings?tab=insights')
-    expect(await screen.findByText('When to ask you')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings?tab=teach'))
+  it('keeps an unsaved slider draft when you look at another view and come back', async () => {
+    renderSettings('/settings/sorting')
+    const slider = await screen.findByRole('slider')
+    fireEvent.change(slider, { target: { value: '0.7' } })
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Rules' }))
+    await screen.findByRole('heading', { name: 'Remembered payees' })
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Sorting' }))
+    expect(await screen.findByText('70% sure')).toBeInTheDocument()
+    expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
   })
 
-  it('loads the BYOM form on the AI & Model tab', async () => {
+  it('keeps the draft when the Settings entry of the menu is followed from a view', async () => {
+    renderSettings('/settings/sorting')
+    fireEvent.change(await screen.findByRole('slider'), { target: { value: '0.7' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Settings entry' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/model'))
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Sorting' }))
+    expect(await screen.findByText('70% sure')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['/settings', '/settings/model'],
+    ['/settings?tab=ai', '/settings/model'],
+    ['/settings?tab=general', '/settings/developer'],
+    ['/settings?tab=teach', '/settings/sorting'],
+    ['/settings?tab=insights', '/settings/sorting'],
+    ['/settings/nope', '/settings/model'],
+  ])('%s opens %s', async (from, to) => {
+    renderSettings(from)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(to))
+  })
+
+  it('names the tab for the view: "<View> - Settings"', async () => {
+    renderSettings('/settings/rules')
+    await waitFor(() => expect(document.title).toBe('Rules - Settings - Finance Copilot'))
+  })
+
+  it('loads the BYOM form on the Model view', async () => {
     renderSettings()
-    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /AI & Model/ }))
     await waitFor(() => expect(screen.getByText('AI model')).toBeInTheDocument())
     // The machinery sits behind Advanced: Ollama is only the AI provider until it opens.
     expect(screen.getAllByText('Ollama')).toHaveLength(1)
@@ -109,9 +154,7 @@ describe('Settings', () => {
       ])
       return Promise.resolve([])
     })
-    renderSettings()
-    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /Rules/ }))
+    renderSettings('/settings/rules')
     await waitFor(() => expect(screen.getByText('Ravi Kumar')).toBeInTheDocument())
     expect(screen.getAllByText('money in')).toHaveLength(1)
     // One name for this list, and the count reads as a sentence.
@@ -122,27 +165,15 @@ describe('Settings', () => {
     expect(screen.queryByText('RAVI KUMAR')).not.toBeInTheDocument()
     expect(screen.queryByText('PRACTO TECHNOLO')).not.toBeInTheDocument()
     // The link filters by payee, not by the typed merchant name.
-    expect(screen.getByRole('link', { name: 'Practo' })).toHaveAttribute('href', '/transactions?payee_key=PRACTO+TECHNOLO')
+    expect(screen.getByRole('link', { name: 'Practo' })).toHaveAttribute('href', '/ledger?payee_key=PRACTO+TECHNOLO')
   })
 
-  it('opens the tab named in the URL, so a link or a reload lands where it should', async () => {
-    renderSettings('/settings?tab=ai')
-    await waitFor(() => expect(screen.getByText('AI model')).toBeInTheDocument())
-    expect(screen.queryByText('Developer mode')).not.toBeInTheDocument()
-  })
-
-  it('writes the tab into the URL when you pick one, and leaves General bare', async () => {
+  it('writes the view into the path when you pick one', async () => {
     renderSettings()
-    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /Data/ }))
-    expect(screen.getByTestId('where')).toHaveTextContent('/settings?tab=data')
-    fireEvent.click(screen.getByRole('button', { name: /General/ }))
-    expect(screen.getByTestId('where').textContent).toBe('/settings')
-  })
-
-  it('falls back to General for a tab that does not exist', async () => {
-    renderSettings('/settings?tab=nope')
-    await waitFor(() => expect(screen.getByText('Developer mode')).toBeInTheDocument())
+    await screen.findByText('AI model')
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Data' }))
+    expect(screen.getByTestId('where').textContent).toBe('/settings/data')
+    expect(within(settingsNav()).getByRole('link', { name: 'Data' })).toHaveAttribute('aria-current', 'page')
   })
 })
 
@@ -162,7 +193,7 @@ describe('Settings when the API fails', () => {
   it('says the settings could not load instead of showing defaults, and recovers on Retry', async () => {
     let failing = true
     mockApi.get.mockImplementation(path => (failing && path === '/config' ? down() : baseGet(path)))
-    renderSettings()
+    renderSettings('/settings/developer')
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your settings.")
     expect(screen.queryByText('Developer mode')).not.toBeInTheDocument()
     failing = false
@@ -171,18 +202,18 @@ describe('Settings when the API fails', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('keeps the other tabs usable when only the settings failed', async () => {
+  it('keeps the other views usable when only the settings failed', async () => {
     mockApi.get.mockImplementation(path => (path === '/config' ? down() : baseGet(path)))
-    renderSettings('/settings?tab=ai')
+    renderSettings('/settings/model')
     expect(await screen.findByText('AI model')).toBeInTheDocument()
   })
 
-  it('names each failed block on the Rules tab and never shows its empty text', async () => {
+  it('names each failed block on the Rules view and never shows its empty text', async () => {
     let failing = true
     mockApi.get.mockImplementation(path => (
       failing && ['/rules', '/policies', '/annotations/learned-rules'].includes(path) ? down() : baseGet(path)
     ))
-    renderSettings('/settings?tab=rules')
+    renderSettings('/settings/rules')
     await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(3))
     const text = screen.getAllByRole('alert').map(a => a.textContent).join(' ')
     expect(text).toContain("Couldn't load your rules.")
@@ -199,7 +230,7 @@ describe('Settings when the API fails', () => {
   it('says the categories could not load', async () => {
     let failing = true
     mockApi.get.mockImplementation(path => (failing && path.startsWith('/categories') ? down() : baseGet(path)))
-    renderSettings('/settings?tab=categories')
+    renderSettings('/settings/categories')
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your categories.")
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -209,7 +240,7 @@ describe('Settings when the API fails', () => {
   it('says the model settings could not load instead of loading forever', async () => {
     let failing = true
     mockApi.get.mockImplementation(path => (failing && path === '/config/llm' ? down() : baseGet(path)))
-    renderSettings('/settings?tab=ai')
+    renderSettings('/settings/model')
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your model settings.")
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     failing = false
