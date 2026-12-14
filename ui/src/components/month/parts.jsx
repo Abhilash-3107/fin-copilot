@@ -272,9 +272,9 @@ export function SpokenFor({ recurring, summary, month, over = false, limit = 5, 
           No monthly commitments spotted yet. They show up after a few months of statements.
         </p>
       ) : (
-        <ul className={cx('flex-1', all && 'lg:grid lg:grid-cols-2 lg:content-start lg:gap-x-px lg:bg-rule')}>
+        <ul className={cx('flex-1', all && 'lg:grid lg:grid-cols-2 lg:content-start')}>
           {shown.map(r => (
-            <li key={r.name} className={cx('border-t border-rule', all && 'bg-surface')}>
+            <li key={r.name} className={cx('border-t border-rule', all && 'lg:odd:border-r')}>
               <Link
                 to={txnFilterPath({ payeeKeys: r.keys, month })}
                 state={{ payeeName: r.name }}
