@@ -64,6 +64,30 @@ function upiMetaOnlyLosesSampleNotes(before, after) {
   return problems
 }
 
+/**
+ * Money Map lists ten top payees where 0.3.0 listed eight. A payee may be added to a month's list only
+ * when the old list was full (exactly eight rows), the new one holds at most ten, and the added payee
+ * paid no more than the old list's eighth row: it is a ninth or tenth place, not a payee that should
+ * have ranked higher.
+ */
+function topPayeesOnlyGrowAtTheTail(before, after) {
+  const problems = []
+  for (const [month, now] of Object.entries(after.figures.months)) {
+    const was = before.figures.months[month]?.topPayees
+    if (!was) continue
+    const known = new Set(was.map((p) => p.name))
+    const added = now.topPayees.filter((p) => !known.has(p.name))
+    if (added.length === 0) continue
+    if (was.length !== 8) problems.push(`${month}: ${added.map((p) => p.name).join(', ')} added to a list of ${was.length} top payees (only a list of 8 grows)`)
+    if (now.topPayees.length > 10) problems.push(`${month}: ${now.topPayees.length} top payees after, at most 10 allowed`)
+    const eighth = was.at(7)?.total
+    for (const p of added) {
+      if (eighth !== undefined && p.total > eighth) problems.push(`${month}: ${p.name} added with ${p.total}, more than the eighth top payee's ${eighth}`)
+    }
+  }
+  return problems
+}
+
 /** Unsorted only widened (a payment with no label now counts), so it cannot shrink. */
 function unsortedOnlyGrows(before, after) {
   const problems = []
@@ -676,6 +700,7 @@ function keptTrendAgreesWithTheVerdict(before, after) {
 export function checkFigureInvariants(before, after) {
   return [
     ...unsortedOnlyGrows(before, after),
+    ...topPayeesOnlyGrowAtTheTail(before, after),
     ...figuresAgreeWithEachOther(before, after),
     ...comparisonsAreHonest(before, after),
     ...queueOnlyGainsUnsortedPayments(before, after),
@@ -731,6 +756,7 @@ export function checkInvariants(before, after) {
     ...categoryIdsNameTheirLabel(before, after),
     ...upiMetaOnlyLosesSampleNotes(before, after),
     ...unsortedOnlyGrows(before, after),
+    ...topPayeesOnlyGrowAtTheTail(before, after),
     ...unsortedMoneyInLeavesRefundsAndPaybacks(before, after),
     ...figuresAgreeWithEachOther(before, after),
     ...comparisonsAreHonest(before, after),

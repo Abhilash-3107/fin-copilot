@@ -990,25 +990,42 @@ test('the list for this release is built of exact paths and a reason', () => {
 // Money Map lists ten top payees where 0.3.0 listed eight: the ninth and tenth are declared as added,
 // and nothing else about a top payee may differ.
 const releaseFile = JSON.parse(readFileSync(new URL('./expected-changes.json', import.meta.url), 'utf8'))
-const topPayeeProblems = (damage) => {
+const eight = () => Array.from({ length: 8 }, (_, i) => ({ name: `Payee ${i + 1}`, total: 900 - i * 100, count: 2 }))
+const topPayeeProblems = (damage, { start = eight } = {}) => {
   const before = ledgerOfStatements()
+  before.figures.months['2026-10'].topPayees = start()
   const after = structuredClone(before)
   damage(after.figures.months['2026-10'].topPayees)
-  return compareSnapshots(before, after, releaseFile, { planted: { ids: { person: 'p1' }, typedMerchant: null }, ledger: 'sample' }).problems.filter((p) => /topPayees/.test(p))
+  return compareSnapshots(before, after, releaseFile, { planted: { ids: { person: 'p1' }, typedMerchant: null }, ledger: 'sample' }).problems.filter((p) => /topPayees|top payee/.test(p))
 }
 
-test('the ninth and tenth top payees of a month are declared, and cause no problem', () => {
-  assert.deepEqual(topPayeeProblems((rows) => rows.push({ name: 'Ninth', total: 5, count: 1 }, { name: 'Tenth', total: 4, count: 1 })), [])
+test('the ninth and tenth top payees of a full list of eight are declared, and cause no problem', () => {
+  assert.deepEqual(topPayeeProblems((rows) => rows.push({ name: 'Ninth', total: 100, count: 1 }, { name: 'Tenth', total: 100, count: 1 })), [])
+})
+
+test('a payee added to a list that was not full fails the comparison', () => {
+  const problems = topPayeeProblems((rows) => rows.push({ name: 'Extra', total: 1, count: 1 }), { start: () => eight().slice(0, 5) })
+  assert.ok(problems.some((p) => /added to a list of 5 top payees/.test(p)), problems.join('\n'))
+})
+
+test('an eleventh top payee fails the comparison', () => {
+  const problems = topPayeeProblems((rows) => rows.push(...['A', 'B', 'C'].map((name) => ({ name, total: 50, count: 1 }))))
+  assert.ok(problems.some((p) => /11 top payees after/.test(p)), problems.join('\n'))
+})
+
+test('an added payee that paid more than the eighth fails the comparison', () => {
+  const problems = topPayeeProblems((rows) => rows.push({ name: 'Big', total: 5000, count: 1 }))
+  assert.ok(problems.some((p) => /Big added with 5000, more than the eighth top payee's 200/.test(p)), problems.join('\n'))
 })
 
 test("a top payee's amount moving by a paisa fails the comparison", () => {
   const problems = topPayeeProblems((rows) => { rows[0].total += 0.01 })
-  assert.ok(problems.some((p) => /unexpected derived change: months\.2026-10\.topPayees\[Zomato\]\.total/.test(p)), problems.join('\n'))
+  assert.ok(problems.some((p) => /unexpected derived change: months\.2026-10\.topPayees\[Payee 1\]\.total/.test(p)), problems.join('\n'))
 })
 
 test('a top payee that vanishes, or a count that changes, fails the comparison', () => {
-  assert.ok(topPayeeProblems((rows) => rows.pop()).some((p) => /topPayees\[Rent\]: removed/.test(p)))
-  assert.ok(topPayeeProblems((rows) => { rows[1].count = 2 }).some((p) => /topPayees\[Rent\]\.count/.test(p)))
+  assert.ok(topPayeeProblems((rows) => rows.splice(1, 1)).some((p) => /topPayees\[Payee 2\]: removed/.test(p)))
+  assert.ok(topPayeeProblems((rows) => { rows[1].count = 3 }).some((p) => /topPayees\[Payee 2\]\.count/.test(p)))
 })
 
 // The checks that read only the upgraded ledger: a fact that comes through the upgrade unchanged can
