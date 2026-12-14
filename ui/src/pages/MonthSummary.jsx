@@ -108,7 +108,7 @@ export default function MonthSummary() {
               ))}
               {figures.breakdown.extras.map(e => (
                 <li key={e.key} className={`${LINE} text-muted`} data-row="extra">
-                  <span>{e.label}</span><Amount value={e.total} decimals={0} />
+                  <span>{e.label} <span className="text-xs">× {e.count}</span></span><Amount value={e.total} decimals={0} />
                 </li>
               ))}
               <li className={`${LINE} border-t border-border font-medium`} data-row="total">
