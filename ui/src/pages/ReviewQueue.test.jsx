@@ -192,6 +192,18 @@ describe('the sort card', () => {
     expect(skip.parentElement.querySelector('.flex-1')).toBeNull()
   })
 
+  it('lets a narrow card drop the Skip and Undo words and keep their names and keys', async () => {
+    stubGet([makeCard()])
+    await renderQueue()
+    const card = screen.getByRole('group', { name: /Payment to SWIGGY/ })
+    expect(card).toHaveClass('@container')
+    for (const name of ['Skip', 'Undo']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveAttribute('aria-label', name)
+      expect(within(button).getByText(name)).toHaveClass('@max-[30rem]:sr-only')
+    }
+  })
+
   it('hides the keyboard legend below 1024px', async () => {
     stubGet([makeCard()])
     await renderQueue()

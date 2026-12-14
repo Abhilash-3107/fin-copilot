@@ -51,7 +51,7 @@ export default function SortCard({
       tabIndex={-1}
       role="group"
       aria-label={`Payment to ${payeeName(item)}`}
-      className="relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-panel border border-border bg-surface focus:outline-none"
+      className="@container relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-panel border border-border bg-surface focus:outline-none"
     >
       {progress && (
         <div
@@ -212,11 +212,11 @@ export default function SortCard({
                 {saving ? 'Saving…' : 'Confirm'} <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd>
               </Button>
             )}
-            <Button icon={SkipForward} onClick={onSkip}>
-              Skip <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
+            <Button icon={SkipForward} onClick={onSkip} aria-label="Skip">
+              <span className="@max-[30rem]:sr-only">Skip</span> <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
             </Button>
-            <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo} className={NAV_OFF}>
-              <span className="max-sm:sr-only">Undo</span> <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
+            <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo} className={NAV_OFF} aria-label="Undo">
+              <span className="@max-[30rem]:sr-only">Undo</span> <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
             </Button>
           </div>
         </>
