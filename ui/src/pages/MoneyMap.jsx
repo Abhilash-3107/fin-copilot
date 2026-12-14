@@ -6,7 +6,7 @@ import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import PeriodPicker from '../components/PeriodPicker.jsx'
 import Amount from '../components/Amount.jsx'
 import PaceChart from '../components/month/PaceChart.jsx'
-import { KeptTrend, TopPayees, WhereItWent } from '../components/month/parts.jsx'
+import { KeptTrend, SpokenFor, TopPayees, WhereItWent } from '../components/month/parts.jsx'
 import { EmptyState, InlineError, Page, PageHeader, Section, Skeleton } from '../components/ui'
 import { comparisonLabel } from '../lib/period.js'
 import { monthTitle, nb, MONTH_PATTERN } from '../lib/months.js'
@@ -66,7 +66,8 @@ export default function MoneyMap() {
       ) : (
         <>
           {/* One column on a phone, in this order. From 1024px two rows of two cards that share their
-              bottom edges: every category beside the payees, the pace beside Kept each month. */}
+              bottom edges: every category beside the payees, the pace beside Kept each month. Then the
+              monthly commitments across the full width, their rows in two columns. */}
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[3fr_2fr]">
             <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={data.month} fill />
             <TopPayees payees={data.merchants ?? []} month={data.month} fill />
@@ -81,6 +82,9 @@ export default function MoneyMap() {
               trend={data.kept_trend} month={data.month}
               closedMonths={new Set(Object.entries(monthStates.states).filter(([, s]) => s === 'closed').map(([m]) => m))}
             />
+            <div className="lg:col-span-2">
+              <SpokenFor recurring={figures.recurring} summary={figures.recurring_summary} month={data.month} over={figures.period?.partial === false} all />
+            </div>
           </div>
         </>
       )}
