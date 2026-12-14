@@ -974,7 +974,7 @@ export default function ReviewQueue() {
       {propagateDialog}
       <PageHeader
         title="To sort"
-        subtitle={`${count(total, 'payment')} from ${count(payees, 'payee')}. ${handled} done this session.${waiting > queue.length ? ` Showing the first ${queue.length} of ${waiting} waiting.` : ''}`}
+        subtitle={`${count(total, 'payment')} from ${count(payees, 'payee')}. ${handled - stats.skipped} done this session.${waiting > queue.length ? ` Showing the first ${queue.length} of ${waiting} waiting.` : ''}`}
         actions={!sideBySide && (
           <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
         )}

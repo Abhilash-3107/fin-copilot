@@ -430,6 +430,24 @@ describe('ReviewQueue keyboard shortcuts', () => {
     expect(mockApi.post).not.toHaveBeenCalledWith('/annotations/10/confirm', { category: 'Food' })
   })
 
+  it('does not count a skipped payment as done this session', async () => {
+    stubGet([makeCard(), uber()])
+    await renderQueue()
+
+    key('s')
+
+    await heading('UBER')
+    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
+    expect(screen.queryByText(/1 done this session/)).toBeNull()
+  })
+
+  it('writes the position short on a phone and in full from sm up', async () => {
+    stubGet([makeCard(), uber()])
+    await renderQueue()
+    expect(screen.getByText('Payment 1 of 2')).toHaveClass('max-sm:hidden')
+    expect(screen.getByText('1 of 2')).toHaveClass('sm:hidden')
+  })
+
   it('ignores a held key, so one press cannot skip a whole queue', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
