@@ -127,6 +127,49 @@ test.describe('J7 narrow screens', () => {
     await expectAmounts(page.getByRole('group', { name: /^Payment (to|from) / }), 'the card')
   })
 
+  // An amount in the queue is one line at every width, even a lakh or more: it never breaks at a comma.
+  for (const width of [1024, 1440, 390]) {
+    test(`no amount in the To sort queue wraps at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/sort')
+      const card = page.getByRole('group', { name: /^Payment (to|from) / })
+      await expect(card).toBeVisible()
+      let panel = page.getByRole('complementary', { name: 'Queue' })
+      if (width < 1024) {
+        await page.getByRole('button', { name: 'Queue' }).click()
+        panel = page.getByRole('dialog')
+      }
+      const list = panel.getByRole('list', { name: 'Payments in this session' })
+      await expect(list.getByRole('button').first()).toBeVisible()
+      const wrapped = await list.getByRole('button').evaluateAll((buttons) => buttons.flatMap((b) => {
+        const el = [...b.querySelectorAll('span')].reverse().find((n) => /₹/.test(n.textContent) && !n.querySelector('span'))
+        if (!el) return []
+        const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || el.getBoundingClientRect().height
+        const box = el.getBoundingClientRect()
+        const row = b.getBoundingClientRect()
+        return box.height > lineHeight * 1.2 || box.right > row.right + 0.5 ? [el.textContent] : []
+      }))
+      expect(wrapped, 'queue amounts that wrap or leave their row').toEqual([])
+    })
+  }
+
+  for (const width of [1024, 1100]) {
+    test(`every button of the To sort card sits inside the card at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/sort')
+      const card = page.getByRole('group', { name: /^Payment (to|from) / })
+      await expect(card.getByRole('button', { name: /^Undo/ })).toBeVisible()
+      const outside = await card.evaluate((root) => {
+        const frame = root.getBoundingClientRect()
+        return [...root.querySelectorAll('button')].filter((b) => b.getClientRects().length > 0).flatMap((b) => {
+          const box = b.getBoundingClientRect()
+          return box.left < frame.left - 0.5 || box.right > frame.right + 0.5 ? [`${b.getAttribute('aria-label') || b.textContent.trim()} ${Math.round(box.left)}-${Math.round(box.right)} vs ${Math.round(frame.left)}-${Math.round(frame.right)}`] : []
+        })
+      })
+      expect(outside, 'buttons past the card edge').toEqual([])
+    })
+  }
+
   test('Groups shows the amounts of a group and of each payment in it', async ({ page }) => {
     await open(page, '/people/groups')
     const group = page.getByRole('button', { name: /^Expand/ }).first()

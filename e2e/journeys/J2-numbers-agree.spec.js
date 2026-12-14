@@ -121,7 +121,7 @@ test.describe('J2 numbers agree', () => {
     await open(page, '/month')
     const { rows, card } = await commitments(page)
     expect(rows.length).toBeGreaterThan(0)
-    for (const item of await card.locator(':scope > ul > li').filter({ has: page.getByRole('link') }).all()) {
+    for (const item of await card.locator(':scope > ul > li').filter({ has: page.locator('[data-row="commitment"]') }).all()) {
       await expect(item).toContainText(/Paid \d{1,2}\s[A-Z][a-z]{2}|Still to come, around the \d+(st|nd|rd|th)|\d+ of \d+ paid/)
     }
   })
@@ -154,6 +154,36 @@ test.describe('J2 numbers agree', () => {
     await expect(page).toHaveURL(/#\/ledger/)
     await waitForRows(page)
     expect(await visibleSpend(page)).toBe(row.amount)
+  })
+
+  test('the first top payee of Money Map opens a Ledger whose money out is its amount', async ({ page }) => {
+    await open(page, '/money-map')
+    const card = sectionOf(page, /^Top payees/)
+    const first = card.locator('[data-row="payee"]').first()
+    await expect(first).toBeVisible()
+    const row = await readRow(first)
+    expect(row.amount, 'an amount on the first payee row').not.toBeNull()
+    await first.click()
+
+    await expect(page).toHaveURL(/#\/ledger/)
+    await waitForRows(page)
+    expect(await visibleSpend(page)).toBe(row.amount)
+  })
+
+  test("This month's five category rows are the first five of Money Map, names and amounts", async ({ page }) => {
+    const read = async () => {
+      const rows = []
+      for (const link of await page.locator('[data-row="category"]').all()) rows.push(await readRow(link))
+      return rows
+    }
+    await open(page, '/month')
+    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
+    const onMonth = await read()
+    await open(page, '/money-map')
+    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
+    const onMap = (await read()).slice(0, 5)
+    expect(onMonth).toHaveLength(5)
+    expect(onMonth).toEqual(onMap)
   })
 
   test('the Went out tile, the strip and the API say the same', async ({ page, app }) => {
