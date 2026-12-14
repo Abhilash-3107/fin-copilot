@@ -13,12 +13,13 @@ export function Money({ value }) {
   return <Amount value={value} decimals={Number.isInteger(value) ? 0 : 2} />
 }
 
-export default function Balance({ name, balance, className }) {
+// `short` drops the name where the line already sits beside it: "owes you ₹440".
+export default function Balance({ name, balance, className, short = false }) {
   if (isSettled(balance)) return <span className={cx('text-muted', className)}>Settled</span>
   const owesYou = balance > 0
   return (
     <span className={cx('num', owesYou ? 'text-positive' : 'text-warning', className)}>
-      {owesYou ? `${name} owes you ` : `You owe ${name} `}<Money value={Math.abs(balance)} />
+      {owesYou ? `${short ? '' : `${name} `}owes you ` : `${short ? 'you owe ' : `You owe ${name} `}`}<Money value={Math.abs(balance)} />
     </span>
   )
 }

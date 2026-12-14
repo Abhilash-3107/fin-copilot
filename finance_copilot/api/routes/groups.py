@@ -24,7 +24,7 @@ from finance_copilot.db.queries.groups import (
     summarize_groups,
     update_member,
 )
-from finance_copilot.db.queries.months import refuse_closed_payments
+from finance_copilot.db.queries.months import closed_months, refuse_closed_payments
 from finance_copilot.db.queries.payee import with_payee
 
 router = APIRouter()
@@ -91,6 +91,10 @@ def get(group_id: str, conn: sqlite3.Connection = Depends(get_db)):
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
     group["members"] = with_payee(conn, list_members_for_group(conn, group_id))
+    closed = closed_months(conn)
+    for m in group["members"]:
+        # Its type and place in the group are frozen with the month; its tags are not.
+        m["locked"] = m["txn_date"][:7] in closed
     # Same rollup the list serves, so the open card's header refreshes from the
     # server after every membership change instead of keeping the list's copy.
     group["summary"] = summarize_groups(conn, [group_id]).get(group_id, empty_summary())

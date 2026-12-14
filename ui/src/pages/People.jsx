@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -36,17 +36,18 @@ function ViewSwitch() {
   )
 }
 
+// The page chrome is rendered once, so switching views keeps focus on the link that was
+// pressed; only the body below it changes. A view reports the subtitle it knows (a count).
 export default function People({ view = 'people' }) {
-  if (view === 'groups') {
-    return (
-      <Page>
-        <PageHeader title="People" documentTitle="Groups" subtitle="Payments you shared with people, and who owes whom." />
-        <ViewSwitch />
-        <Groups />
-      </Page>
-    )
-  }
-  return <PeopleList />
+  const [subtitle, setSubtitle] = useState(null)
+  const groups = view === 'groups'
+  return (
+    <Page>
+      <PageHeader title="People" documentTitle={groups ? 'Groups' : 'People'} subtitle={subtitle} />
+      <ViewSwitch />
+      {groups ? <Groups onSubtitle={setSubtitle} /> : <PeopleList onSubtitle={setSubtitle} />}
+    </Page>
+  )
 }
 
 // One person: the balance, the groups it is made of, and the all-time totals.
@@ -67,17 +68,21 @@ function PersonView({ person, onClose, onPayments }) {
                   <Link to={`/people/groups?group=${encodeURIComponent(g.group_id)}`} onClick={onClose} className="rounded-control text-ink underline underline-offset-4">
                     {g.group_name}
                   </Link>
-                  <Balance name={person.name} balance={g.net} className="text-xs" />
+                  <Balance name={person.name} balance={g.net} short className="text-xs" />
                 </li>
               ))}
             </ul>
           </section>
         )}
-        <p className="text-sm text-muted">
-          Sent <Amount value={stats.sent ?? 0} decimals={0} /> and received <Amount value={stats.received ?? 0} decimals={0} /> across{' '}
-          {count(stats.matched ?? 0, 'payment')} in your statements, all time. Context only: the balance counts just the payments you put in groups.
-        </p>
-        {(stats.matched ?? 0) > 0 && (
+        {person.tag_only ? (
+          <p className="text-sm text-muted">This name is only a tag on group payments. Add them as a person to match their payments in your statements.</p>
+        ) : (
+          <p className="text-sm text-muted">
+            Sent <Amount value={stats.sent ?? 0} decimals={0} /> and received <Amount value={stats.received ?? 0} decimals={0} /> across{' '}
+            {count(stats.matched ?? 0, 'payment')} in your statements, all time. Context only: the balance counts just the payments you put in groups.
+          </p>
+        )}
+        {!person.tag_only && (stats.matched ?? 0) > 0 && (
           <Button onClick={() => onPayments(person)}>View {count(stats.matched, 'payment')} in the ledger</Button>
         )}
       </div>
@@ -85,7 +90,7 @@ function PersonView({ person, onClose, onPayments }) {
   )
 }
 
-function PeopleList() {
+function PeopleList({ onSubtitle }) {
   const toast = useToast()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
@@ -107,6 +112,10 @@ function PeopleList() {
   ))
   const people = data ?? []
   const person = people.find(p => p.id === openPerson) ?? null
+  const total = data?.length
+  useEffect(() => {
+    onSubtitle?.(total == null ? null : count(total, 'person', 'people'))
+  }, [total, onSubtitle])
   const setPeople = update => setData(prev => update(prev ?? []))
 
   async function create(e) {
@@ -134,7 +143,8 @@ function PeopleList() {
     if (!deleteTarget) return
     try {
       await api.delete(`/people/${deleteTarget.id}`)
-      setPeople(ps => ps.filter(p => p.id !== deleteTarget.id))
+      // Their name stays on the group payments they were tagged on, so the list is asked again.
+      reload()
       toast(`Deleted "${deleteTarget.name}"`, 'info')
       setDeleteTarget(null)
     } catch (e) {
@@ -189,7 +199,7 @@ function PeopleList() {
 
   const columns = [
     { key: 'name', header: 'Name', rowHeader: true, stackRole: 'title', cell: p => (
-        <button type="button" onClick={() => setOpenPerson(p.id)} aria-label={`Open ${p.name}`} className="rounded-control text-left text-ink underline-offset-4 hover:underline">{p.name}</button>
+        <button type="button" onClick={() => setOpenPerson(p.id)} aria-label={`Open ${p.name}`} className="inline-flex items-center gap-1 rounded-control text-left text-ink underline decoration-border underline-offset-4 hover:decoration-ink">{p.name}<ChevronRight size={14} aria-hidden="true" className="text-muted" /></button>
       ),
     },
     {
@@ -197,7 +207,7 @@ function PeopleList() {
       cell: p => (
         <div>
           <Balance name={p.name} balance={p.balance} />
-          {(p.stats?.matched ?? 0) > 0 && (
+          {!p.tag_only && (p.stats?.matched ?? 0) > 0 && (
             <div className="num text-xs text-muted">
               Sent <Amount value={p.stats.sent} decimals={0} /> · Received <Amount value={p.stats.received} decimals={0} />
             </div>
@@ -207,7 +217,7 @@ function PeopleList() {
     },
     {
       key: 'payments', header: 'Payments', align: 'right',
-      cell: p => (p.stats?.matched ?? 0) > 0 ? (
+      cell: p => p.tag_only ? <span className="text-muted">-</span> : (p.stats?.matched ?? 0) > 0 ? (
         <button
           type="button"
           onClick={() => viewTransactions(p)}
@@ -220,7 +230,7 @@ function PeopleList() {
     },
     {
       key: 'upi', header: 'Statement match',
-      cell: p => editingId === p.id ? (
+      cell: p => p.tag_only ? <span className="text-muted">Tagged by name only</span> : editingId === p.id ? (
         <Input
           ref={editRef}
           value={editValue}
@@ -243,7 +253,7 @@ function PeopleList() {
     },
     {
       key: 'relationship', header: 'Relationship',
-      cell: p => (
+      cell: p => p.tag_only ? <span className="text-muted">-</span> : (
         <Select
           value={p.relationship ?? ''}
           onChange={e => commitRelationship(p, e.target.value)}
@@ -260,36 +270,29 @@ function PeopleList() {
     },
     {
       key: 'actions', header: 'Actions', align: 'right', className: 'align-middle!',
-      cell: p => <IconButton icon={Trash2} variant="danger" size="sm" label={`Delete ${p.name}`} onClick={() => setDeleteTarget(p)} />,
+      cell: p => p.tag_only ? <span className="text-muted">-</span> : <IconButton icon={Trash2} variant="danger" size="sm" label={`Delete ${p.name}`} onClick={() => setDeleteTarget(p)} />,
     },
   ]
 
   return (
-    <Page>
-      <PageHeader
-        title="People"
-        subtitle={data != null && count(people.length, 'person', 'people')}
-        actions={(
-          <Button variant="primary" icon={Plus} onClick={() => { setCreateError(''); setAddOpen(true) }}>
-            Add person
-          </Button>
-        )}
-      />
-
-      <ViewSwitch />
-
+    <>
       <p className="mb-3 max-w-prose text-sm text-muted">
         Balance counts the payments you put in groups. Sent and Received count every matching payment, all time.
       </p>
 
-      <SearchInput
-        value={search}
-        onChange={e => handleSearch(e.target.value)}
-        onClear={() => handleSearch('')}
-        aria-label="Search people"
-        placeholder="Search people…"
-        className="mb-4 max-w-sm"
-      />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <SearchInput
+          value={search}
+          onChange={e => handleSearch(e.target.value)}
+          onClear={() => handleSearch('')}
+          aria-label="Search people"
+          placeholder="Search people…"
+          className="min-w-0 max-w-sm flex-1"
+        />
+        <Button variant="primary" icon={Plus} onClick={() => { setCreateError(''); setAddOpen(true) }}>
+          Add person
+        </Button>
+      </div>
 
       {error ? (
         <InlineError what="your people" error={error} onRetry={reload} />
@@ -379,6 +382,6 @@ function PeopleList() {
         onCancel={() => setDeleteTarget(null)}
         danger
       />
-    </Page>
+    </>
   )
 }

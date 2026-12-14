@@ -6,8 +6,9 @@ import { Dialog } from './ui/Dialog.jsx'
 // With `danger` (a delete, a reset) the dialog opens on Cancel and Enter never
 // confirms from the dialog itself, so a stray Enter cannot destroy anything, and the
 // confirm button is the destructive colour.
-// Props: open, title, description, confirmLabel ('Confirm'), onConfirm, onCancel, danger.
-export default function ConfirmDialog({ open, title, description, confirmLabel = 'Confirm', onConfirm, onCancel, danger }) {
+// Props: open, title, description, confirmLabel ('Confirm'), onConfirm, onCancel, danger, error
+// (why the action was refused, shown in the dialog, which stays open and keeps its focus).
+export default function ConfirmDialog({ open, title, description, confirmLabel = 'Confirm', onConfirm, onCancel, danger, error }) {
   return (
     <Dialog
       open={open}
@@ -25,6 +26,7 @@ export default function ConfirmDialog({ open, title, description, confirmLabel =
       )}
     >
       {description && <p className="text-sm text-muted">{description}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-negative">{error}</p>}
     </Dialog>
   )
 }
