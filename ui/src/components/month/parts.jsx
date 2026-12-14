@@ -58,17 +58,19 @@ export function Finding({ verdict, vs, period, closed }) {
   const runs = !closed && period?.partial && period.covered_through
     ? ` The statements run to ${dayjs(period.covered_through).format('D MMM')}.`
     : ''
-  if (cameIn <= 0) return <>No money came in{closed ? '' : ' so far'}. Here is where it went.{runs}</>
+  // The block keeps the sentence to a measure that leaves the title row's actions beside it.
+  const Wrap = ({ children }) => <span className="block max-w-[34rem]">{children}</span>
+  if (cameIn <= 0) return <Wrap>No money came in{closed ? '' : ' so far'}. Here is where it went.{runs}</Wrap>
   if (kept < 0) {
-    return <>You spent <Amount value={Math.abs(kept)} decimals={0} className="font-bold" /> more than came in.{runs}</>
+    return <Wrap>You spent <Amount value={Math.abs(kept)} decimals={0} className="font-bold" /> more than came in.{runs}</Wrap>
   }
   return (
-    <>
+    <Wrap>
       You {closed ? 'kept' : 'have kept'} <Amount value={kept} decimals={0} className="font-bold" /> of the{' '}
       <Amount value={cameIn} decimals={0} />{' '}that came in
       {rate != null && <>, <Percent value={rate} className="font-bold" /></>}
       {against}.{runs}
-    </>
+    </Wrap>
   )
 }
 

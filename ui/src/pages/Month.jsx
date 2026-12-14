@@ -185,7 +185,7 @@ export default function Month() {
               meta={data.pace.previous && data.pace.through >= 1 && (
                 <PaceSentence pace={data.pace} month={data.month} previousMonth={data.prev_month} />
               )}
-              className="h-full"
+              className="flex h-full flex-col"
             >
               <PaceChart pace={data.pace} month={data.month} previousMonth={data.prev_month} />
             </Section>
@@ -241,7 +241,8 @@ export default function Month() {
 function PaceSentence({ pace, month, previousMonth }) {
   const through = pace.through
   const out = pace.current[through - 1] ?? 0
-  const before = pace.previous[through - 1] ?? 0
+  // A shorter previous month has no later days: its last total is where it stood.
+  const before = pace.previous[Math.min(through, pace.previous.length) - 1] ?? 0
   const diff = Math.round(before - out)
   const when = dayjs(`${month}-${String(through).padStart(2, '0')}`).format('D MMM')
   return (
