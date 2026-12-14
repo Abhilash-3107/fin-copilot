@@ -28,7 +28,7 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-ground text-ink">
+    <div data-app-shell className="flex h-dvh overflow-hidden bg-ground text-ink">
       <a
         href="#main"
         onClick={skip}

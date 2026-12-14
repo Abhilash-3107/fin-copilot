@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
-import { LEGACY_REDIRECTS, LegacyRedirects, SETTINGS_VIEWS, settingsViewForTab } from './legacyRoutes.jsx'
+import { InsightsRedirect, LEGACY_REDIRECTS, LegacyRedirects, SETTINGS_VIEWS, settingsViewForTab } from './legacyRoutes.jsx'
 
 function Where() {
   const { pathname, search, hash } = useLocation()
@@ -19,6 +19,7 @@ function renderAt(entry) {
     <MemoryRouter initialEntries={['/start', entry]} initialIndex={1}>
       <Routes>
         {LegacyRedirects()}
+        <Route path="insights" element={<InsightsRedirect />} />
         <Route path="*" element={<><Where /><Back /></>} />
       </Routes>
     </MemoryRouter>,
@@ -55,6 +56,18 @@ describe('old routes', () => {
     expect(screen.getByTestId('where').textContent).toBe('/statements')
     fireEvent.click(screen.getByRole('button', { name: 'back' }))
     expect(screen.getByTestId('where').textContent).toBe('/start')
+  })
+})
+
+describe('/insights', () => {
+  it.each([
+    ['/insights', '/month'],
+    ['/insights?month=2026-10', '/month/2026-10'],
+    ['/insights?month=2026-10&account_id=a1', '/month/2026-10'],
+    ['/insights?month=bogus', '/month'],
+  ])('%s opens %s', (from, to) => {
+    renderAt(from)
+    expect(screen.getByTestId('where').textContent).toBe(to)
   })
 })
 

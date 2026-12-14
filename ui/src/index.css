@@ -252,3 +252,19 @@ html, body {
     animation: progressIndeterminate 1.1s ease-in-out infinite;
   }
 }
+
+/* Printing the month summary: one A4 portrait page, black on white, none of the shell. The
+   page's tokens are replaced on the sheet itself, so every utility on it (text-ink, border-border)
+   prints dark on white whatever the screen theme is. */
+@page { size: A4 portrait; margin: 14mm; }
+@media print {
+  html, body { height: auto !important; background: white !important; }
+  [data-app-shell], [data-app-shell] > div { display: block !important; height: auto !important; overflow: visible !important; background: white !important; }
+  [data-app-shell] > :not(div), [data-app-shell] > div > :not(main), [data-print-hide] { display: none !important; }
+  [data-app-shell] main { overflow: visible !important; height: auto !important; background: white !important; container-type: normal !important; }
+  .print-sheet {
+    --ink: black; --muted: dimgray; --faint: dimgray; --border: gray; --rule: lightgray;
+    --surface: white; --raised: white; --positive: black; --negative: black; --warning: black; --hue: black;
+    max-width: none; padding: 0; color: black; background: white; font-size: 11pt;
+  }
+}

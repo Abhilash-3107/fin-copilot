@@ -32,3 +32,19 @@ describe('couldnt', () => {
     expect(couldnt('save', new TypeError('Failed to fetch'))).toBe("Couldn't save. Finance Copilot isn't answering.")
   })
 })
+
+describe('a write into a closed month', () => {
+  const refused = body => Object.assign(new Error('That payment is in a closed month. Reopen the month to change it.'), { status: 409, body })
+
+  it('names the month and what to do, the same words as the payment drawer', () => {
+    expect(couldnt('save', refused({ code: 'month_closed', month: '2026-10' }))).toBe("Couldn't save. October is closed. Reopen it to change this.")
+  })
+
+  it('says that month when the server could not tell which', () => {
+    expect(errorReason(refused({ code: 'month_closed' }))).toBe('That month is closed. Reopen it to change this.')
+  })
+
+  it('leaves other conflicts to the server words', () => {
+    expect(errorReason(Object.assign(new Error('Already closed.'), { status: 409, body: { code: 'already_closed' } }))).toBe('Already closed.')
+  })
+})

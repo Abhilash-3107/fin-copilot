@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Search, LayoutDashboard, List, ClipboardCheck, Layers,
-  Users, Upload, BarChart2, Settings as SettingsIcon, Receipt,
+  Users, Upload, Settings as SettingsIcon, Receipt,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -26,7 +26,6 @@ const PAGES = [
   { to: '/people', icon: Users, label: 'People' },
   { to: '/people/groups', icon: Layers, label: 'Groups' },
   { to: '/statements', icon: Upload, label: 'Statements' },
-  { to: '/insights', icon: BarChart2, label: 'Money Map' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
   ...SETTINGS_VIEWS.map(v => ({ to: `/settings/${v.id}`, icon: SettingsIcon, label: `Settings - ${v.label}` })),
 ]
