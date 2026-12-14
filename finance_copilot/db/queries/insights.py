@@ -935,21 +935,6 @@ def summarize_insights(
     ]
     categories.sort(key=lambda c: -c["net"])
 
-    deltas = []
-    if previous is not None:
-        # Uncategorized is never a shift worth naming: the unsorted figure and
-        # its own breakdown row already cover it.
-        for name in (set(current) | set(previous)) - {UNCATEGORIZED}:
-            cur_net = current.get(name, {}).get("net", 0.0)
-            prev_net = previous.get(name, {}).get("net", 0.0)
-            delta = round(cur_net - prev_net, 2)
-            if abs(delta) >= 1:
-                deltas.append({
-                    "category": name, "delta": delta,
-                    "current": cur_net, "previous": prev_net,
-                })
-        deltas.sort(key=lambda d: -abs(d["delta"]))
-
     scope, scope_params = account_scope_sql(account_id)
     latest_date = conn.execute(
         f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params
@@ -961,7 +946,6 @@ def summarize_insights(
         "month": month,
         "prev_month": prev,
         "months": months,
-        "account": _account_ref(conn, account_id),
         "period": period,
         "comparison": comparison,
         "comparison_note": comparison_note,
@@ -971,7 +955,6 @@ def summarize_insights(
             # delta is the tile minus this.
             "prev": _verdict(conn, previous_windows) if previous_windows else None,
         },
-        "what_changed": deltas[:3],
         "categories": categories,
         "breakdown": _out_breakdown(conn, start, end, current, verdict["money_out"], account_id),
         "recurring": recurring,
@@ -982,9 +965,3 @@ def summarize_insights(
     }
 
 
-def _account_ref(conn: sqlite3.Connection, account_id: str | None) -> dict | None:
-    """{id, label} of the account the figures are for, None for all accounts."""
-    if not account_id:
-        return None
-    label = account_labels(conn).get(account_id)
-    return {"id": account_id, "label": label} if label else None

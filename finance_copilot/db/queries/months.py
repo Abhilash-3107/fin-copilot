@@ -314,7 +314,7 @@ def _learned(conn: sqlite3.Connection, month: str) -> dict:
 
 # The parts of the month's insights the snapshot keeps: what the summary page reads.
 _FIGURE_KEYS = (
-    "period", "comparison", "verdict", "what_changed", "categories", "breakdown",
+    "period", "comparison", "verdict", "categories", "breakdown",
     "recurring", "recurring_summary",
 )
 
