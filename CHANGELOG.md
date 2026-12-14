@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.0rc1 - 2026-12-14
+
+A release candidate: the month close.
+A month is now something you finish.
+You add its statements, sort what is left, and close it.
+A closed month keeps a summary, and nobody changes its payments by accident.
+Run it on a copy of your ledger for a few days before 0.5.0.
+
+### What you will notice
+
+- This month replaces the Dashboard and Money Map.
+  It shows Kept, Came in, Went out and Invested, the pace of your spending against the month before, where it went, what is spoken for each month and whether it was paid, and Kept in each month.
+- Each month has a checklist, one line per account: the statements cover the month, every balance checks, every payment has a category, nothing is waiting in To sort.
+  When every line is done you can close the month, and until then the button says what is missing.
+- Closing keeps a summary of the month, which you can print (Hide amounts applies to it), and tells you which payees you sorted that now sort themselves.
+  A closed month is locked: its payments, categories, pairings and groups cannot be changed, and every screen says so in plain words.
+  Names and notes can still be edited.
+  Reopen the month to change it.
+  A statement that would add payments to a closed month is refused, naming the month.
+- People holds Groups, and every person has one balance: what they owe you less what you owe them, made of the groups they are in, which add up to it.
+  Sent and received are shown as they are, and "net" is gone.
+- The menu says what things are: This month, To sort, Ledger, People, Statements, Settings.
+  Old links and bookmarks still arrive in the right place, and Settings is split into views with their own addresses (Teach Me is now Sorting).
+- Closed months show a mark on the books grid.
+
+### Before you upgrade
+
+This release adds a migration (two tables for closed months, and the rules that lock them).
+It changes none of your existing data, but download a backup first: Settings > Data > Download backup.
+
+### Figures that change in this release
+
+None of your figures move.
+Every payment, balance, category, person, group, rule and every month's In, Out, Invested and Kept is the same as in 0.3.0.
+Two things you may look for are gone: a person's "net" (replaced by their balance) and Money Map's top payees.
+The upgrade test opens a ledger made by 0.3.0 in this release and lists each difference.
+
 ## 0.4.0 - 2026-11-30
 
 A new look, and the app now works on a tablet and a phone.

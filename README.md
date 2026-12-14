@@ -15,8 +15,8 @@ No account, no cloud, no data leaving your computer.
 >
 > On Python 3.15 the app runs with built-in embeddings off, because their runtime has no 3.15 build yet. For the full experience run `uvx --python 3.14 finance-copilot`.
 
-Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, expense groups, people tracking, and insights.
-Add AI when you want it: point Settings › AI & Model at [Ollama](https://ollama.com) or paste any OpenAI-compatible API key.
+Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, a monthly close, expense groups, people tracking, and insights.
+Add AI when you want it: point Settings › Model at [Ollama](https://ollama.com) or paste any OpenAI-compatible API key.
 
 ## Highlights
 
@@ -27,7 +27,8 @@ Add AI when you want it: point Settings › AI & Model at [Ollama](https://ollam
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **React dashboard** - Transaction management, annotation review, expense groups, and insights/charts
+- **A month you can close** - This month shows what came in, went out and was kept, the spending pace, and a checklist of what is left (statements covering the month, balances that check, every payment sorted). When it is ready you close it: the month is kept as a summary you can print, and its payments are locked until you reopen it
+- **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
 ## How the Pipeline Works
 
@@ -155,7 +156,7 @@ finance_copilot/
 
 ui/
 ├── src/
-│   ├── pages/           # Dashboard, ReviewQueue, Transactions, Upload, Groups, People, Insights
+│   ├── pages/           # Month (This month), MonthSummary, ReviewQueue (To sort), Transactions (Ledger), Upload (Statements), People, Groups, Settings
 │   ├── components/      # AnnotationPanel, CategoryPicker, TransactionTable, TagInput, ...
 │   ├── contexts/        # StatementContext, ToastContext
 │   └── lib/api.js       # HTTP client wrapper
