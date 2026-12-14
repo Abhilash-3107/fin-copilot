@@ -70,7 +70,7 @@ export default function MonthSummary() {
   const over = state.data?.checklist?.month_over?.done ?? false
 
   return (
-    <Page className="print-sheet space-y-2">
+    <Page className="print-sheet mx-auto max-w-[45rem] space-y-2 print:max-w-none">
       <div className="print:hidden">
         <Link to={`/month/${month ?? ''}`} className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink">
           <ArrowLeft size={14} aria-hidden="true" /> Back to {name || 'this month'}
