@@ -9,6 +9,7 @@ from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.groups import (
     add_member,
     create_group,
+    group_of_transaction,
     person_balances,
     settle_up_for_group,
     summarize_groups,
@@ -441,3 +442,50 @@ class TestPersonBalances:
         conn.commit()
         card = settle_up_for_group(conn, g["id"])[0]["net"]
         assert person_balances(conn)[neha]["by_group"][0]["net"] == card
+
+    def test_a_part_under_half_a_rupee_is_left_out_like_on_the_card(self, conn):
+        # The card drops a part under 0.50, so the balance, which is the sum of the shown parts, must too.
+        neha = self._person(conn, "Neha")
+        tiny, stay = create_group(conn, "Tiny"), create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 0.66, "debit")
+        _txn(conn, "t2", "2026-01-06", 880.0, "debit")
+        add_member(conn, tiny["id"], "t1", people=[neha])
+        add_member(conn, stay["id"], "t2", people=[neha])
+        conn.commit()
+        b = person_balances(conn)[neha]
+        assert b["balance"] == 440.0
+        assert [p["group_name"] for p in b["by_group"]] == ["Stay"]
+
+    def test_deleting_a_person_keeps_their_name_as_the_tag(self, conn):
+        from finance_copilot.db.queries.people import delete_person
+
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha, "Alice"])
+        conn.commit()
+        assert delete_person(conn, neha)
+        conn.commit()
+        assert person_balances(conn)["Neha"]["balance"] == 293.33
+        members = conn.execute("SELECT people FROM transaction_group_members").fetchone()[0]
+        assert "Neha" in members and neha not in members
+
+    def test_deleting_a_person_works_for_a_payment_in_a_closed_month(self, conn):
+        from finance_copilot.db.queries.people import delete_person
+
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha])
+        conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-01', '{}')")
+        conn.commit()
+        assert delete_person(conn, neha)
+        assert person_balances(conn)["Neha"]["balance"] == 440.0
+
+    def test_group_of_transaction_names_the_group_it_is_in(self, conn):
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 10.0, "debit")
+        assert group_of_transaction(conn, "t1") is None
+        add_member(conn, g["id"], "t1")
+        assert group_of_transaction(conn, "t1")["name"] == "Stay"
+        assert group_of_transaction(conn, "t1", exclude_group_id=g["id"]) is None

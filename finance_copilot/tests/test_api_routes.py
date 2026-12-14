@@ -1717,6 +1717,100 @@ class TestPeopleBalance:
         assert people["Idle"]["balance"] == 0 and people["Idle"]["balance_by_group"] == []
 
 
+class TestPeopleListKeepsEveryone:
+    def _setup(self, client, conn, month="2026-01"):
+        conn.execute(
+            "INSERT OR IGNORE INTO statements (id, bank_name, parser_version, statement_month) VALUES ('s1','test','1','2026-01')"
+        )
+        for txn_id in ("t1", "t2"):
+            conn.execute(
+                """INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description)
+                   VALUES (?, 's1', ?, 880, 'debit', 'STAY')""",
+                (txn_id, f"{month}-10"),
+            )
+        conn.commit()
+        gid = client.post("/api/groups", json={"name": "Stay"}).json()["id"]
+        return gid
+
+    def test_a_raw_name_tag_is_listed_read_only_with_its_balance(self, client_conn):
+        client, conn, _ = client_conn
+        gid = self._setup(client, conn)
+        client.post(f"/api/groups/{gid}/members", json={"transaction_id": "t1", "people": ["Alice"]})
+        rows = client.get("/api/people").json()
+        alice = next(p for p in rows if p["name"] == "Alice")
+        assert alice["tag_only"] is True and alice["balance"] == 440.0
+        assert alice["balance_by_group"][0]["group_name"] == "Stay"
+        assert [p["name"] for p in client.get("/api/people?q=ali").json()] == ["Alice"]
+        assert client.get("/api/people?q=zzz").json() == []
+
+    def test_deleting_a_tagged_person_keeps_their_balance_under_their_name(self, client_conn):
+        client, conn, _ = client_conn
+        gid = self._setup(client, conn)
+        neha = client.post("/api/people", json={"name": "Neha"}).json()["id"]
+        client.post(f"/api/groups/{gid}/members", json={"transaction_id": "t1", "people": [neha]})
+        assert client.delete(f"/api/people/{neha}").status_code == 204
+        rows = client.get("/api/people").json()
+        assert [(p["name"], p["balance"], p["tag_only"]) for p in rows] == [("Neha", 440.0, True)]
+        card = client.get(f"/api/groups/{gid}").json()["summary"]["settle_up"][0]
+        assert (card["name"], card["net"]) == ("Neha", 440.0)
+
+    def test_deleting_a_person_tagged_in_a_closed_month_still_works(self, client_conn):
+        client, conn, _ = client_conn
+        gid = self._setup(client, conn)
+        neha = client.post("/api/people", json={"name": "Neha"}).json()["id"]
+        client.post(f"/api/groups/{gid}/members", json={"transaction_id": "t1", "people": [neha]})
+        conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-01', '{}')")
+        conn.commit()
+        assert client.delete(f"/api/people/{neha}").status_code == 204
+        assert client.get("/api/people").json()[0]["balance"] == 440.0
+
+
+class TestOneGroupPerPayment:
+    def test_a_payment_already_in_another_group_is_refused_naming_it(self, client_conn):
+        client, conn, _ = client_conn
+        conn.execute("INSERT INTO statements (id, bank_name, parser_version, statement_month) VALUES ('s1','test','1','2026-01')")
+        conn.execute("""INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description)
+                        VALUES ('t1', 's1', '2026-01-10', 100, 'debit', 'X')""")
+        conn.commit()
+        a = client.post("/api/groups", json={"name": "Stay"}).json()["id"]
+        b = client.post("/api/groups", json={"name": "Cab"}).json()["id"]
+        assert client.post(f"/api/groups/{a}/members", json={"transaction_id": "t1"}).status_code == 201
+        refused = client.post(f"/api/groups/{b}/members", json={"transaction_id": "t1"})
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "That payment is already in Stay. Remove it there first."
+        assert conn.execute("SELECT COUNT(*) FROM transaction_group_members").fetchone()[0] == 1
+        # Adding it again to the same group stays harmless.
+        assert client.post(f"/api/groups/{a}/members", json={"transaction_id": "t1"}).status_code == 201
+
+
+class TestClosedMonthGroupMembers:
+    def _closed(self, client, conn):
+        conn.execute("INSERT INTO statements (id, bank_name, parser_version, statement_month) VALUES ('s1','test','1','2026-10')")
+        conn.execute("""INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description)
+                        VALUES ('t1', 's1', '2026-10-10', 100, 'debit', 'X')""")
+        conn.commit()
+        gid = client.post("/api/groups", json={"name": "Stay"}).json()["id"]
+        return gid
+
+    def test_add_retype_and_remove_name_the_month(self, client_conn):
+        client, conn, _ = client_conn
+        gid = self._closed(client, conn)
+        client.post(f"/api/groups/{gid}/members", json={"transaction_id": "t1", "txn_type": "split"})
+        conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-10', '{}')")
+        conn.commit()
+        retype = client.patch(f"/api/groups/{gid}/members/t1", json={"txn_type": "transfer"})
+        remove = client.delete(f"/api/groups/{gid}/members/t1")
+        other = client.post("/api/groups", json={"name": "Other"}).json()["id"]
+        # Tags stay editable in a closed month.
+        assert client.patch(f"/api/groups/{gid}/members/t1", json={"people": ["Alice"]}).status_code == 200
+        for r in (retype, remove):
+            assert r.status_code == 409
+            assert r.json()["detail"].startswith("October 2026 is closed. Reopen it to")
+        # A payment in a closed month cannot be added anywhere.
+        add = client.post(f"/api/groups/{other}/members", json={"transaction_id": "t1"})
+        assert add.status_code == 409 and "October 2026 is closed" in add.json()["detail"]
+
+
 class TestGroupHeaderRefresh:
     """B8: an open group's header must follow its members, from the server."""
 
