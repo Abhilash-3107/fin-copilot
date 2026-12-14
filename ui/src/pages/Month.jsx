@@ -11,11 +11,11 @@ import PeriodPicker from '../components/PeriodPicker.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import { Checklist, Finding, SpokenFor, VerdictStrip, WhereItWentTop } from '../components/month/parts.jsx'
-import { Button, Card, EmptyState, InlineError, Page, PageHeader, Pill, Section, Skeleton } from '../components/ui'
+import { Button, Card, InlineError, Page, PageHeader, Pill, Skeleton } from '../components/ui'
 import { comparisonLabel, comparisonNoteLabel, shortAccountsLabel } from '../lib/period.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { closedDay, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
+import { closedDay, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
 import { useMonthData } from '../lib/useMonthData.js'
 
 // What closing does, said before it does it.
@@ -24,22 +24,6 @@ function closeWords(name) {
 }
 function reopenWords(name) {
   return `Reopening ${name} unlocks its payments and deletes its saved summary. Closing it again writes a new one. The reopening is logged.`
-}
-
-// The panel that follows a close: what the app picked up from the month. Always on a
-// closed month, so the summary and this panel read the same later.
-function Learned({ learned, month }) {
-  return (
-    <Section title="Payees remembered this month" className="h-full">
-      <p className="text-sm text-ink" data-learned>{learnedSentence(learned)}</p>
-      {learned.names.length > 0 && (
-        <p className="mt-1 text-sm text-muted">{learned.names.join(', ')}{learned.count > learned.names.length ? ` and ${learned.count - learned.names.length} more` : ''}.</p>
-      )}
-      <p className="mt-3 text-sm">
-        <Link to={`/month/${month}/summary`} className="font-medium text-ink underline underline-offset-4">Open the {monthName(month)} summary</Link>
-      </p>
-    </Section>
-  )
 }
 
 // The button that was pressed leaves the page when the month's state changes, so focus goes to the
@@ -162,16 +146,14 @@ export default function Month() {
         <InlineError what="your month" error={insights.error} onRetry={reload} />
       ) : empty ? (
         <>
-          <EmptyState
-            title="Welcome! Let's get your money on the map."
-            description="Add a bank statement and every payment gets sorted for you."
-            action={(
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <Button as={Link} to="/statements" variant="primary">Add your first statement</Button>
-                <Button onClick={loadDemoData} loading={seedingDemo}>{seedingDemo ? 'Loading…' : 'Load demo data'}</Button>
-              </div>
-            )}
-          />
+          <Card className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+            <h2 className="text-base font-medium text-ink">Welcome! Let's get your money on the map.</h2>
+            <p className="max-w-sm text-sm text-muted">Add a bank statement and every payment gets sorted for you.</p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <Button as={Link} to="/statements" variant="primary">Add your first statement</Button>
+              <Button onClick={loadDemoData} loading={seedingDemo}>{seedingDemo ? 'Loading…' : 'Load demo data'}</Button>
+            </div>
+          </Card>
           <p className="text-center text-sm text-muted">
             No statement handy? The demo fills four months of realistic sample data. Remove it
             anytime from the banner or in Settings, under Data.
@@ -186,13 +168,9 @@ export default function Month() {
               <InlineError what="the checklist for this month" error={state.error} onRetry={state.reload} />
             </Card>
           ) : state.data ? (
-            <Checklist month={month} state={state.data} onClose={() => setConfirm('close')} closing={closing} />
+            <Checklist month={month} state={state.data} onClose={() => setConfirm('close')} closing={closing} learned={state.data.summary?.learned ?? null} />
           ) : (
             <Skeleton label="Loading the checklist…" lines={4} />
-          )}
-
-          {closedState && state.data.summary?.learned && (
-            <Learned learned={state.data.summary.learned} month={month} />
           )}
 
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">

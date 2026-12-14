@@ -8,7 +8,7 @@ import { cx } from '../ui/cx.js'
 import { tileDelta } from '../../lib/tileDelta.js'
 import { count } from '../../lib/plural.js'
 import { txnFilterPath } from '../../lib/txnLink.js'
-import { closeReason, monthName, nb, stepsDone } from '../../lib/months.js'
+import { closeReason, learnedSentence, monthName, nb, stepsDone } from '../../lib/months.js'
 
 // The accountant's double rule under the final total: a closed month's Kept carries it.
 export function KeptFigure({ value, closed }) {
@@ -31,7 +31,9 @@ export function VerdictStrip({ verdict, vs, closed }) {
         <Stat
           bare className={CELL} label="Kept" lead value={<KeptFigure value={kept} closed={closed} />}
           delta={tileDelta(verdict, 'kept')} deltaLabel={vs}
-          sub={kept_rate != null ? <><Percent value={kept_rate} /> of what came in</> : null}
+          sub={kept < 0
+            ? <><Amount value={Math.abs(kept)} decimals={0} /> more went out than came in</>
+            : kept_rate != null ? <><Percent value={kept_rate} /> of what came in</> : null}
         />
         <Stat
           bare className={CELL} label="Came in" value={<Amount value={money_in} decimals={0} />}
@@ -90,8 +92,8 @@ export const categoryLabel = name => (name === 'Uncategorized' ? NOT_SORTED : na
 // The breakdown that sums to Went out: the category rows (net of refunds and paybacks),
 // then the rows that reconcile to it, then the total, which is Went out itself.
 //
-// `fill` is for a card that sits beside a taller one: the category rows share the extra height,
-// so the two end on one edge and nothing is left blank.
+// `fill` is for a card that sits beside a taller one: the card stretches to the same height
+// (its background goes on), the rows keep their own height and sit at the top.
 export function WhereItWent({ categories, breakdown, month, fill = false }) {
   const max = Math.max(1, ...categories.map(c => Math.abs(c.net)))
   const empty = categories.length === 0 && breakdown.extras.length === 0
@@ -100,12 +102,12 @@ export function WhereItWent({ categories, breakdown, month, fill = false }) {
       {empty ? (
         <p className="px-5 pb-4 text-sm text-muted">Nothing went out this month.</p>
       ) : (
-        <ul className={fill ? 'flex flex-1 flex-col' : undefined}>
+        <ul className={fill ? 'flex-1' : undefined}>
           {categories.map(c => (
-            <li key={c.category} className={cx('border-t border-rule', fill && 'flex-1')}>
+            <li key={c.category} className="border-t border-rule">
               <Link
                 to={txnFilterPath({ category: c.category, month })}
-                className={cx(ROW, 'transition-colors duration-base hover:bg-raised', fill && 'h-full content-center')}
+                className={cx(ROW, 'transition-colors duration-base hover:bg-raised')}
                 data-row="category"
               >
                 <span className="truncate text-ink">{categoryLabel(c.category)}</span>
@@ -156,12 +158,12 @@ export function WhereItWentTop({ categories, breakdown, month }) {
       {top.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">Nothing went out this month.</p>
       ) : (
-        <ul className="flex flex-1 flex-col">
+        <ul className="flex-1">
           {top.map(c => (
-            <li key={c.category} className="flex-1 border-t border-rule">
+            <li key={c.category} className="border-t border-rule">
               <Link
                 to={txnFilterPath({ category: c.category, month })}
-                className={cx(ROW, 'h-full content-center transition-colors duration-base hover:bg-raised')}
+                className={cx(ROW, 'transition-colors duration-base hover:bg-raised')}
                 data-row="category"
               >
                 <span className="truncate text-ink">{categoryLabel(c.category)}</span>
@@ -189,13 +191,13 @@ export function TopPayees({ payees, month, fill = false }) {
       {payees.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">No payments went out this month.</p>
       ) : (
-        <ul className={fill ? 'flex flex-1 flex-col' : undefined}>
+        <ul className={fill ? 'flex-1' : undefined}>
           {payees.map(p => (
-            <li key={p.keys.join('|') || p.name} className={cx('border-t border-rule', fill && 'flex-1')}>
+            <li key={p.keys.join('|') || p.name} className="border-t border-rule">
               <Link
                 to={txnFilterPath({ payeeKeys: p.keys, month })}
                 state={{ payeeName: p.name }}
-                className={cx('flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised', fill && 'h-full items-center')}
+                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised"
                 data-row="payee"
               >
                 <span className="min-w-0">
@@ -249,11 +251,16 @@ export function commitmentStatus(c, { over = false, month = null } = {}) {
   return { paid: false, text: `Still to come, around the ${ordinal(c.usualDay)}` }
 }
 
-export function SpokenFor({ recurring, summary, month, over = false, limit = 5 }) {
+// What is still to pay comes first (largest first), then what is paid. Past `limit` rows only
+// what is unpaid is still listed in full: it is the part worth acting on. `all` lists every
+// commitment, in two columns from lg up (Money Map).
+export function SpokenFor({ recurring, summary, month, over = false, limit = 5, all = false }) {
   const rows = commitments(recurring)
-  const shown = rows.slice(0, limit)
-  const rest = rows.slice(limit)
-  const paid = rows.filter(r => commitmentStatus(r).paid).length
+    .map(r => ({ ...r, status: commitmentStatus(r, { over, month }) }))
+    .sort((a, b) => Number(a.status.paid) - Number(b.status.paid) || b.amount - a.amount)
+  const shown = all ? rows : rows.filter((r, i) => i < limit || !r.status.paid)
+  const rest = rows.filter(r => !shown.includes(r))
+  const paid = rows.filter(r => r.status.paid).length
   return (
     <Block
       title="Spoken for each month"
@@ -265,30 +272,32 @@ export function SpokenFor({ recurring, summary, month, over = false, limit = 5 }
           No monthly commitments spotted yet. They show up after a few months of statements.
         </p>
       ) : (
-        <ul className="flex-1">
-          {shown.map(r => {
-            const status = commitmentStatus(r, { over, month })
-            return (
-              <li key={r.name} className="border-t border-rule">
-                <Link
-                  to={txnFilterPath({ payeeKeys: r.keys, month })}
-                  state={{ payeeName: r.name }}
-                  className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised"
-                  data-row="commitment"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-ink">{r.name}</span>
-                    <span className={cx('block text-xs', status.paid ? 'text-muted' : 'text-warning')}>{status.text}</span>
-                  </span>
-                  <Amount value={r.amount} decimals={0} className="text-ink" />
-                </Link>
-              </li>
-            )
-          })}
+        <ul className={cx('flex-1', all && 'lg:grid lg:grid-cols-2 lg:content-start lg:gap-x-px lg:bg-rule')}>
+          {shown.map(r => (
+            <li key={r.name} className={cx('border-t border-rule', all && 'bg-surface')}>
+              <Link
+                to={txnFilterPath({ payeeKeys: r.keys, month })}
+                state={{ payeeName: r.name }}
+                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised"
+                data-row="commitment"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-ink">{r.name}</span>
+                  <span className={cx('block text-xs', r.status.paid ? 'text-muted' : 'text-warning')}>{r.status.text}</span>
+                </span>
+                <Amount value={r.amount} decimals={0} className="text-ink" />
+              </Link>
+            </li>
+          ))}
           {rest.length > 0 && (
-            <li className="flex items-baseline justify-between gap-3 border-t border-rule px-5 py-2.5 text-sm text-muted">
-              <span>and {rest.length} more</span>
-              <Amount value={rest.reduce((sum, r) => sum + r.amount, 0)} decimals={0} />
+            <li className="border-t border-rule">
+              <Link
+                to={`/money-map/${month}`}
+                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm text-muted transition-colors duration-base hover:bg-raised hover:text-ink"
+              >
+                <span className="underline underline-offset-4">and {rest.length} more</span>
+                <Amount value={rest.reduce((sum, r) => sum + r.amount, 0)} decimals={0} />
+              </Link>
             </li>
           )}
         </ul>
@@ -328,7 +337,7 @@ export function KeptTrend({ trend, month, closedMonths }) {
   const { zero, bars } = trendGeometry(rows)
   return (
     <Block title="Kept each month" className="flex h-full flex-col">
-      <ul className="flex flex-1 flex-col pb-3">
+      <ul className="flex-1 pb-3">
         {rows.map((r, i) => {
           const closed = closedMonths.has(r.month)
           const current = r.month === month
@@ -336,16 +345,17 @@ export function KeptTrend({ trend, month, closedMonths }) {
           const bar = bars[i]
           const kind = bar.negative ? 'negative' : current ? 'current' : 'positive'
           return (
-            <li key={r.month} className="grid flex-1 grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-3 border-t border-rule px-5 py-2 text-sm first:border-t-0" data-row="trend">
+            <li key={r.month} className="grid grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-3 border-t border-rule px-5 py-2 text-sm first:border-t-0" data-row="trend">
               <span className={cx('text-xs', current ? 'font-medium text-ink' : 'text-muted')}>{dayjs(`${r.month}-01`).format('MMM YYYY')}</span>
               <span aria-hidden="true" className="relative flex h-3 items-center">
-                {zero > 0 && zero < 100 && <span className="absolute inset-y-0 w-px bg-border-strong" style={{ left: `${zero}%` }} />}
+                <span data-zero className="absolute inset-y-0 w-px bg-border-strong" style={{ left: `min(${zero}%, calc(100% - 1px))` }} />
                 <span
                   data-bar={kind}
                   className={cx(
                     'absolute rounded-full',
                     closed ? 'h-2.5 border-b-[3px] border-double' : 'h-1.5',
                     kind === 'negative' && 'bg-negative border-negative',
+                    kind === 'negative' && current && 'outline outline-1 outline-offset-2 outline-hue',
                     kind === 'current' && 'bg-hue border-hue',
                     kind === 'positive' && 'bg-chart-2 border-chart-2',
                     partial && 'opacity-40',
@@ -422,7 +432,7 @@ function doneWords(checklist, month) {
 // stood at the close. Finished steps are one muted line; only what is open is shown in full,
 // each with its one action. `onClose` closes the month: the card's one primary button when
 // the month is ready, a quiet disabled one with its reason when not.
-export function Checklist({ month, state, onClose, closing = false }) {
+export function Checklist({ month, state, onClose, closing = false, learned = null }) {
   const checklist = state.checklist
   const closed = state.state === 'closed'
   const { statements, uncategorised, to_confirm: confirm, month_over: over } = checklist
@@ -450,7 +460,6 @@ export function Checklist({ month, state, onClose, closing = false }) {
                 {a.name} · {accountWords(a, month)}
               </span>
             ))}
-            action={!closed && <Button as={Link} to="/statements" size="sm">Add statements</Button>}
           />
         )}
         {!uncategorised.done && (
@@ -475,6 +484,12 @@ export function Checklist({ month, state, onClose, closing = false }) {
           />
         )}
       </div>
+      {closed && learned && (
+        <p className="border-t border-rule px-5 py-3 text-sm" data-learned-line>
+          <span className="text-ink" data-learned>{learnedSentence(learned)}</span>{' '}
+          <Link to={`/month/${month}/summary`} className="font-medium text-ink underline underline-offset-4">Open the {name} summary</Link>
+        </p>
+      )}
       {!closed && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border px-5 py-3">
           <p className="min-w-0 flex-1 text-xs text-muted" id="close-reason">
