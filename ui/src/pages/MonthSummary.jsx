@@ -101,15 +101,16 @@ export default function MonthSummary() {
                   <Moved delta={tileDelta(verdict, 'kept')} />
                 </dd>
               </div>
-              <div className={LINE}>
-                <dt>Came in</dt>
-                <dd className={FIGURE}>
-                  <span className="text-right">
+              <div>
+                <div className={LINE}>
+                  <dt>Came in</dt>
+                  <dd className={FIGURE}>
                     <Amount value={verdict.money_in} decimals={0} />
-                    <OtherInNote amount={verdict.other_in} unsorted={verdict.unsorted_in} className="text-xs text-muted" />
-                  </span>
-                  <Moved delta={tileDelta(verdict, 'money_in')} />
-                </dd>
+                    <Moved delta={tileDelta(verdict, 'money_in')} />
+                  </dd>
+                </div>
+                {/* On its own line, so it never widens the column the deltas line up in. */}
+                <OtherInNote amount={verdict.other_in} unsorted={verdict.unsorted_in} className="block text-right text-xs text-muted" />
               </div>
               <div className={LINE}>
                 <dt>Went out</dt>
@@ -164,7 +165,7 @@ export default function MonthSummary() {
           {closed && learned && (
             <Part title="Payees remembered this month">
               <p className="text-sm" data-learned>{learnedSentence(learned)}</p>
-              {learned.names.length > 0 && <p className="text-sm text-muted">{learned.names.join(', ')}</p>}
+              {learned.names.length > 0 && <p className="text-sm text-muted">{learned.names.join(', ')}{learned.count > learned.names.length ? ` and ${learned.count - learned.names.length} more` : ''}.</p>}
             </Part>
           )}
 

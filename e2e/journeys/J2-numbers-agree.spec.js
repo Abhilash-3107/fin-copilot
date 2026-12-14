@@ -121,7 +121,7 @@ test.describe('J2 numbers agree', () => {
     const { rows, card } = await commitments(page)
     expect(rows.length).toBeGreaterThan(0)
     for (const item of await card.locator(':scope > ul > li').filter({ has: page.getByRole('link') }).all()) {
-      await expect(item).toContainText(/Paid \d{1,2} [A-Z][a-z]{2}|Still to come, around the \d+(st|nd|rd|th)|\d+ of \d+ paid/)
+      await expect(item).toContainText(/Paid \d{1,2}\s[A-Z][a-z]{2}|Still to come, around the \d+(st|nd|rd|th)|\d+ of \d+ paid/)
     }
   })
 

@@ -23,6 +23,10 @@ export function MonthStatesProvider({ children }) {
   }, [])
 
   useEffect(() => { reload() }, [reload])
+  useEffect(() => {
+    window.addEventListener('fc:month-closed', reload)
+    return () => window.removeEventListener('fc:month-closed', reload)
+  }, [reload])
 
   const value = useMemo(
     () => ({ ...state, reload, isClosed: month => state.states[month] === 'closed' }),

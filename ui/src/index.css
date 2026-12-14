@@ -258,6 +258,7 @@ html, body {
    prints dark on white whatever the screen theme is. */
 @page { size: A4 portrait; margin: 14mm; }
 @media print {
+  :root { color-scheme: light; }
   html, body { height: auto !important; background: white !important; }
   [data-app-shell], [data-app-shell] > div { display: block !important; height: auto !important; overflow: visible !important; background: white !important; }
   [data-app-shell] > :not(div), [data-app-shell] > div > :not(main), [data-print-hide] { display: none !important; }
