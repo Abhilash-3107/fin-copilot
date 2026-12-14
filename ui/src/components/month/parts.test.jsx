@@ -134,4 +134,17 @@ describe('Checklist', () => {
     expect(screen.getByText('4 of 4 done: statements in, every payment has a category, every guess confirmed, October is over')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Close October' })).toBeEnabled()
   })
+
+  it('says 0 of 4 done in its title when nothing is done yet', () => {
+    const state = list({
+      statements: { done: false, accounts: ACCOUNTS },
+      uncategorised: { done: false, count: 2, amount: 700 },
+      to_confirm: { done: false, count: 3 },
+      month_over: { done: false, days_left: 9 },
+    })
+    wrap(<Checklist month="2026-10" state={state} />)
+    expect(screen.getByText('0 of 4 done')).toBeInTheDocument()
+    expect(document.querySelector('[data-done-line]')).toBeNull()
+  })
+
 })
