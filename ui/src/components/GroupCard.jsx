@@ -83,6 +83,7 @@ function AddTransactionSearch({ existingIds, onAdd }) {
 function TypeSelect({ member, onChange }) {
   return (
     <Select
+      disabled={member.locked}
       value={member.txn_type ?? ''}
       onChange={e => onChange({ txn_type: e.target.value })}
       aria-label={`Type for ${member.payee}`}
@@ -94,7 +95,7 @@ function TypeSelect({ member, onChange }) {
 }
 
 function RemoveMemberButton({ member, onRemove }) {
-  return <IconButton icon={Trash2} variant="danger" size="sm" label={`Remove ${member.payee} from group`} onClick={onRemove} />
+  return <IconButton icon={Trash2} variant="danger" size="sm" label={`Remove ${member.payee} from group`} onClick={onRemove} disabled={member.locked} />
 }
 
 // What is still owed, as the header's second line. Balances with opposite signs
@@ -143,11 +144,11 @@ function SettleUp({ settleUp, hasPeople }) {
     <div className={frame}>
       <h3 className="text-sm font-medium text-ink">Settle up</h3>
       <p className="mb-2 text-xs text-muted">This group's part of each person's balance. Their balance on People adds up every group.</p>
-      <div className="flex flex-wrap gap-2">
+      <div role="list" aria-label="Settle up" className="flex flex-wrap gap-2">
         {settleUp.map(s => {
           const owesYou = s.net > 0
           return (
-            <div key={s.person} className="flex items-center gap-2 rounded-control border border-border bg-surface px-2.5 py-1">
+            <div key={s.person} role="listitem" className="flex items-center gap-2 rounded-control border border-border bg-surface px-2.5 py-1">
               <span className="text-sm text-ink">{s.name ?? s.person}</span>
               <span className={cx('num text-sm', owesYou ? 'text-positive' : 'text-warning')}>
                 {owesYou ? 'owes you ' : 'you owe '}<Money value={Math.abs(s.net)} /> in this group
@@ -181,7 +182,7 @@ function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
             <span className="num col-span-3 row-start-2 text-xs text-muted lg:col-span-1 lg:col-start-1 lg:row-start-1 lg:pt-2 lg:text-sm">
               {dayjs(m.txn_date).format('DD MMM YY')}
             </span>
-            <span className="col-start-1 row-start-1 truncate pt-2 text-ink lg:col-start-2">{m.payee}</span>
+            <span className="col-start-1 row-start-1 truncate pt-2 text-ink lg:col-start-2">{m.payee}{m.locked && <Pill className="ml-2">Closed month</Pill>}</span>
             <span className="num col-start-2 row-start-1 whitespace-nowrap pt-2 text-right lg:col-start-3">
               <Amount value={m.amount} debitCredit={m.debit_credit} />
             </span>
@@ -224,6 +225,8 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
   const [draft, setDraft] = useState({ name: '', note: '', labels: [] })
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  // Why the last change to a payment in this group was refused, shown on the card.
+  const [actionError, setActionError] = useState('')
 
   // The open card's detail carries a fresh rollup from the server; the list's
   // copy (group.summary) only describes the group as it was when the page loaded.
@@ -310,30 +313,33 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
   }
 
   async function updateMember(txnId, patch) {
+    setActionError('')
     try {
       await api.patch(`/groups/${group.id}/members/${txnId}`, patch)
       await reload()
     } catch (e) {
-      toast(couldnt('update', e), 'error')
+      setActionError(couldnt('update it', e))
     }
   }
 
   async function removeMember(txnId) {
+    setActionError('')
     try {
       await api.delete(`/groups/${group.id}/members/${txnId}`)
       await reload()
     } catch (e) {
-      toast(couldnt('remove it from the group', e), 'error')
+      setActionError(couldnt('remove it from the group', e))
     }
   }
 
   async function addMember(txnId) {
+    setActionError('')
     try {
       await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       await reload()
       toast('Added to group', 'success')
     } catch (e) {
-      toast(couldnt('add it to the group', e), 'error')
+      setActionError(couldnt('add it to the group', e))
     }
   }
 
@@ -433,6 +439,7 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
                 <p className="px-4 py-3 text-sm text-muted">No payments yet. Search below to add some.</p>
               )}
 
+              {actionError && <p role="alert" className="border-t border-rule px-4 py-3 text-sm text-negative">{actionError}</p>}
               <AddTransactionSearch existingIds={existingIds} onAdd={addMember} />
               <SettleUp
                 settleUp={summary.settle_up}

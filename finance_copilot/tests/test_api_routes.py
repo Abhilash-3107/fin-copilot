@@ -1806,6 +1806,8 @@ class TestClosedMonthGroupMembers:
         for r in (retype, remove):
             assert r.status_code == 409
             assert r.json()["detail"].startswith("October 2026 is closed. Reopen it to")
+        members = client.get(f"/api/groups/{gid}").json()["members"]
+        assert [m["locked"] for m in members] == [True]
         # A payment in a closed month cannot be added anywhere.
         add = client.post(f"/api/groups/{other}/members", json={"transaction_id": "t1"})
         assert add.status_code == 409 and "October 2026 is closed" in add.json()["detail"]
