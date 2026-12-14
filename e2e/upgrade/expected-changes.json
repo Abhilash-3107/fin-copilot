@@ -222,7 +222,7 @@
       "kinds": [
         "added"
       ],
-      "reason": "Money Map lists ten top payees where 0.3.0 listed eight. The first eight are unchanged (any change to them fails the journey); the ninth and tenth of a month are new."
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight. The first eight are unchanged (any change to them fails the journey); the ninth and tenth of a month are new. An added payee is accepted only when the 0.3.0 list had exactly eight rows, the new list has at most ten, and the added payee paid no more than the eighth (the invariant topPayeesOnlyGrowAtTheTail)."
     }
   ]
 }
