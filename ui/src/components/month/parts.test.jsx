@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from '../../test/router.jsx'
 import { PrivacyProvider } from '../../contexts/PrivacyContext.jsx'
-import { Checklist, Finding, KeptTrend, TopPayees, WhereItWentTop, trendGeometry } from './parts.jsx'
+import { Checklist, Finding, KeptTrend, SpokenFor, TopPayees, VerdictStrip, WhereItWent, WhereItWentTop, trendGeometry } from './parts.jsx'
 
 const wrap = ui => render(<PrivacyProvider><MemoryRouter>{ui}</MemoryRouter></PrivacyProvider>)
 const text = () => document.body.textContent.replace(/\u00a0/g, ' ').replace(/\u2060/g, '')
@@ -147,4 +147,88 @@ describe('Checklist', () => {
     expect(document.querySelector('[data-done-line]')).toBeNull()
   })
 
+})
+
+const rec = (name, amount, paid_on = null, day = 5) => ({ name, amount, active: true, cadence: 'monthly', keys: [name.toUpperCase()], paid_on, usual_day: day })
+
+describe('Spoken for', () => {
+  const rows = [
+    rec('Rent', 20000, '2026-10-01'), rec('Gym', 900, '2026-10-02'), rec('Netflix', 650, '2026-10-03'),
+    rec('Phone', 500, '2026-10-04'), rec('Wifi', 400, '2026-10-05'), rec('Insurance', 3000), rec('Maid', 2000), rec('Cloud', 100),
+  ]
+  const names = () => [...document.querySelectorAll('[data-row="commitment"]')].map(r => r.textContent.split('₹')[0].replace(/(Paid|Still|Not).*$/, ''))
+
+  it('lists what is still to pay first, by amount, then what is paid', () => {
+    wrap(<SpokenFor recurring={rows} summary={{ monthly_total: 27550 }} month="2026-10" />)
+    expect(names().slice(0, 3).map(n => n.replace(/\d+ \w+$/, '').trim().split(' ')[0])).toEqual(['Insurance', 'Maid', 'Cloud'])
+  })
+
+  it('shows every unpaid commitment even past five, and links the rest to Money Map', () => {
+    const many = [...rows.slice(0, 5), ...['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7'].map((n, i) => rec(n, 100 + i))]
+    wrap(<SpokenFor recurring={many} summary={{ monthly_total: 1 }} month="2026-10" />)
+    expect(document.querySelectorAll('[data-row="commitment"]')).toHaveLength(7)
+    expect(screen.getByRole('link', { name: /and 5 more/ })).toHaveAttribute('href', '/money-map/2026-10')
+  })
+
+  it('lists every commitment, paid or not, when asked for the full list', () => {
+    wrap(<SpokenFor recurring={rows} summary={{ monthly_total: 1 }} month="2026-10" all />)
+    expect(document.querySelectorAll('[data-row="commitment"]')).toHaveLength(8)
+    expect(screen.queryByText(/and \d+ more/)).toBeNull()
+  })
+})
+
+describe('Rows keep their natural height', () => {
+  it('never stretches a row of a card that sits beside a taller one', () => {
+    const categories = [category('A', 700), category('B', 600)]
+    wrap(<>
+      <WhereItWent categories={categories} breakdown={{ total: 1300, extras: [] }} month="2026-10" fill />
+      <WhereItWentTop categories={categories} breakdown={{ total: 1300, extras: [] }} month="2026-10" />
+      <TopPayees month="2026-10" fill payees={[{ name: 'Zomato', keys: ['Z'], total: 1500, count: 3 }]} />
+      <KeptTrend trend={[{ month: '2026-01', kept: 5 }, { month: '2026-02', kept: 6 }]} month="2026-02" closedMonths={new Set()} />
+    </>)
+    for (const el of document.querySelectorAll('li')) expect(el.className).not.toMatch(/flex-1/)
+    for (const el of document.querySelectorAll('li > a')) expect(el.className).not.toMatch(/h-full/)
+  })
+})
+
+describe('Kept each month, zero line and current loss', () => {
+  it('draws the zero line even when it is at the left or the right edge', () => {
+    wrap(<KeptTrend trend={[{ month: '2026-01', kept: 5 }, { month: '2026-02', kept: 6 }]} month="2026-02" closedMonths={new Set()} />)
+    expect(document.querySelectorAll('[data-zero]')).toHaveLength(2)
+    document.body.innerHTML = ''
+    wrap(<KeptTrend trend={[{ month: '2026-01', kept: -5 }, { month: '2026-02', kept: -6 }]} month="2026-02" closedMonths={new Set()} />)
+    expect(document.querySelectorAll('[data-zero]')).toHaveLength(2)
+  })
+
+  it('keeps a current month that lost money red and marks it as the current one', () => {
+    wrap(<KeptTrend trend={[{ month: '2026-01', kept: 5 }, { month: '2026-02', kept: -6 }]} month="2026-02" closedMonths={new Set()} />)
+    const bar = document.querySelectorAll('[data-bar]')[1]
+    expect(bar.dataset.bar).toBe('negative')
+    expect(bar).toHaveClass('bg-negative', 'outline-hue')
+    expect(document.querySelectorAll('[data-bar]')[0]).not.toHaveClass('outline-hue')
+  })
+})
+
+describe('Kept tile on a month that lost money', () => {
+  it('says how much more went out than came in, with no rate', () => {
+    wrap(<VerdictStrip verdict={verdict({ kept: -21000, kept_rate: -0.21, money_in: 100000, money_out: 121000 })} vs="September" closed={false} />)
+    expect(text()).toContain('₹21,000 more went out than came in')
+    expect(text()).not.toMatch(/-21%|−21%/)
+  })
+})
+
+describe('Checklist actions and the closed month', () => {
+  it('does not repeat Add statements: the header has it', () => {
+    const state = list({ statements: { done: false, accounts: ACCOUNTS } })
+    wrap(<Checklist month="2026-10" state={state} />)
+    expect(screen.queryByRole('link', { name: 'Add statements' })).toBeNull()
+  })
+
+  it('holds what was remembered as one line with the way to the summary, when closed', () => {
+    const state = list({ to_confirm: { done: true, count: 0 } })
+    state.state = 'closed'
+    wrap(<Checklist month="2026-10" state={state} learned={{ count: 4, names: ['Swiggy', 'Rent'] }} />)
+    expect(document.querySelector('[data-learned]')).toHaveTextContent('4 payees will sort themselves from now on.')
+    expect(screen.getByRole('link', { name: 'Open the October summary' })).toHaveAttribute('href', '/month/2026-10/summary')
+  })
 })

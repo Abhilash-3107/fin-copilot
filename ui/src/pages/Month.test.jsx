@@ -166,10 +166,11 @@ describe('This month, open', () => {
     expect(screen.getByText('1 of 2 paid so far')).toBeInTheDocument()
   })
 
-  it('says how many more payees were remembered than are named', async () => {
+  it('says how many payees were remembered in one line on This month, and names them in the summary', async () => {
     monthState = CLOSED
     renderMonth()
-    expect(await screen.findByText('Swiggy, Rent and 4 more.')).toBeInTheDocument()
+    expect(await screen.findByText('6 payees will sort themselves from now on.')).toBeInTheDocument()
+    expect(screen.queryByText('Swiggy, Rent and 4 more.')).toBeNull()
     cleanup()
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('Swiggy, Rent and 4 more.')).toBeInTheDocument()
@@ -214,7 +215,6 @@ describe('This month, ready', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close October' }))
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/months/2026-10/close'))
     expect(await screen.findByText('6 payees will sort themselves from now on.')).toBeInTheDocument()
-    expect(screen.getByText('Swiggy, Rent and 4 more.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open the October summary' })).toHaveAttribute('href', '/month/2026-10/summary')
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/October is closed\. Reopen it/), 'success', expect.any(Number))
     // The page now reads the saved figures.
@@ -246,7 +246,8 @@ describe('This month, closed', () => {
     expect(document.querySelector('[data-double-rule]')).toHaveTextContent('₹49,999')
     expect(screen.queryByRole('link', { name: /Sort/ })).toBeNull()
     expect(screen.getByRole('link', { name: 'Summary' })).toHaveAttribute('href', '/month/2026-10/summary')
-    expect(screen.getByText('Payees remembered this month')).toBeInTheDocument()
+    expect(document.querySelector('[data-learned]')).not.toBeNull()
+    expect(screen.queryByText('Payees remembered this month')).toBeNull()
     expect(screen.getByText('October was closed')).toBeInTheDocument()
   })
 
