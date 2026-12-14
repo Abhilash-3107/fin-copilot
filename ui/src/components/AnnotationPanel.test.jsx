@@ -660,17 +660,17 @@ describe('AnnotationPanel as a drawer', () => {
 })
 
 describe('a payment in a closed month', () => {
-  async function renderIn(state) {
+  async function renderIn(state, { txn = TXN, groups = [] } = {}) {
     mockApi.get.mockImplementation(path => {
       if (path === '/categories') return Promise.resolve(CATEGORIES)
       if (path === '/months') return Promise.resolve({ current: '2026-02', months: [{ month: '2026-01', state }] })
-      if (path.startsWith('/groups/for-transaction')) return Promise.resolve([])
+      if (path.startsWith('/groups/for-transaction')) return Promise.resolve(groups)
       return Promise.resolve(null)
     })
     render(
       <PrivacyProvider>
         <MonthStatesProvider>
-          <AnnotationPanel txn={TXN} annotation={{ id: 'a1', category: 'Food', subcategory: null, source: 'manual' }} onClose={() => {}} onSaved={() => {}} />
+          <AnnotationPanel txn={txn} annotation={{ id: 'a1', category: 'Food', subcategory: null, source: 'manual' }} onClose={() => {}} onSaved={() => {}} />
         </MonthStatesProvider>
       </PrivacyProvider>,
     )
@@ -684,6 +684,17 @@ describe('a payment in a closed month', () => {
     expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Rename|Name/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Edit note' })).toBeEnabled()
+  })
+
+  it('locks Unpair and the group changes on a paired transfer, and leaves the groups readable', async () => {
+    const paired = { ...TXN, transfer: { transaction_id: 'p2', direction: 'to', account_label: 'SBI savings', txn_date: '2026-01-28', text: 'Moved to SBI savings' } }
+    await renderIn('closed', { txn: paired, groups: [{ id: 'g1', name: 'Goa trip' }] })
+    expect(await screen.findByRole('button', { name: 'Unpair' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Unpair' })).toHaveAccessibleDescription(/January is closed/)
+    expect(screen.getByRole('button', { name: /^Groups/ })).toBeEnabled()
+    expect(await screen.findByText('Goa trip')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove from Goa trip' })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: 'Add to group' })).toBeDisabled()
   })
 
   it('leaves everything as it was in an open month', async () => {

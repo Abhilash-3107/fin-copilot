@@ -23,7 +23,7 @@ const MAX_NOTE = 500
 
 // ─── GroupsSection ────────────────────────────────────────────────────────────
 
-function GroupsSection({ txnId }) {
+function GroupsSection({ txnId, locked = false }) {
   const toast = useToast()
   const [groups, setGroups] = useState([])
   const [loading, setLoading] = useState(true)
@@ -118,6 +118,7 @@ function GroupsSection({ txnId }) {
                   variant="danger"
                   icon={Trash2}
                   label={`Remove from ${g.name}`}
+                  disabled={locked}
                   onClick={() => removeFromGroup(g.id, g.name)}
                 />
               </div>
@@ -134,6 +135,7 @@ function GroupsSection({ txnId }) {
                 onFocus={() => search && setShowSuggestions(true)}
                 placeholder="Add to group…"
                 aria-label="Add to group"
+                disabled={locked}
                 className="pl-9"
               />
             </div>
@@ -530,8 +532,9 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
                 <span className="font-medium">{txn.transfer.text}.</span>{' '}
                 Paired with the payment on {dayjs(txn.transfer.txn_date).format('D MMM')} in {txn.transfer.account_label}.
                 Not counted as spending or income.
+                {locked && <span id="unpair-locked" className="mt-1 block text-muted">{closedMessage(month)}</span>}
               </p>
-              <Button size="sm" variant="ghost" onClick={handleUnpair} disabled={unpairing || !onUnpair}>
+              <Button size="sm" variant="ghost" onClick={handleUnpair} disabled={unpairing || !onUnpair || locked} aria-describedby={locked ? 'unpair-locked' : undefined}>
                 Unpair
               </Button>
             </div>
@@ -585,8 +588,9 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
                 <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
               </div>
 
-              <GroupsSection txnId={txn.id} />
             </fieldset>
+            {/* Outside the locked fieldset: the groups stay readable, only adding and removing are off. */}
+            <GroupsSection txnId={txn.id} locked={locked} />
           </>
         )}
       </div>

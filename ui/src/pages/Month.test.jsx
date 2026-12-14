@@ -1,12 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor, cleanup } from '@testing-library/react'
 import { Routes, Route } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
-const { mockApi, toast } = vi.hoisted(() => ({
-  mockApi: { get: vi.fn(), post: vi.fn() },
-  toast: vi.fn(),
-}))
+// The clock the person reads is India's: a stored UTC time is shown in it, not as it was written.
+const { mockApi, toast } = vi.hoisted(() => {
+  process.env.TZ = 'Asia/Kolkata'
+  return {
+    mockApi: { get: vi.fn(), post: vi.fn() },
+    toast: vi.fn(),
+  }
+})
 vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class ApiError extends Error {} }))
 vi.mock('../contexts/ToastContext.jsx', () => ({ ToastProvider: ({ children }) => children, useToast: () => toast }))
 vi.mock('react-chartjs-2', () => ({ Chart: () => <div data-testid="chart" /> }))
@@ -26,8 +30,7 @@ const FIGURES = {
   period: { month: '2026-10', start: '2026-10-01', end: '2026-10-31', covered_through: '2026-10-31', partial: false, counted: 1, short: [] },
   comparison: { month: '2026-09', start: '2026-09-01', end: '2026-09-30', uniform: true },
   verdict: VERDICT,
-  what_changed: [],
-  categories: [
+    categories: [
     { category: 'Food & Dining', gross: 15000, net: 15000, offsets: 0, count: 5, subcategories: [] },
     { category: 'Uncategorized', gross: 5000, net: 5000, offsets: 0, count: 2, subcategories: [] },
   ],
@@ -42,7 +45,7 @@ const INSIGHTS = {
   month: '2026-10', prev_month: '2026-09', months: ['2026-09', '2026-10'], comparison_note: [], unexplained: { count: 2, total: 5000 },
   ...FIGURES,
   pace: { days: 31, through: 31, current: Array.from({ length: 31 }, (_, i) => (i + 1) * 40000 / 31), previous: Array.from({ length: 30 }, (_, i) => (i + 1) * 1000) },
-  kept_trend: [{ month: '2026-09', kept: 30000, money_in: 90000 }, { month: '2026-10', kept: 50000, money_in: 100000 }],
+  kept_trend: [{ month: '2026-09', kept: 30000, money_in: 90000, partial: false }, { month: '2026-10', kept: 50000, money_in: 100000, partial: false }],
 }
 const CHECKLIST_OPEN = {
   statements: { done: true, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', from: '2026-10-01', through: '2026-10-31', balanced: true }] },
@@ -53,11 +56,11 @@ const CHECKLIST_OPEN = {
 const CHECKLIST_READY = { ...CHECKLIST_OPEN, uncategorised: { done: true, count: 0, amount: 0 }, to_confirm: { done: true, count: 0 } }
 const state = (kind, extra = {}) => ({
   month: '2026-10', state: kind, checklist: kind === 'ready' || kind === 'closed' ? CHECKLIST_READY : CHECKLIST_OPEN,
-  closed_at: kind === 'closed' ? '2026-12-03T09:00:00' : null, events: [], ...extra,
+  closed_at: kind === 'closed' ? '2026-12-03 20:00:00' : null, events: [], ...extra,
 })
 const CLOSED = state('closed', {
   summary: { version: 1, month: '2026-10', figures: { ...FIGURES, verdict: { ...VERDICT, kept: 49999 } }, checklist: CHECKLIST_READY, learned: { count: 6, names: ['Swiggy', 'Rent'] } },
-  events: [{ month: '2026-10', event: 'close', at: '2026-12-03T09:00:00' }],
+  events: [{ month: '2026-10', event: 'close', at: '2026-12-03 20:00:00' }],
 })
 
 let monthState
@@ -139,8 +142,40 @@ describe('This month, open', () => {
     renderMonth()
     await screen.findByText('Spoken for each month')
     expect(screen.getByText('Paid 3 Oct')).toBeInTheDocument()
-    expect(screen.getByText('Still to come, around the 25th')).toBeInTheDocument()
+    // October is over (the checklist says so): what was not paid is not still to come.
+    expect(await screen.findByText('Not paid in October')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 paid')).toBeInTheDocument()
+  })
+
+  it('says still to come and so far while the month runs', async () => {
+    monthState = state('open', { checklist: { ...CHECKLIST_OPEN, month_over: { done: false, days_left: 5 } } })
+    renderMonth()
+    await screen.findByText('Spoken for each month')
+    expect(await screen.findByText('Still to come, around the 25th')).toBeInTheDocument()
     expect(screen.getByText('1 of 2 paid so far')).toBeInTheDocument()
+  })
+
+  it('names the statements in, how far they run, or who is missing', async () => {
+    renderMonth()
+    expect(await screen.findByText('1 statement is in, to 31 Oct')).toBeInTheDocument()
+    cleanup()
+    const missing = { ...CHECKLIST_OPEN.statements, done: false, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', from: '2026-10-01', through: '2026-10-31', balanced: true }, { account_id: 'a2', name: 'SBI savings', state: 'missing', from: null, through: null, balanced: null }] }
+    monthState = state('open', { checklist: { ...CHECKLIST_OPEN, statements: missing } })
+    renderMonth()
+    expect(await screen.findByText('SBI savings has no statement for October')).toBeInTheDocument()
+  })
+
+  it('marks a month the statements have not finished in the trend', async () => {
+    insights = { ...INSIGHTS, kept_trend: [{ month: '2026-09', kept: 30000, money_in: 90000, partial: false }, { month: '2026-10', kept: 50000, money_in: 100000, partial: true }] }
+    renderMonth()
+    expect(await screen.findByText('Oct so far')).toBeInTheDocument()
+  })
+
+  it('leaves the count out of a row that has none', async () => {
+    insights = { ...INSIGHTS, breakdown: { total: 40000, extras: [{ key: 'paid_back', label: 'Refunds and paybacks taken off the rows above', total: 2000, count: null }] } }
+    renderMonth()
+    const row = (await screen.findByText(/Refunds and paybacks taken off/)).closest('[data-row]')
+    expect(row.textContent).not.toMatch(/×|null/)
   })
 })
 
@@ -150,8 +185,10 @@ describe('This month, ready', () => {
   it('offers Close as the one primary action, and asks before closing', async () => {
     renderMonth()
     const [close] = await screen.findAllByRole('button', { name: 'Close October' })
+    // One primary: the checklist says it is ready and leaves the button to the title row.
+    expect(screen.getAllByRole('button', { name: 'Close October' })).toHaveLength(1)
     expect(screen.queryByRole('link', { name: /Sort/ })).toBeNull()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close October' })[0])
+    fireEvent.click(close)
     const dialog = await screen.findByRole('dialog', { name: 'Close October?' })
     expect(dialog).toHaveTextContent('locks its figures')
     expect(dialog).toHaveTextContent('Renames and notes still work')
@@ -185,6 +222,9 @@ describe('This month, ready', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Close October?' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close October' }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't close October. October 2026 is not ready to close yet.", 'error'))
+    // The month may have changed under us: every screen asks again, and focus is on the title.
+    await waitFor(() => expect(mockApi.get.mock.calls.filter(([path]) => path === '/months').length).toBeGreaterThan(1))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
   })
 })
 
@@ -193,11 +233,12 @@ describe('This month, closed', () => {
 
   it('reads the saved figures with the double rule, the close date and no primary action', async () => {
     renderMonth()
-    expect(await screen.findByText('Closed 3 Dec')).toBeInTheDocument()
+    // Closed at 20:00 UTC on the 3rd: past midnight in India, so the 4th.
+    expect(await screen.findByText('Closed 4 Dec')).toBeInTheDocument()
     expect(document.querySelector('[data-double-rule]')).toHaveTextContent('₹49,999')
     expect(screen.queryByRole('link', { name: /Sort/ })).toBeNull()
     expect(screen.getByRole('link', { name: 'Summary' })).toHaveAttribute('href', '/month/2026-10/summary')
-    expect(screen.getByText('What you taught this month')).toBeInTheDocument()
+    expect(screen.getByText('Payees remembered this month')).toBeInTheDocument()
     expect(screen.getByText('October was closed')).toBeInTheDocument()
   })
 
@@ -210,7 +251,7 @@ describe('This month, closed', () => {
     expect(dialog).toHaveTextContent('deletes its saved summary')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reopen October' }))
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/months/2026-10/reopen'))
-    await waitFor(() => expect(screen.queryByText('Closed 3 Dec')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Closed 4 Dec')).toBeNull())
     expect(toast).toHaveBeenCalledWith('October is open again.', 'success', expect.any(Number))
   })
 })
@@ -246,21 +287,35 @@ describe('This month, when things go wrong or there is nothing', () => {
 
 describe('The month summary', () => {
   it('shows a closed month as saved, with its history', async () => {
-    monthState = { ...CLOSED, events: [{ month: '2026-10', event: 'close', at: '2026-11-20T09:00:00' }, { month: '2026-10', event: 'reopen', at: '2026-11-25T09:00:00' }, { month: '2026-10', event: 'close', at: '2026-12-03T09:00:00' }] }
+    monthState = { ...CLOSED, events: [{ month: '2026-10', event: 'close', at: '2026-11-20 09:00:00' }, { month: '2026-10', event: 'reopen', at: '2026-11-25 09:00:00' }, { month: '2026-10', event: 'close', at: '2026-12-03 20:00:00' }] }
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByRole('heading', { level: 1, name: 'October 2026 summary' })).toBeInTheDocument()
-    expect(screen.getByText(/Closed 3 Dec 2026/, { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getAllByText(/Closed 4 Dec 2026, 1:30 AM/).length).toBeGreaterThan(0)
     expect(document.querySelector('[data-double-rule]')).toHaveTextContent('₹49,999')
-    expect(document.querySelectorAll('[data-event]')).toHaveLength(3)
-    expect(document.querySelector('[data-event="reopen"]')).toHaveTextContent('Reopened 25 Nov 2026')
+    expect(document.querySelector('[data-event-line]')).toHaveTextContent('Closed 20 Nov 2026, 2:30 PM · Reopened 25 Nov 2026, 2:30 PM · Closed 4 Dec 2026, 1:30 AM')
     expect(screen.getByText('6 payees will sort themselves from now on.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Print or save as PDF' })).toBeInTheDocument()
+  })
+
+  it('shows how each line moved against the comparison, or that there is none', async () => {
+    renderMonth('/month/2026-10/summary')
+    expect(await screen.findByText('change against September')).toBeInTheDocument()
+    const landed = screen.getByText('Where it landed').closest('section')
+    // Kept 50,000 against 30,000; Came in 100,000 against 90,000; Went out 40,000 against 50,000.
+    expect(landed).toHaveTextContent('up ₹20,000')
+    expect(landed).toHaveTextContent('up ₹10,000')
+    expect(landed).toHaveTextContent('down ₹10,000')
+    cleanup()
+    insights = { ...INSIGHTS, comparison: null, verdict: { ...VERDICT, prev: null } }
+    renderMonth('/month/2026-10/summary')
+    expect(await screen.findByText('no comparison')).toBeInTheDocument()
+    expect(screen.getByText('Where it landed').closest('section')).not.toHaveTextContent(/\b(up|down) ₹/)
   })
 
   it('says Not closed yet over live figures for an open month', async () => {
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('Not closed yet. These are live figures.')).toBeInTheDocument()
-    expect(screen.queryByText('What you taught this month')).toBeNull()
+    expect(screen.queryByText('Payees remembered this month')).toBeNull()
   })
 
   it('hides every amount when amounts are hidden', async () => {

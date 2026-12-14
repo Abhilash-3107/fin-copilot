@@ -113,7 +113,7 @@ export function WhereItWent({ categories, breakdown, month }) {
                   className={cx(ROW, 'text-muted transition-colors duration-base hover:bg-raised')}
                   data-row="extra"
                 >
-                  <span className="truncate">{e.label} <span className="text-xs">× {e.count}</span></span>
+                  <span className="truncate">{e.label}{e.count != null && <span className="text-xs"> × {e.count}</span>}</span>
                   <Amount value={e.total} decimals={0} className="text-right" />
                 </Link>
               ) : (
@@ -160,13 +160,20 @@ export function commitments(recurring) {
   return [...byName.values()].sort((a, b) => b.amount - a.amount)
 }
 
-export function commitmentStatus(c) {
+// `over` is true for a month that has ended: what was not paid then will not be, so it reads
+// as not paid rather than still to come.
+export function commitmentStatus(c, { over = false, month = null } = {}) {
   if (c.paid === c.units) return { paid: true, text: `Paid ${dayjs(c.paidOn).format('D MMM')}` }
+  if (over) {
+    const name = month ? monthName(month) : 'the month'
+    if (c.paid > 0) return { paid: false, text: `${c.paid} of ${c.units} paid in ${name}` }
+    return { paid: false, text: `Not paid in ${name}` }
+  }
   if (c.paid > 0) return { paid: false, text: `${c.paid} of ${c.units} paid, the rest around the ${ordinal(c.usualDay)}` }
   return { paid: false, text: `Still to come, around the ${ordinal(c.usualDay)}` }
 }
 
-export function SpokenFor({ recurring, summary, month, limit = 6 }) {
+export function SpokenFor({ recurring, summary, month, over = false, limit = 6 }) {
   const rows = commitments(recurring)
   const shown = rows.slice(0, limit)
   const rest = rows.slice(limit)
@@ -184,7 +191,7 @@ export function SpokenFor({ recurring, summary, month, limit = 6 }) {
       ) : (
         <ul>
           {shown.map(r => {
-            const status = commitmentStatus(r)
+            const status = commitmentStatus(r, { over, month })
             return (
               <li key={r.name} className="border-t border-rule">
                 <Link
@@ -212,7 +219,7 @@ export function SpokenFor({ recurring, summary, month, limit = 6 }) {
       )}
       {rows.length > 0 && (
         <p className="border-t border-border px-5 py-3 text-sm text-muted">
-          {paid === rows.length ? `All ${rows.length} paid this month` : `${paid} of ${rows.length} paid so far`}
+          {paid === rows.length ? `All ${rows.length} paid this month` : over ? `${paid} of ${rows.length} paid` : `${paid} of ${rows.length} paid so far`}
         </p>
       )}
     </Block>
@@ -230,6 +237,7 @@ export function KeptTrend({ trend, month, closedMonths }) {
         {rows.map(r => {
           const closed = closedMonths.has(r.month)
           const current = r.month === month
+          const partial = r.partial === true
           return (
             <li key={r.month} className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-rule px-5 py-2 text-sm first:border-t-0" data-row="trend">
               <span className={cx('text-xs', current ? 'font-medium text-ink' : 'text-muted')}>{dayjs(`${r.month}-01`).format('MMM YYYY')}</span>
@@ -239,6 +247,7 @@ export function KeptTrend({ trend, month, closedMonths }) {
                     'block rounded-full',
                     closed ? 'h-2.5 border-b-[3px] border-double' : 'h-1.5',
                     current ? 'bg-hue border-hue' : 'bg-chart-2 border-chart-2',
+                    partial && 'opacity-40',
                   )}
                   style={{ width: `${Math.max(2, (Math.abs(r.kept) / max) * 100)}%` }}
                 />
@@ -246,6 +255,7 @@ export function KeptTrend({ trend, month, closedMonths }) {
               <span className="text-right">
                 <Amount value={r.kept} decimals={0} className={current ? 'text-ink' : 'text-muted'} />
                 {closed && <span className="block text-xs text-muted">closed</span>}
+                {partial && !closed && <span className="block text-xs text-muted">{dayjs(`${r.month}-01`).format('MMM')} so far</span>}
               </span>
             </li>
           )
@@ -284,9 +294,23 @@ function Step({ done, title, sub, action, wait }) {
 
 const SUB = 'mt-0.5 block text-xs text-muted'
 
+// The statements step in one line: what is in and how far it runs, or who is missing.
+export function statementsTitle(accounts, month) {
+  if (accounts.length === 0) return 'No statements for this month yet'
+  const missing = accounts.filter(a => a.state === 'missing')
+  if (missing.length > 0) {
+    const names = missing.map(a => a.name)
+    const who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
+    return `${who} ${names.length > 1 ? 'have' : 'has'} no statement for ${monthName(month)}`
+  }
+  const through = accounts.map(a => a.through).filter(Boolean).sort().at(-1)
+  const here = accounts.length
+  return `${count(here, 'statement')} ${here === 1 ? 'is' : 'are'} in${through ? `, to ${dayjs(through).format('D MMM')}` : ''}`
+}
+
 // The checklist of a month, from GET /api/months/<month>. A closed month shows it as it
 // stood at the close. `onClose` is given while the month can be closed from here.
-export function Checklist({ month, state, onClose, closing }) {
+export function Checklist({ month, state }) {
   const checklist = state.checklist
   const closed = state.state === 'closed'
   const { statements, uncategorised, to_confirm: confirm, month_over: over } = checklist
@@ -303,7 +327,7 @@ export function Checklist({ month, state, onClose, closing }) {
       <div>
         <Step
           done={statements.done}
-          title={statements.accounts.length === 0 ? 'No statements for this month yet' : `${count(statements.accounts.length, 'account')} ${statements.done ? 'fully covered' : 'to cover'}`}
+          title={statementsTitle(statements.accounts, month)}
           sub={statements.accounts.map(a => (
             <span key={a.account_id ?? a.name} className={SUB} data-account>
               {a.name} · {accountWords(a, month)}
@@ -332,19 +356,15 @@ export function Checklist({ month, state, onClose, closing }) {
       {!closed && (
         <div className="mt-auto border-t border-border px-5 py-3">
           <p className="text-xs text-muted" id="close-reason">
-            {reason || 'Closing locks the month and writes its one-page summary.'}
+            {state.state === 'ready'
+              ? 'Everything is in place. Close it from the top of the page; it locks the month and writes its one-page summary.'
+              : reason || 'Closing locks the month and writes its one-page summary.'}
           </p>
-          <Button
-            variant={state.state === 'ready' ? 'primary' : 'secondary'}
-            size="sm"
-            className="mt-2"
-            disabled={state.state !== 'ready'}
-            aria-describedby="close-reason"
-            loading={closing}
-            onClick={onClose}
-          >
-            Close {name}
-          </Button>
+          {state.state !== 'ready' && (
+            <Button variant="secondary" size="sm" className="mt-2" disabled aria-describedby="close-reason">
+              Close {name}
+            </Button>
+          )}
         </div>
       )}
     </Block>

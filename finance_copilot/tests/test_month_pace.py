@@ -190,3 +190,12 @@ def test_a_missing_statement_for_one_account_leaves_the_pace_with_no_previous_li
     s = summarize_insights(conn, "2026-11")
     assert s["comparison"] is None
     assert s["pace"]["previous"] is None
+
+
+def test_the_kept_trend_marks_the_month_the_statements_have_not_finished(conn):
+    _statement(conn, "o", "a", "2026-10-01", "2026-10-31")
+    _statement(conn, "n", "a", "2026-11-01", "2026-11-15")
+    _spend(conn, "o", "2026-10", [3], 100)
+    _spend(conn, "n", "2026-11", [3], 100)
+    trend = summarize_insights(conn, "2026-11")["kept_trend"]
+    assert [(t["month"], t["partial"]) for t in trend] == [("2026-10", False), ("2026-11", True)]
