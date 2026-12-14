@@ -110,8 +110,33 @@ def update_person(
 
 
 def delete_person(conn: sqlite3.Connection, person_id: str) -> bool:
-    cursor = conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
-    return cursor.rowcount > 0
+    """Delete a person. Their id in group tags becomes their name as a raw tag, so the
+    group cards and the balances keep showing who it was. Tags are not locked by a closed
+    month, so this works there too."""
+    from finance_copilot.db.queries.common import dump_string_list, parse_string_list
+
+    person = get_person(conn, person_id)
+    if not person:
+        return False
+    rows = conn.execute(
+        "SELECT group_id, transaction_id, people FROM transaction_group_members WHERE people LIKE ?",
+        (f"%{person_id}%",),
+    ).fetchall()
+    for group_id, txn_id, people in rows:
+        tags = parse_string_list(people)
+        if person_id not in tags:
+            continue
+        kept: list[str] = []
+        for tag in tags:
+            tag = person["name"] if tag == person_id else tag
+            if tag not in kept:
+                kept.append(tag)
+        conn.execute(
+            "UPDATE transaction_group_members SET people = ? WHERE group_id = ? AND transaction_id = ?",
+            (dump_string_list(kept), group_id, txn_id),
+        )
+    conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
+    return True
 
 
 def person_token_matches(
