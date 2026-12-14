@@ -23,7 +23,9 @@ Run it on a copy of your ledger for a few days before 0.5.0.
   Sent and received are shown as they are, and "net" is gone.
 - The menu says what things are: This month, To sort, Ledger, People, Statements, Settings.
   Old links and bookmarks still arrive in the right place, and Settings is split into views with their own addresses (Teach Me is now Sorting).
-- Closed months show a mark on the books grid.
+- Closed months show a mark in Your books on Statements.
+- A payment can now be in only one group: adding it to a second is refused.
+  Payments that are already in two groups are left as they are.
 
 ### Before you upgrade
 

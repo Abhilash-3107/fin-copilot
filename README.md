@@ -55,7 +55,7 @@ Transaction
 [Stage 4: Plain LLM]      - Cold LLM call without examples
     |  confidence: dynamic    llm_conf × calibrated dampening (base 0.85, adapts with feedback)
     v
- Annotation saved → below threshold (0.85), or Uncategorized? → Review Queue
+ Annotation saved → below threshold (0.85), or Uncategorized? → To sort
 ```
 
 Confidence dampening for Stages 3 and 4 uses Bayesian calibration, starting from static base values but dynamically adjusting per `(source, category)` as human feedback (confirmations, corrections) accumulates.
@@ -181,7 +181,7 @@ Delete any `finance.db-wal` and `finance.db-shm` files next to it first, or SQLi
 
 ## Demo Data
 
-Click "Load demo data" on an empty dashboard to explore with four months of fictional transactions, people, and an expense group.
+Click "Load demo data" on an empty This month page to explore with four months of fictional transactions, people, and an expense group.
 To build a separate demo database instead (it never touches your real ledger):
 
 ```bash
@@ -191,7 +191,7 @@ uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
 
 The demo data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
-- Low-confidence annotations that appear in the review queue
+- Low-confidence annotations that appear in To sort
 - Payments not sorted yet, ready for Sort again (until they are sorted they wait in To sort too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
