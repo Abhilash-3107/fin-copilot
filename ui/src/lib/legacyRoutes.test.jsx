@@ -61,10 +61,10 @@ describe('old routes', () => {
 
 describe('/insights', () => {
   it.each([
-    ['/insights', '/month'],
-    ['/insights?month=2026-10', '/month/2026-10'],
-    ['/insights?month=2026-10&account_id=a1', '/month/2026-10'],
-    ['/insights?month=bogus', '/month'],
+    ['/insights', '/money-map'],
+    ['/insights?month=2026-10', '/money-map/2026-10'],
+    ['/insights?month=2026-10&account_id=a1', '/money-map/2026-10'],
+    ['/insights?month=bogus', '/money-map'],
   ])('%s opens %s', (from, to) => {
     renderAt(from)
     expect(screen.getByTestId('where').textContent).toBe(to)

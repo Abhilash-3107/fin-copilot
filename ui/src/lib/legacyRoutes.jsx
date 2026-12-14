@@ -17,13 +17,13 @@ function Renamed({ to }) {
   return <Navigate to={{ pathname: to, search, hash }} replace />
 }
 
-// Money Map is gone: its figures are on This month. /insights?month=2026-10 lands on
-// /month/2026-10; with no month, on /month. Other params are dropped (the account filter
-// has no place on This month).
+// Money Map is back under its own path: /insights?month=2026-10 lands on
+// /money-map/2026-10; with no month, on /money-map. Other params are dropped (the account
+// filter has no place there).
 export function InsightsRedirect() {
   const [params] = useSearchParams()
   const month = params.get('month')
-  const to = month && MONTH_PATTERN.test(month) ? `/month/${month}` : '/month'
+  const to = month && MONTH_PATTERN.test(month) ? `/money-map/${month}` : '/money-map'
   return <Navigate to={to} replace />
 }
 

@@ -16,7 +16,8 @@ import NotFound from './pages/NotFound.jsx'
 import { Page, Skeleton } from './components/ui'
 
 // Route-level code splitting: each page is its own chunk, so the ~150 KB
-// Chart.js bundle only loads on the pages that render a chart (This month, Settings) instead of on every route including To sort.
+// Chart.js bundle only loads on the pages that render a chart (This month, Money Map, Settings) instead of on every route including To sort.
+const MoneyMap = lazy(() => import('./pages/MoneyMap.jsx'))
 const Month = lazy(() => import('./pages/Month.jsx'))
 const MonthSummary = lazy(() => import('./pages/MonthSummary.jsx'))
 const Transactions = lazy(() => import('./pages/Transactions.jsx'))
@@ -52,6 +53,7 @@ export default function App() {
             <Route path="month" element={<Suspense fallback={<PageFallback />}><Month /></Suspense>} />
             <Route path="month/:month" element={<Suspense fallback={<PageFallback />}><Month /></Suspense>} />
             <Route path="month/:month/summary" element={<Suspense fallback={<PageFallback />}><MonthSummary /></Suspense>} />
+            <Route path="money-map/:month?" element={<Suspense fallback={<PageFallback />}><MoneyMap /></Suspense>} />
             <Route path="ledger" element={<Suspense fallback={<PageFallback />}><Transactions /></Suspense>} />
             <Route path="sort" element={<Suspense fallback={<PageFallback />}><ReviewQueue /></Suspense>} />
             <Route path="people" element={<Suspense fallback={<PageFallback />}><People /></Suspense>} />

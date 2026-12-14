@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { FilePlus2, Lock, Printer } from 'lucide-react'
-import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
@@ -11,14 +10,12 @@ import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import PeriodPicker from '../components/PeriodPicker.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
-import Amount from '../components/Amount.jsx'
-import PaceChart from '../components/month/PaceChart.jsx'
-import { Checklist, Finding, KeptTrend, SpokenFor, VerdictStrip, WhereItWent } from '../components/month/parts.jsx'
+import { Checklist, Finding, SpokenFor, VerdictStrip, WhereItWentTop } from '../components/month/parts.jsx'
 import { Button, Card, EmptyState, InlineError, Page, PageHeader, Pill, Section, Skeleton } from '../components/ui'
 import { comparisonLabel, comparisonNoteLabel, shortAccountsLabel } from '../lib/period.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { closedDay, learnedSentence, monthName, nb, monthTitle, MONTH_PATTERN } from '../lib/months.js'
+import { closedDay, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
 import { useMonthData } from '../lib/useMonthData.js'
 
 // What closing does, said before it does it.
@@ -125,16 +122,7 @@ export default function Month() {
   const noComparison = comparisonNoteLabel(data?.comparison_note, data?.prev_month)
   const behind = shortAccountsLabel(figures?.period)
   const checklist = state.data?.checklist
-  const sortCount = checklist ? checklist.uncategorised.count + checklist.to_confirm.count : 0
-  const ready_ = state.data?.state === 'ready'
   const empty = !insights.loading && !insights.error && !data?.month
-
-  let primary = null
-  if (ready_) {
-    primary = <Button variant="primary" onClick={() => setConfirm('close')} loading={closing}>Close {name}</Button>
-  } else if (sortCount > 0 && !closedState) {
-    primary = <Button as={Link} to="/sort" variant="primary">Sort {count(sortCount, 'payment')}</Button>
-  }
 
   const closedOn = state.data?.closed_at ? closedDay(state.data.closed_at) : null
   const title = month ? (
@@ -159,7 +147,6 @@ export default function Month() {
               <Button as={Link} to={`/month/${month}/summary`} icon={Printer}>Summary</Button>
             )}
             <Button as={Link} to="/statements" icon={FilePlus2}>Add statements</Button>
-            {primary}
             {closedState && (
               <ActionMenu label={`Actions for ${name}`} items={[{ label: `Reopen ${name}`, onSelect: () => setConfirm('reopen') }]} />
             )}
@@ -194,40 +181,24 @@ export default function Month() {
         <>
           <VerdictStrip verdict={figures.verdict} vs={vs} closed={closedState} />
 
-          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[3fr_2fr]">
-            <Section
-              title="Spending pace"
-              meta={data.pace.previous && data.pace.through >= 1 && (
-                <PaceSentence pace={data.pace} month={data.month} vs={vs} />
-              )}
-              className="flex h-full flex-col"
-            >
-              <PaceChart pace={data.pace} month={data.month} previousMonth={data.prev_month} />
-            </Section>
-            {state.error ? (
-              <Card>
-                <InlineError what="the checklist for this month" error={state.error} onRetry={state.reload} />
-              </Card>
-            ) : state.data ? (
-              <Checklist month={month} state={state.data} />
-            ) : (
-              <Skeleton label="Loading the checklist…" lines={4} />
-            )}
-          </div>
+          {state.error ? (
+            <Card>
+              <InlineError what="the checklist for this month" error={state.error} onRetry={state.reload} />
+            </Card>
+          ) : state.data ? (
+            <Checklist month={month} state={state.data} onClose={() => setConfirm('close')} closing={closing} />
+          ) : (
+            <Skeleton label="Loading the checklist…" lines={4} />
+          )}
 
           {closedState && state.data.summary?.learned && (
             <Learned learned={state.data.summary.learned} month={month} />
           )}
 
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[3fr_2fr]">
-            <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={data.month} />
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+            <WhereItWentTop categories={figures.categories} breakdown={figures.breakdown} month={data.month} />
             <SpokenFor recurring={figures.recurring} summary={figures.recurring_summary} month={data.month} over={checklist?.month_over.done ?? false} />
           </div>
-
-          <KeptTrend
-            trend={data.kept_trend} month={data.month}
-            closedMonths={new Set(Object.entries(monthStates.states).filter(([, s]) => s === 'closed').map(([m]) => m))}
-          />
           {snapshot && <p className="sr-only">These figures are the ones saved when {name} was closed.</p>}
         </>
       )}
@@ -249,22 +220,5 @@ export default function Month() {
         onCancel={() => setConfirm(null)}
       />
     </Page>
-  )
-}
-
-// "₹X out by 15 Nov, ₹Y less than 1-15 Oct": the same words as the strip's comparison.
-function PaceSentence({ pace, month, vs }) {
-  const through = pace.through
-  const out = pace.current[through - 1] ?? 0
-  // A shorter previous month has no later days: its last total is where it stood.
-  const before = pace.previous[Math.min(through, pace.previous.length) - 1] ?? 0
-  const diff = Math.round(before - out)
-  const when = nb(dayjs(`${month}-${String(through).padStart(2, '0')}`).format('D MMM'))
-  return (
-    <>
-      <Amount value={out} decimals={0} /> out by {when},{' '}
-      {diff === 0 ? 'the same as' : <><Amount value={Math.abs(diff)} decimals={0} className={diff > 0 ? 'text-positive' : 'text-negative'} /> {diff > 0 ? 'less than' : 'more than'}</>}{' '}
-      {vs}
-    </>
   )
 }

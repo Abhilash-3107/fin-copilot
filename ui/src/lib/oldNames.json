@@ -2,9 +2,7 @@
   "/month": [
     "dashboard",
     "home",
-    "overview",
-    "insights",
-    "money map"
+    "overview"
   ],
   "/sort": [
     "teach me",
@@ -21,5 +19,10 @@
     "add statement",
     "upload",
     "import"
+  ],
+  "/money-map": [
+    "insights",
+    "merchants",
+    "payees"
   ]
 }

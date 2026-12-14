@@ -110,7 +110,9 @@ describe('This month, open', () => {
     expect(within(strip).getByText('₹50,000')).toBeInTheDocument()
     expect(screen.getByText('Came in')).toBeInTheDocument()
     expect(screen.getByText('Went out', { selector: 'dt' })).toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: 'Sort 3 payments' })).toHaveAttribute('href', '/sort')
+    expect(await screen.findByRole('link', { name: 'Check 1 guess' })).toHaveAttribute('href', '/sort')
+    // The checklist carries the action to sort: the title row has no Sort button.
+    for (const link of screen.getAllByRole('link', { name: /^Sort \d+ payments?$/ })) expect(link.closest('[data-step]')).not.toBeNull()
     expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/statements')
     expect(screen.queryByText(/Closed/)).toBeNull()
   })
@@ -118,7 +120,9 @@ describe('This month, open', () => {
   it('shows the checklist with the reason the month cannot close yet', async () => {
     renderMonth()
     expect(await screen.findByText('2 of 4 done')).toBeInTheDocument()
-    expect(screen.getByText(/Kotak savings · The whole month, balances check out/)).toBeInTheDocument()
+    // The statements step is done: one muted line stands for it, with no account line.
+    expect(screen.getByText(/2 of 4 done: statements in, October is over/)).toBeInTheDocument()
+    expect(screen.queryByText(/Kotak savings · /)).toBeNull()
     expect(screen.getByText('2 payments have no category')).toBeInTheDocument()
     expect(screen.getByText('1 guess to confirm')).toBeInTheDocument()
     const close = screen.getByRole('button', { name: 'Close October' })
@@ -127,15 +131,22 @@ describe('This month, open', () => {
     expect(close).toHaveAccessibleDescription('Sort the 2 payments with no category to close it.')
   })
 
-  it('breaks Went out down to a row that sums to it, each row a way into the Ledger', async () => {
+  it('shows the top categories, each a way into the Ledger, and the way to all of them', async () => {
     renderMonth()
     await screen.findByText('Where it went')
-    const rows = [...document.querySelectorAll('[data-row]')]
-    const total = rows.find(r => r.dataset.row === 'total')
-    expect(total).toHaveTextContent('₹40,000')
     expect(screen.getByRole('link', { name: /Food & Dining/ })).toHaveAttribute('href', '/ledger?category=Food+%26+Dining&month=2026-10')
     expect(screen.getByRole('link', { name: /Not sorted yet/ })).toHaveAttribute('href', '/ledger?category=Uncategorized&month=2026-10')
-    expect(screen.getByRole('link', { name: /Transfers and cash/ })).toHaveAttribute('href', '/ledger?category=Transfers&month=2026-10')
+    expect(screen.getByRole('link', { name: 'All categories in Money Map' })).toHaveAttribute('href', '/money-map/2026-10')
+    // The reconciling rows are Money Map's.
+    expect(screen.queryByText(/Transfers and cash/)).toBeNull()
+    expect(document.querySelector('[data-row="total"]')).toBeNull()
+  })
+
+  it('leaves the pace and the kept trend to Money Map', async () => {
+    renderMonth()
+    await screen.findByText('Where it went')
+    expect(screen.queryByText('Spending pace')).toBeNull()
+    expect(screen.queryByText('Kept each month')).toBeNull()
   })
 
   it('marks each commitment paid with its date or still to come', async () => {
@@ -155,12 +166,6 @@ describe('This month, open', () => {
     expect(screen.getByText('1 of 2 paid so far')).toBeInTheDocument()
   })
 
-  it('says the pace against the strip comparison wording, with dates that do not break', async () => {
-    renderMonth()
-    await screen.findByText('Spending pace')
-    await waitFor(() => expect(document.body.textContent).toMatch(/out by 31\u00a0Oct, .* than September/))
-  })
-
   it('says how many more payees were remembered than are named', async () => {
     monthState = CLOSED
     renderMonth()
@@ -172,25 +177,13 @@ describe('This month, open', () => {
 
   it('names the statements in, how far they run, or who is missing', async () => {
     renderMonth()
-    expect(await screen.findByText('1 statement is in, to 31 Oct')).toBeInTheDocument()
+    await screen.findByText('Where it went')
+    expect(screen.queryByText('1 statement is in, to 31 Oct')).toBeNull()
     cleanup()
     const missing = { ...CHECKLIST_OPEN.statements, done: false, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', from: '2026-10-01', through: '2026-10-31', balanced: true }, { account_id: 'a2', name: 'SBI savings', state: 'missing', from: null, through: null, balanced: null }] }
     monthState = state('open', { checklist: { ...CHECKLIST_OPEN, statements: missing } })
     renderMonth()
     expect(await screen.findByText('SBI savings has no statement for October')).toBeInTheDocument()
-  })
-
-  it('marks a month the statements have not finished in the trend', async () => {
-    insights = { ...INSIGHTS, kept_trend: [{ month: '2026-09', kept: 30000, money_in: 90000, partial: false }, { month: '2026-10', kept: 50000, money_in: 100000, partial: true }] }
-    renderMonth()
-    expect(await screen.findByText('Oct so far')).toBeInTheDocument()
-  })
-
-  it('leaves the count out of a row that has none', async () => {
-    insights = { ...INSIGHTS, breakdown: { total: 40000, extras: [{ key: 'paid_back', label: 'Refunds and paybacks taken off the rows above', total: 2000, count: null }] } }
-    renderMonth()
-    const row = (await screen.findByText(/Refunds and paybacks taken off/)).closest('[data-row]')
-    expect(row.textContent).not.toMatch(/×|null/)
   })
 })
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  Search, LayoutDashboard, List, ClipboardCheck, Layers,
+  Search, LayoutDashboard, Map as MapIcon, List, ClipboardCheck, Layers,
   Users, Upload, Settings as SettingsIcon, Receipt,
 } from 'lucide-react'
 import dayjs from 'dayjs'
@@ -21,6 +21,7 @@ import { SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
 // a name a person no longer reads, so it stays out of the strings the vocabulary guard checks).
 const PAGES = [
   { to: '/month', icon: LayoutDashboard, label: 'This month' },
+  { to: '/money-map', icon: MapIcon, label: 'Money Map' },
   { to: '/sort', icon: ClipboardCheck, label: 'To sort' },
   { to: '/ledger', icon: List, label: 'Ledger' },
   { to: '/people', icon: Users, label: 'People' },
