@@ -1,6 +1,227 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "from": "0.3.0",
-  "sameSchema": true,
-  "changes": []
+  "changes": [
+    {
+      "id": "stored-migration-046",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[046_month_close]",
+      "kinds": [
+        "added"
+      ],
+      "to": "046_month_close",
+      "reason": "Migration 046 adds the month close: the tables that hold a closed month and what happened to it, and the triggers that lock a closed month. It is the only migration this release adds."
+    },
+    {
+      "id": "stored-month-tables-empty",
+      "scope": "stored",
+      "path": [
+        "schema.tableRows.month_closes",
+        "schema.tableRows.month_events"
+      ],
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The two tables are new and start empty: the user has closed no month, and nothing is closed on their behalf."
+    },
+    {
+      "id": "stored-lock-triggers",
+      "scope": "stored",
+      "path": [
+        "schema.lockTriggers[lock_closed_annotations_delete]",
+        "schema.lockTriggers[lock_closed_annotations_insert]",
+        "schema.lockTriggers[lock_closed_annotations_update]",
+        "schema.lockTriggers[lock_closed_group_members_delete]",
+        "schema.lockTriggers[lock_closed_group_members_insert]",
+        "schema.lockTriggers[lock_closed_group_members_update]",
+        "schema.lockTriggers[lock_closed_links_delete]",
+        "schema.lockTriggers[lock_closed_links_insert]",
+        "schema.lockTriggers[lock_closed_links_update]",
+        "schema.lockTriggers[lock_closed_transactions_delete]",
+        "schema.lockTriggers[lock_closed_transactions_insert]",
+        "schema.lockTriggers[lock_closed_transactions_update]"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "reason": "The twelve triggers that refuse a change to a payment, its label, its pairing or its group in a closed month. With no month closed they refuse nothing. The journey checks that exactly these twelve exist."
+    },
+    {
+      "id": "derived-people-net-removed",
+      "scope": "derived",
+      "path": "people[{person}].net",
+      "kinds": [
+        "removed"
+      ],
+      "from": 0,
+      "reason": "A person no longer has one \"net\" figure of everything ever sent less everything ever received. They have one balance, made of their groups. Sent and received stay. This person is in a group but has sent and received the same."
+    },
+    {
+      "id": "derived-people-net-removed-demo-p01",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "people[demo_p01].net",
+      "kinds": [
+        "removed"
+      ],
+      "from": -2500,
+      "reason": "The same: the sample person demo_p01 showed a net of -2500 and now shows a balance of 0, because they are in no group."
+    },
+    {
+      "id": "derived-people-net-removed-demo-p02",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "people[demo_p02].net",
+      "kinds": [
+        "removed"
+      ],
+      "from": 4250,
+      "reason": "The same: the sample person demo_p02 showed a net of 4250 and now shows a balance of 0, because they are in no group."
+    },
+    {
+      "id": "derived-people-net-removed-demo-p03",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "people[demo_p03].net",
+      "kinds": [
+        "removed"
+      ],
+      "from": 4700,
+      "reason": "The same: the sample person demo_p03 showed a net of 4700 and now shows a balance of 0, because they are in no group."
+    },
+    {
+      "id": "derived-people-net-removed-demo-p04",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "people[demo_p04].net",
+      "kinds": [
+        "removed"
+      ],
+      "from": -88000,
+      "reason": "The same: the sample person demo_p04 showed a net of -88000 and now shows a balance of 0, because they are in no group."
+    },
+    {
+      "id": "derived-person-balance-statements",
+      "scope": "derived",
+      "ledger": "statements",
+      "path": "people[{person}].balance",
+      "kinds": [
+        "added"
+      ],
+      "to": 215.62,
+      "reason": "The balance the person is owed is new. It is made of one group, \"Upgrade dinner\"."
+    },
+    {
+      "id": "derived-person-group-statements",
+      "scope": "derived",
+      "ledger": "statements",
+      "path": "people[{person}].balanceByGroup",
+      "kinds": [
+        "added"
+      ],
+      "reason": "The groups a balance is made of: \"Upgrade dinner\" only. The journey checks that its part adds up to the balance, 215.62."
+    },
+    {
+      "id": "derived-person-balance-sample",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "people[{person}].balance",
+      "kinds": [
+        "added"
+      ],
+      "to": 620,
+      "reason": "The balance the person is owed is new. It is made of one group, \"Upgrade dinner\"."
+    },
+    {
+      "id": "derived-person-group-sample",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "people[{person}].balanceByGroup",
+      "kinds": [
+        "added"
+      ],
+      "reason": "The groups a balance is made of: \"Upgrade dinner\" only. The journey checks that its part adds up to the balance, 620."
+    },
+    {
+      "id": "derived-person-balance-demo",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "people[demo_p01].balance",
+        "people[demo_p02].balance",
+        "people[demo_p03].balance",
+        "people[demo_p04].balance"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": 0,
+      "reason": "The sample people are in no group, so each is owed nothing."
+    },
+    {
+      "id": "derived-person-groups-demo",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "people[demo_p01].balanceByGroup",
+        "people[demo_p02].balanceByGroup",
+        "people[demo_p03].balanceByGroup",
+        "people[demo_p04].balanceByGroup"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": {},
+      "reason": "The groups a balance is made of: none for the sample people."
+    },
+    {
+      "id": "derived-pace-added",
+      "scope": "derived",
+      "path": "months.*.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "reason": "This month shows a spending pace: what went out by each day against the month before. 0.3.0 sent none. The journey checks that it ends at Went out, and that it has a previous line only when the month has a comparison."
+    },
+    {
+      "id": "derived-kept-trend-added",
+      "scope": "derived",
+      "path": "months.*.keptTrend.*",
+      "kinds": [
+        "added"
+      ],
+      "reason": "This month shows Kept for each month of the ledger. 0.3.0 sent none. The journey checks the row of the month shown equals its Kept, which does not change."
+    },
+    {
+      "id": "derived-people-panel-removed",
+      "scope": "derived",
+      "path": "months.*.people[*]",
+      "kinds": [
+        "removed"
+      ],
+      "reason": "No screen reads the month's people panel any more: People holds each person, with one balance. The panel is no longer sent.",
+      "ledger": "sample"
+    },
+    {
+      "id": "derived-top-payees-removed",
+      "scope": "derived",
+      "path": "months.*.topPayees[*]",
+      "kinds": [
+        "removed"
+      ],
+      "reason": "Money Map is gone, and its top payees with it. The list is no longer sent."
+    },
+    {
+      "id": "derived-what-changed-removed",
+      "scope": "derived",
+      "path": "months.*.whatChanged[*]",
+      "kinds": [
+        "removed"
+      ],
+      "reason": "\"What changed\" is no longer a list of its own: where it went carries each category's change from the month before. The list is no longer sent."
+    }
+  ]
 }

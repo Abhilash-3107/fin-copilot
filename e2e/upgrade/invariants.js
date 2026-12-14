@@ -64,23 +64,6 @@ function upiMetaOnlyLosesSampleNotes(before, after) {
   return problems
 }
 
-/** The people panel is the month's share of what it used to show for all time under every month. */
-function peopleFiguresAddUpToTheOldTotals(before, after) {
-  const problems = []
-  const old = new Map()
-  for (const month of Object.values(before.figures.months)) for (const p of month.people) if (!old.has(p.id)) old.set(p.id, p)
-  const ids = new Set([...old.keys(), ...Object.values(after.figures.months).flatMap((m) => m.people.map((p) => p.id))])
-  for (const id of ids) {
-    const rows = Object.values(after.figures.months).flatMap((m) => m.people.filter((p) => p.id === id))
-    for (const field of ['sent', 'received', 'net', 'count']) {
-      const was = old.get(id)?.[field] ?? 0
-      const now = sum(rows, (p) => p[field])
-      if (now !== cents(was)) problems.push(`person ${id}: ${field} over all months is ${now} after the upgrade but was ${was} for all time before`)
-    }
-  }
-  return problems
-}
-
 /** Unsorted only widened (a payment with no label now counts), so it cannot shrink. */
 function unsortedOnlyGrows(before, after) {
   const problems = []
@@ -323,23 +306,6 @@ function recurringRowsOnlyChangeTheirCase(before, after) {
       }
     }
     if (was.length !== now.recurring.length) problems.push(`${month}: ${was.length} recurring rows before and ${now.recurring.length} after`)
-  }
-  return problems
-}
-
-/**
- * Top payees are the same list as before (the journey renames nothing, so no
- * expected change names them), and each is called what its payments are called.
- */
-function topPayeesAreNamedLikeTheirPayments(before, after) {
-  const problems = []
-  const names = new Set(after.facts.transactions.flatMap((t) => [t.payee, t.payee_all]).filter(Boolean))
-  for (const [month, now] of Object.entries(after.figures.months)) {
-    for (const row of now.topPayees) {
-      if (!names.has(row.name)) problems.push(`${month}: the top payee "${row.name}" is not what any payment is called`)
-    }
-    const was = before.figures.months[month]?.topPayees
-    if (was && was.length !== now.topPayees.length) problems.push(`${month}: ${was.length} top payees before and ${now.topPayees.length} after`)
   }
   return problems
 }
@@ -607,11 +573,85 @@ function noSpreadsheetLayoutIsRememberedOnUpgrade(before, after) {
 }
 
 /**
- * What a release with no schema change still has to keep: the figures agree with each other, a
- * comparison is only made where it is fair, and the queue holds only payments not yet sorted. The
- * rest of checkInvariants is about what a migration did to a ledger of an older release (it reads
- * the old release's all-time figures and counters), and means nothing when the ledger is already in
- * the new shape and every stored fact must come out the same.
+ * The names of the triggers that lock a closed month (migration 046), written out here on purpose,
+ * apart from the app's own list, so a trigger a later migration forgets to recreate shows as missing.
+ */
+export const LOCK_TRIGGERS = [
+  'lock_closed_annotations_delete', 'lock_closed_annotations_insert', 'lock_closed_annotations_update',
+  'lock_closed_group_members_delete', 'lock_closed_group_members_insert', 'lock_closed_group_members_update',
+  'lock_closed_links_delete', 'lock_closed_links_insert', 'lock_closed_links_update',
+  'lock_closed_transactions_delete', 'lock_closed_transactions_insert', 'lock_closed_transactions_update',
+]
+
+/** Migration 046 adds the month state. The user has closed nothing yet, so an upgrade starts with both tables empty. */
+function noMonthIsClosedOnUpgrade(before, after) {
+  const problems = []
+  for (const table of ['month_closes', 'month_events']) {
+    const rows = after.facts.schema?.tableRows?.[table]
+    if (rows === null || rows === undefined) problems.push(`the ${table} table does not exist after the upgrade`)
+    else if (rows !== 0) problems.push(`${rows} rows in ${table} after the upgrade, the user closed no month`)
+  }
+  return problems
+}
+
+/** A closed month is locked by the database itself: every trigger is there, and no other lock is. */
+function everyLockTriggerIsInPlace(before, after) {
+  const have = new Set(after.facts.schema?.lockTriggers ?? [])
+  const missing = LOCK_TRIGGERS.filter((name) => !have.has(name))
+  const extra = [...have].filter((name) => !LOCK_TRIGGERS.includes(name))
+  return [
+    ...missing.map((name) => `the trigger ${name} is missing after the upgrade, so a closed month would not be locked on that write`),
+    ...extra.map((name) => `the trigger ${name} is not one the lock is made of`),
+  ]
+}
+
+/** One balance per person, and it is made of the parts shown on the groups: they add up to it to the paisa. */
+function personBalanceIsTheSumOfItsGroups(before, after) {
+  const problems = []
+  for (const p of after.figures.people) {
+    if (p.balance === undefined || typeof p.balanceByGroup !== 'object' || p.balanceByGroup === null) {
+      problems.push(`person ${p.id} has no balance or no list of the groups it is made of`)
+    } else if (cents(p.balance) !== sum(Object.values(p.balanceByGroup), (net) => net)) {
+      problems.push(`person ${p.id}: the balance is ${p.balance}, the groups add up to ${sum(Object.values(p.balanceByGroup), (net) => net)}`)
+    }
+  }
+  return problems
+}
+
+/**
+ * The spending pace is drawn from the same payments as the verdict: this month's line ends at Went out,
+ * and the previous month's line exists only when the strip compares with a previous month.
+ */
+function paceAgreesWithTheVerdict(before, after) {
+  const problems = []
+  for (const [month, m] of Object.entries(after.figures.months)) {
+    if (!m.pace) {
+      problems.push(`${month}: no spending pace`)
+      continue
+    }
+    const end = m.pace.current.at(-1) ?? 0
+    if (cents(end) !== cents(m.out)) problems.push(`${month}: the pace ends at ${end}, Went out is ${m.out}`)
+    if (m.comparison === null && m.pace.previous !== null) problems.push(`${month}: the pace has a previous month's line, the month has no comparison`)
+  }
+  return problems
+}
+
+/** The Kept of the month shown in the trend is the Kept of that month's verdict. */
+function keptTrendAgreesWithTheVerdict(before, after) {
+  const problems = []
+  for (const [month, m] of Object.entries(after.figures.months)) {
+    const row = m.keptTrend?.[month]
+    if (row === undefined) problems.push(`${month}: the kept trend has no row for the month`)
+    else if (cents(row) !== cents(m.kept)) problems.push(`${month}: the kept trend says ${row}, Kept is ${m.kept}`)
+  }
+  return problems
+}
+
+/**
+ * What a ledger that already has accounts (0.3.0 and later) must keep: the figures agree with each
+ * other, a comparison is only made where it is fair, and the queue holds only payments not yet sorted.
+ * The rest of checkInvariants is about what migrations 027 to 045 did to a ledger of an older release
+ * (it reads that release's all-time figures and counters), and means nothing on a ledger they already ran on.
  * @returns {string[]}
  */
 export function checkFigureInvariants(before, after) {
@@ -626,9 +666,10 @@ export function checkFigureInvariants(before, after) {
 /**
  * What a ledger already in the new shape must hold in itself, whoever made it: the checks that read
  * only the upgraded ledger (an account's balance is its latest statement's, a group member shows its
- * payment, a category id names its label). They run for a release that changes no schema as well,
- * where a fact that came through the upgrade unchanged could still be wrong in itself. Checks that
- * assume nothing was renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
+ * payment, a category id names its label), and what the month close adds (nothing closed, every lock
+ * trigger, one balance per person, a pace and a kept trend that agree with the verdict). A fact that
+ * came through the upgrade unchanged could still be wrong in itself. Checks that assume nothing was
+ * renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
  * (statementsKeepTheirPaymentsAndBalance) are about a migration's work and stay out.
  * @returns {string[]}
  */
@@ -642,6 +683,11 @@ export function checkLedgerInvariants(before, after) {
     ...groupMembersAgreeWithTheirPayment(before, after),
     ...learnedRulePayeesAreThePayeesNames(before, after),
     ...categoryIdsNameTheirLabel(before, after),
+    ...noMonthIsClosedOnUpgrade(before, after),
+    ...everyLockTriggerIsInPlace(before, after),
+    ...personBalanceIsTheSumOfItsGroups(before, after),
+    ...paceAgreesWithTheVerdict(before, after),
+    ...keptTrendAgreesWithTheVerdict(before, after),
   ]
 }
 
@@ -663,10 +709,8 @@ export function checkInvariants(before, after) {
     ...groupMembersAgreeWithTheirPayment(before, after),
     ...learnedRulePayeesAreThePayeesNames(before, after),
     ...recurringRowsOnlyChangeTheirCase(before, after),
-    ...topPayeesAreNamedLikeTheirPayments(before, after),
     ...categoryIdsNameTheirLabel(before, after),
     ...upiMetaOnlyLosesSampleNotes(before, after),
-    ...peopleFiguresAddUpToTheOldTotals(before, after),
     ...unsortedOnlyGrows(before, after),
     ...unsortedMoneyInLeavesRefundsAndPaybacks(before, after),
     ...figuresAgreeWithEachOther(before, after),

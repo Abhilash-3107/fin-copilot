@@ -195,6 +195,9 @@ const FIGURES_FROM_INSIGHTS = {
     // Why a month shows no comparison, one reason per account that could not be compared.
     comparisonNote: i.comparison_note.map((n) => n.reason),
     whatChanged: i.what_changed ?? [],
+    // The spending pace and the Kept of every month are sent from 0.5.0; an older release shows as a change.
+    pace: i.pace ?? null,
+    keptTrend: Object.fromEntries((i.kept_trend ?? []).map(({ month, kept }) => [month, kept])),
     breakdown: i.categories.map((c) => ({ category: c.category, net: c.net })),
     breakdownExtras: i.breakdown.extras,
     recurringHeader: i.recurring_summary.monthly_total,
@@ -231,7 +234,7 @@ export async function derivedFigures(api, { version } = {}) {
   // top-level on a group in 0.1.2 and inside its summary since.
   // A balance and the groups it is made of exist from 0.4.0; the old release shows as a change.
   const people = (await api.get('/people')).map(({ id, stats, balance, balance_by_group: byGroup }) => ({
-    id, ...stats, ...(balance === undefined ? {} : { balance, balanceByGroup: byGroup.map((g) => ({ group: g.group_id, net: g.net })) }),
+    id, ...stats, ...(balance === undefined ? {} : { balance, balanceByGroup: Object.fromEntries(byGroup.map((g) => [g.group_id, g.net])) }),
   }))
   const groups = await Promise.all(
     (await api.get('/groups')).map(async ({ id, summary }) => {
