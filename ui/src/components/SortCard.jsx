@@ -32,7 +32,7 @@ export default function SortCard({
   groupSize, applyToGroup, onApplyToGroup,
   onChoose, onCreateCategory, onConfirm, onSkip, onUndo,
   cardRef, typeaheadRef,
-  position, onPrevious, onNext,
+  position, onPrevious, onNext, progress = null,
   answered = null, canChange = false, changePending = false, reopens = 0, onChangeAnswer,
 }) {
   const { multiple } = useLedger()
@@ -51,10 +51,22 @@ export default function SortCard({
       tabIndex={-1}
       role="group"
       aria-label={`Payment to ${payeeName(item)}`}
-      className="mx-auto w-full max-w-3xl rounded-panel border border-border bg-surface focus:outline-none"
+      className="relative mx-auto w-full max-w-3xl overflow-hidden rounded-panel border border-border bg-surface focus:outline-none"
     >
+      {progress && (
+        <div
+          role="progressbar"
+          aria-label="To sort progress"
+          aria-valuemin={0}
+          aria-valuemax={progress.total}
+          aria-valuenow={progress.done}
+          className="absolute inset-x-0 top-0 h-0.5 bg-active"
+        >
+          <div className="h-full bg-primary transition-[width]" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+        </div>
+      )}
       {position && (
-        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div className="flex items-center justify-between gap-2 px-3 py-2">
           <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={onPrevious} disabled={!onPrevious} className={NAV_OFF}>
             Previous <Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd>
           </Button>
@@ -64,8 +76,8 @@ export default function SortCard({
           </Button>
         </div>
       )}
-      <div className="border-b border-border px-6 pb-4 pt-5">
-        <div className="flex items-start justify-between gap-4">
+      <div className="px-6 pb-3 pt-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
           <PayeeHeading item={item} />
           <Amount value={item.amount} debitCredit={item.debit_credit} className="whitespace-nowrap text-2xl font-medium text-ink" />
         </div>
@@ -103,7 +115,7 @@ export default function SortCard({
 
       {answered ? (
         <>
-          <div className="border-b border-border px-6 py-4">
+          <div className="px-6 py-4">
             <p className="flex items-start gap-2 text-sm text-ink">
               <Check size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-positive" />
               <span>{answered.text}</span>
@@ -125,7 +137,7 @@ export default function SortCard({
         </>
       ) : (
         <>
-          <div className="border-b border-border px-6 py-4">
+          <div className="px-6 pb-4 pt-2">
             {heading && <p className="mb-2 text-sm text-muted">{heading}</p>}
             <div className="grid gap-2">
               {suggestions.map((s, i) => {
@@ -190,7 +202,7 @@ export default function SortCard({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 px-6 py-4 sm:gap-3">
+          <div className="flex items-center gap-2 border-t border-border px-6 py-4 sm:gap-3">
             {needsPick ? (
               <Button aria-disabled="true" className="cursor-not-allowed text-muted">
                 Pick a category
@@ -203,9 +215,8 @@ export default function SortCard({
             <Button icon={SkipForward} onClick={onSkip}>
               Skip <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
             </Button>
-            <span className="flex-1" />
             <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo}>
-              Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
+              <span className="max-sm:sr-only">Undo</span> <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
             </Button>
           </div>
         </>

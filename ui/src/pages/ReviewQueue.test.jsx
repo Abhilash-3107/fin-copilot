@@ -145,6 +145,11 @@ function renderPage() {
   )
 }
 
+const expectProgress = (done, of) => {
+  const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
+  expect(bar).toHaveAttribute('aria-valuenow', String(done))
+  expect(bar).toHaveAttribute('aria-valuemax', String(of))
+}
 const heading = name => screen.findByRole('heading', { name })
 const key = (k, options = {}) => fireEvent.keyDown(window, { key: k, ...options })
 const lastToast = () => toastSpy.mock.calls.at(-1)
@@ -165,6 +170,35 @@ beforeEach(() => {
 })
 
 describe('the sort card', () => {
+  it('shows one progress indicator: a thin bar on the card and one line under the title', async () => {
+    stubGet([makeCard(), uber()])
+    await renderQueue()
+    expect(screen.queryByText('Progress')).not.toBeInTheDocument()
+    expect(screen.queryByText(/confirmed/)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(1)
+    const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
+    expect(bar).toHaveAttribute('aria-valuemax', '2')
+    expect(screen.getByRole('group', { name: /Payment to SWIGGY/ })).toContainElement(bar)
+    expect(screen.getByText('2 payments from 2 payees. 0 done this session.')).toBeInTheDocument()
+    expect(screen.getByText('Payment 1 of 2')).toBeInTheDocument()
+  })
+
+  it('keeps Undo next to Skip as a quiet button, not floated to the far edge', async () => {
+    stubGet([makeCard()])
+    await renderQueue()
+    const skip = screen.getByRole('button', { name: /^Skip/ })
+    const undo = screen.getByRole('button', { name: /^Undo/ })
+    expect(skip.nextElementSibling).toBe(undo)
+    expect(skip.parentElement.querySelector('.flex-1')).toBeNull()
+  })
+
+  it('hides the keyboard legend below 1024px', async () => {
+    stubGet([makeCard()])
+    await renderQueue()
+    const legend = screen.getByText(/^Keyboard:/)
+    expect(legend).toHaveClass('hidden', 'lg:flex')
+  })
+
   it('leads with the payee and the note the user typed, and hides the printed line', async () => {
     stubGet([makeCard({ note: 'Dinner with Asha' })])
     await renderQueue()
@@ -469,7 +503,7 @@ describe('answering and undoing', () => {
     await act(async () => options.action.onClick())
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     expect(await heading('SWIGGY')).toBeInTheDocument()
-    expect(screen.getByText('0 / 1')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'To sort progress' })).toHaveAttribute('aria-valuenow', '0')
   })
 
   it('Z undoes the last answer and the card comes back', async () => {
@@ -486,8 +520,8 @@ describe('answering and undoing', () => {
     expect(await heading('SWIGGY')).toBeInTheDocument()
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     // The progress forgets the undone answer.
-    expect(screen.getByText('0 / 2')).toBeInTheDocument()
-    expect(screen.getByText(/0 confirmed/)).toBeInTheDocument()
+    expectProgress(0, 2)
+    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
   })
 
   it('undoes a whole payee group in one go', async () => {
@@ -504,7 +538,7 @@ describe('answering and undoing', () => {
     mockApi.post.mockResolvedValue({ restored: [110, 111] })
     key('z')
     expect(await heading('OBEROI')).toBeInTheDocument()
-    expect(screen.getByText('0 / 2')).toBeInTheDocument()
+    expectProgress(0, 2)
   })
 
   it('undoes a skip, and the card returns to the front', async () => {
@@ -1367,7 +1401,10 @@ describe('ReviewQueue wording and counts', () => {
     await renderQueue()
     await user.keyboard('1{Enter}')
     await heading('UBER')
-    expect(screen.getByText(/0 confirmed · 0 corrected · 1 sorted by hand · 0 skipped/)).toBeInTheDocument()
+    expect(screen.getByText(/1 done this session/)).toBeInTheDocument()
+    key('Enter')
+    await screen.findByText("You're all done!")
+    expect(screen.getByText(/1 confirmed · 0 corrected · 1 sorted by hand · 0 skipped/)).toBeInTheDocument()
   })
 
   it('says "still unchecked" for skipped guesses and "still not sorted" for skipped bare payments', async () => {
@@ -1401,23 +1438,23 @@ describe('ReviewQueue wording and counts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Sort them again' }))
     await heading('SWIGGY')
-    expect(screen.getByText(/0 confirmed · 0 corrected · 0 skipped/)).toBeInTheDocument()
+    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
   })
 
   it('says how much of a long queue is showing', async () => {
     waiting = 230
     stubGet([makeCard()])
     await renderQueue()
-    expect(screen.getByText(/showing the first 1 of 230 waiting/)).toBeInTheDocument()
+    expect(screen.getByText(/Showing the first 1 of 230 waiting/)).toBeInTheDocument()
   })
 
   it('shows progress as answered over everything there is', async () => {
     stubGet([makeCard(), uber(), makeCard({ transaction_id: 102, annotation_id: 12, payee: 'ZOMATO' })])
     await renderQueue()
-    expect(screen.getByText('0 / 3')).toBeInTheDocument()
+    expectProgress(0, 3)
     key('Enter')
     await heading('UBER')
-    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    expectProgress(1, 3)
   })
 
   it('reloads the queue when a sorting run finishes, wherever it was started', async () => {
@@ -1642,7 +1679,7 @@ describe('To sort as a page', () => {
     const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
     expect(bar).toHaveAttribute('aria-valuenow', '0')
     expect(bar).toHaveAttribute('aria-valuemax', '2')
-    expect(screen.getByText('0 / 2')).toBeInTheDocument()
+    expectProgress(0, 2)
   })
 
   it('every control on the card is reachable by Tab, in reading order, with no mouse', async () => {
@@ -1713,7 +1750,7 @@ describe('going back and forward', () => {
     expect(await heading('SWIGGY')).toBeInTheDocument()
     // Nothing was written and nothing counts as handled.
     expect(mockApi.post).not.toHaveBeenCalled()
-    expect(screen.getByText('0 / 3')).toBeInTheDocument()
+    expectProgress(0, 3)
   })
 
   it('the keys are listed in the shortcut help and on the page', async () => {
@@ -1741,7 +1778,7 @@ describe('going back and forward', () => {
 
     key('Enter') // confirm SWIGGY
     await heading('UBER')
-    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    expectProgress(1, 3)
     key('p')
     expect(await heading('SWIGGY')).toBeInTheDocument()
     expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
@@ -1757,8 +1794,8 @@ describe('going back and forward', () => {
     // The payment is open again to answer, and the counts and tally forgot the old answer.
     expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'SWIGGY' })).toBeInTheDocument()
-    expect(screen.getByText('0 / 3')).toBeInTheDocument()
-    expect(screen.getByText(/0 confirmed/)).toBeInTheDocument()
+    expectProgress(0, 3)
+    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
 
     // And it can be answered differently.
     mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-2' })
@@ -1769,7 +1806,7 @@ describe('going back and forward', () => {
       '/annotations/bulk-label',
       { transaction_ids: [100], label: { category: 'Transport', subcategory: null, tags: [] } },
     )
-    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    expectProgress(1, 3)
   })
 
   it('changing an older answer undoes that answer alone, and the later one stays', async () => {
@@ -1785,7 +1822,7 @@ describe('going back and forward', () => {
     await heading('UBER')
     key('Enter') // UBER, tok-2
     await heading('ZOMATO')
-    expect(screen.getByText('2 / 3')).toBeInTheDocument()
+    expectProgress(2, 3)
 
     key('p')
     key('p')
@@ -1794,7 +1831,7 @@ describe('going back and forward', () => {
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     expect(mockApi.post).not.toHaveBeenCalledWith(UNDO, { token: 'tok-2' })
     expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
-    expect(screen.getByText('1 / 3')).toBeInTheDocument() // UBER is still answered
+    expectProgress(1, 3) // UBER is still answered
     // UBER is still listed as answered when the user goes back to it.
     key('p')
     expect(await heading('UBER')).toBeInTheDocument()
@@ -1863,7 +1900,7 @@ describe('going back and forward', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
     await waitFor(() => expect(lastToast()[1]).toBe('error'))
     expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
-    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    expectProgress(1, 3)
   })
 
   it('the last answer can be looked back at from the finish', async () => {
@@ -1898,7 +1935,7 @@ describe('the queue panel', () => {
     stubGet(listOf())
     await renderQueue()
     const panel = screen.getByRole('complementary', { name: 'Queue' })
-    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('350 waiting')
+    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('Queue · 350')
   })
 
   it('sits beside the card from 1024 up, one line per payment, and a click jumps', async () => {
@@ -1907,7 +1944,7 @@ describe('the queue panel', () => {
     stubGet(listOf())
     await renderQueue()
     const panel = screen.getByRole('complementary', { name: 'Queue' })
-    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('3 waiting')
+    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('Queue · 3')
     const lines = within(panel).getAllByRole('button')
     expect(lines.map(l => l.textContent)).toEqual([
       expect.stringContaining('SWIGGY'), expect.stringContaining('UBER'), expect.stringContaining('ZOMATO'),

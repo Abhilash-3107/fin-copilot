@@ -960,7 +960,7 @@ export default function ReviewQueue() {
   }
   const jumpTo = id => { setViewId(id); setPanelOpen(false) }
   const queuePanel = <QueuePanel entries={timeline} currentId={current.transaction_id} onJump={jumpTo} />
-  const payeesLeft = new Set(queue.map(it => it.group_key)).size
+  const payees = new Set(timeline.map(e => e.item.group_key)).size
   const unannotatedLeft = queue.filter(it => !it.annotation_id).length
   // The server's count of everything waiting; the list it sent may be shorter.
   const waiting = counts.unsorted + counts.guesses
@@ -972,11 +972,15 @@ export default function ReviewQueue() {
   return (
     <Page>
       {propagateDialog}
-      <PageHeader title="To sort" subtitle="Each answer teaches the next statement." />
-      {/* To sort reads one card at a time, so the working column is narrower than the page and keeps its left edge.
-          From 1024px the queue sits beside it; below, it is a sheet. */}
-      <div className="lg:grid lg:grid-cols-[minmax(0,48rem)_20rem] lg:items-start lg:gap-8">
-      <div className="min-w-0 max-w-3xl">
+      <PageHeader
+        title="To sort"
+        subtitle={`${count(total, 'payment')} from ${count(payees, 'payee')}. ${handled} done this session.${waiting > queue.length ? ` Showing the first ${queue.length} of ${waiting} waiting.` : ''}`}
+        actions={!sideBySide && (
+          <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
+        )}
+      />
+      {/* To sort reads one card at a time, so the working column is narrower than the page and keeps its left edge. */}
+      <div className="max-w-3xl">
         {sideFailures.length > 0 && (
           <div className="mb-4">
             <InlineError
@@ -986,37 +990,6 @@ export default function ReviewQueue() {
             />
           </div>
         )}
-        {/* Progress */}
-        <div className="mb-5">
-          <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
-            <span>Progress</span>
-            <span className="flex items-center gap-3">
-              <span className="num">{handled} / {total}</span>
-              {!sideBySide && (
-                <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
-              )}
-            </span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label="To sort progress"
-            aria-valuemin={0}
-            aria-valuemax={total}
-            aria-valuenow={handled}
-            className="h-1.5 overflow-hidden rounded-full bg-active"
-          >
-            <div
-              className="h-full rounded-full bg-primary transition-all"
-              style={{ width: `${(handled / total) * 100}%` }}
-            />
-          </div>
-          <p className="mt-1 text-xs text-muted">
-            {statsLine(stats)}
-            {payeesLeft > 0 && ` · ${payeesLeft} payee${payeesLeft === 1 ? '' : 's'} left`}
-            {waiting > queue.length && ` · showing the first ${queue.length} of ${waiting} waiting`}
-          </p>
-        </div>
-
         {unannotatedLeft > 0 && (
           <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
             <p className="min-w-48 flex-1 text-sm text-ink">
@@ -1051,6 +1024,10 @@ export default function ReviewQueue() {
           </Card>
         )}
 
+      </div>
+      {/* The card, and from 1024px the queue beside it: the queue ends where the card ends. */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,48rem)_20rem] lg:items-stretch lg:gap-8">
+      <div className="min-w-0">
         <SortCard
           item={current}
           form={form}
@@ -1072,6 +1049,7 @@ export default function ReviewQueue() {
           cardRef={cardRef}
           typeaheadRef={typeaheadRef}
           position={{ index: position, total: timeline.length }}
+          progress={{ done: handled, total }}
           onPrevious={canGoBack ? () => go(-1) : null}
           onNext={canGoAhead ? () => go(1) : null}
           answered={answered || null}
@@ -1081,7 +1059,7 @@ export default function ReviewQueue() {
           onChangeAnswer={changeAnswer}
         />
 
-        <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted pointer-coarse:hidden">
+        <p className="mt-4 hidden flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11px] text-faint lg:flex pointer-coarse:hidden">
           Keyboard:
           {suggestionKeys > 0 && (
             <>
@@ -1104,15 +1082,17 @@ export default function ReviewQueue() {
         </p>
       </div>
       {sideBySide && (
-        <aside aria-label="Queue" className="sticky top-4 hidden max-h-[calc(100cqh-2rem)] flex-col overflow-hidden rounded-panel border border-border bg-surface lg:flex">
-          <h2 className="border-b border-border px-4 py-3 text-sm font-medium text-ink">
-            Queue <span className="font-normal text-muted">({waiting} waiting)</span>
-          </h2>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">{queuePanel}</div>
+        <aside aria-label="Queue" className="relative hidden min-h-[420px] lg:block">
+          <div className="absolute inset-0 flex flex-col overflow-hidden rounded-panel border border-border bg-surface">
+            <h2 className="px-4 pb-2 pt-3 text-sm font-medium text-ink">
+              Queue <span className="font-normal text-muted">· {waiting}</span>
+            </h2>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">{queuePanel}</div>
+          </div>
         </aside>
       )}
       </div>
-      <Drawer open={panelOpen && !sideBySide} title={`Queue (${waiting} waiting)`} onClose={() => setPanelOpen(false)}>
+      <Drawer open={panelOpen && !sideBySide} title={`Queue · ${waiting}`} onClose={() => setPanelOpen(false)}>
         {queuePanel}
       </Drawer>
     </Page>
