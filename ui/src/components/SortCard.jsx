@@ -51,7 +51,7 @@ export default function SortCard({
       tabIndex={-1}
       role="group"
       aria-label={`Payment to ${payeeName(item)}`}
-      className="relative mx-auto w-full max-w-3xl overflow-hidden rounded-panel border border-border bg-surface focus:outline-none"
+      className="relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden lg:min-h-[420px] rounded-panel border border-border bg-surface focus:outline-none"
     >
       {progress && (
         <div
@@ -77,10 +77,10 @@ export default function SortCard({
         </div>
       )}
       <div className="px-6 pb-3 pt-4">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <PayeeHeading item={item} />
-          <Amount value={item.amount} debitCredit={item.debit_credit} className="whitespace-nowrap text-2xl font-medium text-ink" />
-        </div>
+        <PayeeHeading
+          item={item}
+          aside={<Amount value={item.amount} debitCredit={item.debit_credit} className="whitespace-nowrap text-2xl font-medium text-ink" />}
+        />
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           <span>{dayjs(item.txn_date).format('DD MMM YYYY')}</span>
           {multiple && item.account_label && <span>{item.account_label}</span>}
@@ -202,7 +202,7 @@ export default function SortCard({
             )}
           </div>
 
-          <div className="flex items-center gap-2 border-t border-border px-6 py-4 sm:gap-3">
+          <div className="mt-auto flex items-center gap-2 border-t border-border px-6 py-4 sm:gap-3">
             {needsPick ? (
               <Button aria-disabled="true" className="cursor-not-allowed text-muted">
                 Pick a category
@@ -215,7 +215,7 @@ export default function SortCard({
             <Button icon={SkipForward} onClick={onSkip}>
               Skip <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd>
             </Button>
-            <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo}>
+            <Button variant="ghost" icon={Undo2} onClick={onUndo} disabled={!canUndo} className={NAV_OFF}>
               <span className="max-sm:sr-only">Undo</span> <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
             </Button>
           </div>

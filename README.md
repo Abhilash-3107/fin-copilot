@@ -27,7 +27,8 @@ Add AI when you want it: point Settings › Model at [Ollama](https://ollama.com
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **A month you can close** - This month shows what came in, went out and was kept, the spending pace, and a checklist of what is left (statements covering the month, balances that check, every payment sorted). When it is ready you close it: the month is kept as a summary you can print, and its payments are locked until you reopen it
+- **A month you can close** - This month shows what came in, went out and was kept, and a checklist of what is left (statements covering the month, balances that check, every payment sorted). When it is ready you close it: the month is kept as a summary you can print, and its payments are locked until you reopen it
+- **Money Map** - every category, the top payees, the spending pace against the month before, and Kept in each month, one page of detail behind This month
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
 ## How the Pipeline Works
@@ -156,7 +157,7 @@ finance_copilot/
 
 ui/
 ├── src/
-│   ├── pages/           # Month (This month), MonthSummary, ReviewQueue (To sort), Transactions (Ledger), Upload (Statements), People, Groups, Settings
+│   ├── pages/           # Month (This month), MoneyMap, MonthSummary, ReviewQueue (To sort), Transactions (Ledger), Upload (Statements), People, Groups, Settings
 │   ├── components/      # AnnotationPanel, CategoryPicker, TransactionTable, TagInput, ...
 │   ├── contexts/        # StatementContext, ToastContext
 │   └── lib/api.js       # HTTP client wrapper

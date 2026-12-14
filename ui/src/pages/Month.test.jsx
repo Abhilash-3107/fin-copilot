@@ -119,7 +119,7 @@ describe('This month, open', () => {
 
   it('shows the checklist with the reason the month cannot close yet', async () => {
     renderMonth()
-    expect(await screen.findByText('2 of 4 done')).toBeInTheDocument()
+    expect(await screen.findByText(/^2 of 4 done: /)).toBeInTheDocument()
     // The statements step is done: one muted line stands for it, with no account line.
     expect(screen.getByText(/2 of 4 done: statements in, October is over/)).toBeInTheDocument()
     expect(screen.queryByText(/Kotak savings · /)).toBeNull()

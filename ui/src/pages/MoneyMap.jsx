@@ -65,20 +65,23 @@ export default function MoneyMap() {
         <EmptyState title="Nothing to map yet" description="Add a bank statement and every payment gets sorted for you." />
       ) : (
         <>
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[3fr_2fr]">
-            <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={data.month} />
-            <TopPayees payees={data.merchants ?? []} month={data.month} />
+          {/* One column on a phone, in this order. From 1024px two rows of two cards that share their
+              bottom edges: every category beside the payees, the pace beside Kept each month. */}
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[3fr_2fr]">
+            <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={data.month} fill />
+            <TopPayees payees={data.merchants ?? []} month={data.month} fill />
+            <Section
+              title="Spending pace"
+              meta={data.pace.previous && data.pace.through >= 1 && <PaceSentence pace={data.pace} month={data.month} vs={vs} />}
+              className="flex h-full flex-col"
+            >
+              <PaceChart pace={data.pace} month={data.month} previousMonth={data.prev_month} className="min-h-[260px] flex-1" />
+            </Section>
+            <KeptTrend
+              trend={data.kept_trend} month={data.month}
+              closedMonths={new Set(Object.entries(monthStates.states).filter(([, s]) => s === 'closed').map(([m]) => m))}
+            />
           </div>
-          <Section
-            title="Spending pace"
-            meta={data.pace.previous && data.pace.through >= 1 && <PaceSentence pace={data.pace} month={data.month} vs={vs} />}
-          >
-            <PaceChart pace={data.pace} month={data.month} previousMonth={data.prev_month} className="h-[260px]" />
-          </Section>
-          <KeptTrend
-            trend={data.kept_trend} month={data.month}
-            closedMonths={new Set(Object.entries(monthStates.states).filter(([, s]) => s === 'closed').map(([m]) => m))}
-          />
         </>
       )}
     </Page>

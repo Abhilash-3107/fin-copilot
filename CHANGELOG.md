@@ -10,8 +10,13 @@ Run it on a copy of your ledger for a few days before 0.5.0.
 
 ### What you will notice
 
-- This month replaces the Dashboard and Money Map.
-  It shows Kept, Came in, Went out and Invested, the pace of your spending against the month before, where it went, what is spoken for each month and whether it was paid, and Kept in each month.
+- This month replaces the Dashboard, and it is short enough to read on one screen.
+  It shows Kept, Came in, Went out and Invested, the checklist for closing the month, the five biggest categories, and what is spoken for each month and whether it was paid.
+- Money Map stays, under This month in the menu.
+  It holds the detail: every category, the top payees of the month (ten, each a way into the Ledger), the spending pace against the month before, and Kept in each month.
+  Kept in each month now draws a month that lost money to the left of a zero line in red; before, it drew it like a gain.
+- To sort is calmer.
+  One progress bar sits on the card, the queue ends where the card ends, a long payee name wraps to two lines, Undo sits quietly beside Skip, and a guess that is weak says "A weak guess" instead of "Best match for this kind of payment".
 - Each month has a checklist, one line per account: the statements cover the month, every balance checks, every payment has a category, nothing is waiting in To sort.
   When every line is done you can close the month, and until then the button says what is missing.
 - Closing keeps a summary of the month, which you can print (Hide amounts applies to it), and tells you which payees you sorted that now sort themselves.
@@ -36,7 +41,8 @@ It changes none of your existing data, but download a backup first: Settings > D
 
 None of your figures move.
 Every payment, balance, category, person, group, rule and every month's In, Out, Invested and Kept is the same as in 0.3.0.
-Two things you may look for are gone: a person's "net" (replaced by their balance) and Money Map's top payees.
+One thing you may look for is gone: a person's "net" (replaced by their balance).
+Money Map's top payees list ten payees where 0.3.0 listed eight; the first eight are the same.
 The upgrade test opens a ledger made by 0.3.0 in this release and lists each difference.
 
 ## 0.4.0 - 2026-11-30
