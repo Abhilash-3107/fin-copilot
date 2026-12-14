@@ -194,17 +194,17 @@ const FIGURES_FROM_INSIGHTS = {
     comparison: pickTotals(i.verdict.prev),
     // Why a month shows no comparison, one reason per account that could not be compared.
     comparisonNote: i.comparison_note.map((n) => n.reason),
-    whatChanged: i.what_changed,
+    whatChanged: i.what_changed ?? [],
     breakdown: i.categories.map((c) => ({ category: c.category, net: c.net })),
     breakdownExtras: i.breakdown.extras,
     recurringHeader: i.recurring_summary.monthly_total,
     committedEachMonth: i.recurring_summary.monthly_total,
     recurring: pickRecurring(i.recurring),
-    // From R6 the month page has no people panel and no top payees: the payload no longer carries
-    // them (People holds the balances), so a release that does not say nothing about either.
-    people: [],
+    // The insights payload of the release after 0.4 has no people panel, no top payees and no
+    // what_changed: a release that still sends them is read as before, one that does not has none.
+    people: i.people ? pickPeople(i.people.items) : [],
     unexplained: i.unexplained,
-    topPayees: [],
+    topPayees: i.merchants ? pickTopPayees(i.merchants) : [],
   }),
 }
 
