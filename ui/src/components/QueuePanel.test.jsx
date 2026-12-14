@@ -30,7 +30,13 @@ describe('QueuePanel', () => {
   it('gives the amount a fixed right-aligned column in the muted colour', () => {
     renderPanel()
     const amount = screen.getAllByText(/₹250/)[0]
-    expect(amount).toHaveClass('w-[4.75rem]', 'text-right', 'text-muted')
+    expect(amount).toHaveClass('min-w-[4.75rem]', 'text-right', 'text-muted')
+  })
+
+  it('shows whole rupees and never lets a large amount wrap', () => {
+    renderPanel({ entries: [{ item: item('big', 'Salary', { amount: 123456.78, debit_credit: 'credit' }), state: 'waiting' }] })
+    const amount = screen.getByText('+₹1,23,457')
+    expect(amount).toHaveClass('whitespace-nowrap', 'shrink-0')
   })
 
   it('gives every date the same width, in tabular figures, so the column lines up', () => {
@@ -44,7 +50,7 @@ describe('QueuePanel', () => {
     renderPanel()
     const lines = screen.getAllByRole('button')
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toHaveTextContent('Sorted: Swiggy05 Jan−₹250.00')
+    expect(lines[0]).toHaveTextContent('Sorted: Swiggy05 Jan−₹250')
     expect(lines[1]).toHaveTextContent('Set aside: Uber')
     expect(lines[2]).toHaveTextContent('Waiting: Chai Wala')
   })

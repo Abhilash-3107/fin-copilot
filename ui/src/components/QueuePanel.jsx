@@ -38,7 +38,7 @@ export default function QueuePanel({ entries, currentId, onJump }) {
               <span className="sr-only">{words}: </span>
               <span title={payeeName(item)} className={`min-w-0 flex-1 truncate ${current ? 'font-medium text-ink' : ''}`}>{payeeName(item)}</span>
               <span className="num w-12 shrink-0 text-xs text-faint">{dayjs(item.txn_date).format('DD MMM')}</span>
-              <Amount value={item.amount} debitCredit={item.debit_credit} className="w-[4.75rem] shrink-0 text-right text-xs text-muted" />
+              <Amount value={item.amount} debitCredit={item.debit_credit} decimals={0} className="min-w-[4.75rem] shrink-0 whitespace-nowrap text-right text-xs text-muted" />
             </button>
           </li>
         )
