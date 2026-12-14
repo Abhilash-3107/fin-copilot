@@ -35,6 +35,7 @@ describe('Sidebar', () => {
     const links = within(nav).getAllByRole('link').map(a => [a.textContent, a.getAttribute('href')])
     expect(links).toEqual([
       ['This month', '/month'],
+      ['Money Map', '/money-map'],
       ['To sort', '/sort'],
       ['Ledger', '/ledger'],
       ['People', '/people'],

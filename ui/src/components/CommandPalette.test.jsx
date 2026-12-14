@@ -52,7 +52,7 @@ describe('CommandPalette', () => {
     renderPalette()
     openPalette()
     expect(screen.getByText('Go to')).toBeInTheDocument()
-    for (const name of ['This month', 'To sort', 'Ledger', 'People', 'Statements', 'Settings']) {
+    for (const name of ['This month', 'Money Map', 'To sort', 'Ledger', 'People', 'Statements', 'Settings']) {
       expect(screen.getByText(name)).toBeInTheDocument()
     }
     expect(screen.queryByText('Dashboard')).not.toBeInTheDocument()
@@ -63,7 +63,7 @@ describe('CommandPalette', () => {
     renderPalette()
     openPalette()
     const field = screen.getByPlaceholderText(/Search payments/)
-    for (const [typed, found] of [['dashboard', 'This month'], ['teach', 'To sort'], ['transactions', 'Ledger'], ['upload', 'Statements'], ['add statement', 'Statements']]) {
+    for (const [typed, found] of [['dashboard', 'This month'], ['insights', 'Money Map'], ['teach', 'To sort'], ['transactions', 'Ledger'], ['upload', 'Statements'], ['add statement', 'Statements']]) {
       fireEvent.change(field, { target: { value: typed } })
       expect(screen.getByRole('option', { name: new RegExp(found) })).toBeInTheDocument()
     }

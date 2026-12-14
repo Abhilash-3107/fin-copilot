@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import {
-  LayoutDashboard, List, ClipboardCheck,
+  LayoutDashboard, List, Map as MapIcon, ClipboardCheck,
   Users, Upload, Settings,
 } from 'lucide-react'
 import { Drawer, Mark } from './ui'
@@ -9,6 +9,7 @@ import { cx } from './ui/cx.js'
 
 const NAV = [
   { to: '/month',        icon: LayoutDashboard, label: 'This month' },
+  { to: '/money-map',    icon: MapIcon,              label: 'Money Map' },
   { to: '/sort',         icon: ClipboardCheck,  label: 'To sort' },
   { to: '/ledger',       icon: List,             label: 'Ledger' },
   { to: '/people',       icon: Users,            label: 'People' },
