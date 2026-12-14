@@ -1059,27 +1059,6 @@ export default function ReviewQueue() {
           onChangeAnswer={changeAnswer}
         />
 
-        <p className="mt-4 hidden flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11px] text-faint lg:flex pointer-coarse:hidden">
-          Keyboard:
-          {suggestionKeys > 0 && (
-            <>
-              {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
-              choose ·
-            </>
-          )}
-          {!needsPick && (
-            <>
-              <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
-            </>
-          )}
-          <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
-          <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
-          <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
-          {groupSize > 1 && (
-            <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
-          )}
-          {' · '}<Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd> <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> previous, next
-        </p>
       </div>
       {sideBySide && (
         <aside aria-label="Queue" className="relative hidden min-h-[420px] lg:block">
@@ -1092,6 +1071,27 @@ export default function ReviewQueue() {
         </aside>
       )}
       </div>
+      <p className="mt-4 max-w-3xl hidden flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11px] text-faint lg:flex pointer-coarse:hidden">
+        Keyboard:
+        {suggestionKeys > 0 && (
+          <>
+            {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
+            choose ·
+          </>
+        )}
+        {!needsPick && (
+          <>
+            <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
+          </>
+        )}
+        <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
+        <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
+        <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
+        {groupSize > 1 && (
+          <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
+        )}
+        {' · '}<Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd> <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> previous, next
+      </p>
       <Drawer open={panelOpen && !sideBySide} title={`Queue · ${waiting}`} onClose={() => setPanelOpen(false)}>
         {queuePanel}
       </Drawer>

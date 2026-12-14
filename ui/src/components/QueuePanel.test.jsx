@@ -30,14 +30,14 @@ describe('QueuePanel', () => {
   it('gives the amount a fixed right-aligned column in the muted colour', () => {
     renderPanel()
     const amount = screen.getAllByText(/₹250/)[0]
-    expect(amount).toHaveClass('w-24', 'text-right', 'text-muted')
+    expect(amount).toHaveClass('w-[4.75rem]', 'text-right', 'text-muted')
   })
 
   it('gives every date the same width, in tabular figures, so the column lines up', () => {
     renderPanel()
     const dates = screen.getAllByText(/^\d\d \w{3}$/)
     expect(dates).toHaveLength(3)
-    for (const d of dates) expect(d).toHaveClass('num', 'w-14')
+    for (const d of dates) expect(d).toHaveClass('num', 'w-12')
   })
 
   it('has one line per payment with its payee, date, amount and state in words', () => {

@@ -89,20 +89,23 @@ export const categoryLabel = name => (name === 'Uncategorized' ? NOT_SORTED : na
 
 // The breakdown that sums to Went out: the category rows (net of refunds and paybacks),
 // then the rows that reconcile to it, then the total, which is Went out itself.
-export function WhereItWent({ categories, breakdown, month }) {
+//
+// `fill` is for a card that sits beside a taller one: the category rows share the extra height,
+// so the two end on one edge and nothing is left blank.
+export function WhereItWent({ categories, breakdown, month, fill = false }) {
   const max = Math.max(1, ...categories.map(c => Math.abs(c.net)))
   const empty = categories.length === 0 && breakdown.extras.length === 0
   return (
-    <Block title="Where it went" meta={<Amount value={breakdown.total} decimals={0} className="font-medium text-ink" />}>
+    <Block title="Where it went" meta={<Amount value={breakdown.total} decimals={0} className="font-medium text-ink" />} className={fill ? 'flex h-full flex-col' : undefined}>
       {empty ? (
         <p className="px-5 pb-4 text-sm text-muted">Nothing went out this month.</p>
       ) : (
-        <ul>
+        <ul className={fill ? 'flex flex-1 flex-col' : undefined}>
           {categories.map(c => (
-            <li key={c.category} className="border-t border-rule">
+            <li key={c.category} className={cx('border-t border-rule', fill && 'flex-1')}>
               <Link
                 to={txnFilterPath({ category: c.category, month })}
-                className={cx(ROW, 'transition-colors duration-base hover:bg-raised')}
+                className={cx(ROW, 'transition-colors duration-base hover:bg-raised', fill && 'h-full content-center')}
                 data-row="category"
               >
                 <span className="truncate text-ink">{categoryLabel(c.category)}</span>
@@ -153,12 +156,12 @@ export function WhereItWentTop({ categories, breakdown, month }) {
       {top.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">Nothing went out this month.</p>
       ) : (
-        <ul className="flex-1">
+        <ul className="flex flex-1 flex-col">
           {top.map(c => (
-            <li key={c.category} className="border-t border-rule">
+            <li key={c.category} className="flex-1 border-t border-rule">
               <Link
                 to={txnFilterPath({ category: c.category, month })}
-                className={cx(ROW, 'transition-colors duration-base hover:bg-raised')}
+                className={cx(ROW, 'h-full content-center transition-colors duration-base hover:bg-raised')}
                 data-row="category"
               >
                 <span className="truncate text-ink">{categoryLabel(c.category)}</span>
@@ -180,19 +183,19 @@ export function WhereItWentTop({ categories, breakdown, month }) {
 
 // The payees money went to this month, largest first. Each row is the way into the Ledger
 // for that payee and month.
-export function TopPayees({ payees, month }) {
+export function TopPayees({ payees, month, fill = false }) {
   return (
-    <Block title="Top payees" meta="by money out">
+    <Block title="Top payees" meta="by money out" className={fill ? 'flex h-full flex-col' : undefined}>
       {payees.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">No payments went out this month.</p>
       ) : (
-        <ul>
+        <ul className={fill ? 'flex flex-1 flex-col' : undefined}>
           {payees.map(p => (
-            <li key={p.keys.join('|') || p.name} className="border-t border-rule">
+            <li key={p.keys.join('|') || p.name} className={cx('border-t border-rule', fill && 'flex-1')}>
               <Link
                 to={txnFilterPath({ payeeKeys: p.keys, month })}
                 state={{ payeeName: p.name }}
-                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised"
+                className={cx('flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised', fill && 'h-full items-center')}
                 data-row="payee"
               >
                 <span className="min-w-0">
@@ -324,8 +327,8 @@ export function KeptTrend({ trend, month, closedMonths }) {
   const rows = trend.slice(-12)
   const { zero, bars } = trendGeometry(rows)
   return (
-    <Block title="Kept each month" className="h-full">
-      <ul className="pb-3">
+    <Block title="Kept each month" className="flex h-full flex-col">
+      <ul className="flex flex-1 flex-col pb-3">
         {rows.map((r, i) => {
           const closed = closedMonths.has(r.month)
           const current = r.month === month
@@ -333,10 +336,10 @@ export function KeptTrend({ trend, month, closedMonths }) {
           const bar = bars[i]
           const kind = bar.negative ? 'negative' : current ? 'current' : 'positive'
           return (
-            <li key={r.month} className="grid grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-3 border-t border-rule px-5 py-2 text-sm first:border-t-0" data-row="trend">
+            <li key={r.month} className="grid flex-1 grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-3 border-t border-rule px-5 py-2 text-sm first:border-t-0" data-row="trend">
               <span className={cx('text-xs', current ? 'font-medium text-ink' : 'text-muted')}>{dayjs(`${r.month}-01`).format('MMM YYYY')}</span>
               <span aria-hidden="true" className="relative flex h-3 items-center">
-                {zero > 0 && zero < 100 && <span className="absolute inset-y-0 w-px bg-border" style={{ left: `${zero}%` }} />}
+                {zero > 0 && zero < 100 && <span className="absolute inset-y-0 w-px bg-border-strong" style={{ left: `${zero}%` }} />}
                 <span
                   data-bar={kind}
                   className={cx(
@@ -431,7 +434,6 @@ export function Checklist({ month, state, onClose, closing = false }) {
   return (
     <Block
       title={closed ? `${name} was closed` : `Close ${name}`}
-      meta={`${done} of 4 done`}
     >
       <div>
         {done > 0 && (
