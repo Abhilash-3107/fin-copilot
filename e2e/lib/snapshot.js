@@ -120,7 +120,8 @@ export async function storedFacts(api, { ignore = [], version } = {}) {
     // null where the release has no accounts, so a release that has them shows as a change.
     accounts: accounts === null ? null : accounts.sort(byId),
     transactions: transactions.sort(byId),
-    people: people.sort(byId),
+    // A balance is worked out from the groups, so it is read as a figure (derivedFigures), not stored.
+    people: people.filter((p) => !p.tag_only).map(({ balance: _b, balance_by_group: _g, tag_only: _t, ...stored }) => stored).sort(byId),
     groups: groups.map((g) => ({ ...g, members: [...g.members].sort((a, b) => (a.transaction_id < b.transaction_id ? -1 : 1)) })).sort(byId),
     rules: rules.sort(byId),
     policies: policies === null ? null : policies.sort(byId),
@@ -225,7 +226,10 @@ export async function derivedFigures(api, { version } = {}) {
   // summary have in common. Newer fields (your share, who owes) are not
   // compared, because the old release had no such figure. Who owes whom is
   // top-level on a group in 0.1.2 and inside its summary since.
-  const people = (await api.get('/people')).map(({ id, stats }) => ({ id, ...stats }))
+  // A balance and the groups it is made of exist from 0.4.0; the old release shows as a change.
+  const people = (await api.get('/people')).map(({ id, stats, balance, balance_by_group: byGroup }) => ({
+    id, ...stats, ...(balance === undefined ? {} : { balance, balanceByGroup: byGroup.map((g) => ({ group: g.group_id, net: g.net })) }),
+  }))
   const groups = await Promise.all(
     (await api.get('/groups')).map(async ({ id, summary }) => {
       const group = await api.get(`/groups/${id}`)

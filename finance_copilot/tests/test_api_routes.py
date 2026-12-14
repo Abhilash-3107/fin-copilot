@@ -1765,6 +1765,28 @@ class TestPeopleListKeepsEveryone:
         assert client.get("/api/people").json()[0]["balance"] == 440.0
 
 
+class TestPeopleBalanceMatchesCards:
+    def test_a_part_under_half_a_rupee_is_in_neither_the_card_nor_the_balance(self, client_conn):
+        client, conn, _ = client_conn
+        conn.execute("INSERT INTO statements (id, bank_name, parser_version, statement_month) VALUES ('s1','test','1','2026-01')")
+        for txn_id, amount in (("t1", 0.66), ("t2", 880)):
+            conn.execute(
+                """INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description)
+                   VALUES (?, 's1', '2026-01-10', ?, 'debit', 'X')""",
+                (txn_id, amount),
+            )
+        conn.commit()
+        neha = client.post("/api/people", json={"name": "Neha"}).json()["id"]
+        shown = 0.0
+        for name, txn_id in (("Tiny", "t1"), ("Stay", "t2")):
+            gid = client.post("/api/groups", json={"name": name}).json()["id"]
+            client.post(f"/api/groups/{gid}/members", json={"transaction_id": txn_id, "people": [neha]})
+            shown += sum(s["net"] for s in client.get(f"/api/groups/{gid}").json()["summary"]["settle_up"])
+        person = client.get("/api/people").json()[0]
+        assert person["balance"] == round(shown, 2) == 440.0
+        assert [g["group_name"] for g in person["balance_by_group"]] == ["Stay"]
+
+
 class TestOneGroupPerPayment:
     def test_a_payment_already_in_another_group_is_refused_naming_it(self, client_conn):
         client, conn, _ = client_conn
