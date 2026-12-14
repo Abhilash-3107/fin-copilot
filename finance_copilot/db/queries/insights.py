@@ -849,27 +849,28 @@ def _cumulative(by_day: dict[int, float], days: int) -> list[float]:
     return series
 
 
-def _pace(conn: sqlite3.Connection, month: str, period: dict, months: list[str], account_id: str | None) -> dict:
+def _pace(
+    conn: sqlite3.Connection, month: str, period: dict, previous_windows: list | None, account_id: str | None
+) -> dict:
     """Cumulative Out by day of the month against the previous month's, for the pace chart.
 
     `current` runs from day 1 to `through`: the last day the statements cover, or the day of the
     last payment of the month when that is later, so it always ends at the verdict's Out.
-    `previous` is the whole previous month by day, or None when the ledger has no payment in it."""
+    `previous` is built from the same windows as the strip's comparison (each account over the
+    days it is compared on), so the grey line ends where the strip's previous Went out does.
+    It is None whenever the strip has no comparison."""
     scope = account_id or ALL_ACCOUNTS
-    first, last = _month_bounds(month)
+    _first, last = _month_bounds(month)
     through = max(
         int(period["covered_through"][8:10]) if period["covered_through"][:7] == month else 1,
         1,
     )
     current_by_day = _daily_out(conn, [(scope, period["start"], period["end"])])
     through = max([through, *current_by_day])
-    prev = _prev_month(month)
     previous = None
-    if prev in months:
-        prev_first, prev_last = _month_bounds(prev)
-        previous = _cumulative(
-            _daily_out(conn, [(scope, prev_first.isoformat(), prev_last.isoformat())]), prev_last.day
-        )
+    if previous_windows:
+        days = max(int(end[8:10]) for _scope, _start, end in previous_windows)
+        previous = _cumulative(_daily_out(conn, previous_windows), days)
     return {
         "days": last.day,
         "through": through,
@@ -975,7 +976,7 @@ def summarize_insights(
         "breakdown": _out_breakdown(conn, start, end, current, verdict["money_out"], account_id),
         "recurring": recurring,
         "recurring_summary": _recurring_summary(recurring),
-        "pace": _pace(conn, month, period, months, account_id),
+        "pace": _pace(conn, month, period, previous_windows, account_id),
         "kept_trend": _kept_trend(conn, months, account_id),
         "unexplained": _unexplained(conn, start, end, account_id),
     }

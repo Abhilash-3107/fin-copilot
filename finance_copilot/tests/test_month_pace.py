@@ -51,9 +51,9 @@ def test_an_empty_previous_month_is_none_and_a_partial_month_stops_at_its_last_d
     seed_txn(conn, "2026-01-09", 5, "debit", category="Food & Dining")
     pace = summarize_insights(conn, "2026-01")["pace"]
     assert pace["previous"] is None
-    assert pace["through"] == pace["days"] or pace["through"] >= 9
-    assert pace["current"][-1] == 15
-    assert pace["current"][8] == 15 and pace["current"][2] == 10
+    assert pace["days"] == 31
+    assert pace["through"] == 9
+    assert pace["current"] == [0, 0, 10, 10, 10, 10, 10, 10, 15]
 
 
 def test_a_month_with_only_credits_has_a_flat_pace_at_zero(conn):
@@ -75,8 +75,10 @@ def test_refunds_do_not_pull_the_pace_below_the_strip(conn):
 
 
 def test_the_previous_month_is_the_whole_month_by_day(conn):
-    seed_txn(conn, "2026-01-30", 100, "debit", category="Food & Dining")
-    seed_txn(conn, "2026-02-03", 50, "debit", category="Food & Dining")
+    _statement(conn, "j", "a", "2026-01-01", "2026-01-31")
+    _statement(conn, "f", "a", "2026-02-01", "2026-02-28")
+    _spend(conn, "j", "2026-01", [30], 100)
+    _spend(conn, "f", "2026-02", [3], 50)
     pace = summarize_insights(conn, "2026-02")["pace"]
     assert pace["days"] == 28
     assert len(pace["previous"]) == 31
@@ -119,3 +121,72 @@ def test_a_recurring_row_says_whether_it_was_paid_in_the_month_and_the_usual_day
     assert row["paid_on"] == "2026-03-04" and row["usual_day"] == 4
     april = summarize_insights(conn, "2026-04")["recurring"][0]
     assert april["paid_on"] is None and april["usual_day"] == 4
+
+
+def _statement(conn, sid, account, start, end):
+    conn.execute("INSERT OR IGNORE INTO accounts (id, bank_name) VALUES (?, 'b')", (account,))
+    conn.execute(
+        "INSERT INTO statements (id, bank_name, parser_version, statement_month, account_id,"
+        " printed_start, printed_end) VALUES (?, 'b', '1', ?, ?, ?, ?)",
+        (sid, start[:7], account, start, end),
+    )
+
+
+def _spend(conn, sid, month, days, amount):
+    import ulid
+
+    from finance_copilot.db.queries.annotations import insert_annotation
+    from finance_copilot.models.annotation import Annotation
+
+    for d in days:
+        txn = str(ulid.ULID())
+        conn.execute(
+            "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description)"
+            " VALUES (?, ?, ?, ?, 'debit', 'x')",
+            (txn, sid, f"{month}-{d:02d}", amount),
+        )
+        insert_annotation(conn, Annotation(
+            id=str(ulid.ULID()), transaction_id=txn, category="Food & Dining", subcategory=None,
+            merchant=None, tags="", confidence=1, source="manual"))
+
+
+def test_the_previous_line_is_the_strips_comparison_when_accounts_are_covered_to_different_days(conn):
+    _statement(conn, "k10", "kotak", "2026-10-01", "2026-10-31")
+    _statement(conn, "s10", "sbi", "2026-10-01", "2026-10-31")
+    _statement(conn, "k11", "kotak", "2026-11-01", "2026-11-15")
+    _statement(conn, "s11", "sbi", "2026-11-01", "2026-11-05")
+    _spend(conn, "k10", "2026-10", range(1, 32), 100)
+    _spend(conn, "s10", "2026-10", range(1, 32), 10)
+    _spend(conn, "k11", "2026-11", range(1, 16), 100)
+    _spend(conn, "s11", "2026-11", range(1, 6), 10)
+    s = summarize_insights(conn, "2026-11")
+    pace = s["pace"]
+    assert s["comparison"]["uniform"] is False
+    # Each account is compared over the days it is covered, so the grey line ends where the strip's
+    # previous Went out does: Kotak days 1-15 and SBI days 1-5 of October.
+    assert pace["previous"][pace["through"] - 1] == s["verdict"]["prev"]["money_out"] == 1550
+    assert pace["current"][-1] == s["verdict"]["money_out"] == 1550
+
+
+def test_a_new_account_leaves_the_pace_with_no_previous_line(conn):
+    _statement(conn, "k10", "kotak", "2026-10-01", "2026-10-31")
+    _statement(conn, "k11", "kotak", "2026-11-01", "2026-11-30")
+    _statement(conn, "h11", "hdfc", "2026-11-01", "2026-11-30")
+    _spend(conn, "k10", "2026-10", range(1, 31), 100)
+    _spend(conn, "k11", "2026-11", range(1, 31), 100)
+    _spend(conn, "h11", "2026-11", [10], 5000)
+    s = summarize_insights(conn, "2026-11")
+    assert s["comparison"] is None and s["verdict"]["prev"] is None
+    assert s["pace"]["previous"] is None
+
+
+def test_a_missing_statement_for_one_account_leaves_the_pace_with_no_previous_line(conn):
+    for sid, account, month, end in [
+        ("k9", "kotak", "2026-09", "30"), ("k11", "kotak", "2026-11", "30"),
+        ("s9", "sbi", "2026-09", "30"), ("s10", "sbi", "2026-10", "31"), ("s11", "sbi", "2026-11", "30"),
+    ]:
+        _statement(conn, sid, account, f"{month}-01", f"{month}-{end}")
+        _spend(conn, sid, month, range(1, 29), 100 if account == "kotak" else 10)
+    s = summarize_insights(conn, "2026-11")
+    assert s["comparison"] is None
+    assert s["pace"]["previous"] is None
