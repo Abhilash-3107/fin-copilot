@@ -1061,8 +1061,8 @@ export default function ReviewQueue() {
 
       </div>
       {sideBySide && (
-        <aside aria-label="Queue" className="relative hidden min-h-[420px] lg:block">
-          <div className="absolute inset-0 flex flex-col overflow-hidden rounded-panel border border-border bg-surface">
+        <aside aria-label="Queue" className="relative hidden lg:block">
+          <div className="absolute inset-x-0 top-0 flex max-h-full flex-col overflow-hidden rounded-panel border border-border bg-surface">
             <h2 className="px-4 pb-2 pt-3 text-sm font-medium text-ink">
               Queue <span className="font-normal text-muted">· {waiting}</span>
             </h2>

@@ -51,7 +51,7 @@ export default function SortCard({
       tabIndex={-1}
       role="group"
       aria-label={`Payment to ${payeeName(item)}`}
-      className="relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden lg:min-h-[420px] rounded-panel border border-border bg-surface focus:outline-none"
+      className="relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-panel border border-border bg-surface focus:outline-none"
     >
       {progress && (
         <div

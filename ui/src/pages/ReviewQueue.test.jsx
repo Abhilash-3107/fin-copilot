@@ -1951,6 +1951,11 @@ describe('the queue panel', () => {
     ])
     expect(lines[0]).toHaveAttribute('aria-current', 'true')
     expect(screen.queryByRole('button', { name: 'Queue' })).not.toBeInTheDocument() // no sheet button when it is beside
+    // The panel never runs past the card (its height is capped at the card's) and has no height floor of its own, so a short queue has no empty band.
+    const box = panel.firstElementChild
+    expect(box).toHaveClass('max-h-full')
+    expect(panel.className).not.toMatch(/min-h-/)
+    expect(screen.getByRole('group', { name: /Payment to SWIGGY/ }).className).not.toMatch(/min-h-/)
     await userEvent.click(lines[2])
     expect(await heading('ZOMATO')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: /ZOMATO/ })).toHaveAttribute('aria-current', 'true')
