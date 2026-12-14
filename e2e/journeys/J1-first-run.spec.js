@@ -31,7 +31,7 @@ test.describe('J1 first run', () => {
     const waiting = checklist.uncategorised.count + checklist.to_confirm.count
     expect(waiting, 'payments of the month waiting in the demo').toBeGreaterThan(0)
     // The checklist names what is waiting and links to To sort; the title row has no Sort button.
-    await expect(page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first()).toHaveAttribute('href', '/sort')
+    await expect(page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first()).toHaveAttribute('href', '#/sort')
     await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
   })
 

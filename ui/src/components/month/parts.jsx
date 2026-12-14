@@ -434,6 +434,7 @@ export function Checklist({ month, state, onClose, closing = false }) {
   return (
     <Block
       title={closed ? `${name} was closed` : `Close ${name}`}
+      meta={done === 0 ? '0 of 4 done' : undefined}
     >
       <div>
         {done > 0 && (

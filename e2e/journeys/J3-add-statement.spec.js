@@ -88,7 +88,7 @@ test.describe('J3 add a statement', () => {
     const queue = await app.api.get('/annotations/review-queue')
     expect(queue.length, 'rows waiting in the queue').toBeGreaterThan(0)
     await summary.getByRole('link', { name: /Sort the rest/ }).click()
-    await expect(page.getByText(new RegExp(`0\\s*/\\s*${queue.length}\\b`))).toBeVisible()
+    await expect(page.getByText(new RegExp(`^${queue.length} payments? from \\d+ payees?\\. 0 done this session\\.`))).toBeVisible()
   })
 
   // One meaning of "sorted": the summary, the Sorted column and the To sort queue
@@ -264,7 +264,7 @@ test.describe('J3 with no model connected', () => {
     const unsorted = await app.api.get('/transactions?unannotated=true')
     expect(unsorted.length, 'rows nobody decided').toBeGreaterThan(0)
     await summary.getByRole('link', { name: /Sort the rest/ }).click()
-    await expect(page.getByText(new RegExp(`0\\s*/\\s*\\d+`))).toBeVisible()
+    await expect(page.getByText(/^\d+ payments? from \d+ payees?\. 0 done this session\./)).toBeVisible()
   })
 })
 
