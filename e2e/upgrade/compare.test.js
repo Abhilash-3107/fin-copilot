@@ -908,6 +908,7 @@ function ledgerOfStatements() {
     in: 2000, out: 1000, invested: 500, kept: 500, keptHeadline: 500, otherIn: 0, unsortedIn: 0, comparison: null, comparisonNote: [], whatChanged: [],
     breakdown: [{ category: 'Food & Dining', net: 900 }], breakdownExtras: [{ key: 'transfers', label: 'Transfers and cash', total: 100, count: 1 }],
     recurringHeader: 0, committedEachMonth: 0, recurring: [], unexplained: { count: 0, total: 0 },
+    topPayees: [{ name: 'Zomato', total: 900, count: 3 }, { name: 'Rent', total: 100, count: 1 }],
     pace: { days: 31, through: 3, current: [0, 400, 1000], previous: null }, keptTrend: { '2026-10': 500, '2026-11': 500 }, ...over,
   })
   const figures = {
@@ -984,6 +985,30 @@ test('the list for this release is built of exact paths and a reason', () => {
     for (const path of [entry.path].flat()) assert.ok(!path.includes('**'), `${entry.id}: "${path}" is a broad wildcard`)
     assert.ok(entry.reason && entry.kinds?.length, `${entry.id}: a reason and the kinds of change it allows are required`)
   }
+})
+
+// Money Map lists ten top payees where 0.3.0 listed eight: the ninth and tenth are declared as added,
+// and nothing else about a top payee may differ.
+const releaseFile = JSON.parse(readFileSync(new URL('./expected-changes.json', import.meta.url), 'utf8'))
+const topPayeeProblems = (damage) => {
+  const before = ledgerOfStatements()
+  const after = structuredClone(before)
+  damage(after.figures.months['2026-10'].topPayees)
+  return compareSnapshots(before, after, releaseFile, { planted: { ids: { person: 'p1' }, typedMerchant: null }, ledger: 'sample' }).problems.filter((p) => /topPayees/.test(p))
+}
+
+test('the ninth and tenth top payees of a month are declared, and cause no problem', () => {
+  assert.deepEqual(topPayeeProblems((rows) => rows.push({ name: 'Ninth', total: 5, count: 1 }, { name: 'Tenth', total: 4, count: 1 })), [])
+})
+
+test("a top payee's amount moving by a paisa fails the comparison", () => {
+  const problems = topPayeeProblems((rows) => { rows[0].total += 0.01 })
+  assert.ok(problems.some((p) => /unexpected derived change: months\.2026-10\.topPayees\[Zomato\]\.total/.test(p)), problems.join('\n'))
+})
+
+test('a top payee that vanishes, or a count that changes, fails the comparison', () => {
+  assert.ok(topPayeeProblems((rows) => rows.pop()).some((p) => /topPayees\[Rent\]: removed/.test(p)))
+  assert.ok(topPayeeProblems((rows) => { rows[1].count = 2 }).some((p) => /topPayees\[Rent\]\.count/.test(p)))
 })
 
 // The checks that read only the upgraded ledger: a fact that comes through the upgrade unchanged can
