@@ -18,7 +18,7 @@ import { Button, Card, EmptyState, InlineError, Page, PageHeader, Pill, Section,
 import { comparisonLabel, comparisonNoteLabel, shortAccountsLabel } from '../lib/period.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
+import { closedDay, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
 import { useMonthData } from '../lib/useMonthData.js'
 
 // What closing does, said before it does it.
@@ -33,7 +33,7 @@ function reopenWords(name) {
 // closed month, so the summary and this panel read the same later.
 function Learned({ learned, month }) {
   return (
-    <Section title="What you taught this month" className="h-full">
+    <Section title="Payees remembered this month" className="h-full">
       <p className="text-sm text-ink" data-learned>{learnedSentence(learned)}</p>
       {learned.names.length > 0 && (
         <p className="mt-1 text-sm text-muted">{learned.names.join(', ')}{learned.count > learned.names.length ? ` and ${learned.count - learned.names.length} more` : ''}.</p>
@@ -43,6 +43,17 @@ function Learned({ learned, month }) {
       </p>
     </Section>
   )
+}
+
+// The button that was pressed leaves the page when the month's state changes, so focus goes to the
+// title: a keyboard or screen reader user lands on the month whose state just changed.
+function focusTitle() {
+  requestAnimationFrame(() => {
+    const h1 = document.querySelector('h1')
+    if (!h1) return
+    h1.setAttribute('tabindex', '-1')
+    h1.focus({ preventScroll: true })
+  })
 }
 
 export default function Month() {
@@ -82,9 +93,13 @@ export default function Month() {
       else toast(`${name} is open again.`, 'success', 4000)
     } catch (e) {
       toast(couldnt(`${action} ${name}`, e), 'error')
+      // Someone else (or another tab) may have changed the month: ask again for every screen.
       state.reload()
+      monthStates.reload()
+      insights.reload()
     } finally {
       setClosing(false)
+      focusTitle()
     }
   }
 
@@ -121,7 +136,7 @@ export default function Month() {
     primary = <Button as={Link} to="/sort" variant="primary">Sort {count(sortCount, 'payment')}</Button>
   }
 
-  const closedOn = state.data?.closed_at ? dayjs(state.data.closed_at).format('D MMM') : null
+  const closedOn = state.data?.closed_at ? closedDay(state.data.closed_at) : null
   const title = month ? (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {monthTitle(month)}
@@ -194,7 +209,7 @@ export default function Month() {
                 <InlineError what="the checklist for this month" error={state.error} onRetry={state.reload} />
               </Card>
             ) : state.data ? (
-              <Checklist month={month} state={state.data} onClose={() => setConfirm('close')} closing={closing} />
+              <Checklist month={month} state={state.data} />
             ) : (
               <Skeleton label="Loading the checklist…" lines={4} />
             )}
@@ -206,7 +221,7 @@ export default function Month() {
 
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[3fr_2fr]">
             <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={data.month} />
-            <SpokenFor recurring={figures.recurring} summary={figures.recurring_summary} month={data.month} />
+            <SpokenFor recurring={figures.recurring} summary={figures.recurring_summary} month={data.month} over={checklist?.month_over.done ?? false} />
           </div>
 
           <KeptTrend

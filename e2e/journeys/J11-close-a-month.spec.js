@@ -73,7 +73,8 @@ test.describe('J11 close a month', () => {
     // Four of four: the month is ready, with one primary action.
     await open(page, `/month/${MONTH}`)
     await expect(page.getByText('4 of 4 done')).toBeVisible()
-    await expect(closeButtons(page).first()).toBeEnabled()
+    await expect(closeButtons(page)).toHaveCount(1)
+    await expect(closeButtons(page)).toBeEnabled()
     await expect(page.getByRole('link', { name: /^Sort \d+/ })).toHaveCount(0)
     const keptBefore = await figureNear(page, 'Kept')
 
@@ -82,21 +83,26 @@ test.describe('J11 close a month', () => {
     // The closed month: marked, the same Kept, what was learned, the way to the summary, no primary action.
     await expect(page.getByRole('heading', { level: 1, name: /October 2026.*Closed \d+ \w+/ })).toBeVisible()
     expect(await figureNear(page, 'Kept')).toBe(keptBefore)
-    await expect(page.getByText('What you taught this month')).toBeVisible()
+    await expect(page.getByText('Payees remembered this month')).toBeVisible()
     await expect(page.getByText(/(\d+ payees will sort themselves|1 payee will sort itself) from now on\.|No payee needed teaching this month\./)).toBeVisible()
     await expect(closeButtons(page)).toHaveCount(0)
     await expect(page.getByRole('combobox', { name: 'Period' }).locator('option', { hasText: `Oct 2026 (closed)` })).toHaveCount(1)
     const state = await app.api.get(`/months/${MONTH}`)
     expect(state.state).toBe('closed')
     expect(Math.round(state.summary.figures.verdict.kept)).toBe(keptBefore)
+    // The saved page and the live figures say the same: all four strip figures and the breakdown total.
+    const live = await app.api.get(`/insights?month=${MONTH}`)
+    for (const [label, key] of [['Kept', 'kept'], ['Came in', 'money_in'], ['Went out', 'money_out'], ['Invested', 'invested']]) {
+      expect(await figureNear(page, label), `${label} on the closed page`).toBe(Math.round(live.verdict[key]))
+    }
+    expect(Math.round(state.summary.figures.breakdown.total)).toBe(Math.round(live.verdict.money_out))
 
     // The summary shows the same Kept as the page, and says when it closed.
     await page.getByRole('link', { name: 'Summary', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'October 2026 summary' })).toBeVisible()
     expect(await figureNear(page, 'Kept')).toBe(keptBefore)
     await expect(page.getByText(/^Closed \d+ \w+ 2026/).first()).toBeVisible()
-    await expect(page.getByText(/^Closed \d+ \w+ 2026/).first()).toBeVisible()
-    await expect(page.getByRole('region', { name: 'History' }).getByRole('listitem')).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed \d+ \w+ 2026/)
 
     // The statements grid marks the closed month.
     await open(page, '/statements')
@@ -125,12 +131,12 @@ test.describe('J11 close a month', () => {
     await open(page, `/month/${MONTH}`)
     await reopenFromTheMenu(page)
     await expect(page.getByRole('heading', { level: 1, name: /Closed/ })).toHaveCount(0)
-    await expect(closeButtons(page).first()).toBeEnabled()
+    await expect(closeButtons(page)).toBeEnabled()
     expect((await app.api.get(`/months/${MONTH}`)).events.map((e) => e.event)).toEqual(['close', 'reopen'])
     await open(page, `/month/${MONTH}/summary`)
     await expect(page.getByText('Not closed yet. These are live figures.')).toBeVisible()
-    const history = page.getByRole('region', { name: 'History' }).getByRole('listitem')
-    await expect(history).toHaveText([/^Closed /, /^Reopened /])
+    const history = page.getByRole('region', { name: 'History' })
+    await expect(history).toContainText(/Closed .* · Reopened /)
 
     // Close it again: a new snapshot, and the history has all three events.
     await open(page, `/month/${MONTH}`)
@@ -138,8 +144,25 @@ test.describe('J11 close a month', () => {
     expect(await figureNear(page, 'Kept')).toBe(keptBefore)
     expect((await app.api.get(`/months/${MONTH}`)).events.map((e) => e.event)).toEqual(['close', 'reopen', 'close'])
     await open(page, `/month/${MONTH}/summary`)
-    await expect(page.getByRole('region', { name: 'History' }).getByRole('listitem')).toHaveText([/^Closed /, /^Reopened /, /^Closed /])
+    await expect(page.getByRole('region', { name: 'History' })).toContainText(/Closed .* · Reopened .* · Closed /)
     expect(firstRupees(await page.getByText('Kept', { exact: true }).first().locator('..').innerText())).toBe(keptBefore)
+  })
+
+  test('the summary prints on one A4 page, for the fullest month of the demo', async ({ page, app }) => {
+    // The month with the most rows: the one most likely to spill over.
+    const { months } = await app.api.get('/insights')
+    let fullest = null
+    for (const m of months) {
+      const i = await app.api.get(`/insights?month=${m}`)
+      const rows = i.categories.length + i.breakdown.extras.length + i.recurring.filter((r) => r.active && r.cadence === 'monthly').length
+      if (!fullest || rows > fullest.rows) fullest = { month: m, rows }
+    }
+    await open(page, `/month/${fullest.month}/summary`)
+    await expect(page.getByText('Where it landed')).toBeVisible()
+    await page.emulateMedia({ media: 'print' })
+    const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, printBackground: true })
+    const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length
+    expect(pages, `pages in the printed ${fullest.month} summary`).toBe(1)
   })
 
   test('a month that is not over cannot be closed, and says why', async ({ page }) => {

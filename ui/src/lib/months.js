@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { parseStoredTime } from './dates.js'
 
 // Words and rules about months being open or closed, in one place so every screen says
 // the same thing. The server owns the state (GET /api/months); this only names it.
@@ -9,10 +10,15 @@ export const monthName = month => dayjs(`${month}-01`).format('MMMM')
 export const monthTitle = month => dayjs(`${month}-01`).format('MMMM YYYY')
 export const monthOf = date => (date ? String(date).slice(0, 7) : '')
 
+// A time the ledger stored (UTC, no zone written) as the person's own clock shows it.
+const stored = at => dayjs(parseStoredTime(at))
+export const closedDay = at => stored(at).format('D MMM')
+export const storedWhen = at => stored(at).format('D MMM YYYY, h:mm A')
+
 // What a payment in a closed month says about its category controls.
 export const closedMessage = month => `${month ? monthName(month) : 'That month'} is closed. Reopen it to change this.`
 
-// "6 payees will sort themselves from now on".
+// "6 payees will sort themselves from now on."
 export function learnedSentence(learned) {
   const n = learned?.count ?? 0
   if (n === 0) return 'No payee needed teaching this month.'

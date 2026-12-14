@@ -886,7 +886,9 @@ def _kept_trend(conn: sqlite3.Connection, months: list[str], account_id: str | N
     for month in months:
         first, last = _month_bounds(month)
         verdict = _verdict(conn, [(scope, first.isoformat(), last.isoformat())])
-        trend.append({"month": month, "kept": verdict["kept"], "money_in": verdict["money_in"]})
+        # `partial`: the statements stop before the month does, so this Kept is a month so far.
+        partial = _period_windows(conn, month, account_id)[0]["partial"]
+        trend.append({"month": month, "kept": verdict["kept"], "money_in": verdict["money_in"], "partial": partial})
     return trend
 
 
