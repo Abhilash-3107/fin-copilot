@@ -10,7 +10,7 @@ import Chart from '../ui/Chart.jsx'
 //
 // pace: insights.pace = { days, through, current: [..through], previous: [..] | null }
 // month: 'YYYY-MM'. Amounts are hidden (ticks, tooltip, summary, table) in privacy mode.
-export default function PaceChart({ pace, month, previousMonth, className = 'h-52' }) {
+export default function PaceChart({ pace, month, previousMonth, className = 'min-h-52 flex-1' }) {
   const { hidden } = usePrivacy()
   const { money, compact } = useMoney()
   const { tokens } = useChartTheme()
@@ -27,7 +27,7 @@ export default function PaceChart({ pace, month, previousMonth, className = 'h-5
     })
   }
   const last = pace.current.at(-1) ?? 0
-  const before = pace.previous ? pace.previous[pace.through - 1] : null
+  const before = pace.previous ? pace.previous[Math.min(pace.through, pace.previous.length) - 1] : null
   const summary =
     `Spending pace: ${money(last, { decimals: 0 })} went out by day ${pace.through} of ${dayjs(`${month}-01`).format('MMMM')}` +
     (before != null ? `, against ${money(before, { decimals: 0 })} by the same day of ${dayjs(`${previousMonth}-01`).format('MMMM')}.` : '.')
