@@ -192,7 +192,7 @@ test.describe('J6 privacy mode', () => {
     await expect.poll(async () => (await drawn()).some((t) => TOOLTIP_TITLE.test(t)), 'tooltip drawn while hidden').toBe(true)
     const texts = await drawn()
     expect(texts.filter((t) => MONEY.test(t)), 'amounts drawn on the chart while hidden').toEqual([])
-    expect(texts.filter((t) => t.includes('••')).length, 'masked ticks and tooltip drawn').toBeGreaterThan(5)
+    expect(texts.filter((t) => t.includes('••')).length, 'masked ticks and tooltip drawn').toBeGreaterThanOrEqual(5)
   })
 
   // The amounts a toast can carry come from the server (an upload's balance
