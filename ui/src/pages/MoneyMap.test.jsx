@@ -74,6 +74,14 @@ describe('Money Map', () => {
     expect(screen.getByText(/Where October 2026 went/)).toBeInTheDocument()
   })
 
+  it('lists every monthly commitment, paid or not, in a card of its own', async () => {
+    insights = { ...INSIGHTS, recurring: Array.from({ length: 8 }, (_, i) => ({ name: `Bill ${i}`, amount: 100 + i, active: true, cadence: 'monthly', keys: [`B${i}`], paid_on: i < 4 ? '2026-10-02' : null, usual_day: 5 })), recurring_summary: { monthly_total: 836, count: 8 } }
+    renderPage()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Spoken for each month' })).toBeInTheDocument()
+    expect(document.querySelectorAll('[data-row="commitment"]')).toHaveLength(8)
+    expect(screen.queryByText(/and \d+ more/)).toBeNull()
+  })
+
   it('lists every category, then the rows that sum to Went out, each a way into the Ledger', async () => {
     renderPage()
     await screen.findByText('Where it went')
