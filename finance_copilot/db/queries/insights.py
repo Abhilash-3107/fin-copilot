@@ -62,7 +62,7 @@ They do not add up for
 - recurring charges: a charge is recurring when it repeats across months at one
   merchant, which is judged over the payments in view, so two accounts' halves of a
   pattern may each fall short and the whole may qualify (or the reverse);
-- top merchants: ranked and cut to eight in each view;
+- top merchants: ranked and cut to ten in each view;
 - what changed: the top three shifts of each view;
 - the balance line: always one account's, never a sum;
 - the period itself: a month is complete only when every counted account is.
@@ -72,7 +72,7 @@ from __future__ import annotations
 import calendar
 import sqlite3
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from statistics import median
 
@@ -268,6 +268,30 @@ def _is_spend(category: str | None) -> bool:
     Uncategorized row therefore always shows the unsorted figure, whatever refunds arrive."""
     category = category or UNCATEGORIZED
     return category not in NON_SPEND_CATEGORIES and category != UNCATEGORIZED
+
+
+def _merge_merchant_keys(keys: list[str]) -> dict[str, str]:
+    """Map each merchant key to a canonical one by word-boundary prefix merge.
+
+    Bank feeds truncate and decorate the same counterparty differently
+    (ZOMATO vs ZOMATO LIMITED, ZEPTO vs ZEPTO MARKETPLA). Rather than a
+    per-merchant alias list, merge any key that extends another key at a word
+    boundary into the shorter key, requiring at least 5 characters so short
+    generic prefixes never swallow unrelated merchants.
+    """
+    canonical: dict[str, str] = {}
+    for key in sorted(set(keys), key=len):
+        target = key
+        for existing in canonical.values():
+            if (
+                len(existing) >= 5
+                and key.startswith(existing)
+                and (len(key) == len(existing) or key[len(existing)] == " ")
+            ):
+                target = existing
+                break
+        canonical[key] = target
+    return canonical
 
 
 # Memo for _spend_offsets, keyed by database file. The computation walks the
@@ -849,6 +873,47 @@ def _cumulative(by_day: dict[int, float], days: int) -> list[float]:
     return series
 
 
+def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None) -> list[dict]:
+    """Top merchants for [start, end] on canonical keys, with count and avg ticket."""
+    placeholders = ",".join("?" for _ in NON_SPEND_CATEGORIES)
+    scope, scope_params = account_scope_sql(account_id)
+    rows = conn.execute(
+        f"""
+        SELECT UPPER(COALESCE(t.counterparty_key, a.merchant)) AS key,
+               a.merchant, t.amount, t.counterparty_key AS cpk
+        FROM transactions t
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE t.debit_credit = 'debit' AND date(t.txn_date) BETWEEN ? AND ?{scope}
+          AND {effective_category_sql("a")} NOT IN ({placeholders})
+          AND COALESCE(t.counterparty_key, a.merchant) IS NOT NULL
+        """,
+        (start, end, *scope_params, *NON_SPEND_CATEGORIES),
+    ).fetchall()
+    canonical = _merge_merchant_keys([r["key"] for r in rows])
+    labels = payee_labels(conn, sorted({r["cpk"] for r in rows if r["cpk"]}))
+    agg: dict[str, dict] = defaultdict(lambda: {"total": 0.0, "count": 0, "names": Counter(), "keys": set()})
+    for row in rows:
+        entry = agg[canonical[row["key"]]]
+        entry["total"] += row["amount"]
+        entry["count"] += 1
+        entry["keys"].add(row["key"])
+        # The payee's name as the Ledger shows it; a payment with no payee key
+        # is grouped by its merchant, which is then its name.
+        entry["names"][labels.get(row["cpk"]) or (row["merchant"] or row["key"]).strip()] += 1
+    items = [
+        {
+            "name": min(entry["names"].items(), key=lambda kv: (-kv[1], kv[0]))[0],
+            "keys": sorted(entry["keys"]),
+            "total": round(entry["total"], 2),
+            "count": entry["count"],
+            "avg": round(entry["total"] / entry["count"], 2),
+        }
+        for entry in agg.values()
+    ]
+    items.sort(key=lambda i: -i["total"])
+    return items[:10]
+
+
 def _pace(
     conn: sqlite3.Connection, month: str, period: dict, previous_windows: list | None, account_id: str | None
 ) -> dict:
@@ -961,6 +1026,7 @@ def summarize_insights(
         "breakdown": _out_breakdown(conn, start, end, current, verdict["money_out"], account_id),
         "recurring": recurring,
         "recurring_summary": _recurring_summary(recurring),
+        "merchants": _merchants(conn, start, end, account_id),
         "pace": _pace(conn, month, period, previous_windows, account_id),
         "kept_trend": _kept_trend(conn, months, account_id),
         "unexplained": _unexplained(conn, start, end, account_id),

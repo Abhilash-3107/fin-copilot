@@ -12,6 +12,7 @@ from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.accounts import resolve_account
 from finance_copilot.db.queries.annotations import insert_annotation
 from finance_copilot.db.queries.insights import (
+    _merge_merchant_keys,
     _prev_month,
     summarize_insights,
 )
@@ -310,6 +311,38 @@ class TestRecurring:
         seed_txn(conn, "2026-05-30", 100, "debit", category="Food & Dining")
         s = summarize_insights(conn, "2026-05")
         assert s["recurring"][0]["active"] is False
+
+
+class TestMerchants:
+    def test_prefix_merge(self):
+        merged = _merge_merchant_keys(["ZOMATO", "ZOMATO LIMITED", "ZEPTO", "ZEPTO MARKETPLA", "UPI ABC"])
+        assert merged["ZOMATO LIMITED"] == "ZOMATO"
+        assert merged["ZEPTO MARKETPLA"] == "ZEPTO"
+        assert merged["UPI ABC"] == "UPI ABC"
+
+    def test_short_prefixes_never_merge(self):
+        merged = _merge_merchant_keys(["UBER", "UBER EATS"])
+        assert merged["UBER EATS"] == "UBER EATS"
+
+    def test_month_merchants_with_count_and_avg(self, conn):
+        for d, amt in ((5, 400), (12, 500), (20, 600)):
+            seed_txn(conn, f"2026-01-{d:02d}", amt, "debit", category="Food & Dining",
+                     merchant="Zomato", counterparty="ZOMATO")
+        s = summarize_insights(conn, "2026-01")
+        assert s["merchants"] == [{"name": "Zomato", "keys": ["ZOMATO"], "total": 1500, "count": 3, "avg": 500}]
+
+    def test_ten_payees_are_listed_largest_first(self, conn):
+        for n in range(12):
+            seed_txn(conn, f"2026-01-{n + 1:02d}", 100 + n, "debit", category="Shopping",
+                     merchant=f"Shop{n:02d}", counterparty=f"SHOPKEY{n:02d}")
+        rows = summarize_insights(conn, "2026-01")["merchants"]
+        assert len(rows) == 10
+        assert [r["total"] for r in rows] == sorted((r["total"] for r in rows), reverse=True)
+
+    def test_money_in_and_transfers_are_not_payees(self, conn):
+        seed_txn(conn, "2026-01-05", 900, "credit", category="Income", merchant="Employer", counterparty="EMPLOYER")
+        seed_txn(conn, "2026-01-06", 300, "debit", category="Transfers", merchant="Friend", counterparty="FRIENDKEY")
+        assert summarize_insights(conn, "2026-01")["merchants"] == []
 
 
 class TestShape:
