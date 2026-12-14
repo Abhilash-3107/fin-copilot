@@ -83,7 +83,8 @@ test.describe('J11 close a month', () => {
     // The closed month: marked, the same Kept, what was learned, the way to the summary, no primary action.
     await expect(page.getByRole('heading', { level: 1, name: /October 2026.*Closed \d+ \w+/ })).toBeVisible()
     expect(await figureNear(page, 'Kept')).toBe(keptBefore)
-    await expect(page.getByText('Payees remembered this month')).toBeVisible()
+    await expect(page.getByText('Payees remembered this month')).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Open the October summary' })).toBeVisible()
     await expect(page.getByText(/(\d+ payees will sort themselves|1 payee will sort itself) from now on\.|No payee needed teaching this month\./)).toBeVisible()
     await expect(closeButtons(page)).toHaveCount(0)
     await expect(page.getByRole('combobox', { name: 'Period' }).locator('option', { hasText: `Oct 2026 (closed)` })).toHaveCount(1)
