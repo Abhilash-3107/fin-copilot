@@ -18,7 +18,7 @@ import { Button, Card, EmptyState, InlineError, Page, PageHeader, Pill, Section,
 import { comparisonLabel, comparisonNoteLabel, shortAccountsLabel } from '../lib/period.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { closedDay, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
+import { closedDay, learnedSentence, monthName, nb, monthTitle, MONTH_PATTERN } from '../lib/months.js'
 import { useMonthData } from '../lib/useMonthData.js'
 
 // What closing does, said before it does it.
@@ -198,7 +198,7 @@ export default function Month() {
             <Section
               title="Spending pace"
               meta={data.pace.previous && data.pace.through >= 1 && (
-                <PaceSentence pace={data.pace} month={data.month} previousMonth={data.prev_month} />
+                <PaceSentence pace={data.pace} month={data.month} vs={vs} />
               )}
               className="flex h-full flex-col"
             >
@@ -252,19 +252,19 @@ export default function Month() {
   )
 }
 
-// "₹X out by the 15th, ₹Y less than October by the same day".
-function PaceSentence({ pace, month, previousMonth }) {
+// "₹X out by 15 Nov, ₹Y less than 1-15 Oct": the same words as the strip's comparison.
+function PaceSentence({ pace, month, vs }) {
   const through = pace.through
   const out = pace.current[through - 1] ?? 0
   // A shorter previous month has no later days: its last total is where it stood.
   const before = pace.previous[Math.min(through, pace.previous.length) - 1] ?? 0
   const diff = Math.round(before - out)
-  const when = dayjs(`${month}-${String(through).padStart(2, '0')}`).format('D MMM')
+  const when = nb(dayjs(`${month}-${String(through).padStart(2, '0')}`).format('D MMM'))
   return (
     <>
       <Amount value={out} decimals={0} /> out by {when},{' '}
       {diff === 0 ? 'the same as' : <><Amount value={Math.abs(diff)} decimals={0} className={diff > 0 ? 'text-positive' : 'text-negative'} /> {diff > 0 ? 'less than' : 'more than'}</>}{' '}
-      {monthName(previousMonth)} by the same day
+      {vs}
     </>
   )
 }

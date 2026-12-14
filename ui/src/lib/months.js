@@ -10,10 +10,13 @@ export const monthName = month => dayjs(`${month}-01`).format('MMMM')
 export const monthTitle = month => dayjs(`${month}-01`).format('MMMM YYYY')
 export const monthOf = date => (date ? String(date).slice(0, 7) : '')
 
+// A date never breaks across lines: "15 Nov", "1-15 Oct" (a word joiner after the hyphen) and "4 Dec 2026".
+export const nb = text => String(text).replace(/(\d)-(\d)/g, '$1-\u2060$2').replace(/(\d) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, '$1\u00a0$2').replace(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g, '$1\u00a0$2')
+
 // A time the ledger stored (UTC, no zone written) as the person's own clock shows it.
 const stored = at => dayjs(parseStoredTime(at))
-export const closedDay = at => stored(at).format('D MMM')
-export const storedWhen = at => stored(at).format('D MMM YYYY, h:mm A')
+export const closedDay = at => nb(stored(at).format('D MMM'))
+export const storedWhen = at => nb(stored(at).format('D MMM YYYY, h:mm A'))
 
 // What a payment in a closed month says about its category controls.
 export const closedMessage = month => `${month ? monthName(month) : 'That month'} is closed. Reopen it to change this.`

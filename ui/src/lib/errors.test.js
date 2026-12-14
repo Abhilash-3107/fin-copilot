@@ -41,6 +41,10 @@ describe('a write into a closed month', () => {
     expect(couldnt('save', refused(body))).toBe("Couldn't save. October 2026 is closed. Reopen it to add this statement.")
   })
 
+  it('names the month the caller knows when the server could not', () => {
+    expect(couldnt('save', refused({ code: 'month_closed' }), '2026-10')).toBe("Couldn't save. October is closed. Reopen it to change this.")
+  })
+
   it('says the generic wording when the server could not tell which month', () => {
     expect(errorReason(refused({ code: 'month_closed' }))).toBe('That month is closed. Reopen it to change this.')
   })

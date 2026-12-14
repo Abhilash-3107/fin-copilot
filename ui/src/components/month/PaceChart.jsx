@@ -30,7 +30,7 @@ export default function PaceChart({ pace, month, previousMonth, className = 'min
   const before = pace.previous ? pace.previous[Math.min(pace.through, pace.previous.length) - 1] : null
   const summary =
     `Spending pace: ${money(last, { decimals: 0 })} went out by day ${pace.through} of ${dayjs(`${month}-01`).format('MMMM')}` +
-    (before != null ? `, against ${money(before, { decimals: 0 })} by the same day of ${dayjs(`${previousMonth}-01`).format('MMMM')}.` : '.')
+    (before != null ? `, against ${money(before, { decimals: 0 })} over the same days of ${dayjs(`${previousMonth}-01`).format('MMMM')}.` : '.')
 
   const options = {
     plugins: {

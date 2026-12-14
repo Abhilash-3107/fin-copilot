@@ -413,7 +413,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
       onSaved?.(txn.id, saved)
       onClose?.()
     } catch (e) {
-      toast(couldnt('save', e), 'error')
+      toast(couldnt('save', e, month), 'error')
     } finally {
       setSaving(false)
     }

@@ -101,8 +101,8 @@ test.describe('J11 close a month', () => {
     await page.getByRole('link', { name: 'Summary', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'October 2026 summary' })).toBeVisible()
     expect(await figureNear(page, 'Kept')).toBe(keptBefore)
-    await expect(page.getByText(/^Closed \d+ \w+ 2026/).first()).toBeVisible()
-    await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed \d+ \w+ 2026/)
+    await expect(page.getByText(/^Closed\s\d+\s\w+\s2026/).first()).toBeVisible()
+    await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed\s\d+\s\w+\s2026/)
 
     // The statements grid marks the closed month.
     await open(page, '/statements')
@@ -159,7 +159,10 @@ test.describe('J11 close a month', () => {
     }
     await open(page, `/month/${fullest.month}/summary`)
     await expect(page.getByText('Where it landed')).toBeVisible()
-    await page.emulateMedia({ media: 'print' })
+    // A dark screen prints on white: no near-black frame round the sheet.
+    await page.emulateMedia({ media: 'print', colorScheme: 'dark' })
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light')
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)')
     const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, printBackground: true })
     const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length
     expect(pages, `pages in the printed ${fullest.month} summary`).toBe(1)

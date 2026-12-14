@@ -155,6 +155,21 @@ describe('This month, open', () => {
     expect(screen.getByText('1 of 2 paid so far')).toBeInTheDocument()
   })
 
+  it('says the pace against the strip comparison wording, with dates that do not break', async () => {
+    renderMonth()
+    await screen.findByText('Spending pace')
+    await waitFor(() => expect(document.body.textContent).toMatch(/out by 31\u00a0Oct, .* than September/))
+  })
+
+  it('says how many more payees were remembered than are named', async () => {
+    monthState = CLOSED
+    renderMonth()
+    expect(await screen.findByText('Swiggy, Rent and 4 more.')).toBeInTheDocument()
+    cleanup()
+    renderMonth('/month/2026-10/summary')
+    expect(await screen.findByText('Swiggy, Rent and 4 more.')).toBeInTheDocument()
+  })
+
   it('names the statements in, how far they run, or who is missing', async () => {
     renderMonth()
     expect(await screen.findByText('1 statement is in, to 31 Oct')).toBeInTheDocument()
@@ -310,6 +325,13 @@ describe('The month summary', () => {
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('no comparison')).toBeInTheDocument()
     expect(screen.getByText('Where it landed').closest('section')).not.toHaveTextContent(/\b(up|down) ₹/)
+  })
+
+  it('puts the refunds note on its own line, outside the Came in figure and its move', async () => {
+    insights = { ...INSIGHTS, verdict: { ...VERDICT, other_in: 2611 } }
+    renderMonth('/month/2026-10/summary')
+    const note = await screen.findByText(/in refunds and paybacks/)
+    expect(note.closest('dd')).toBeNull()
   })
 
   it('says Not closed yet over live figures for an open month', async () => {

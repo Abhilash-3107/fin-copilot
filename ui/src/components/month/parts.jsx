@@ -9,7 +9,7 @@ import { cx } from '../ui/cx.js'
 import { tileDelta } from '../../lib/tileDelta.js'
 import { count } from '../../lib/plural.js'
 import { txnFilterPath } from '../../lib/txnLink.js'
-import { closeReason, monthName, stepsDone } from '../../lib/months.js'
+import { closeReason, monthName, nb, stepsDone } from '../../lib/months.js'
 
 // The accountant's double rule under the final total: a closed month's Kept carries it.
 export function KeptFigure({ value, closed }) {
@@ -56,7 +56,7 @@ export function Finding({ verdict, vs, period, closed }) {
   const { kept, kept_rate: rate, money_in: cameIn } = verdict
   const against = verdict.prev?.kept_rate != null && vs ? <>, against <Percent value={verdict.prev.kept_rate} /> over {vs}</> : null
   const runs = !closed && period?.partial && period.covered_through
-    ? ` The statements run to ${dayjs(period.covered_through).format('D MMM')}.`
+    ? nb(` The statements run to ${dayjs(period.covered_through).format('D MMM')}.`)
     : ''
   // The block keeps the sentence to a measure that leaves the title row's actions beside it.
   const Wrap = ({ children }) => <span className="block max-w-[34rem]">{children}</span>
@@ -163,7 +163,7 @@ export function commitments(recurring) {
 // `over` is true for a month that has ended: what was not paid then will not be, so it reads
 // as not paid rather than still to come.
 export function commitmentStatus(c, { over = false, month = null } = {}) {
-  if (c.paid === c.units) return { paid: true, text: `Paid ${dayjs(c.paidOn).format('D MMM')}` }
+  if (c.paid === c.units) return { paid: true, text: nb(`Paid ${dayjs(c.paidOn).format('D MMM')}`) }
   if (over) {
     const name = month ? monthName(month) : 'the month'
     if (c.paid > 0) return { paid: false, text: `${c.paid} of ${c.units} paid in ${name}` }
@@ -268,7 +268,7 @@ export function KeptTrend({ trend, month, closedMonths }) {
 // One line per account under the statements step, in words.
 export function accountWords(a, month) {
   const name = monthName(month)
-  const day = d => dayjs(d).format('D MMM')
+  const day = d => nb(dayjs(d).format('D MMM'))
   if (a.state === 'missing') return `No statement for ${name}`
   const covered = a.state === 'in' ? 'The whole month' : `${a.from && a.from !== `${month}-01` ? `From ${day(a.from)} ` : ''}${a.through ? `to ${day(a.through)}` : ''}`.trim()
   const check = a.balanced === true ? 'balances check out' : a.balanced === false ? 'a balance does not check out' : 'no balances to check'
@@ -305,7 +305,7 @@ export function statementsTitle(accounts, month) {
   }
   const through = accounts.map(a => a.through).filter(Boolean).sort().at(-1)
   const here = accounts.length
-  return `${count(here, 'statement')} ${here === 1 ? 'is' : 'are'} in${through ? `, to ${dayjs(through).format('D MMM')}` : ''}`
+  return `${count(here, 'statement')} ${here === 1 ? 'is' : 'are'} in${through ? `, to ${nb(dayjs(through).format('D MMM'))}` : ''}`
 }
 
 // The checklist of a month, from GET /api/months/<month>. A closed month shows it as it
@@ -350,7 +350,7 @@ export function Checklist({ month, state }) {
           wait={!over.done}
           done={over.done}
           title={over.done ? `${name} is over` : `${count(over.days_left, 'day')} still to come`}
-          sub={!over.done && <span className={SUB}>Until {last.format('D MMM')}, when more payments can still arrive</span>}
+          sub={!over.done && <span className={SUB}>Until {nb(last.format('D MMM'))}, when more payments can still arrive</span>}
         />
       </div>
       {!closed && (
