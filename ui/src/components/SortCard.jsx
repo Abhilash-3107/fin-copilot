@@ -70,7 +70,10 @@ export default function SortCard({
           <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={onPrevious} disabled={!onPrevious} className={NAV_OFF}>
             Previous <Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd>
           </Button>
-          <span className="num text-xs text-muted" aria-live="polite">Payment {position.index + 1} of {position.total}</span>
+          <span className="num whitespace-nowrap text-xs text-muted" aria-live="polite">
+            <span className="max-sm:hidden">Payment {position.index + 1} of {position.total}</span>
+            <span className="sm:hidden">{position.index + 1} of {position.total}</span>
+          </span>
           <Button size="sm" variant="ghost" onClick={onNext} disabled={!onNext} className={NAV_OFF}>
             Next <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> <ChevronRight size={14} aria-hidden="true" />
           </Button>
