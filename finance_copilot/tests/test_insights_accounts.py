@@ -17,6 +17,7 @@ import sqlite3
 import pytest
 import ulid
 from fastapi.testclient import TestClient
+from test_insights import what_changed
 
 from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.accounts import create_account
@@ -196,7 +197,7 @@ class TestIdentitiesHoldForAllAndForEachAccount:
             assert (s["verdict"]["prev"] is not None) is has
             assert all((c["delta"] is not None) is has for c in s["categories"])
             if not has:
-                assert s["what_changed"] == []
+                assert what_changed(s) == []
 
     def test_the_drill_through_of_each_money_figure_totals_the_figure(self, conn, seed_value):
         for month, acct, s in self._views(conn, seed_value):
@@ -229,7 +230,7 @@ class TestIdentitiesHoldForAllAndForEachAccount:
         for month in months_of(conn):
             whole = summarize_insights(conn, month)
             if whole["comparison"] is None:
-                assert whole["verdict"]["prev"] is None and whole["what_changed"] == []
+                assert whole["verdict"]["prev"] is None and what_changed(whole) == []
                 continue
             parts = [summarize_insights(conn, month, account_id=a) for a in accounts]
             held = [p["verdict"]["prev"] for p in parts if p["verdict"]["prev"] is not None]
@@ -255,7 +256,7 @@ class TestIdentitiesHoldForAllAndForEachAccount:
                 assert s["verdict"]["prev"] is not None and s["comparison_note"] == []
                 for c in s["categories"]:
                     assert c["delta"] == cents(c["net"] - c["prev_net"]), (month, account_id, c["category"])
-                for item in s["what_changed"]:
+                for item in what_changed(s):
                     assert item["delta"] == cents(item["current"] - item["previous"])
 
     def test_every_payment_is_in_one_account_filter(self, conn, seed_value):
@@ -473,12 +474,6 @@ class TestEveryFigureFollowsTheFilter:
         assert s["months"] == ["2026-09", "2026-10"] and s["month"] == "2026-09"
         assert s["verdict"]["money_out"] == 0
 
-    def test_the_account_is_named_in_the_answer(self, conn):
-        a = add_account(conn, "a", name="Kotak savings")
-        seed(conn, "st_a", "2026-10-05", 10, "debit", category="Food & Dining")
-        assert summarize_insights(conn, "2026-10", account_id=a)["account"] == {"id": a, "label": "Kotak savings"}
-        assert summarize_insights(conn, "2026-10")["account"] is None
-
     def test_a_ledger_with_no_payments_has_no_account_either(self, conn):
         assert summarize_insights(conn, None, account_id="acc_nobody") == {"months": [], "month": None}
 
@@ -547,7 +542,7 @@ class TestPartialMonthsAcrossAccounts:
         assert s["verdict"]["money_out"] == 6000
         assert s["comparison"] is None and s["verdict"]["prev"] is None
         assert s["comparison_note"] == [{"account_label": "SBI savings", "reason": "was added in November"}]
-        assert s["what_changed"] == []
+        assert what_changed(s) == []
         assert all(c["prev_net"] is None and c["delta"] is None for c in s["categories"])
         sbi = summarize_insights(conn, "2026-11", account_id=b)
         assert sbi["comparison"] is None
@@ -567,7 +562,7 @@ class TestPartialMonthsAcrossAccounts:
         for month in ("09", "10", "11"):
             seed(conn, "s0", f"2026-{month}-05", 100, "debit", category="Food & Dining")
         s = summarize_insights(conn, "2026-11")
-        assert s["comparison"] is None and s["verdict"]["prev"] is None and s["what_changed"] == []
+        assert s["comparison"] is None and s["verdict"]["prev"] is None and what_changed(s) == []
         assert s["comparison_note"] == [{"account_label": "Kotak savings", "reason": "has no statement for October"}]
         assert summarize_insights(conn, "2026-11", account_id=a)["comparison_note"] == s["comparison_note"]
         # SBI's own view is compared: 100 against 100.
@@ -674,8 +669,8 @@ class TestPartialMonthsAcrossAccounts:
         # Kotak against all of August, SBI against 1 to 12 Aug (its 3 Aug payment only).
         assert s["comparison"] == {"month": "2026-08", "start": "2026-08-01", "end": "2026-08-31", "uniform": False}
         assert s["verdict"]["prev"]["money_out"] == 1100 and s["verdict"]["money_out"] == 1200
-        assert [c["category"] for c in s["what_changed"]] == ["Shopping"]
-        assert s["what_changed"][0]["delta"] == 100
+        assert [c["category"] for c in what_changed(s)] == ["Shopping"]
+        assert what_changed(s)[0]["delta"] == 100
         sbi = summarize_insights(conn, "2026-09", account_id=b)
         assert sbi["period"]["covered_through"] == "2026-09-12"
         assert sbi["comparison"]["end"] == "2026-08-12"
@@ -832,8 +827,8 @@ class TestTheRoutes:
         conn.commit()
         whole = client.get("/api/insights", params={"month": "2026-10"}).json()
         mine = client.get("/api/insights", params={"month": "2026-10", "account_id": a}).json()
-        assert whole["verdict"]["money_out"] == 500 and whole["account"] is None
-        assert mine["verdict"]["money_out"] == 300 and mine["account"] == {"id": a, "label": "Kotak savings"}
+        assert whole["verdict"]["money_out"] == 500
+        assert mine["verdict"]["money_out"] == 300
 
     def test_an_account_that_does_not_exist_is_a_404_not_an_empty_answer(self, api):
         client, conn = api

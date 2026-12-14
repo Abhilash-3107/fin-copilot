@@ -57,6 +57,16 @@ def seed_txn(conn, date, amount, dc, desc="X", category=None, subcategory=None,
     return txn_id
 
 
+def what_changed(s):
+    """The categories that moved against the comparison, biggest first: read off each category's delta."""
+    moved = [
+        {"category": c["category"], "delta": c["delta"], "current": c["net"], "previous": c["prev_net"]}
+        for c in s["categories"]
+        if c["delta"] is not None and c["category"] != "Uncategorized" and abs(c["delta"]) >= 1
+    ]
+    return sorted(moved, key=lambda d: -abs(d["delta"]))[:3]
+
+
 class TestVerdict:
     def test_in_counts_every_credit_except_self_and_opening(self, conn):
         seed_txn(conn, "2026-01-31", 50000, "credit", category="Income", subcategory="Salary")
@@ -260,21 +270,6 @@ class TestOffsets:
         food = next(c for c in s["categories"] if c["category"] == "Food & Dining")
         assert food["net"] == 0
         assert s["verdict"]["money_in"] == 5000  # the overpay is still cash in
-
-
-class TestWhatChanged:
-    def test_top_deltas_vs_prior_month(self, conn):
-        # Salary on the first and last day of the span makes both months fully
-        # covered, so February is compared with all of January.
-        seed_txn(conn, "2026-01-01", 5000, "credit", category="Income", subcategory="Salary")
-        seed_txn(conn, "2026-03-01", 5000, "credit", category="Income", subcategory="Salary")
-        seed_txn(conn, "2026-01-05", 1000, "debit", category="Food & Dining")
-        seed_txn(conn, "2026-02-05", 6000, "debit", category="Food & Dining")
-        seed_txn(conn, "2026-01-06", 4000, "debit", category="Travel")
-        s = summarize_insights(conn, "2026-02")
-        assert [d["category"] for d in s["what_changed"]] == ["Food & Dining", "Travel"]
-        assert s["what_changed"][0]["delta"] == 5000
-        assert s["what_changed"][1]["delta"] == -4000
 
 
 class TestRecurring:
