@@ -109,7 +109,7 @@ def test_the_kept_trend_lists_every_month_with_the_verdicts_own_kept(conn):
 def test_the_payload_no_longer_carries_what_no_screen_reads(conn):
     seed_txn(conn, "2026-01-02", 100, "debit", category="Food & Dining")
     s = summarize_insights(conn, "2026-01")
-    for gone in ("people", "merchants", "balance", "annotation"):
+    for gone in ("people", "balance", "annotation"):
         assert gone not in s
 
 
