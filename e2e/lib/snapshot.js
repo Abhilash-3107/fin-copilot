@@ -232,7 +232,7 @@ export async function derivedFigures(api, { version } = {}) {
   // summary have in common. Newer fields (your share, who owes) are not
   // compared, because the old release had no such figure. Who owes whom is
   // top-level on a group in 0.1.2 and inside its summary since.
-  // A balance and the groups it is made of exist from 0.4.0; the old release shows as a change.
+  // A balance and the groups it is made of exist from 0.5.0; the old release shows as a change.
   const people = (await api.get('/people')).map(({ id, stats, balance, balance_by_group: byGroup }) => ({
     id, ...stats, ...(balance === undefined ? {} : { balance, balanceByGroup: Object.fromEntries(byGroup.map((g) => [g.group_id, g.net])) }),
   }))
