@@ -185,6 +185,26 @@ describe('GroupCard', () => {
     expect(screen.queryByText('0 payments')).not.toBeInTheDocument()
   })
 
+  it('marks a payment of a closed month locked and shows a refused add on the card', async () => {
+    mockDetail({
+      ...GROUP,
+      members: [
+        { transaction_id: 't1', txn_date: '2026-01-05', amount: 300, debit_credit: 'debit', raw_description: 'DINNER', payee: 'DINNER', people: [], txn_type: 'split', locked: true },
+      ],
+    })
+    renderCard(GROUP)
+    fireEvent.click(screen.getByText('Goa Trip'))
+    await screen.findAllByText('DINNER')
+    expect(screen.getByText('Closed month')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Type for DINNER' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove DINNER from group' })).toBeDisabled()
+    mockApi.get.mockImplementation(url => Promise.resolve(url.startsWith('/transactions') ? [{ id: 't9', txn_date: '2026-01-06', amount: 5, debit_credit: 'debit', payee: 'CAB' }] : url === '/people' ? [] : { ...GROUP, members: [] }))
+    mockApi.post.mockRejectedValue(Object.assign(new Error('That payment is already in Stay. Remove it there first.'), { status: 409 }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Add a payment to this group' }), { target: { value: 'cab' } })
+    fireEvent.click(await screen.findByText('CAB'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('already in Stay. Remove it there first.')
+  })
+
   it('loads detail and shows settle-up when expanded', async () => {
     mockDetail({
       ...GROUP,
