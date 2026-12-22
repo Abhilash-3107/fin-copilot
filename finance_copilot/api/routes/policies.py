@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from finance_copilot.api.deps import get_db
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.categories import CategoryError, require_category_ids
+from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL
 from finance_copilot.db.queries.review_policies import (
     SMALL_PERSONAL_PAYMENT,
     create_policy,
@@ -58,7 +59,8 @@ def preview(body: PolicyBody, conn: sqlite3.Connection = Depends(get_db)):
     draft = [{**body.model_dump(), "enabled": True}]
     queued = conn.execute(
         "SELECT t.* FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
-        "WHERE a.id IS NULL OR (a.source NOT IN ('manual', 'imported') AND a.confidence < ?)",
+        "WHERE (a.id IS NULL OR (a.source NOT IN ('manual', 'imported') AND a.confidence < ?)) "
+        f"AND {OUTSIDE_CLOSED_MONTHS_SQL}",
         (get_confidence_threshold(conn),),
     ).fetchall()
     return {"matches": sum(match_policy(conn, draft, dict(r), as_of=None) is not None for r in queued)}
