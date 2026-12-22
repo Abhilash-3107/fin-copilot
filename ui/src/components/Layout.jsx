@@ -12,15 +12,18 @@ import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 
-// The width of Tailwind's `nav` breakpoint (index.css): from here up the menu is at the side.
-const SIDE_MENU_QUERY = '(min-width: 800px)'
+// From Tailwind's `nav` breakpoint up, the menu is at the side. The width is defined once, as
+// --breakpoint-nav in index.css; a media query cannot read a variable, so it is read off the root.
+function sideMenuQuery() {
+  return `(min-width: ${getComputedStyle(document.documentElement).getPropertyValue('--breakpoint-nav').trim()})`
+}
 
 export default function Layout() {
   const { job } = useAnnotationJob()
   const { error: ledgerError, reload: reloadLedger } = useLedger()
   const { pathname } = useLocation()
   const mainRef = useRef(null)
-  const sideMenu = useMediaQuery(SIDE_MENU_QUERY)
+  const sideMenu = useMediaQuery(sideMenuQuery())
 
   // The skip link is a hash link, and this app routes on the hash, so it must not
   // navigate: it only moves focus. The next Tab then starts inside the page.

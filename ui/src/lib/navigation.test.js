@@ -31,7 +31,8 @@ describe('the menu', () => {
 
   it('holds More current on the screens it leads to', () => {
     const more = BAR.at(-1)
-    expect(currentIn(more, '/more')).toBe('page')
+    // A sheet, not a screen: it has no address of its own.
+    expect(more.to).toBeUndefined()
     for (const path of ['/statements', '/people/groups', '/settings/rules']) expect(currentIn(more, path)).toBe('true')
     expect(currentIn(more, '/money-map')).toBeUndefined()
   })

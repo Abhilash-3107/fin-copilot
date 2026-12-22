@@ -33,13 +33,14 @@ describe('old routes', () => {
     ['/sort', '/check'],
     ['/ledger', '/transactions'],
     ['/upload', '/statements'],
+    ['/more', '/month'],
   ])('%s opens %s', (from, to) => {
     renderAt(from)
     expect(screen.getByTestId('where')).toHaveTextContent(`${to}`)
   })
 
   it('names exactly the screens that were renamed or folded', () => {
-    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'ledger', 'review', 'sort', 'upload'])
+    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'ledger', 'more', 'review', 'sort', 'upload'])
   })
 
   it('keeps the query string, so a deep link lands filtered', () => {

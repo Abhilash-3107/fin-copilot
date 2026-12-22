@@ -32,7 +32,8 @@ import { cx } from './cx.js'
  *   dialog itself: mark the safe button `data-autofocus`. (ConfirmDialog uses these.)
  * - className: added to the panel, e.g. a width.
  * Dialog: size 'sm' (24rem), 'md' (28rem, default) or 'lg' (40rem).
- * Drawer: side 'right' (default) or 'left'. The panel is full height, 24rem wide at most.
+ * Drawer: side 'right' (default), 'left' or 'bottom'. At a side the panel is full height, 24rem
+ * wide at most; at the bottom it is the window's width and as tall as what it holds.
  */
 let locks = 0
 let overflowBefore = ''
@@ -56,6 +57,11 @@ const PANEL =
 const SHAPE = {
   dialog: 'm-auto max-h-[calc(100dvh-3rem)] max-w-[calc(100vw-2rem)] overflow-hidden rounded-panel border border-border',
   drawer: 'fixed inset-y-0 m-0 h-dvh max-h-none w-96 max-w-full overflow-hidden rounded-none border-border',
+  bottom: 'fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-full overflow-hidden rounded-t-panel border-t border-border pb-[env(safe-area-inset-bottom)]',
+}
+const DRAWER_SIDE = {
+  left: 'mr-auto border-r animate-drawer-left',
+  right: 'ml-auto border-l animate-drawer-right',
 }
 
 function Sheet({
@@ -108,9 +114,8 @@ function Sheet({
       }}
       className={cx(
         PANEL,
-        SHAPE[kind],
-        drawer ? (side === 'left' ? 'mr-auto border-r' : 'ml-auto border-l') : SIZE[size],
-        drawer && (side === 'left' ? 'animate-drawer-left' : 'animate-drawer-right'),
+        !drawer && [SHAPE.dialog, SIZE[size]],
+        drawer && (side === 'bottom' ? [SHAPE.bottom, 'animate-drawer-bottom'] : [SHAPE.drawer, DRAWER_SIDE[side]]),
         className,
       )}
     >
