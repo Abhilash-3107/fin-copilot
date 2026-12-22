@@ -3,7 +3,9 @@ each keeps its own label, it is all or none, the confirmed rows end as they woul
 a time, and one undo puts everything back. bulk-label's undo is held to the same exactness."""
 from __future__ import annotations
 
+import json
 import sqlite3
+from itertools import permutations
 from unittest.mock import patch
 
 import pytest
@@ -329,11 +331,21 @@ def later(conn, txn, category, source, *, payee="CHAI WALA", day=20, at="+1 seco
     conn.commit()
 
 
+def rested_on(conn, txn, donor, category, *, below_floor=False):
+    """The evidence a retrieval label stores (annotations.reasoning)."""
+    neighbour = {"transaction_id": donor, "category": category, "distance": 0.0, "similarity": 1.0,
+                 "below_floor": below_floor}
+    conn.execute("UPDATE annotations SET reasoning = ? WHERE transaction_id = ?",
+                 (json.dumps({"stage": "rag_prompted", "neighbours": [neighbour]}), txn))
+    conn.commit()
+
+
 def test_an_undo_leaves_what_the_answer_did_not_teach(client, conn):
     three_guesses(conn)
     later(conn, "older", "Food & Dining", "learned_rule", day=10, at="-1 day")
     token = one_answer(client, conn, "together").json()["undo_token"]
     later(conn, "taught", "Food & Dining", "rag_prompted")
+    rested_on(conn, "taught", "t0", "Food & Dining")
     later(conn, "mine", "Food & Dining", "manual", day=21)
     later(conn, "policy", "Food & Dining", "policy", day=22)
     later(conn, "other_category", "Travel", "learned_rule", day=23)
@@ -357,7 +369,9 @@ def test_a_label_the_persons_other_answers_still_support_stays(client, conn):
     three_guesses(conn)
     token = one_answer(client, conn, "together").json()["undo_token"]
     later(conn, "new", "Food & Dining", "learned_rule")
-    assert _undo(client, token).status_code == 200
+    conn.execute("UPDATE annotations SET merchant = 'As it was' WHERE transaction_id = 'new'")
+    conn.commit()
+    assert _undo(client, token).json()["reevaluated"] == []
     assert source_of(conn, "new")["confidence"] >= 0.85
 
 
@@ -396,3 +410,151 @@ def test_a_payment_linked_to_a_closed_month_can_be_confirmed_but_not_relabelled(
         "transaction_ids": ["t0"], "label": {"category": "Travel"}})
     assert relabel.status_code == 409
     assert confirm(client, items[0]).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# An undo decides again only what rested on the undone answer
+# ---------------------------------------------------------------------------
+
+
+def test_a_label_with_no_recorded_evidence_is_left_alone(client, conn):
+    """One confirmation teaches no rule, so nothing shows these labels rested on it."""
+    _pay(conn, "t0", "CHAI WALA", "Food & Dining")
+    token = confirm(client, item("t0", "Food & Dining")).json()["undo_token"]
+    later(conn, "prompted", "Food & Dining", "rag_prompted")
+    later(conn, "direct", "Food & Dining", "rag_direct", day=21)
+    later(conn, "plain", "Food & Dining", "llm", day=22)
+    before = {t: source_of(conn, t) for t in ("prompted", "direct", "plain")}
+    assert _undo(client, token).json()["reevaluated"] == []
+    assert {t: source_of(conn, t) for t in before} == before
+
+
+def test_a_rules_label_in_the_other_direction_is_left_alone(client, conn):
+    three_guesses(conn)
+    token = one_answer(client, conn, "together").json()["undo_token"]
+    later(conn, "credit", "Food & Dining", "learned_rule")
+    conn.execute("UPDATE transactions SET debit_credit = 'credit' WHERE id = 'credit'")
+    conn.commit()
+    assert _undo(client, token).json()["reevaluated"] == []
+
+
+@pytest.mark.parametrize(("donor", "category", "below_floor", "decided"), [
+    ("t0", "Food & Dining", False, True),
+    ("t0", "Food & Dining", True, False),     # listed, but too far to count as evidence
+    ("t0", "Travel", False, False),           # it spoke for another category
+    ("elsewhere", "Food & Dining", False, False),
+])
+def test_a_retrieval_label_is_decided_again_when_an_undone_payment_supported_it(
+    client, conn, donor, category, below_floor, decided
+):
+    _pay(conn, "t0", "CHAI WALA", "Food & Dining")
+    token = confirm(client, item("t0", "Food & Dining")).json()["undo_token"]
+    later(conn, "other", "Food & Dining", "rag_prompted", payee="ANOTHER NAME")
+    rested_on(conn, "other", donor, category, below_floor=below_floor)
+    changed = [r["transaction_id"] for r in _undo(client, token).json()["reevaluated"]]
+    assert changed == (["other"] if decided else [])
+
+
+def test_a_neighbour_labelled_from_the_answer_is_decided_again(client, conn):
+    """Another payee, sorted by retrieval from the confirmed payment alone. The
+    evidence is stored without developer mode."""
+    from finance_copilot.config import current_embedding_model
+    from finance_copilot.db.queries.app_settings import get_dev_mode
+    from finance_copilot.db.queries.embeddings import ensure_vec_dimension, upsert_embedding
+    from finance_copilot.pipeline.annotate import rescore_review_queue
+
+    assert not get_dev_mode(conn)
+    ensure_vec_dimension(conn)
+    _pay(conn, "a", "BEAN THERE A", "Food & Dining")
+    upsert_embedding(conn, "a", _vec(0.0), current_embedding_model(), "h")
+    token = confirm(client, item("a", "Food & Dining")).json()["undo_token"]
+    _pay(conn, "b", "BEAN THERE B", day=20)
+    upsert_embedding(conn, "b", _vec(0.0), current_embedding_model(), "h")
+    conn.commit()
+    rescore_review_queue(conn)
+    assert source_of(conn, "b")["source"] == "rag_direct" and source_of(conn, "b")["confidence"] >= 0.85
+    assert [r["transaction_id"] for r in _undo(client, token).json()["reevaluated"]] == ["b"]
+    assert source_of(conn, "b")["confidence"] < 0.85
+
+
+# ---------------------------------------------------------------------------
+# Answers that decided the same payments can be undone in any order
+# ---------------------------------------------------------------------------
+
+
+def overlapping(client, conn, answers):
+    """A guess `r` of one payee, then `answers` in turn, each confirming new guesses of
+    that payee: [(ids, category)]. Returns every payment as it arrived and the tokens."""
+    from finance_copilot.config import current_embedding_model
+    from finance_copilot.db.queries.embeddings import ensure_vec_dimension, upsert_embedding
+
+    arrived, tokens = {}, []
+
+    def arrive(txn, category, day):
+        _pay(conn, txn, "CHAI WALA", category, day=day)
+        arrived[txn] = dict(conn.execute("SELECT * FROM annotations WHERE transaction_id = ?", (txn,)).fetchone())
+
+    arrive("r", "Travel", 28)
+    # With a vector, `r` can also be dropped back into Check when its rule stops holding.
+    ensure_vec_dimension(conn)
+    upsert_embedding(conn, "r", _vec(0.0), current_embedding_model(), "h")
+    conn.commit()
+    for ids, category in answers:
+        for txn in ids:
+            arrive(txn, category, len(arrived))
+        tokens.append(confirm(client, *[item(t, category) for t in ids]).json()["undo_token"])
+    return arrived, tokens
+
+
+def undo_all(client, conn, arrived, tokens, order):
+    for n in order:
+        resp = _undo(client, tokens[n])
+        assert resp.status_code == 200, (order, n, resp.text)
+    end = _state(conn)
+    assert {r["transaction_id"]: r for r in end["annotations"]} == arrived, order
+    assert [s for _, s in end["snoozes"]] == [None] * len(arrived) and end["feedback"] == [], order
+
+
+TWO = [(["t0", "t1"], "Shopping"), (["t2", "t3"], "Shopping")]
+THREE = [(["t0"], "Shopping"), (["t1", "t2"], "Shopping"), (["t3", "t4"], "Shopping")]
+# The second answer contradicts the rule the first taught, so it decides `r` again.
+AGAINST = [(["t0", "t1", "t2"], "Shopping"), (["h0", "h1", "h2"], "Health")]
+THEN_BACK = [*AGAINST, (["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"], "Shopping")]
+
+
+@pytest.mark.parametrize(("answers", "order"), [
+    (answers, order) for answers in (TWO, THREE, AGAINST, THEN_BACK) for order in permutations(range(len(answers)))
+])
+def test_overlapping_answers_undo_in_any_order(client, conn, answers, order):
+    arrived, tokens = overlapping(client, conn, answers)
+    undo_all(client, conn, arrived, tokens, order)
+
+
+@pytest.mark.parametrize("answers", [TWO, AGAINST])
+def test_a_payment_the_person_answered_still_refuses_an_overlapping_undo(client, conn, answers):
+    _arrived, tokens = overlapping(client, conn, answers)
+    conn.execute("UPDATE annotations SET category = 'Travel', source = 'manual' WHERE transaction_id = 'r'")
+    conn.commit()
+    holder = 0 if answers is AGAINST else 1
+    resp = _undo(client, tokens[holder])
+    assert resp.status_code == 409 and resp.json()["changed"] == ["r"]
+
+
+def test_a_retrieval_label_made_before_the_answer_did_not_rest_on_it(client, conn):
+    _pay(conn, "t0", "CHAI WALA", "Food & Dining")
+    later(conn, "older", "Food & Dining", "rag_prompted", payee="ANOTHER NAME", at="-1 day")
+    rested_on(conn, "older", "t0", "Food & Dining")
+    token = confirm(client, item("t0", "Food & Dining")).json()["undo_token"]
+    assert _undo(client, token).json()["reevaluated"] == []
+
+
+def test_a_later_answer_about_the_same_payment_must_be_undone_first(client, conn):
+    """The person's own later answer is not something an earlier undo may step over."""
+    arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
+    later_answer = client.post("/api/annotations/bulk-label", json={
+        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
+    resp = _undo(client, tokens[0])
+    assert resp.status_code == 409 and resp.json()["changed"] == ["r"]
+    assert _undo(client, later_answer).status_code == 200
+    assert _undo(client, tokens[0]).status_code == 200
+    assert {r["transaction_id"]: r for r in _state(conn)["annotations"]} == arrived

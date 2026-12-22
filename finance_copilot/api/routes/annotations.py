@@ -1107,8 +1107,9 @@ class UndoRequest(BaseModel):
 @router.post("/review-queue/undo", status_code=200)
 def undo_review_answer(body: UndoRequest, conn: sqlite3.Connection = Depends(get_db)):
     """Take back one Teach Me answer: every payment it touched goes back to
-    exactly what it was (annotation, set-aside state, review counters). Then the
-    labels made since by what that answer taught are decided again (`reevaluated`;
+    exactly what it was (annotation, set-aside state, review counters), except one a
+    later answer has since decided again, which that answer's undo puts back. Then the
+    labels made since that rested on this answer are decided again (`reevaluated`;
     `reevaluation_failed` when that could not run). 409 with a plain message when the
     answer is too old or was already undone, and 409 `undo_changed` with the `changed`
     ids when one of its payments has changed since."""
