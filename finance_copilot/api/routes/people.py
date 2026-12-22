@@ -8,15 +8,12 @@ from pydantic import BaseModel
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.db.connection import write_transaction
-from finance_copilot.db.queries.groups import person_balances
+from finance_copilot.db.queries.groups import people_with_standing
 from finance_copilot.db.queries.people import (
     create_person,
     delete_person,
     find_duplicate_person,
     get_person,
-    list_people,
-    people_transaction_stats,
-    search_people,
     update_person,
 )
 
@@ -77,29 +74,7 @@ def list_all(q: str = "", conn: sqlite3.Connection = Depends(get_db)):
     """List people (optionally name/upi-filtered), each with their one balance
     (what they owe you, negative when you owe them) and its per-group parts, plus
     match count and sent/received over the transactions their match-token matches."""
-    people = search_people(conn, q) if q else list_people(conn)
-    stats = people_transaction_stats(conn)
-    balances = person_balances(conn)
-    empty = {"matched": 0, "sent": 0, "received": 0}
-    for p in people:
-        p["stats"] = stats.get(p["id"], empty)
-        owed = balances.get(p["id"])
-        p["balance"] = owed["balance"] if owed else 0
-        p["balance_by_group"] = owed["by_group"] if owed else []
-        p["tag_only"] = False
-    # A tag with no person row (it predates the people table, or the person was deleted)
-    # still carries a balance: it is listed read-only under its text.
-    listed = {p["id"] for p in people}
-    wanted = q.strip().casefold()
-    for key, owed in sorted(balances.items(), key=lambda kv: kv[1]["name"].casefold()):
-        if key in listed or (wanted and wanted not in owed["name"].casefold()):
-            continue
-        people.append({
-            "id": f"tag:{key}", "name": owed["name"], "upi": None, "relationship": None,
-            "stats": {"matched": 0, "sent": 0, "received": 0},
-            "balance": owed["balance"], "balance_by_group": owed["by_group"], "tag_only": True,
-        })
-    return people
+    return people_with_standing(conn, q)
 
 
 class PersonUpdate(BaseModel):
