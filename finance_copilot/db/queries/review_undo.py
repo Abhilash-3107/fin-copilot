@@ -6,8 +6,11 @@ counters. Pairing two payments as a transfer (and unpairing them) also changes t
 transfer link between them and the pairs the user took apart, so those are part of
 a payment's snapshot too. Learned rules are computed from annotations, so restoring the rows
 restores them too. `UndoCapture` snapshots that state before an answer and, once
-the answer (and the re-decisions it caused) is done, stores what changed under a
-token. `undo` restores it exactly, or refuses when a payment has changed since.
+`save` records what changed under a token, inside the transaction that made the
+change, and extends that record inside the transaction that re-decides other payments:
+a change is never committed without its undo. `undo` restores the recorded payments
+exactly, or refuses when one of them has changed since. What the answer taught and
+others have used since is the caller's to decide again (`undo` says what and when).
 
 Counters are recorded from the answer's own feedback calls (`capture.feedback`),
 never by diffing the table, so an answer another request lands meanwhile is not
@@ -33,7 +36,12 @@ _FEEDBACK_COLUMNS = ["confirmed", "refined", "corrected"]
 
 
 class UndoError(Exception):
-    """The answer cannot be undone. The message is written for the person."""
+    """The answer cannot be undone. The message is written for the person; `changed` are
+    the payments that are no longer as the answer left them."""
+
+    def __init__(self, message: str, changed: list[str] | None = None):
+        super().__init__(message)
+        self.changed = changed or []
 
 
 def _chunks(ids: list[str]):
@@ -95,7 +103,7 @@ def _complete(state: dict | None) -> dict | None:
 
 
 class UndoCapture:
-    """Snapshot before an answer; `finish` stores the record and returns its token.
+    """Snapshot before an answer; `save` stores the record and returns its token.
 
     `transaction_ids` are the payments the answer is about, and the payments
     they are paired with in a transfer (an answer can take a pair apart). The
@@ -110,6 +118,10 @@ class UndoCapture:
         self._before = _snapshot(conn, self._ids)
         # (source, category) -> what this answer added, and the row as it was
         self._counters: dict[tuple[str, str], dict] = {}
+        # {payment: its state after the answer}, of the payments recorded so far
+        self._after: dict[str, dict | None] = {}
+        self._feedback: list[dict] = []
+        self._token: str | None = None
 
     def include(self, conn: sqlite3.Connection, transaction_ids: list[str]) -> None:
         """Also watch these payments: snapshot them now, as they are before any change."""
@@ -131,33 +143,47 @@ class UndoCapture:
         self._counters[key]["delta"][_FEEDBACK_COLUMNS.index(feedback_type)] += 1
         record_feedback(conn, source, category, feedback_type)
 
-    def finish(self, conn: sqlite3.Connection) -> str:
-        """Record what changed since the snapshot. Commits."""
-        after = _snapshot(conn, self._ids)
+    def save(self, conn: sqlite3.Connection, transaction_ids: list[str] | None = None) -> str:
+        """Record what has changed since the snapshot, in the transaction that changed it
+        (the caller commits). The first call covers the answer. A later one adds the
+        payments named, which have been re-decided since; what is already recorded stays
+        as the answer left it."""
+        ids = self._ids if transaction_ids is None else _with_partners(conn, transaction_ids)
+        now = _snapshot(conn, ids)
+        self._after.update({
+            tid: now.get(tid) for tid in ids
+            if tid in self._before and (transaction_ids is None or tid not in self._after)
+        })
         rows = [
-            {"transaction_id": tid, "before": self._before[tid], "after": after.get(tid)}
-            for tid in self._before
-            if self._before[tid] != after.get(tid)
+            {"transaction_id": tid, "before": self._before[tid], "after": after}
+            for tid, after in self._after.items()
+            if self._before[tid] != after
         ]
-        feedback = []
-        for (source, category), counter in self._counters.items():
-            row = conn.execute(
-                "SELECT updated_at FROM feedback_stats WHERE source = ? AND category = ?", (source, category)
-            ).fetchone()
-            feedback.append({
-                "source": source, "category": category, **counter,
-                "updated_after": row["updated_at"] if row else None,
-            })
-        token = str(ulid.ULID())
-        conn.execute(
-            "INSERT INTO review_undo (token, changes) VALUES (?, ?)",
-            (token, json.dumps({"rows": rows, "feedback": feedback})),
-        )
+        if self._token is None:
+            for (source, category), counter in self._counters.items():
+                row = conn.execute(
+                    "SELECT updated_at FROM feedback_stats WHERE source = ? AND category = ?", (source, category)
+                ).fetchone()
+                self._feedback.append({
+                    "source": source, "category": category, **counter,
+                    "updated_after": row["updated_at"] if row else None,
+                })
+        changes = json.dumps({"rows": rows, "feedback": self._feedback})
+        if self._token is not None:
+            conn.execute("UPDATE review_undo SET changes = ? WHERE token = ?", (changes, self._token))
+            return self._token
+        self._token = str(ulid.ULID())
+        conn.execute("INSERT INTO review_undo (token, changes) VALUES (?, ?)", (self._token, changes))
         conn.execute(f"DELETE FROM review_undo WHERE created_at < datetime('now', '-{RETAIN_DAYS} days')")
         conn.execute(
             "DELETE FROM review_undo WHERE rowid NOT IN (SELECT rowid FROM review_undo ORDER BY rowid DESC LIMIT ?)",
             (RETAIN_ANSWERS,),
         )
+        return self._token
+
+    def finish(self, conn: sqlite3.Connection) -> str:
+        """`save` and commit, for an answer that causes no re-decision."""
+        token = self.save(conn)
         conn.commit()
         return token
 
@@ -216,11 +242,28 @@ def _refuse_a_transfer_inside_one_account(conn: sqlite3.Connection, states: list
             )
         }
         if len(accounts) == 1:
-            raise UndoError("Those payments have changed since, so this answer can't be undone.")
+            raise UndoError(
+                "Those payments have changed since, so this answer can't be undone.",
+                [link["txn_a"], link["txn_b"]],
+            )
 
 
-def undo(conn: sqlite3.Connection, token: str) -> list[str]:
-    """Restore the state an answer changed; returns the payments put back.
+def _taught(rows: list[dict]) -> list[tuple[str, str]]:
+    """The labels an answer gave as the user's own, which undoing it takes away."""
+    taught = []
+    for row in rows:
+        before, after = ((row[side] or {}).get("annotation") for side in ("before", "after"))
+        if after and after["source"] == "manual" and (
+            not before or (before["source"], before["category"]) != ("manual", after["category"])
+        ):
+            taught.append((row["transaction_id"], after["category"]))
+    return taught
+
+
+def undo(conn: sqlite3.Connection, token: str) -> dict:
+    """Restore the state an answer changed. Returns {restored: the payments put back,
+    since: when the answer was given, taught: [(payment, category)] the user's labels
+    that the undo has taken away}.
     Raises UndoError when the token is unknown, expired, already used, or a
     payment it covers has changed since (nothing is then restored). The check
     and the restore are one transaction under the write lock, so nothing can
@@ -228,7 +271,9 @@ def undo(conn: sqlite3.Connection, token: str) -> list[str]:
     conn.commit()  # no read transaction left open: BEGIN IMMEDIATE must be the first
     conn.execute("BEGIN IMMEDIATE")
     try:
-        record = conn.execute("SELECT undone_at, changes FROM review_undo WHERE token = ?", (token,)).fetchone()
+        record = conn.execute(
+            "SELECT undone_at, changes, created_at FROM review_undo WHERE token = ?", (token,)
+        ).fetchone()
         if record is None:
             raise UndoError("That answer can no longer be undone.")
         if record["undone_at"] is not None:
@@ -236,8 +281,12 @@ def undo(conn: sqlite3.Connection, token: str) -> list[str]:
         changes = json.loads(record["changes"])
 
         now = _snapshot(conn, [row["transaction_id"] for row in changes["rows"]])
-        if any(now.get(row["transaction_id"]) != _complete(row["after"]) for row in changes["rows"]):
-            raise UndoError("Those payments have changed since, so this answer can't be undone.")
+        changed = [
+            row["transaction_id"] for row in changes["rows"]
+            if now.get(row["transaction_id"]) != _complete(row["after"])
+        ]
+        if changed:
+            raise UndoError("Those payments have changed since, so this answer can't be undone.", changed)
 
         _refuse_a_transfer_inside_one_account(conn, [_complete(row["before"]) for row in changes["rows"]])
         _restore_transfers(conn, [(row["transaction_id"], _complete(row["before"])) for row in changes["rows"]])
@@ -252,7 +301,11 @@ def undo(conn: sqlite3.Connection, token: str) -> list[str]:
     except BaseException:
         conn.rollback()
         raise
-    return [row["transaction_id"] for row in changes["rows"]]
+    return {
+        "restored": [row["transaction_id"] for row in changes["rows"]],
+        "since": record["created_at"],
+        "taught": _taught(changes["rows"]),
+    }
 
 
 def _subtract_feedback(conn: sqlite3.Connection, entry: dict) -> None:
