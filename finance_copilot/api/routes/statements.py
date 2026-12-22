@@ -29,6 +29,7 @@ from finance_copilot.db.queries.annotations import sorted_counts_by_statement
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.embeddings import delete_embeddings
 from finance_copilot.db.queries.months import refuse_closed_payments
+from finance_copilot.db.queries.statement_bin import BinError, list_bin, move_to_bin, put_back
 from finance_copilot.db.queries.transactions import (
     delete_payments,
     list_transactions,
@@ -36,7 +37,8 @@ from finance_copilot.db.queries.transactions import (
     statement_balance_checks,
 )
 from finance_copilot.db.queries.transfers import release_transfers, unpair_same_account
-from finance_copilot.demo_seed import has_demo_data
+from finance_copilot.db.restore_points import create_restore_point
+from finance_copilot.demo_seed import DEMO_STATEMENTS, has_demo_data
 from finance_copilot.parsers import spreadsheet as sheet
 from finance_copilot.pipeline.dedup import payments_account_already_has
 from finance_copilot.pipeline.ingest import (
@@ -46,6 +48,7 @@ from finance_copilot.pipeline.ingest import (
     check_continuity,
     check_description_formats,
     ingest_pdf,
+    statement_span,
 )
 from finance_copilot.pipeline.pairing import pair_transfers_locked
 from finance_copilot.pipeline.spreadsheet_ingest import NeedsAnswer, ingest_spreadsheet
@@ -367,6 +370,11 @@ def _payments_left_in_old_account(conn: sqlite3.Connection, statement: sqlite3.R
     return min(skipped, still_there)
 
 
+def _named(conn: sqlite3.Connection, statement: sqlite3.Row) -> tuple[str, str]:
+    """(account label, days covered): how the statement list names a statement."""
+    return label_for_statement(account_labels(conn), statement), statement_span(statement)
+
+
 class StatementPatch(BaseModel):
     """Where a statement goes: another existing account, or `new_account` to start
     one for it (bank and number taken from the statement), which needs a name."""
@@ -443,6 +451,13 @@ def patch_statement(
             duplicates = payments_account_already_has(conn, statement_id, target)
             already_there = len(duplicates)
             if duplicates:
+                if already_there == conn.execute(
+                    "SELECT COUNT(*) FROM transactions WHERE statement_id = ?", (statement_id,)
+                ).fetchone()[0]:
+                    # Nothing of it will be left, so this move deletes the statement.
+                    create_restore_point(
+                        conn, reason="move_statement", label=f"Before moving {' - '.join(_named(conn, statement))}"
+                    )
                 # What the user did to the duplicates goes onto the account's own
                 # copies first; the same step then deletes them.
                 carried_over, not_carried = merge_duplicate_payments(conn, duplicates)
@@ -494,9 +509,10 @@ def delete_statement(
     statement_id: str,
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    """Delete a statement and all associated transactions, annotations, and embeddings."""
+    """Delete a statement with everything attached to it. It goes to the bin, where it can
+    be put back for 30 days, and a restore point of the whole ledger is saved first."""
     with _exclusive(conn):
-        row = conn.execute("SELECT id FROM statements WHERE id = ?", (statement_id,)).fetchone()
+        row = conn.execute("SELECT * FROM statements WHERE id = ?", (statement_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Statement not found")
         _refuse_while_sorting(conn, statement_id, "Delete it")
@@ -509,18 +525,46 @@ def delete_statement(
         ]
 
         refuse_closed_payments(conn, txn_ids, action="delete this statement", with_partners=True)
-        delete_payments(conn, txn_ids)
-
-        conn.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
-        delete_empty_accounts(conn)
-        # With these payments gone a pair that was ambiguous can be unambiguous.
-        pair_transfers_locked(conn)
-        # Its sort that was still waiting has nothing left to sort.
-        conn.execute(
-            "DELETE FROM annotation_jobs WHERE statement_id = ? AND status = 'queued' AND kind = 'annotate'",
-            (statement_id,),
+        account_label, span = _named(conn, row)
+        point = create_restore_point(
+            conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}"
         )
-    return {"deleted": statement_id}
+        move_to_bin(conn, statement_id, account_label=account_label, span=span)
+    return {"deleted": statement_id, "restore_point": point}
+
+
+@router.get("/bin")
+def list_deleted_statements(conn: sqlite3.Connection = Depends(get_db)):
+    """The deleted statements that can still be put back, the latest delete first."""
+    return list_bin(conn)
+
+
+@router.post("/bin/{statement_id}/put-back")
+def put_statement_back(statement_id: str, conn: sqlite3.Connection = Depends(get_db)):
+    """Return a deleted statement, with everything that was attached to it. 409 with a
+    plain reason when the ledger has moved on in a way that has to be settled first."""
+    with _exclusive(conn):
+        if conn.execute(
+            "SELECT 1 FROM annotation_jobs WHERE status = 'running' AND kind IN ('annotate', 'reembed') LIMIT 1"
+        ).fetchone():
+            raise HTTPException(status_code=409, detail="Finance Copilot is busy sorting. Try again when it finishes.")
+        result = put_back(conn, statement_id)
+        # As for an upload: sample payments never sit next to real ones.
+        if has_demo_data(conn) and conn.execute(
+            f"SELECT EXISTS (SELECT 1 FROM statements WHERE id NOT IN ({DEMO_STATEMENTS}))"
+        ).fetchone()[0]:
+            raise BinError(
+                "sample_data",
+                "Your ledger would hold sample data next to your own statements. "
+                "Remove the sample data first (Settings > Data), then put this statement back.",
+            )
+    if result.pop("was_waiting_to_sort"):
+        # As for an upload: the statement is back, and "Sort again" works if this does not.
+        try:
+            enqueue_annotation_job(conn, statement_id, queue=True)
+        except Exception:
+            logger.exception("could not queue sorting for statement %s", statement_id)
+    return {"put_back": statement_id, **result}
 
 
 @router.delete("/{statement_id}/data")

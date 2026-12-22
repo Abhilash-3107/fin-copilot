@@ -674,6 +674,13 @@ function paceAgreesWithTheVerdict(before, after) {
   return problems
 }
 
+/** Migration 047 adds the statement bin. Only a delete the user makes fills it, so an upgrade starts with it empty. */
+function nothingIsInTheBinOnUpgrade(before, after) {
+  const rows = after.facts.schema?.tableRows?.statement_bin
+  if (rows === null || rows === undefined) return ['the statement_bin table does not exist after the upgrade']
+  return rows === 0 ? [] : [`${rows} statements in the bin after the upgrade, the user deleted none`]
+}
+
 /** The kept trend lists exactly the ledger's months, each with that month's Kept. */
 function keptTrendAgreesWithTheVerdict(before, after) {
   const problems = []
@@ -731,6 +738,7 @@ export function checkLedgerInvariants(before, after) {
     ...everyLockTriggerIsInPlace(before, after),
     ...personBalanceIsTheSumOfItsGroups(before, after),
     ...paceAgreesWithTheVerdict(before, after),
+    ...nothingIsInTheBinOnUpgrade(before, after),
     ...keptTrendAgreesWithTheVerdict(before, after),
   ]
 }

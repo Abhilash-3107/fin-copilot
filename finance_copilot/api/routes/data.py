@@ -1,5 +1,5 @@
-"""Data-management routes (4.14): full DB backup download and restore, and
-delete-everything.
+"""Data-management routes (4.14): full DB backup download and restore, restore
+points, and delete-everything.
 
 Export (CSV/JSON) lives on the transactions router; this module owns the
 whole-DB operations the Settings › Data tab needs.
@@ -9,7 +9,8 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
-from datetime import datetime
+from collections.abc import Collection
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
@@ -18,7 +19,15 @@ from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.config import settings
-from finance_copilot.db.connection import get_connection
+from finance_copilot.db.connection import get_connection, write_transaction
+from finance_copilot.db.restore_points import (
+    FOLDER,
+    create_restore_point,
+    forget_marker,
+    list_restore_points,
+    restore_point_path,
+    write_copy,
+)
 
 router = APIRouter()
 
@@ -36,7 +45,9 @@ _MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "db" / "migrations"
 _WIPE_ORDER = (
     "month_closes",
     "month_events",
+    "statement_bin",
     "transaction_links",
+    "transfer_unpaired",
     "transaction_group_members",
     "transaction_groups",
     "annotation_jobs",
@@ -63,11 +74,14 @@ def _refuse_while_job_running(conn: sqlite3.Connection) -> None:
     """409 while a sort or an update of matching is really running.
 
     Jobs whose worker died are failed first, so a zombie row can't block a
-    whole-ledger change forever.
+    whole-ledger change forever. Inside a caller's write transaction nothing is
+    committed: a sort claims its job under the same lock, so none can start
+    between this check and what the caller does next.
     """
     from finance_copilot.api.routes.annotations import _reap_stale_jobs
 
-    if _reap_stale_jobs(conn):
+    in_callers_transaction = conn.in_transaction
+    if _reap_stale_jobs(conn) and not in_callers_transaction:
         conn.commit()
     inflight = conn.execute(
         "SELECT COUNT(*) FROM annotation_jobs WHERE status IN ('queued','running')"
@@ -87,20 +101,10 @@ def backup_database():
     fd, tmp_path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
 
-    src = sqlite3.connect(settings.db_path)
-    dst = sqlite3.connect(tmp_path)
-    try:
-        with dst:
-            src.backup(dst)
-        # Backups get shared (bug reports, a new machine); the BYOM API key must
-        # not travel with them. VACUUM so the deleted value doesn't linger on a
-        # free page. Restore keeps whatever key the running install has.
-        dst.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")
-        dst.commit()
-        dst.execute("VACUUM")
-    finally:
-        src.close()
-        dst.close()
+    # Backups get shared (bug reports, a new machine), so the copy leaves out the BYOM
+    # API key. Restore keeps whatever key the running install has.
+    with closing(sqlite3.connect(settings.db_path)) as src:
+        write_copy(src, tmp_path)
 
     return FileResponse(
         tmp_path,
@@ -140,19 +144,53 @@ def _validate_backup(path: str) -> None:
         )
 
 
-@router.post("/restore")
-def restore_database(file: UploadFile, conn: sqlite3.Connection = Depends(get_db)):
-    """Replace the ledger with an uploaded backup.
+def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str] = ()) -> dict:
+    """Make the ledger file at `source_path` the live ledger, after a restore point of
+    the current one (`keep` names points that must outlive it).
 
-    The current ledger is first saved as pre-restore-<timestamp>.db next to the
-    live one, so a wrong restore is recoverable. The swap uses SQLite's backup
-    API into the live file rather than a file rename, which is safe with WAL
-    and with other connections open. Backups carry no API key, so the current
-    one is kept; everything else (model config, review threshold) comes from
-    the backup.
+    The swap uses SQLite's backup API into the live file rather than a file rename,
+    which is safe with WAL and with other connections open. Copies carry no API key, so
+    the current one is kept; everything else (model config, review threshold) comes
+    from the copy.
     """
     from finance_copilot.db.lifecycle import reconcile_database
 
+    _validate_backup(str(source_path))
+    with closing(get_connection(settings.db_path)) as live:
+        live.execute("BEGIN IMMEDIATE")
+        try:
+            _refuse_while_job_running(live)
+            key_row = live.execute("SELECT value FROM app_settings WHERE key = 'llm_api_key'").fetchone()
+            point = create_restore_point(live, reason="restore", label=label, keep=keep)
+            # The copy below needs the lock this transaction holds, so it is given up here
+            # and taken again by the copy's first step.
+            live.commit()
+        except BaseException:
+            live.rollback()
+            raise
+        with closing(sqlite3.connect(source_path)) as source:
+            source.backup(live)
+        forget_marker(live)
+        if key_row:
+            live.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('llm_api_key', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key_row[0],),
+            )
+        live.commit()
+        reconcile_database(live, after_restore=True)
+        counts = {
+            table: live.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("statements", "transactions", "annotations")
+        }
+    # safety_copy: where the replaced ledger went, for the message the page shows.
+    return {**counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point}
+
+
+@router.post("/restore")
+def restore_database(file: UploadFile):
+    """Replace the ledger with an uploaded backup. A restore point of the current
+    ledger is saved first, so a wrong restore is recoverable."""
     data_dir = Path(settings.db_path).resolve().parent
     fd, upload_path = tempfile.mkstemp(suffix=".db", prefix="restore-", dir=data_dir)
     try:
@@ -163,45 +201,29 @@ def restore_database(file: UploadFile, conn: sqlite3.Connection = Depends(get_db
                 if size > MAX_RESTORE_BYTES:
                     raise HTTPException(status_code=413, detail="That file is too large to be a backup.")
                 out.write(chunk)
-        _validate_backup(upload_path)
-
-        _refuse_while_job_running(conn)
-        key_row = conn.execute("SELECT value FROM app_settings WHERE key = 'llm_api_key'").fetchone()
-
-        safety_name = f"pre-restore-{datetime.now():%Y%m%d-%H%M%S}.db"
-        live = get_connection(settings.db_path)
-        try:
-            safety = sqlite3.connect(data_dir / safety_name)
-            try:
-                live.backup(safety)
-            finally:
-                safety.close()
-            upload = sqlite3.connect(upload_path)
-            try:
-                upload.backup(live)
-            finally:
-                upload.close()
-            if key_row:
-                live.execute(
-                    "INSERT INTO app_settings (key, value) VALUES ('llm_api_key', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (key_row[0],),
-                )
-                live.commit()
-            reconcile_database(live, reset_llm_settings=True)
-            counts = {
-                table: live.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                for table in ("statements", "transactions", "annotations")
-            }
-        finally:
-            live.close()
+        return _replace_ledger(upload_path, label="Before restoring a backup")
     finally:
         for suffix in ("", "-wal", "-shm", "-journal"):
             try:
                 os.unlink(upload_path + suffix)
             except FileNotFoundError:
                 pass
-    return {**counts, "safety_copy": safety_name}
+
+
+@router.get("/restore-points")
+def get_restore_points():
+    """The copies of the ledger saved before actions that cannot be undone, newest first."""
+    return list_restore_points()
+
+
+@router.post("/restore-points/{point_id}/restore")
+def restore_from_point(point_id: str):
+    """Take the whole ledger back to a restore point. Everything done since is lost from
+    the ledger, but a fresh restore point is saved first, so this can be reversed too."""
+    path = restore_point_path(point_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
+    return _replace_ledger(path, label="Before going back to a restore point", keep={point_id})
 
 
 @router.get("/demo")
@@ -250,28 +272,30 @@ def remove_demo_data(conn: sqlite3.Connection = Depends(get_db)):
 
 @router.post("/delete-all")
 def delete_all(conn: sqlite3.Connection = Depends(get_db)):
-    """Irreversibly remove all user data (statements, transactions, annotations,
-    groups, people, embeddings, settings), keeping only the seeded category
-    taxonomy. Vacuum afterward so the file actually shrinks.
+    """Remove all user data (statements, transactions, annotations, groups, people,
+    embeddings, settings, the statement bin), keeping only the seeded category taxonomy.
+    A restore point is saved first. Vacuum afterward so the file actually shrinks.
 
     Refused while any job is waiting or running: a sort writing into rows that
     vanish under it dies with a foreign-key error."""
-    _refuse_while_job_running(conn)
     deleted: dict[str, int] = {}
+    conn.commit()
     # Defer FK enforcement so the wipe order can't trip on a transient dangling
-    # reference mid-batch; the set we clear is self-contained.
+    # reference mid-batch; the set we clear is self-contained. SQLite only takes
+    # this setting outside a transaction.
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
-        for table in _WIPE_ORDER:
-            cur = conn.execute(f"DELETE FROM {table}")
-            deleted[table] = cur.rowcount
-        # Virtual vector table may not exist without the sqlite-vec extension.
-        try:
-            conn.execute("DELETE FROM vec_items")
-        except sqlite3.OperationalError:
-            pass
-        conn.commit()
+        with write_transaction(conn):
+            _refuse_while_job_running(conn)
+            point = create_restore_point(conn, reason="delete_all", label="Before deleting all data")
+            for table in _WIPE_ORDER:
+                deleted[table] = conn.execute(f"DELETE FROM {table}").rowcount
+            # Virtual vector table may not exist without the sqlite-vec extension.
+            try:
+                conn.execute("DELETE FROM vec_items")
+            except sqlite3.OperationalError:
+                pass
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("VACUUM")
-    return {"deleted": deleted}
+    return {"deleted": deleted, "restore_point": point}

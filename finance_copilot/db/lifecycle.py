@@ -13,12 +13,12 @@ from finance_copilot.db.connection import init_db
 logger = logging.getLogger(__name__)
 
 
-def reconcile_database(conn: sqlite3.Connection, *, reset_llm_settings: bool = False) -> None:
+def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False) -> None:
     """Migrate, apply stored model config, fit the vector table, reap dead jobs.
 
-    reset_llm_settings first returns the in-memory model config to its
-    env/defaults, so a restored ledger's settings fully replace the old ones
-    instead of layering over whatever the previous ledger had set.
+    after_restore first returns the in-memory model config to its env/defaults,
+    so a restored ledger's settings fully replace the old ones instead of layering
+    over whatever the previous ledger had set.
     """
     from finance_copilot.api.routes.annotations import reap_interrupted_jobs
     from finance_copilot.config import Settings, settings
@@ -27,10 +27,11 @@ def reconcile_database(conn: sqlite3.Connection, *, reset_llm_settings: bool = F
         apply_llm_config,
         ensure_llm_provider_default,
     )
-    from finance_copilot.db.queries.embeddings import ensure_vec_dimension
+    from finance_copilot.db.queries.statement_bin import purge_expired
+    from finance_copilot.db.restore_points import prune_restore_points
 
     init_db(conn)
-    if reset_llm_settings:
+    if after_restore:
         defaults = Settings()
         for key in _LLM_KEYS:
             setattr(settings, key, getattr(defaults, key))
@@ -43,11 +44,12 @@ def reconcile_database(conn: sqlite3.Connection, *, reset_llm_settings: bool = F
     # user's provider choice from the next request.
     apply_llm_config(conn)
     # The vector table must match the active embedding model's dimension.
-    if ensure_vec_dimension(conn):
-        logger.warning(
-            "embedding dimension changed - vector memory cleared; run a re-embed "
-            "from Settings > Model to rebuild RAG retrieval"
-        )
+    _fit_vector_table(conn, after_restore=after_restore)
+    # Thirty days pass whether or not anything else is deleted meanwhile.
+    purge_expired(conn)
+    conn.commit()
+    if not after_restore:  # a restore has just pruned, sparing the point it came from
+        prune_restore_points()
     # Jobs still marked in-flight were orphaned by a previous process, or were
     # in flight when a restored snapshot was taken; either way nothing is
     # working on them. A re-embed or a download fails (it would block the
@@ -62,6 +64,33 @@ def reconcile_database(conn: sqlite3.Connection, *, reset_llm_settings: bool = F
     # Parsed description fields and vectors follow the code that derives them: a
     # parser or embed-text upgrade re-derives on the next launch, no manual step.
     reconcile_derived(conn)
+
+
+def _fit_vector_table(conn: sqlite3.Connection, *, after_restore: bool) -> None:
+    """Clear the vector memory when the active model's vectors are another size. A
+    restore point is saved first; when it cannot be, the memory stays as it is and the
+    app starts anyway. After a restore there is nothing to save: the file the ledger
+    came from still holds these vectors."""
+    from finance_copilot.db.queries.embeddings import (
+        ensure_vec_dimension,
+        has_embeddings,
+        vec_dimension_changed,
+    )
+    from finance_copilot.db.restore_points import RestorePointError, create_restore_point
+
+    if not vec_dimension_changed(conn):
+        return
+    if has_embeddings(conn) and not after_restore:
+        try:
+            create_restore_point(conn, reason="clear_matching", label="Before clearing matching for a new model")
+        except RestorePointError:
+            logger.warning("embedding dimension changed, but the old vector memory was kept: no restore point")
+            return
+    ensure_vec_dimension(conn)
+    logger.warning(
+        "embedding dimension changed - vector memory cleared; run a re-embed "
+        "from Settings > Model to rebuild RAG retrieval"
+    )
 
 
 def reconcile_derived(conn: sqlite3.Connection) -> None:
