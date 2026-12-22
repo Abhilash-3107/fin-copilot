@@ -40,7 +40,7 @@ export function sectionOf(page, heading) {
 
 /**
  * What proves a route has rendered, and not the page that was showing before.
- * A route with a heading names it. The Ledger waits for its search box. To sort
+ * A route with a heading names it. The Transactions page waits for its search box. Check
  * has neither, so open() waits for the request only that page makes, its queue.
  */
 const MONTH_HEADING = /^(This month|(January|February|March|April|May|June|July|August|September|October|November|December) \d{4})/
@@ -55,9 +55,10 @@ const ARRIVED = {
   '/people/groups': (page) => page.getByRole('navigation', { name: 'People views' }).getByRole('link', { name: 'Groups', exact: true }).and(page.locator('[aria-current="page"]')),
   '/statements': (page) => page.getByRole('heading', { name: 'Statements', exact: true, level: 1 }),
   '/settings': (page) => page.getByRole('heading', { name: 'Settings', exact: true }),
-  '/ledger': (page) => page.getByRole('searchbox'),
-  // To sort has no fixed text: its empty and finished states are what some journeys judge.
-  '/sort': null,
+  '/transactions': (page) => page.getByRole('searchbox'),
+  // Check has no fixed text: its empty and finished states are what some journeys judge.
+  '/check': null,
+  '/more': (page) => page.getByRole('heading', { level: 1, name: 'More', exact: true }),
 }
 
 /** Go to a route and wait until that page, not the one before it, is on screen. */
@@ -70,7 +71,7 @@ export async function open(page, route) {
   // Hash navigation inside the page does not reload it, so a route that is
   // already showing would keep its old data. Reload for a fresh read.
   const same = new URL(page.url(), 'http://x').hash === `#${route}`
-  const queue = key === '/sort' ? page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue')) : null
+  const queue = key === '/check' ? page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue')) : null
   if (same) await page.reload()
   else await page.goto(`/#${route}`)
   await queue
@@ -93,12 +94,12 @@ export async function visibleSpend(page) {
 }
 
 /**
- * Wait until a Transactions list has finished loading its rows. The Ledger's own
+ * Wait until a Transactions list has finished loading its rows. The Transactions page's own
  * button comes first, so a row of another page, or of this one still loading,
  * cannot satisfy the wait.
  */
 export async function waitForRows(page) {
-  await ARRIVED['/ledger'](page).waitFor()
+  await ARRIVED['/transactions'](page).waitFor()
   await expect(page.getByRole('row').nth(1)).toBeVisible()
 }
 
@@ -205,7 +206,7 @@ export async function accessibleMoneyLeaks(page) {
 }
 
 /**
- * To sort: press Skip until the card for a payment whose accessible name matches `pattern`
+ * Check: press Skip until the card for a payment whose accessible name matches `pattern`
  * is showing, and return it. The other cards are not the journey's business.
  */
 export async function skipToPayment(page, pattern) {
@@ -223,16 +224,32 @@ export async function skipToPayment(page, pattern) {
 }
 
 /**
- * Follow a link in the main navigation. From 1024px it is a rail that is always there;
- * below that it is a drawer, so it is opened first (and closes itself on the route change).
+ * Follow a link to a screen. From 800px the menu at the side lists them all; below that the
+ * bar along the bottom has four places, and the rest are on its More page.
  */
 export async function goTo(page, name) {
   const nav = page.getByRole('navigation', { name: 'Main' })
-  if (!(await nav.isVisible())) {
-    await page.getByRole('button', { name: 'Open menu' }).click()
-    await expect(nav).toBeVisible()
-  }
-  await nav.getByRole('link', { name, exact: true }).click()
+  const link = nav.getByRole('link', { name, exact: true })
+  await expect(nav).toBeVisible()
+  if (await link.isVisible()) return link.click()
+  await nav.getByRole('link', { name: 'More', exact: true }).click()
+  await page.getByRole('main').getByRole('link', { name, exact: true }).click()
+}
+
+/**
+ * Press Search or Hide amounts where a person finds it: the foot of the menu, or More in a
+ * narrow window. From More, `back` returns to the screen the person was on.
+ */
+export async function pressShellButton(page, name, { back = false } = {}) {
+  const button = page.getByRole('button', { name, exact: true })
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
+  if (await button.isVisible()) return button.click()
+  const from = page.url()
+  await goTo(page, 'More')
+  await button.click()
+  if (!back) return
+  await page.goBack()
+  await expect(page).toHaveURL(from)
 }
 
 /**

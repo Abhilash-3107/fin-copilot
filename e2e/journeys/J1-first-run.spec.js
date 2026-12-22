@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open, openSettingsView, withFilters } from '../lib/ui.js'
+import { figureNear, open, openSettingsView, withFilters, pressShellButton } from '../lib/ui.js'
 
 // The words no screen may use: the list the UI and the server guards read too.
 const WORDS = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui/src/lib/bannedWords.json', import.meta.url)), 'utf8'))
@@ -30,8 +30,8 @@ test.describe('J1 first run', () => {
     const { checklist } = await app.api.get(`/months/${month}`)
     const waiting = checklist.uncategorised.count + checklist.to_confirm.count
     expect(waiting, 'payments of the month waiting in the demo').toBeGreaterThan(0)
-    // The checklist names what is waiting and links to To sort; the title row has no Sort button.
-    await expect(page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first()).toHaveAttribute('href', '#/sort')
+    // The checklist names what is waiting and links to Check; the title row has no Sort button.
+    await expect(page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first()).toHaveAttribute('href', '#/check')
     await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
   })
 
@@ -63,7 +63,7 @@ test.describe('J1 first run', () => {
     const spent = all.filter((t) => t.debit_credit === 'debit' && !['Self Transfers', 'Investments'].includes(t.category)).reduce((sum, t) => sum + t.amount, 0)
     expect((await app.api.get(`/insights?month=${month}`)).verdict.money_out).toBeCloseTo(spent, 2)
 
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     // The move is on the 28th, which today (the 15th) has not reached: look at every month.
     await withFilters(page, (where) => where.getByRole('combobox', { name: 'Period' }).selectOption('all'))
     await expect(page.getByRole('row').filter({ hasText: 'Moved to SBI savings' }).first()).toBeVisible()
@@ -119,7 +119,7 @@ test.describe('J1 first run', () => {
   test('search for a person lists their payments across every month', async ({ page, app }) => {
     await app.loadDemo()
     await open(page, '/month')
-    await page.getByRole('button', { name: 'Search' }).click()
+    await pressShellButton(page, 'Search')
     await page.getByRole('combobox', { name: 'Search' }).fill('neha')
     await page.getByRole('option', { name: /Neha Gupta/ }).filter({ hasText: 'person' }).click()
 
@@ -161,12 +161,12 @@ test.describe('J1 first run', () => {
       if (found.length) seen[where] = found.slice(0, 3)
     }
 
-    for (const route of ['/month', '/money-map', '/ledger', '/sort', '/people', '/people/groups', '/statements', `/month/${month}/summary`]) {
+    for (const route of ['/month', '/money-map', '/transactions', '/check', '/people', '/people/groups', '/statements', `/month/${month}/summary`]) {
       await open(page, route)
       await check(route)
     }
     // A payment open in its panel.
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await page.getByRole('row').nth(1).click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await check('a payment panel')

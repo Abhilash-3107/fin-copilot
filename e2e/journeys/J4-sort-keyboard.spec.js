@@ -1,15 +1,15 @@
 // J4 - Sort from the keyboard. With the demo ledger, every payment waiting in
-// To sort can be sorted without the mouse: choose by number, type any
+// Check can be sorted without the mouse: choose by number, type any
 // category with "/", skip with S, take back with Z, and reach zero. A card with
 // no real guess cannot be confirmed with Enter, and the finish says what the
 // session achieved.
 import { test, expect } from '../fixtures.js'
-import { open, skipToPayment, waitForRows, withFilters } from '../lib/ui.js'
+import { open, skipToPayment, waitForRows, withFilters, pressShellButton } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
 // The one progress indicator: a thin bar on the card, valued by what is answered over everything there is.
-const progress = (page) => page.getByRole('progressbar', { name: 'To sort progress' })
+const progress = (page) => page.getByRole('progressbar', { name: 'Check progress' })
 const expectProgress = async (page, answered, total) => {
   await expect(progress(page)).toHaveAttribute('aria-valuenow', String(answered))
   await expect(progress(page)).toHaveAttribute('aria-valuemax', String(total))
@@ -30,7 +30,7 @@ async function where(page) {
 
 /** Wait for the page to move on from `before`: another card answered, or the finish. */
 async function movedOn(page, before) {
-  await expect.poll(async () => (await where(page)) ?? before, { message: 'To sort should move on' }).not.toBe(before)
+  await expect.poll(async () => (await where(page)) ?? before, { message: 'Check should move on' }).not.toBe(before)
 }
 
 /** The page's own state once it has settled on a card or the finish. */
@@ -38,7 +38,7 @@ async function settled(page) {
   let state = null
   await expect(async () => {
     state = await where(page)
-    expect(state, 'To sort should show a card or the finish').not.toBeNull()
+    expect(state, 'Check should show a card or the finish').not.toBeNull()
   }).toPass()
   return state
 }
@@ -96,11 +96,11 @@ test.describe('J4 sort from the keyboard', () => {
     }
     const rulesBefore = (await app.api.get('/annotations/learned-rules')).length
     const waiting = (await app.api.get('/annotations/review-queue')).length
-    expect(waiting, 'payments waiting in To sort').toBeGreaterThanOrEqual(13)
+    expect(waiting, 'payments waiting in Check').toBeGreaterThanOrEqual(13)
 
     const posted = []
     page.on('request', (r) => { if (r.method() === 'POST' && answers.test(r.url())) posted.push(r.url()) })
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(card(page)).toBeFocused()
     await expectProgress(page, 0, waiting)
 
@@ -158,20 +158,15 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(page.getByRole('link', { name: 'Back to This month' })).toBeVisible()
   })
 
-  test('a payment is sorted with Tab, Space and Enter alone: reaching To sort, choosing, confirming and moving on, with no pointer click at all', async ({ page, app }) => {
+  test('a payment is sorted with Tab, Space and Enter alone: reaching Check, choosing, confirming and moving on, with no pointer click at all', async ({ page, app }) => {
     const waiting = (await app.api.get('/annotations/review-queue')).length
     await open(page, '/month')
     const pointerClicks = await watchPointerClicks(page)
 
-    // From the Dashboard, Tab to the To sort link in the navigation and follow it with Enter.
-    // Below 1024px the navigation is a drawer: Tab to Open menu and open it with Enter first.
-    const menu = page.getByRole('button', { name: 'Open menu' })
-    if (await menu.isVisible()) {
-      await tabTo(page, menu)
-      await page.keyboard.press('Enter')
-    }
+    // Check is not in the menu: from This month, Tab to the line that says what is waiting
+    // and follow its link with Enter.
     const queue = page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue'))
-    await tabTo(page, page.getByRole('link', { name: /^To sort/ }).first())
+    await tabTo(page, page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first())
     await page.keyboard.press('Enter')
     await queue
     await expect(card(page)).toBeFocused()
@@ -222,7 +217,7 @@ test.describe('J4 sort from the keyboard', () => {
     const posted = []
     page.on('request', (r) => { if (r.method() === 'POST' && answers.test(r.url())) posted.push(r.url()) })
 
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0)
     await page.keyboard.press('Enter')
@@ -234,7 +229,7 @@ test.describe('J4 sort from the keyboard', () => {
     await page.keyboard.type('groc')
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
-    // The others are set aside, so To sort says so instead of "all done".
+    // The others are set aside, so Check says so instead of "all done".
     await expect(page.getByText(/payments are set aside/)).toBeVisible()
     expect(posted).toHaveLength(1)
   })
@@ -244,7 +239,7 @@ test.describe('J4 sort from the keyboard', () => {
     const waiting = queue.length
     const [first] = queue
 
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${first.payee ?? first.raw_description}`)
     await page.keyboard.press('/')
     await page.keyboard.type('shop') // S is a shortcut on the card, and plain text in the filter
@@ -271,7 +266,7 @@ test.describe('J4 sort from the keyboard', () => {
     const before = await rowOf()
     expect(before.annotation_id, 'a payment nothing has labelled').toBeFalsy()
 
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${bare.payee ?? bare.raw_description}`)
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
@@ -286,7 +281,7 @@ test.describe('J4 sort from the keyboard', () => {
   })
 })
 
-// The owner's feedback on To sort (R5 part G): a category list that shows itself, going back and
+// The owner's feedback on Check (R5 part G): a category list that shows itself, going back and
 // forward between payments, and the queue beside the card or in a sheet.
 test.describe('J4 the card, the category list and the queue', () => {
   test.beforeEach(async ({ app }) => {
@@ -298,7 +293,7 @@ test.describe('J4 the card, the category list and the queue', () => {
 
   test('the category list opens by click and by key and a payment is sorted from it without typing', async ({ page, app }) => {
     const waiting = (await app.api.get('/annotations/review-queue')).length
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(picker(page)).toHaveAttribute('aria-expanded', 'false')
 
     // A click on the field (or its chevron) lists every category, grouped, with nothing typed.
@@ -335,7 +330,7 @@ test.describe('J4 the card, the category list and the queue', () => {
     const rowOf = async (id) => (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.id === id)
     const before = await rowOf(first.transaction_id)
 
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(first))
     // Next and Previous move without answering anything.
     await expect(page.getByRole('button', { name: /^Previous/ })).toBeDisabled()
@@ -383,7 +378,7 @@ test.describe('J4 the card, the category list and the queue', () => {
   test('the queue panel is never taller than the scroll area, so its heading stays in view', async ({ page }) => {
     // A window too short for the whole list: the panel must scroll inside itself.
     await page.setViewportSize({ width: 1440, height: 640 })
-    await open(page, '/sort')
+    await open(page, '/check')
     const aside = page.getByRole('complementary', { name: 'Queue' })
     test.skip(!(await aside.isVisible()), 'the panel sits beside the card from 1024 only')
     const main = page.locator('main')
@@ -400,7 +395,7 @@ test.describe('J4 the card, the category list and the queue', () => {
 
   test('the queue panel lists the payments, marks answered ones, and a click jumps to one', async ({ page, app }) => {
     const queue = await app.api.get('/annotations/review-queue')
-    await open(page, '/sort')
+    await open(page, '/check')
     const aside = page.getByRole('complementary', { name: 'Queue' })
     const sheetButton = page.getByRole('button', { name: 'Queue', exact: true })
     // The panel sits beside the card from 1024 up and is a sheet below: judged from the width,
@@ -439,10 +434,10 @@ test.describe('J4 the card, the category list and the queue', () => {
     await expect(page.getByText('You sorted this as Food & Dining > Groceries.')).toBeVisible()
   })
 
-  test('the To sort card gives a plain reason and no percentage or stage name', async ({ page, app }) => {
+  test('the Check card gives a plain reason and no percentage or stage name', async ({ page, app }) => {
     const queue = await app.api.get('/annotations/review-queue')
     expect(queue.some((i) => i.suggestions.some((s) => /\d+%|AI guess|RAG/i.test(s.reason))), 'a reason with an internal in it').toBe(false)
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(card(page)).toBeVisible()
     for (let i = 0; i < Math.min(queue.length, 6); i++) {
       expect(await card(page).innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
@@ -460,7 +455,7 @@ test.describe('J4 the Why line', () => {
     const item = queue.find((i) => i.suggestions.some((s) => s.why))
     expect(item, 'a payment the model sorted with a reason').toBeTruthy()
     expect(item.suggestions.find((s) => s.why).why).toBe(CLEAN_REASON)
-    await open(page, '/sort')
+    await open(page, '/check')
     const shownCard = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
     const why = shownCard.locator('span', { hasText: /^Why: / }).first()
     await expect(why).toHaveText(`Why: ${CLEAN_REASON}`)
@@ -486,7 +481,7 @@ test.describe('J4 internals stay out of sight', () => {
   test('with dev mode off, Transactions and the payment drawer show no source, filter or percentage, and a source link shows the whole ledger', async ({ page, app }) => {
     const requests = []
     page.on('request', (r) => { if (/\/api\/transactions(\?|\/summary|\/facets)/.test(r.url())) requests.push(r.url()) })
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     expect(await shown(page), 'internals on the ledger').toEqual([])
     await withFilters(page, async (where) => {
@@ -507,7 +502,7 @@ test.describe('J4 internals stay out of sight', () => {
 
     // A ?source= link is ignored: every payment shows, the bar says nothing, and the server is never asked to filter.
     requests.length = 0
-    await open(page, '/ledger?source=llm')
+    await open(page, '/transactions?source=llm')
     await waitForRows(page)
     expect(await page.getByRole('row').count()).toBe(rows)
     await expect(page.getByRole('button', { name: /^Filters \(/ })).toHaveCount(0)
@@ -520,8 +515,8 @@ test.describe('J4 internals stay out of sight', () => {
     expect(csv.split('\n')[0].split(',')).not.toContain('confidence')
   })
 
-  test('To sort names no stage and no percentage with dev mode off', async ({ page }) => {
-    await open(page, '/sort')
+  test('Check names no stage and no percentage with dev mode off', async ({ page }) => {
+    await open(page, '/check')
     await expect(card(page)).toBeVisible()
     expect(await page.getByRole('main').innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
     await expect(page.getByText('Reasoning trace')).toHaveCount(0)
@@ -529,7 +524,7 @@ test.describe('J4 internals stay out of sight', () => {
 
   test('with dev mode on, the source column, filter, link and pill all show', async ({ page, app }) => {
     await app.api.put('/config', { dev_mode: true })
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     expect((await shown(page)).length, 'internals on the ledger').toBeGreaterThan(5)
     await withFilters(page, async (where) => {
@@ -540,12 +535,12 @@ test.describe('J4 internals stay out of sight', () => {
     const facets = await app.api.get('/transactions/facets')
     const requests = []
     page.on('request', (r) => { if (/\/api\/transactions\?/.test(r.url())) requests.push(r.url()) })
-    await open(page, `/ledger?source=${facets.sources[0]}`)
+    await open(page, `/transactions?source=${facets.sources[0]}`)
     await waitForRows(page)
     await expect.poll(() => requests.some((u) => u.includes(`source=${facets.sources[0]}`)), 'a filtered request').toBe(true)
 
     // The payment drawer shows the source pill again.
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     const labelled = (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.annotation_id && t.txn_date.startsWith('2026-11'))
     await page.locator(`[data-txn-id="${labelled.id}"]`).click()
@@ -555,12 +550,12 @@ test.describe('J4 internals stay out of sight', () => {
 
 // The rest of the app obeys the same keys: dialogs answer to Escape and Enter,
 // pickers to the arrows, and "?" lists them all.
-test.describe('J4 the keyboard outside To sort', () => {
+test.describe('J4 the keyboard outside Check', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
   })
 
-  // After a correction, To sort offers the same label to similar payments the AI sorted. The
+  // After a correction, Check offers the same label to similar payments the AI sorted. The
   // similar list is stubbed (the stub model has no neighbours to find); the answer and the apply
   // are the real server's.
   for (const answer of ['Escape', 'Enter']) test(`the similar-payments question takes ${answer}, and keeps every other key from the card behind it`, async ({ page, app }) => {
@@ -573,7 +568,7 @@ test.describe('J4 the keyboard outside To sort', () => {
     const applied = []
     page.on('request', (r) => { if (r.method() === 'POST' && /apply-to-similar$/.test(r.url())) applied.push(r.url()) })
 
-    await open(page, '/sort')
+    await open(page, '/check')
     // A card with a guess, so the answer has an annotation to compare neighbours with.
     await skipToPayment(page, /Urban Company/)
     await page.keyboard.press('/')
@@ -589,7 +584,7 @@ test.describe('J4 the keyboard outside To sort', () => {
     for (const key of ['s', 'z', '1', '/', 'Shift+P']) await page.keyboard.press(key)
     await expect(ask).toBeVisible()
     await expect(progress(page)).toHaveAttribute('aria-valuenow', where)
-    await expect(page.getByRole('button', { name: 'Hide amounts' })).toBeVisible()
+    await expect(page.locator('[data-privacy-mask]')).toHaveCount(0)
 
     // Escape is "No thanks": nothing is applied. Enter applies to the ticked payments.
     await page.keyboard.press(answer)
@@ -601,7 +596,7 @@ test.describe('J4 the keyboard outside To sort', () => {
 
   test('focus never falls to the page: not after a bulk sort, not after a payment opened from the search closes', async ({ page, app }) => {
     const onBody = () => page.evaluate(() => document.activeElement === document.body)
-    await open(page, '/ledger?category=Uncategorized')
+    await open(page, '/transactions?category=Uncategorized')
     await waitForRows(page)
     const before = (await app.api.get('/transactions?category=Uncategorized&limit=500')).length
     await page.getByRole('checkbox', { name: 'Select payment' }).first().check()
@@ -629,7 +624,7 @@ test.describe('J4 the keyboard outside To sort', () => {
   })
 
   test('? lists every shortcut by scope, Escape closes it, and it stays out of text fields', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await page.getByRole('searchbox').click()
     await page.keyboard.type('a?')
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -639,7 +634,7 @@ test.describe('J4 the keyboard outside To sort', () => {
     await page.keyboard.press('?')
     const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
     await expect(sheet).toBeVisible()
-    for (const scope of ['Everywhere', 'Search', 'To sort', 'Ledger']) {
+    for (const scope of ['Everywhere', 'Search', 'Check', 'Transactions']) {
       await expect(sheet.getByRole('group', { name: scope })).toBeVisible()
     }
     await expect(sheet.getByText('Hide or show amounts')).toBeVisible()
@@ -700,10 +695,10 @@ test.describe('J4 the keyboard outside To sort', () => {
     expect(sent).toEqual([])
   })
 
-  test('an open dialog keeps the page keys to itself: "?" on To sort, then S skips nothing, and Escape works after focus moves', async ({ page, app }) => {
+  test('an open dialog keeps the page keys to itself: "?" on Check, then S skips nothing, and Escape works after focus moves', async ({ page, app }) => {
     const skipped = []
     page.on('request', (r) => { if (/review-queue\/skip$/.test(r.url())) skipped.push(r.url()) })
-    await open(page, '/sort')
+    await open(page, '/check')
     await expect(card(page)).toBeFocused()
     const first = await card(page).getAttribute('aria-label')
     await page.keyboard.press('?')
@@ -725,7 +720,7 @@ test.describe('J4 the keyboard outside To sort', () => {
   })
 
   test('a payment in the ledger opens from its row with Enter, its panel keeps the keyboard, and Escape hands it back to the row', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     const pointerClicks = await watchPointerClicks(page)
 
@@ -754,7 +749,7 @@ test.describe('J4 the keyboard outside To sort', () => {
 
   test('the search opens with the cursor in its field, so typing works at once', async ({ page }) => {
     await open(page, '/month')
-    await page.getByRole('button', { name: 'Search' }).click()
+    await pressShellButton(page, 'Search')
     const box = page.getByRole('combobox', { name: 'Search' })
     await expect(box).toBeFocused()
     await page.keyboard.type('swig')
@@ -762,7 +757,7 @@ test.describe('J4 the keyboard outside To sort', () => {
   })
 
   test('the search opens over an open payment, takes the typed text, and Escape closes it first and the payment second', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     await page.getByRole('row').nth(1).click()
     const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
@@ -857,7 +852,7 @@ test.describe('J4 the keyboard outside To sort', () => {
   })
 
   test('Escape in a field of the open payment leaves the field first, and closes the panel second', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await page.getByRole('row').nth(1).click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     const tags = page.getByPlaceholder(/type and press Enter/)

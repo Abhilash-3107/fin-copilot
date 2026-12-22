@@ -8,12 +8,12 @@ import { sortedByServer, uploadFixture } from '../lib/statement.js'
 test.use({ modelMode: 'none' })
 
 async function openTeachMe(page) {
-  await open(page, '/sort')
+  await open(page, '/check')
   await expect(page.getByText('Getting your payments to sort')).toBeHidden()
 }
 
 test.describe('J5 no model connected', () => {
-  test("a fresh install's To sort does not say all done before anything is uploaded", async ({ page }) => {
+  test("a fresh install's Check does not say all done before anything is uploaded", async ({ page }) => {
     await openTeachMe(page)
     await expect(page.getByText(/all done|all caught up/i)).toHaveCount(0)
   })
@@ -50,15 +50,15 @@ test.describe('J5 no model connected', () => {
       expect(unsorted.length, 'rows the rules could not sort').toBeGreaterThan(0)
     })
 
-    test('rows that got no category appear in To sort', async ({ page }) => {
+    test('rows that got no category appear in Check', async ({ page }) => {
       await openTeachMe(page)
-      const progress = page.getByRole('progressbar', { name: 'To sort progress' })
-      await expect(progress, 'To sort should show a queue').toBeVisible({ timeout: 3000 })
+      const progress = page.getByRole('progressbar', { name: 'Check progress' })
+      await expect(progress, 'Check should show a queue').toBeVisible({ timeout: 3000 })
       const total = Number(await progress.getAttribute('aria-valuemax'))
       expect(total).toBeGreaterThanOrEqual(unsorted.length)
     })
 
-    test('To sort does not say all done while rows are unsorted', async ({ page }) => {
+    test('Check does not say all done while rows are unsorted', async ({ page }) => {
       await openTeachMe(page)
       await expect(page.getByText(/all done|all caught up/i)).toHaveCount(0)
     })
