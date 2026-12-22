@@ -6,6 +6,7 @@ import sqlite3
 import ulid
 
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
+from finance_copilot.db.queries.people import list_people, people_transaction_stats, search_people
 
 
 def _with_parsed_lists(row: dict, fields: tuple[str, ...]) -> dict:
@@ -261,6 +262,16 @@ def summarize_groups(conn: sqlite3.Connection, group_ids: list[str]) -> dict[str
     return summary
 
 
+def list_groups_with_summary(conn: sqlite3.Connection, query: str = "") -> list[dict]:
+    """Every group (or those whose name holds `query`), newest first, each with its
+    rollup (summarize_groups) as `summary`."""
+    groups = search_groups(conn, query) if query else list_groups(conn)
+    summaries = summarize_groups(conn, [g["id"] for g in groups])
+    for g in groups:
+        g["summary"] = summaries.get(g["id"], empty_summary())
+    return groups
+
+
 def settle_up_for_group(conn: sqlite3.Connection, group_id: str) -> list[dict]:
     """Per-person settle-up over a group's members.
 
@@ -346,6 +357,36 @@ def person_balances(conn: sqlite3.Connection) -> dict[str, dict]:
         entry["by_group"].sort(key=lambda g: (-abs(g["net"]), g["group_name"]))
         entry["balance"] = round(sum(g["net"] for g in entry["by_group"]), 2)
     return result
+
+
+def people_with_standing(conn: sqlite3.Connection, query: str = "") -> list[dict]:
+    """People (or those whose name or match holds `query`), each with their one balance
+    (what they owe you, negative when you owe them), its per-group parts, and the count,
+    sent and received of the payments their match text matches.
+
+    A tag with no person row (it predates the people table, or the person was deleted)
+    still carries a balance: it is listed after them under its text, with `tag_only`."""
+    people = search_people(conn, query) if query else list_people(conn)
+    stats = people_transaction_stats(conn)
+    balances = person_balances(conn)
+    empty = {"matched": 0, "sent": 0, "received": 0}
+    for p in people:
+        p["stats"] = stats.get(p["id"], empty)
+        owed = balances.get(p["id"])
+        p["balance"] = owed["balance"] if owed else 0
+        p["balance_by_group"] = owed["by_group"] if owed else []
+        p["tag_only"] = False
+    listed = {p["id"] for p in people}
+    wanted = query.strip().casefold()
+    for key, owed in sorted(balances.items(), key=lambda kv: kv[1]["name"].casefold()):
+        if key in listed or (wanted and wanted not in owed["name"].casefold()):
+            continue
+        people.append({
+            "id": f"tag:{key}", "name": owed["name"], "upi": None, "relationship": None,
+            "stats": dict(empty),
+            "balance": owed["balance"], "balance_by_group": owed["by_group"], "tag_only": True,
+        })
+    return people
 
 
 def group_of_transaction(

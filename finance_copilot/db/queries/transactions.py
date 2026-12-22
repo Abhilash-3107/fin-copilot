@@ -1,6 +1,7 @@
 """Read/write helpers for the transactions table and related listing filters."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 
@@ -9,10 +10,12 @@ from finance_copilot.db.queries.common import (
     UNCATEGORIZED,
     account_condition_sql,
     effective_category_sql,
+    effective_subcategory_sql,
     unsorted_sql,
     waiting_on_pair_sql,
 )
 from finance_copilot.db.queries.embeddings import delete_embeddings
+from finance_copilot.db.queries.payee import payee_labels
 from finance_copilot.db.queries.transfers import (
     move_pair_to_survivor,
     release_transfers,
@@ -308,25 +311,98 @@ def _parse_amount_query(q: str) -> float | None:
         return None
 
 
+# What a payment's state can be, in the words a filter uses. Every payment is in exactly
+# one: `unsorted` has no category, or only one held back (common.unsorted_sql), `guessed`
+# has a guess below the review bar, `sorted` is the rest. The last two are what To sort
+# and the statements' sorted counts go by (annotations._queue_condition).
+PAYMENT_STATES = ("sorted", "unsorted", "guessed")
+
+_DEBIT_CREDIT = {"out": "debit", "in": "credit"}
+
+# A payment's tags as rows. Values from before migration 014 are comma-separated text.
+_TAGS = (
+    "json_each(CASE WHEN json_valid(a.tags) THEN a.tags "
+    "ELSE '[' || replace(json_quote(COALESCE(a.tags, '')), ',', '\",\"') || ']' END)"
+)
+
+
+def _state_condition(conn: sqlite3.Connection, state: str) -> tuple[str, tuple]:
+    # annotations.py reads the months, which read this module.
+    from finance_copilot.db.queries.annotations import _queue_condition
+    from finance_copilot.db.queries.app_settings import get_confidence_threshold
+
+    if state == "unsorted":
+        return unsorted_sql("a"), ()
+    queued, params = _queue_condition(get_confidence_threshold(conn))
+    if state == "guessed":
+        return f"({queued} AND NOT {unsorted_sql('a')})", params
+    if state == "sorted":
+        return f"NOT {queued}", params
+    raise ValueError(f"unknown payment state {state!r}")
+
+
+def _payee_condition(conn: sqlite3.Connection, text: str) -> tuple[str, list]:
+    """Payments whose payee reads like `text`: the name a row shows (payee.py), and what
+    is behind it (the payee as the bank wrote it, the merchant sorting set). A payment to
+    a payee is found by the payee's name even when the payment has a name of its own."""
+    wanted = fold(text)
+    keys = [key for key, label in payee_labels(conn).items() if wanted in fold(label)]
+    return (
+        "(instr(fold(t.display_name), ?) > 0 OR instr(fold(a.merchant), ?) > 0 "
+        "OR instr(fold(t.counterparty_key), ?) > 0 "
+        "OR t.counterparty_key IN (SELECT value FROM json_each(?)) "
+        # With nothing else to go by, the row shows the printed line.
+        "OR (t.counterparty_key IS NULL AND TRIM(COALESCE(a.merchant, '')) = '' "
+        "AND instr(fold(t.raw_description), ?) > 0))",
+        [wanted, wanted, wanted, json.dumps(keys), wanted],
+    )
+
+
 def _filter_conditions(
     conn: sqlite3.Connection,
     *,
-    statement_id: str | None,
-    month: str | None,
-    unannotated: bool,
-    q: str | None,
-    categories: list[str] | None,
-    sources: list[str] | None,
-    merchant: str | None,
-    payee_keys: list[str] | None,
-    person_token: str | None,
-    min_amount: float | None,
-    max_amount: float | None,
+    statement_id: str | None = None,
+    month: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    unannotated: bool = False,
+    q: str | None = None,
+    categories: list[str] | None = None,
+    subcategories: list[str] | None = None,
+    sources: list[str] | None = None,
+    merchant: str | None = None,
+    payee: str | None = None,
+    payee_keys: list[str] | None = None,
+    person_token: str | None = None,
+    text: str | None = None,
+    tags: list[str] | None = None,
+    direction: str | None = None,
+    state: str | None = None,
+    min_amount: float | None = None,
+    max_amount: float | None = None,
     account_id: str | None = None,
+    account_ids: list[str] | None = None,
 ) -> tuple[list[str], list]:
-    """WHERE conditions and params shared by the list and its summary, over
-    transactions `t` LEFT JOINed to annotations `a`, so the summary can never
-    count different rows from the list it describes."""
+    """The one WHERE clause for payments, over transactions `t` LEFT JOINed to annotations
+    `a`: the list, its summary, the grouped totals and the actions all build it here, so a
+    total can never count different rows from the list it describes. Every filter given
+    has to hold; one that takes several values holds when any of them does.
+
+    q               the Ledger's search box: a case-insensitive substring of the printed line,
+                    the merchant, the UPI note, or a name or note the user wrote; a number also
+                    matches the amount
+    payee           a substring of the payee's name (_payee_condition)
+    text            a substring of the note (the user's or the UPI note) or the printed line
+    payee_keys      the grouping keys insights rows carry (counterparty key, else merchant)
+    person_token    a person's match text (db/queries/people.py)
+    start, end      first and last day, both included, as ISO dates
+    direction       "in" (credits) or "out" (debits)
+    state           one of PAYMENT_STATES
+    categories      effective categories; Uncategorized also matches rows with no annotation
+    subcategories   effective subcategories; Other also matches payments with none, as the
+                    category breakdown files them
+    sources, merchant, tags  annotation fields, so they only match annotated rows
+    """
     params: list = []
     conditions: list[str] = []
 
@@ -370,6 +446,37 @@ def _filter_conditions(
             clauses.append(unsorted_sql("a"))
         conditions.append("(" + " OR ".join(clauses) + ")")
 
+    if subcategories:
+        conditions.append(
+            f"COALESCE(NULLIF({effective_subcategory_sql('a')}, ''), 'Other') "
+            f"IN ({','.join('?' * len(subcategories))})"
+        )
+        params += subcategories
+
+    if tags:
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM {_TAGS} tag WHERE fold(tag.value) IN ({','.join('?' * len(tags))}))"
+        )
+        params += [fold(tag) for tag in tags]
+
+    if state:
+        condition, state_params = _state_condition(conn, state)
+        conditions.append(condition)
+        params += state_params
+
+    if payee:
+        condition, payee_params = _payee_condition(conn, payee)
+        conditions.append(condition)
+        params += payee_params
+
+    if text:
+        conditions.append(
+            "(" + " OR ".join(
+                f"instr(fold({column}), ?) > 0" for column in ("t.user_note", _UPI_NOTE, "t.raw_description")
+            ) + ")"
+        )
+        params += [fold(text)] * 3
+
     if sources:
         placeholders = ",".join("?" * len(sources))
         conditions.append(f"a.source IN ({placeholders})")
@@ -409,10 +516,24 @@ def _filter_conditions(
     if account_condition:
         conditions.append(account_condition)
         params += account_params
+    if account_ids:
+        each = [account_condition_sql(one) for one in account_ids]
+        conditions.append("(" + " OR ".join(condition for condition, _ in each) + ")")
+        params += [value for _, values in each for value in values]
 
     if month:
         conditions.append("strftime('%Y-%m', t.txn_date) = ?")
         params.append(month)
+    if start:
+        conditions.append("date(t.txn_date) >= ?")
+        params.append(start)
+    if end:
+        conditions.append("date(t.txn_date) <= ?")
+        params.append(end)
+
+    if direction:
+        conditions.append("t.debit_credit = ?")
+        params.append(_DEBIT_CREDIT[direction])
 
     if min_amount is not None:
         conditions.append("t.amount >= ?")
@@ -426,59 +547,31 @@ def _filter_conditions(
 
 def list_transactions(
     conn: sqlite3.Connection,
-    statement_id: str | None = None,
-    month: str | None = None,
-    unannotated: bool = False,
+    *,
     include_annotation: bool = False,
-    q: str | None = None,
-    categories: list[str] | None = None,
-    sources: list[str] | None = None,
-    merchant: str | None = None,
-    payee_keys: list[str] | None = None,
-    person_token: str | None = None,
-    min_amount: float | None = None,
-    max_amount: float | None = None,
-    account_id: str | None = None,
     sort: str = "date",
     order: str = "desc",
     after: str | None = None,
     limit: int | None = None,
+    **filters,
 ) -> list[TxnRow]:
-    """Return transactions as a list of dicts, with optional filters.
+    """Return payments as a list of dicts, with the filters of _filter_conditions.
 
-    include_annotation joins each row's annotation (same shape as the per-id
+    include_annotation adds each row's annotation (same shape as the per-id
     endpoint: annotation_id, category, ...) so list pages need one round-trip. Each
     such row also says `waiting_on_pair`: its category is a guess held back because
     the payment could be a move between the user's accounts (common.waiting_on_pair_sql),
     so the money figures file it under Uncategorized while `category` keeps the guess.
-    q is a case-insensitive substring match over the raw description, the
-    annotated merchant, the UPI note and the names and notes the user wrote. payee_keys
-    are the grouping keys insights rows carry (counterparty key, else merchant).
-    sources/merchant filter on annotation fields, so they only ever match annotated rows; the category filter does
-    too, except that Uncategorized also matches rows with no annotation.
     after/limit give keyset pagination: pass the last row's id to get the next
     page in (txn_date, id) order.
     """
+    columns = "t.*"
     if include_annotation:
-        query = f"""
-            SELECT t.*, a.id AS annotation_id, a.merchant, a.category, a.subcategory,
+        columns += f""", a.id AS annotation_id, a.merchant, a.category, a.subcategory,
                    a.tags, a.confidence, a.source, a.original_source, a.annotated_at,
-                   {waiting_on_pair_sql('a')} AS waiting_on_pair
-            FROM transactions t
-            LEFT JOIN annotations a ON a.transaction_id = t.id
-        """
-    else:
-        query = "SELECT t.* FROM transactions t"
-
-    conditions, params = _filter_conditions(
-        conn, statement_id=statement_id, month=month, unannotated=unannotated, q=q,
-        categories=categories, sources=sources, merchant=merchant,
-        payee_keys=payee_keys, person_token=person_token, min_amount=min_amount, max_amount=max_amount,
-        account_id=account_id,
-    )
-    needs_annotation_join = unannotated or q or categories or sources or merchant or payee_keys
-    if needs_annotation_join and not include_annotation:
-        query += " LEFT JOIN annotations a ON a.transaction_id = t.id"
+                   {waiting_on_pair_sql('a')} AS waiting_on_pair"""
+    query = f"SELECT {columns} FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id"
+    conditions, params = _filter_conditions(conn, **filters)
 
     # Sort key + direction, always tie-broken by id for a stable keyset order.
     sort_col = "t.amount" if sort == "amount" else "t.txn_date"
@@ -511,29 +604,26 @@ def list_transactions(
     return rows
 
 
-def summarize_transactions(
-    conn: sqlite3.Connection,
-    statement_id: str | None = None,
-    month: str | None = None,
-    unannotated: bool = False,
-    q: str | None = None,
-    categories: list[str] | None = None,
-    sources: list[str] | None = None,
-    merchant: str | None = None,
-    payee_keys: list[str] | None = None,
-    person_token: str | None = None,
-    min_amount: float | None = None,
-    max_amount: float | None = None,
-    account_id: str | None = None,
-) -> dict:
+def get_transaction_row(conn: sqlite3.Connection, transaction_id: str) -> dict | None:
+    """One payment in list_transactions' shape with its annotation, plus the reasoning trace."""
+    row = conn.execute(
+        f"""
+        SELECT t.*, a.id AS annotation_id, a.merchant, a.category, a.subcategory,
+               a.tags, a.confidence, a.source, a.annotated_at, a.reasoning,
+               {waiting_on_pair_sql('a')} AS waiting_on_pair
+        FROM transactions t
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE t.id = ?
+        """,
+        (transaction_id,),
+    ).fetchone()
+    return {**dict(row), "waiting_on_pair": bool(row["waiting_on_pair"])} if row else None
+
+
+def summarize_transactions(conn: sqlite3.Connection, **filters) -> dict:
     """Count and debit/credit totals of exactly the rows list_transactions
     would return for the same filters (all pages, not just the first)."""
-    conditions, params = _filter_conditions(
-        conn, statement_id=statement_id, month=month, unannotated=unannotated, q=q,
-        categories=categories, sources=sources, merchant=merchant,
-        payee_keys=payee_keys, person_token=person_token, min_amount=min_amount, max_amount=max_amount,
-        account_id=account_id,
-    )
+    conditions, params = _filter_conditions(conn, **filters)
     where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
     row = conn.execute(
         f"""
@@ -550,6 +640,40 @@ def summarize_transactions(
         "money_out": round(row["money_out"], 2),
         "money_in": round(row["money_in"], 2),
     }
+
+
+def payee_keys_matching(conn: sqlite3.Connection, payee: str) -> list[str] | None:
+    """The payee keys (`payee_keys`) that select exactly the payments the `payee` filter
+    does, or None when no set of keys does: a payment found by a name of its own, whose
+    payee has others, or one with no key at all."""
+    conditions, params = _filter_conditions(conn, payee=payee)
+    keys = {
+        r[0] for r in conn.execute(
+            "SELECT DISTINCT UPPER(COALESCE(t.counterparty_key, a.merchant)) FROM transactions t "
+            f"LEFT JOIN annotations a ON a.transaction_id = t.id WHERE {' AND '.join(conditions)}",
+            params,
+        )
+    }
+    if None in keys or not keys:
+        return None
+    found = sorted(keys)
+    # Every payment found has one of these keys, so equal counts are equal sets.
+    same = summarize_transactions(conn, payee_keys=found) == summarize_transactions(conn, payee=payee)
+    return found if same else None
+
+
+def payment_states(conn: sqlite3.Connection, transaction_ids: list[str]) -> dict[str, str]:
+    """{payment id: its state}, one of PAYMENT_STATES each."""
+    states: dict[str, str] = {}
+    for state in PAYMENT_STATES:
+        condition, params = _state_condition(conn, state)
+        for row in conn.execute(
+            "SELECT t.id FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE t.id IN (SELECT value FROM json_each(?)) AND {condition}",
+            (json.dumps(transaction_ids), *params),
+        ):
+            states[row[0]] = state
+    return states
 
 
 def list_transaction_facets(
