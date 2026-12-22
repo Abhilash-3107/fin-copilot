@@ -50,7 +50,7 @@ jobs:
         # resolves to the installed wheel, not the repo directory.
         run: |
           uv venv wheel-test-env
-          uv pip install --python wheel-test-env/bin/python dist/*.whl pytest
+          uv pip install --python wheel-test-env/bin/python dist/*.whl --group test
           cp -r finance_copilot/tests "$RUNNER_TEMP/wheel-tests"
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/wheel-test-env/bin/python" -m pytest wheel-tests -q

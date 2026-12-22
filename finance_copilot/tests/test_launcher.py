@@ -40,6 +40,7 @@ class TestDefaultDataDir:
 
         (tmp_path / "pyproject.toml").write_text("")
         monkeypatch.setattr(config, "__file__", str(tmp_path / "finance_copilot" / "config.py"))
+        monkeypatch.delenv("FC_IGNORE_DOTENV")  # conftest.py sets it for every test
         assert config.dotenv_file() == tmp_path / ".env"
 
     def test_fc_ignore_dotenv_skips_the_checkout_dotenv(self, monkeypatch, tmp_path):
@@ -54,6 +55,7 @@ class TestDefaultDataDir:
         from finance_copilot import config
 
         monkeypatch.setattr(config, "__file__", str(tmp_path / "site-packages" / "finance_copilot" / "config.py"))
+        monkeypatch.delenv("FC_IGNORE_DOTENV")
         assert config.dotenv_file() is None
 
     def test_dotenv_in_launch_folder_is_ignored(self, monkeypatch, tmp_path):
