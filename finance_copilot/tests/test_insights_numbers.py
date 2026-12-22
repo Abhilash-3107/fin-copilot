@@ -276,7 +276,7 @@ class TestBreakdownRows:
         extras = {e["key"]: e for e in s["breakdown"]["extras"]}
         # ATM 5000 + person transfer 2000, nothing else labelled Transfers as a debit.
         assert extras["transfers"] == {
-            "key": "transfers", "label": "Transfers and cash", "total": 7000, "count": 2,
+            "key": "transfers", "label": "Transfers and cash", "total": 7000, "count": 2, "guess": 0.0,
         }
         assert extras["other"]["total"] == 700
         assert extras["other"]["label"] == "Other money out"
@@ -301,7 +301,7 @@ class TestBreakdownRows:
         shopping = next(c for c in s["categories"] if c["category"] == "Shopping")
         assert shopping["net"] == -3000
         assert s["breakdown"]["extras"] == [
-            {"key": "paid_back", "label": "Refunds and paybacks taken off the rows above", "total": 3000, "count": None},
+            {"key": "paid_back", "label": "Refunds and paybacks taken off the rows above", "total": 3000, "count": None, "guess": 0.0},
         ]
 
 

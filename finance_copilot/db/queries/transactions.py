@@ -452,7 +452,8 @@ def list_transactions(
     endpoint: annotation_id, category, ...) so list pages need one round-trip. Each
     such row also says `waiting_on_pair`: its category is a guess held back because
     the payment could be a move between the user's accounts (common.waiting_on_pair_sql),
-    so the money figures file it under Uncategorized while `category` keeps the guess.
+    so the money figures file it under Uncategorized while `category` keeps the guess,
+    and `guess`: it is a best guess waiting to be checked (annotations.guess_condition).
     q is a case-insensitive substring match over the raw description, the
     annotated merchant, the UPI note and the names and notes the user wrote. payee_keys
     are the grouping keys insights rows carry (counterparty key, else merchant).
@@ -461,11 +462,17 @@ def list_transactions(
     after/limit give keyset pagination: pass the last row's id to get the next
     page in (txn_date, id) order.
     """
+    select_params: tuple = ()
     if include_annotation:
+        from finance_copilot.db.queries.annotations import guess_condition
+        from finance_copilot.db.queries.app_settings import get_confidence_threshold
+
+        is_guess, select_params = guess_condition(get_confidence_threshold(conn))
         query = f"""
             SELECT t.*, a.id AS annotation_id, a.merchant, a.category, a.subcategory,
                    a.tags, a.confidence, a.source, a.original_source, a.annotated_at,
-                   {waiting_on_pair_sql('a')} AS waiting_on_pair
+                   {waiting_on_pair_sql('a')} AS waiting_on_pair,
+                   {is_guess} AS guess
             FROM transactions t
             LEFT JOIN annotations a ON a.transaction_id = t.id
         """
@@ -506,10 +513,11 @@ def list_transactions(
         query += " LIMIT ?"
         params.append(limit)
 
-    rows = [dict(row) for row in conn.execute(query, params).fetchall()]
+    rows = [dict(row) for row in conn.execute(query, [*select_params, *params]).fetchall()]
     if include_annotation:
         for row in rows:
             row["waiting_on_pair"] = bool(row["waiting_on_pair"])
+            row["guess"] = bool(row["guess"])
     return rows
 
 

@@ -327,6 +327,9 @@ def figures(conn: sqlite3.Connection, month: str) -> dict | None:
     if month not in payment_months(conn):
         return None
     insights = summarize_insights(conn, month)
+    # A closed month has nothing waiting to be checked, and the snapshot reads that way.
+    for row in (*insights["categories"], *insights["breakdown"]["extras"]):
+        row["guess"] = 0.0
     return {key: insights[key] for key in _FIGURE_KEYS}
 
 
