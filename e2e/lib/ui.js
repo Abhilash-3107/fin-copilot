@@ -58,7 +58,6 @@ const ARRIVED = {
   '/transactions': (page) => page.getByRole('searchbox'),
   // Check has no fixed text: its empty and finished states are what some journeys judge.
   '/check': null,
-  '/more': (page) => page.getByRole('heading', { level: 1, name: 'More', exact: true }),
 }
 
 /** Go to a route and wait until that page, not the one before it, is on screen. */
@@ -223,33 +222,39 @@ export async function skipToPayment(page, pattern) {
   return wanted
 }
 
+/** Open the More sheet of a narrow window, and return it. */
+export async function openMore(page) {
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: 'More' })
+  await expect(sheet).toBeVisible()
+  return sheet
+}
+
 /**
  * Follow a link to a screen. From 800px the menu at the side lists them all; below that the
- * bar along the bottom has four places, and the rest are on its More page.
+ * bar along the bottom has three of them, and the rest are in its More sheet.
  */
 export async function goTo(page, name) {
   const nav = page.getByRole('navigation', { name: 'Main' })
   const link = nav.getByRole('link', { name, exact: true })
   await expect(nav).toBeVisible()
   if (await link.isVisible()) return link.click()
-  await nav.getByRole('link', { name: 'More', exact: true }).click()
-  await page.getByRole('main').getByRole('link', { name, exact: true }).click()
+  await (await openMore(page)).getByRole('link', { name, exact: true }).click()
 }
 
 /**
- * Press Search or Hide amounts where a person finds it: the foot of the menu, or More in a
- * narrow window. From More, `back` returns to the screen the person was on.
+ * Press Search or Hide amounts where a person finds it: the foot of the menu, or the More sheet
+ * of a narrow window. Search takes the sheet's place; after Hide amounts the sheet is closed
+ * again. The screen behind stays as it was.
  */
-export async function pressShellButton(page, name, { back = false } = {}) {
+export async function pressShellButton(page, name) {
   const button = page.getByRole('button', { name, exact: true })
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
   if (await button.isVisible()) return button.click()
-  const from = page.url()
-  await goTo(page, 'More')
-  await button.click()
-  if (!back) return
-  await page.goBack()
-  await expect(page).toHaveURL(from)
+  const sheet = await openMore(page)
+  await sheet.getByRole('button', { name, exact: true }).click()
+  if (name !== 'Search') await sheet.getByRole('button', { name: 'Close' }).click()
+  await expect(sheet).toBeHidden()
 }
 
 /**
