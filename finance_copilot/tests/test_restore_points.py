@@ -88,11 +88,18 @@ class TestGoingBack:
         assert _txn_ids(conn) == {"t1"}
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'restore_point'").fetchone()
 
-    @pytest.mark.parametrize("point_id", ["20260101-000000-000000", "..%2F..%2Ffinance", "finance"])
+    @pytest.mark.parametrize("point_id", ["20260101-000000-000000", "finance"])
     def test_an_unknown_point_is_a_404(self, file_db, point_id):  # noqa: F811
         client, _, tmp = file_db
         assert _go_back(client, point_id).status_code == 404
         assert _files(tmp) == []
+
+    @pytest.mark.parametrize("point_id", ["../finance", "..", "", "20260101-000000-000000/../../finance"])
+    def test_an_id_never_reaches_outside_the_folder(self, file_db, point_id):  # noqa: F811
+        _, _, tmp = file_db
+        restore_points.folder().mkdir()
+        assert (tmp / "finance.db").exists()
+        assert restore_points.restore_point_path(point_id) is None
 
     def test_a_damaged_point_is_refused_and_changes_nothing(self, file_db):  # noqa: F811
         client, conn, tmp = file_db
