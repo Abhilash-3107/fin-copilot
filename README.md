@@ -180,7 +180,7 @@ Restore from the same tab: the app checks the file, saves your current data as a
 A restore point is a full copy of the ledger, without the API key, in `restore-points/` next to `finance.db`.
 The app saves one before it deletes a statement, deletes all data, restores a backup, or clears or rebuilds what it uses to match payments.
 It keeps the last ten and drops those older than 30 days, but always keeps at least three, so a copy of your data stays there after "Delete all data".
-Delete the `restore-points` folder yourself to remove those copies.
+Delete the `restore-points` folder yourself to remove those copies, or send `{"delete_saved_copies": true}` to `POST /api/data/delete-all` to delete all data and every copy for good.
 A deleted statement also stays in the ledger file for 30 days so that it can be put back.
 
 To restore by hand instead, quit the app, replace `finance.db` in the data folder with the backup file, and start it again.

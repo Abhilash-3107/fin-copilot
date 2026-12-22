@@ -40,6 +40,8 @@ KEEP_AT_LEAST = 3
 _ID_FORMAT = "%Y%m%d-%H%M%S-%f"
 _ID_RE = re.compile(r"\d{8}-\d{6}-\d{6}")
 _PARTIAL = ".partial"
+# What versions before restore points saved next to the ledger, API key included.
+_OLD_COPY_RE = re.compile(r"pre-restore-\d{8}-\d{6}\.db(-wal|-shm|-journal)?")
 _lock = threading.Lock()
 
 
@@ -178,6 +180,20 @@ def prune_restore_points() -> None:
     """Drop the points past the limits and anything a crash left half written."""
     with _lock:
         _prune()
+
+
+def delete_saved_copies() -> list[str]:
+    """Remove every restore point and every pre-restore-<timestamp>.db an older version
+    left next to the ledger, for good. Files the app did not write stay. Returns the
+    names of the copies that could not be removed."""
+    with _lock:
+        copies = _paths()
+        if folder().is_dir():
+            copies += folder().glob(f"*{_PARTIAL}*")
+        copies += (p for p in folder().parent.iterdir() if _OLD_COPY_RE.fullmatch(p.name))
+        for path in copies:
+            _remove(path)
+        return sorted(p.name for p in copies if p.exists())
 
 
 def _prune(keep: Collection[str] = ()) -> None:
