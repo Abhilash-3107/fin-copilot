@@ -42,6 +42,10 @@ small summary payload instead of the whole transaction table. Definitions:
   that payee: the newest one with capacity left, but the one of exactly the
   refund's amount first. If that debit is not sorted (or has no label at all)
   the refund nets nothing until it is.
+- A best guess (annotations.guess_condition, the Check queue's own condition) counts
+  under its guessed category like any label, and is marked: `guesses` says how many of
+  the month wait to be checked and the money out they make up, and each breakdown row
+  says which part of it that is (`guess`, see _mark_guesses).
 - Everything is computed over date windows, not a month string, so a month
   still in progress is compared like for like: each account is compared over the same
   days of the previous month as it is covered to this month. A comparison is shown only
@@ -77,6 +81,8 @@ from datetime import date, timedelta
 from statistics import median
 
 from finance_copilot.db.queries.accounts import account_labels
+from finance_copilot.db.queries.annotations import guess_condition
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.common import (
     ALL_ACCOUNTS,
     UNCATEGORIZED,
@@ -873,9 +879,15 @@ def _cumulative(by_day: dict[int, float], days: int) -> list[float]:
     return series
 
 
-def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None) -> list[dict]:
-    """Top merchants for [start, end] on canonical keys, with count and avg ticket."""
-    placeholders = ",".join("?" for _ in NON_SPEND_CATEGORIES)
+def _merchants(
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None, *,
+    categories: tuple[str, ...] | None = None, by: str = "total", limit: int = 10,
+) -> list[dict]:
+    """Top merchants for [start, end] on canonical keys, with count and avg ticket: of all
+    spending, or of the payments in `categories`; ranked by `by` ("total" or "count")."""
+    names = categories or NON_SPEND_CATEGORIES
+    placeholders = ",".join("?" for _ in names)
+    membership = "IN" if categories else "NOT IN"
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
@@ -884,10 +896,10 @@ def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str |
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
         WHERE t.debit_credit = 'debit' AND date(t.txn_date) BETWEEN ? AND ?{scope}
-          AND {effective_category_sql("a")} NOT IN ({placeholders})
+          AND {effective_category_sql("a")} {membership} ({placeholders})
           AND COALESCE(t.counterparty_key, a.merchant) IS NOT NULL
         """,
-        (start, end, *scope_params, *NON_SPEND_CATEGORIES),
+        (start, end, *scope_params, *names),
     ).fetchall()
     canonical = _merge_merchant_keys([r["key"] for r in rows])
     labels = payee_labels(conn, sorted({r["cpk"] for r in rows if r["cpk"]}))
@@ -910,8 +922,52 @@ def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str |
         }
         for entry in agg.values()
     ]
-    items.sort(key=lambda i: -i["total"])
-    return items[:10]
+    items.sort(key=lambda i: (-i[by], -i["total"], i["name"]))
+    return items[:limit]
+
+
+def _guesses(
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
+) -> tuple[dict, dict[str, float]]:
+    """The best guesses dated in [start, end]: {count, set_aside, money_out} and the
+    guessed debits per category. `count` is every guess of either direction, `set_aside`
+    how many of those were skipped, `money_out` the debits among them that count in Out."""
+    condition, params = guess_condition(get_confidence_threshold(conn))
+    scope, scope_params = account_scope_sql(account_id)
+    rows = conn.execute(
+        f"""
+        SELECT t.debit_credit, a.category, COUNT(*) AS n, SUM(t.amount) AS total,
+               SUM(t.review_snoozed_at IS NOT NULL) AS set_aside
+        FROM transactions t
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE date(t.txn_date) BETWEEN ? AND ?{scope} AND {condition}
+        GROUP BY 1, 2
+        """,
+        (start, end, *scope_params, *params),
+    ).fetchall()
+    by_category = {r["category"]: r["total"] for r in rows if r["debit_credit"] == "debit"}
+    money_out = sum((t for name, t in by_category.items() if name not in OUT_EXCLUDED_CATEGORIES), 0.0)
+    summary = {
+        "count": sum(r["n"] for r in rows),
+        "set_aside": sum(r["set_aside"] for r in rows),
+        "money_out": round(money_out, 2),
+    }
+    return summary, by_category
+
+
+def _mark_guesses(categories: list[dict], breakdown: dict, guessed: dict[str, float]) -> None:
+    """Say which part of each breakdown row is a guess. A category row shows its net, so
+    refunds and paybacks come off the confirmed spending first: the guessed part is the
+    guessed payments in full, but never more than the row (and nothing of a row at or
+    below zero). The rows outside the categories are gross, so theirs is exact; the
+    refunds line is never a guess. The rows' guesses therefore add up to
+    guesses.money_out, or to less when a refund ate into a guessed payment's row."""
+    for row in categories:
+        row["guess"] = round(max(min(guessed.get(row["category"], 0.0), row["net"]), 0.0), 2)
+    others = set(NON_SPEND_CATEGORIES) - set(OUT_EXCLUDED_CATEGORIES) - {"Transfers"}
+    parts = {"transfers": ("Transfers",), "other": tuple(others), "paid_back": ()}
+    for extra in breakdown["extras"]:
+        extra["guess"] = round(sum((guessed.get(name, 0.0) for name in parts[extra["key"]]), 0.0), 2)
 
 
 def _pace(
@@ -1008,6 +1064,9 @@ def summarize_insights(
     ).fetchone()[0]
     verdict = _verdict(conn, whole)
     recurring = _recurring(conn, latest_date, account_id, month) if latest_date else []
+    breakdown = _out_breakdown(conn, start, end, current, verdict["money_out"], account_id)
+    guesses, guessed = _guesses(conn, start, end, account_id)
+    _mark_guesses(categories, breakdown, guessed)
 
     return {
         "month": month,
@@ -1023,7 +1082,8 @@ def summarize_insights(
             "prev": _verdict(conn, previous_windows) if previous_windows else None,
         },
         "categories": categories,
-        "breakdown": _out_breakdown(conn, start, end, current, verdict["money_out"], account_id),
+        "breakdown": breakdown,
+        "guesses": guesses,
         "recurring": recurring,
         "recurring_summary": _recurring_summary(recurring),
         "merchants": _merchants(conn, start, end, account_id),
