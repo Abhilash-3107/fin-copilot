@@ -143,8 +143,11 @@
   /* Radius: 12 on panels, 8 on controls, full on pills. Nothing else. */
   --radius-panel: 12px;
   --radius-control: 8px;
+}
 
-  /* Below 800px the menu is a bar along the bottom: nav: and max-nav: */
+/* The shell's one breakpoint: below it the menu is a bar along the bottom (nav: and max-nav:).
+   50rem is 800px at the default font size. Layout reads the variable, so it is static. */
+@theme static {
   --breakpoint-nav: 50rem;
 }
 
@@ -233,6 +236,11 @@ html, body {
   to   { transform: translateX(0); }
 }
 
+@keyframes slideInUp {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+
 @keyframes slideInLeft {
   from { transform: translateX(-100%); }
   to   { transform: translateX(0); }
@@ -274,6 +282,9 @@ html, body {
   }
   .animate-drawer-left {
     animation: slideInLeft var(--duration-slow) ease;
+  }
+  .animate-drawer-bottom {
+    animation: slideInUp var(--duration-slow) ease;
   }
   .animate-tooltip-in {
     animation: tooltipIn var(--duration-base) ease forwards;

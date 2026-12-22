@@ -11,6 +11,7 @@ export const LEGACY_REDIRECTS = {
   ledger: '/transactions',
   upload: '/statements',
   groups: '/people/groups',
+  more: '/month', // once a screen, now a sheet over whichever screen is open
 }
 
 function Renamed({ to }) {

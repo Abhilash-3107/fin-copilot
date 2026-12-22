@@ -25,7 +25,6 @@ const ReviewQueue = lazy(() => import('./pages/ReviewQueue.jsx'))
 const People = lazy(() => import('./pages/People.jsx'))
 const Upload = lazy(() => import('./pages/Upload.jsx'))
 const Settings = lazy(() => import('./pages/Settings.jsx'))
-const More = lazy(() => import('./pages/More.jsx'))
 
 // A page's own code is still arriving: bars where its title and first block will be.
 function PageFallback() {
@@ -60,7 +59,6 @@ export default function App() {
             <Route path="people" element={<Suspense fallback={<PageFallback />}><People /></Suspense>} />
             <Route path="people/groups" element={<Suspense fallback={<PageFallback />}><People view="groups" /></Suspense>} />
             <Route path="statements" element={<Suspense fallback={<PageFallback />}><Upload /></Suspense>} />
-            <Route path="more" element={<Suspense fallback={<PageFallback />}><More /></Suspense>} />
             <Route path="insights" element={<InsightsRedirect />} />
             <Route path="settings/:view?" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
             {LegacyRedirects()}
