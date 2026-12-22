@@ -756,7 +756,8 @@ def recurring_charges(
     """Detect committed money: charges of the same amount from the same
     counterparty across months (SIPs, subscriptions, rent-like transfers).
 
-    A (counterparty, rounded amount) unit is recurring when it shows up in 3+
+    `amount` is the unit's last charge as it was made (the rounding only groups the
+    charges); every screen reads it from here. A (counterparty, rounded amount) unit is recurring when it shows up in 3+
     months covering at least 60% of its span, or in 2+ months for categories
     that are commitments by definition (Subscriptions, Investments). Units
     charged more than ~1.5 times per active month are habitual spending at a
@@ -795,7 +796,7 @@ def recurring_charges(
     # changes nothing here, a rename of the payee changes this label and not the row.
     labels = payee_labels(conn, sorted({key for key, _amount in units}))
     items = []
-    for (key, amount), charges in units.items():
+    for (key, _amount), charges in units.items():
         months_seen = sorted({c["month"] for c in charges})
         span = month_index(months_seen[-1]) - month_index(months_seen[0]) + 1
         coverage = len(months_seen) / span
@@ -819,9 +820,7 @@ def recurring_charges(
             # The grouping key, for the drill to the payments this row adds up.
             "keys": [key],
             "category": category,
-            "amount": amount,
-            # The last charge to the cent (`amount` is rounded, to group charges by).
-            "last_amount": charges[-1]["charged"],
+            "amount": charges[-1]["charged"],
             "months_seen": len(months_seen),
             "months_span": span,
             "cadence": "monthly" if gaps and 25 <= median(gaps) <= 35 else "irregular",
@@ -837,7 +836,7 @@ def recurring_charges(
 def _recurring_summary(items: list[dict]) -> dict:
     """The one monthly-committed figure: active items billed monthly."""
     monthly = [i for i in items if i["active"] and i["cadence"] == "monthly"]
-    return {"monthly_total": sum(i["amount"] for i in monthly), "count": len(monthly)}
+    return {"monthly_total": round(sum(i["amount"] for i in monthly), 2), "count": len(monthly)}
 
 
 def _days_between(earlier: str, later: str) -> int:
@@ -1072,8 +1071,6 @@ def summarize_insights(
     ).fetchone()[0]
     verdict = cash_verdict(conn, whole)
     recurring = recurring_charges(conn, latest_date, account_id, month) if latest_date else []
-    for item in recurring:
-        del item["last_amount"]  # Money Map's yearly cost reads it; the month's rows do not
     breakdown = out_breakdown(conn, start, end, current, verdict["money_out"], account_id)
     guesses, guessed = _guesses(conn, start, end, account_id)
     _mark_guesses(categories, breakdown, guessed)

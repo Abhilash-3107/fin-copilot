@@ -424,7 +424,6 @@ def test_yearly_is_for_active_monthly_charges_at_the_amount_last_charged(conn):
     # icloud, netflix and the Shopping payment of 1 a month; not the investment.
     assert finding(result, "recurring_total") == {
         "type": "recurring_total", "monthly": 11.48, "yearly": 137.76, "count": 3}
-    assert "last_amount" not in summarize_insights(conn, "2026-10")["recurring"][0]
 
 
 def test_frequent_is_ranked_by_how_often(conn):
@@ -479,3 +478,17 @@ def test_two_accounts_that_each_cover_half_do_not_make_a_month_complete(conn):
         statement(conn, acct, key, f"2026-09-{start}", f"2026-09-{end}")
     seed(conn, "a", "2026-09-02", 100, "debit", category="Shopping")
     assert habits(conn)["months"][0]["status"] == "partial"
+
+
+def test_this_month_and_money_map_say_the_same_recurring_amounts(conn):
+    months_of(conn, {"Shopping": [1] * 3}, first=8)
+    for month in (8, 9, 10):
+        for name, amount in (("netflix", 9.99), ("icloud", 0.49)):
+            seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-04", amount, "debit",
+                 category="Subscriptions", counterparty=name)
+    month = summarize_insights(conn, "2026-10")
+    def amounts(rows):
+        return {r["keys"][0]: r["amount"] for r in rows}
+    assert amounts(month["recurring"]) == amounts(habits(conn)["recurring"]) == {
+        "netflix": 9.99, "icloud": 0.49, "Shopping": 1.0}
+    assert month["recurring_summary"] == {"monthly_total": 11.48, "count": 3}

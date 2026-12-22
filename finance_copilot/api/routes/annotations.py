@@ -713,13 +713,16 @@ def _changed_guesses(conn: sqlite3.Connection, items: list[SeenGuess]) -> list[s
 
 @router.post("/confirm-guesses")
 def confirm_guesses(body: ConfirmGuessesRequest, conn: sqlite3.Connection = Depends(get_db)):
-    """Confirm many best guesses in one answer, each keeping its own label: what
-    POST /{id}/confirm does, for all of them or none. 409 `guesses_changed` names the
-    ids that are no longer a guess with the label sent, and 409 `month_closed` refuses
-    a closed month; either way nothing is written. The one undo_token takes back all
-    of it through POST /review-queue/undo. The confirmations and their undo record are
-    one transaction. A payment linked to one in a closed month can be confirmed (its
-    category stays, so no figure moves), though relabelling it is refused."""
+    """Confirm many best guesses in one answer, each keeping its own label, all of them
+    or none. All rows are confirmed first and only then are other payments decided again,
+    once, so machine labels elsewhere can differ from confirming one at a time.
+
+    409 `guesses_changed` names the ids that are no longer a guess with the label sent,
+    and 409 `month_closed` refuses a closed month; either way nothing is written. The one
+    undo_token takes back all of it through POST /review-queue/undo. The confirmations
+    and their undo record are one transaction. A payment linked to one in a closed month
+    can be confirmed (its category stays, so no figure moves), though relabelling it is
+    refused."""
     ids = list(dict.fromkeys(i.transaction_id for i in body.items))
     # The write lock is held from the check to the commit, so no label can change between.
     with write_transaction(conn):

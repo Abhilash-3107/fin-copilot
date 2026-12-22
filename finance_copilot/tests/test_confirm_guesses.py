@@ -1,6 +1,6 @@
 """Confirming many best guesses in one answer (POST /api/annotations/confirm-guesses):
-each keeps its own label, it is all or none, it does what confirming one at a time does,
-and one undo puts everything back. bulk-label's undo is held to the same exactness."""
+each keeps its own label, it is all or none, the confirmed rows end as they would one at
+a time, and one undo puts everything back. bulk-label's undo is held to the same exactness."""
 from __future__ import annotations
 
 import sqlite3
