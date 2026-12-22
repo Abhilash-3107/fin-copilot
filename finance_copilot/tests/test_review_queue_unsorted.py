@@ -56,7 +56,9 @@ def _txn(conn, txn_id, label=None, *, source="llm", confidence=0.95, dc="debit",
 
 
 def _counts(client):
-    return client.get("/api/annotations/review-queue/counts").json()
+    """The queue counts, without the undo-window figures that ride along."""
+    got = client.get("/api/annotations/review-queue/counts").json()
+    return {k: v for k, v in got.items() if not k.startswith("undo_")}
 
 
 def _queue(client):

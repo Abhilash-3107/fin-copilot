@@ -30,4 +30,25 @@ describe('RecurringPanel', () => {
     expect(params.has('merchant')).toBe(false)
     expect(opts.state).toEqual({ payeeName: 'Rent' })
   })
+
+  it('opens a row from the keyboard too', async () => {
+    navigate.mockClear()
+    const user = userEvent.setup()
+    render(
+      <PrivacyProvider>
+        <RecurringPanel items={ITEMS} summary={{ monthly_total: 15399, count: 2 }} />
+      </PrivacyProvider>
+    )
+    const row = screen.getAllByRole('row').find(r => /₹399/.test(r.textContent))
+    row.focus()
+    await user.keyboard('{Enter}')
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(new URL(navigate.mock.calls[0][0], 'http://x').searchParams.getAll('payee_key')).toEqual(['SWIGGY'])
+  })
+
+  it('says nothing is detected yet instead of drawing an empty table', () => {
+    render(<PrivacyProvider><RecurringPanel items={[]} /></PrivacyProvider>)
+    expect(screen.getByText(/No recurring charges detected yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
 })

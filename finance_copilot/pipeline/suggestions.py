@@ -14,7 +14,9 @@ that still has room for a suggestion.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 import sqlite3
 from collections import Counter
 from datetime import date
@@ -81,7 +83,7 @@ def _guess_reason(item: dict) -> str:
     source = item["source"]
     if source in ("llm", "model", "rag_prompted"):
         # rag_prompted is a model's answer given similar payments as context: still a guess.
-        return f"AI guess, {round((item['confidence'] or 0) * 100)}% sure"
+        return "Best match for this kind of payment"
     if source == "rag_direct":
         # The number of payments it copied from is only kept in the dev-mode trace.
         return "Similar to past payments"
@@ -94,6 +96,108 @@ def _guess_reason(item: dict) -> str:
     if source == "imported":
         return "Imported label"
     return "Current label"
+
+
+_WHY_MAX_CHARS = 240
+_WHY_SENTENCES = 2
+_SAYS_ITSELF = frozenset({"learned_rule"})
+_STAGE_WHY = {
+    "learned_rule": "You have sorted this payee this way before.",
+    "rule": "Matches one of the built-in payee patterns.",
+    "user_rule": "Matches a rule you wrote.",
+}
+
+
+# Words that make a model sentence about the machinery, not about the payment.
+_PIPELINE_WORDS = re.compile(
+    r"\b(confidence|examples?|retrieved|similar\s+transactions?|scores?|rag|llm|model|prompt|"
+    r"embeddings?|neighbou?rs?|rs|inr)\b|[\d%$\u20b9\u20ac\u00a3]",
+    re.IGNORECASE,
+)
+# A full stop after one of these does not end a sentence.
+_ABBREVIATIONS = frozenset({"rs", "e.g", "i.e", "v", "vs", "mr", "mrs", "ms", "dr", "st", "no", "inc", "ltd", "pvt", "co"})
+
+
+def _sentences(text: str) -> list[str]:
+    """Split on [.!?] followed by whitespace and a capital letter, except after an abbreviation."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?](?=\s+[A-Z])", text):
+        word = re.search(r"([A-Za-z.]+)$", text[start : m.start()])
+        if m.group() == "." and word and word.group(1).lower().strip(".") in _ABBREVIATIONS:
+            continue
+        out.append(text[start : m.end()].strip())
+        start = m.end()
+    out.append(text[start:].strip())
+    return [s for s in out if s]
+
+
+def _trim_reasoning(text: str) -> str | None:
+    """The clean part of the model's own words: at most two sentences, none that carry
+    a number, a currency, or talk about the machinery (confidence, examples, scores...),
+    and none that the stored length cut left unfinished."""
+    text = " ".join(text.split())
+    if not text:
+        return None
+    sentences = _sentences(text)
+    if text.endswith("..."):
+        sentences = sentences[:-1]
+    kept = [s for s in sentences if not _PIPELINE_WORDS.search(s)][:_WHY_SENTENCES]
+    out = " ".join(kept)
+    if len(out) > _WHY_MAX_CHARS:
+        out = out[:_WHY_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+    return out or None
+
+
+def _label_text(category: str, subcategory: str | None) -> str:
+    return f"{category} > {subcategory}" if subcategory else category
+
+
+def _model_agrees_with_label(raw: dict, item: dict) -> bool:
+    """False when the model's words may describe another label than the one shown: a
+    gate rewrote its answer, or the category it returned is not the stored one."""
+    if "self_transfer_unverified" in (raw.get("caps_applied") or []):
+        return False
+    bucket = raw.get("calibration_bucket")
+    if isinstance(bucket, str) and "/" in bucket:
+        return bucket.split("/", 1)[1] == item.get("category")
+    return True
+
+
+def why_from_trace(raw, item: dict) -> str | None:
+    """A sentence in plain words for why the card's own guess was offered, read from
+    the stored reasoning trace (JSON text, a dict, or nothing). No percentages and no
+    stage names. A missing or malformed trace has no reason: None, never an error."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else None
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    label = _label(item.get("category"), item.get("subcategory"))
+    own = raw.get("llm_reasoning")
+    if isinstance(own, str) and _model_agrees_with_label(raw, item) and (text := _trim_reasoning(own)):
+        return text
+    if label is None:
+        return None
+    donors = [
+        n for n in raw.get("neighbours") or []
+        if isinstance(n, dict) and not n.get("below_floor")
+        and n.get("category") == label[0] and n.get("source") in VERIFIED_SOURCES
+    ]
+    if donors:
+        noun = "payment" if len(donors) == 1 else "payments"
+        sub = label[1] if label[1] and all(n.get("subcategory") == label[1] for n in donors) else None
+        return f"{len(donors)} similar {noun} you sorted went under {_label_text(label[0], sub)}."
+    n = raw.get("counterparty_prior_n")
+    if (
+        raw.get("counterparty_prior_category") == label[0]
+        and isinstance(n, int) and not isinstance(n, bool) and n >= 2
+    ):
+        payee = item.get("payee_all") or item.get("payee") or "this payee"
+        return f"Your {n} earlier payments to {payee} were mostly {label[0]}."
+    stage = raw.get("stage")
+    return _STAGE_WHY.get(stage) if isinstance(stage, str) else None
 
 
 def _similar_labels(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list[tuple[Label, str]]]:
@@ -218,7 +322,11 @@ def attach_suggestions(conn: sqlite3.Connection, items: list[dict]) -> None:
         # The card's own guess keeps a place even behind three well-supported labels.
         if guess and all(label != guess for label, _ in top):
             top[-1] = (guess, ranked[tid][guess])
+        # A rule's own reason line already says it; a Why under it would repeat it.
+        why = why_from_trace(it.get("reasoning"), it) if guess and it["source"] not in _SAYS_ITSELF else None
         it["suggestions"] = [
-            {"category": label[0], "subcategory": label[1], "reason": reason} for label, reason in top
+            {"category": label[0], "subcategory": label[1], "reason": reason}
+            | ({"why": why} if why and label == guess else {})
+            for label, reason in top
         ]
     _add_transfer_suggestions(conn, items)

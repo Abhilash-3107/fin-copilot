@@ -132,7 +132,8 @@ export async function storedFacts(api, { ignore = [], version } = {}) {
     // Skipped items drop out of the queue and are counted separately. The
     // queue is keyed by transaction: a row with no annotation has no annotation id.
     reviewQueue: queue.map((q) => q.transaction_id).sort(),
-    reviewCounts: queueCounts,
+    // The counts only; the undo-window figures beside them (0.4.0) are settings of the app, not the ledger.
+    reviewCounts: queueCounts && Object.fromEntries(Object.entries(queueCounts).filter(([k]) => !k.startsWith('undo_'))),
     settings: { config, llm },
   }
   return without(facts, drop)

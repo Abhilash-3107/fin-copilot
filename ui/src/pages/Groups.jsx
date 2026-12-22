@@ -1,12 +1,11 @@
 import { useCallback, useState } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import GroupCard from '../components/GroupCard.jsx'
-import EmptyState from '../components/EmptyState.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
-import InlineError from '../components/InlineError.jsx'
+import { Button, EmptyState, InlineError, Input, Page, PageHeader, SearchInput, Skeleton } from '../components/ui'
 import { useLoad } from '../lib/useLoad.js'
 import { couldnt } from '../lib/errors.js'
 
@@ -55,49 +54,40 @@ export default function Groups() {
   }
 
   return (
-    <div className="px-6 py-5 space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-base font-semibold text-[#e2e8f0]">Groups</h1>
-        {data != null && <span className="text-xs text-[#94a3b8]">{count(groups.length, 'group')}</span>}
-      </div>
+    <Page>
+      <PageHeader title="Groups" subtitle={data != null && count(groups.length, 'group')} />
 
       {/* Search + create */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex items-center gap-2 flex-1 bg-[#13151f] border border-[#2d3148] rounded-md px-3 py-2 focus-within:border-[#6366f1] transition-colors">
-          <Search size={14} className="text-[#94a3b8] shrink-0" />
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search groups…"
-            className="bg-transparent border-none outline-none text-sm text-[#e2e8f0] flex-1 placeholder:text-[#94a3b8]"
-          />
-        </div>
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row">
+        <SearchInput
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          onClear={() => setSearch('')}
+          aria-label="Search groups"
+          placeholder="Search groups…"
+          className="lg:flex-1"
+        />
         <form onSubmit={createGroup} className="flex gap-2">
-          <input
+          <Input
             value={newName}
             aria-label="New group name"
             onChange={e => { setNewName(e.target.value); setCreateError('') }}
             placeholder="New group name…"
-            className="bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-3 py-2 rounded-md text-sm focus:outline-none focus:border-[#6366f1] flex-1 sm:flex-none sm:w-52 min-w-0 placeholder:text-[#94a3b8]"
+            className="min-w-0 flex-1 lg:w-56 lg:flex-none"
           />
-          <button
-            type="submit"
-            disabled={creating || !newName.trim()}
-            className="flex items-center gap-1.5 bg-[#4f46e5] text-white px-4 py-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            <Plus size={14} />
+          <Button type="submit" variant="primary" icon={Plus} loading={creating} disabled={!newName.trim()}>
             {creating ? 'Creating…' : 'Create'}
-          </button>
+          </Button>
         </form>
       </div>
 
-      {createError && <p role="alert" className="text-sm text-[#fca5a5]">{createError}</p>}
+      {createError && <p role="alert" className="mb-4 text-sm text-negative">{createError}</p>}
 
       {/* Group list */}
       {error ? (
         <InlineError what="your groups" error={error} onRetry={reload} />
       ) : data == null ? (
-        <p className="text-sm text-[#94a3b8]">Loading…</p>
+        <Skeleton label="Loading your groups…" lines={3} />
       ) : groups.length === 0 ? (
         <EmptyState
           title="No groups yet"
@@ -125,6 +115,6 @@ export default function Groups() {
         onCancel={() => setDeleteTarget(null)}
         danger
       />
-    </div>
+    </Page>
   )
 }

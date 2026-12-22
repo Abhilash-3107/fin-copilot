@@ -141,6 +141,9 @@ _EXPORT_COLUMNS = [
     "running_balance", "category", "subcategory", "merchant", "tags",
     "confidence", "source", "payee", "note",
 ]
+# Which stage labelled a payment, and how sure it was, are the app's internals: the
+# export leaves them out unless dev mode is on, as every screen does.
+_INTERNAL_COLUMNS = ("confidence", "source")
 
 
 # A spreadsheet runs a cell that starts with one of these as a formula, and
@@ -192,6 +195,12 @@ def export_transactions(
             "note": r["note"],
         })
 
+    if not get_dev_mode(conn):
+        records = [{k: v for k, v in r.items() if k not in _INTERNAL_COLUMNS} for r in records]
+        columns = [c for c in _EXPORT_COLUMNS if c not in _INTERNAL_COLUMNS]
+    else:
+        columns = _EXPORT_COLUMNS
+
     if format == "json":
         return JSONResponse(
             content=records,
@@ -199,7 +208,7 @@ def export_transactions(
         )
 
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=_EXPORT_COLUMNS)
+    writer = csv.DictWriter(buf, fieldnames=columns)
     writer.writeheader()
     writer.writerows({k: _csv_cell(v) for k, v in r.items()} for r in records)
     buf.seek(0)

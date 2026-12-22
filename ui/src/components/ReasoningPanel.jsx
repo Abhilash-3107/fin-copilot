@@ -8,10 +8,10 @@ function num(x, d = 3) {
 // A measured value with the threshold it was gated against, e.g. "0.893 (≥ 0.92)".
 function VsThreshold({ value, cmp, threshold, d = 3 }) {
   return (
-    <span className="text-[#cbd5e1]">
+    <span className="text-ink">
       {num(value, d)}
       {threshold != null && (
-        <span className="text-[#94a3b8]"> ({cmp} {num(threshold, d)})</span>
+        <span className="text-muted"> ({cmp} {num(threshold, d)})</span>
       )}
     </span>
   )
@@ -19,7 +19,7 @@ function VsThreshold({ value, cmp, threshold, d = 3 }) {
 
 function SectionLabel({ children }) {
   return (
-    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mb-1.5">
+    <p className="text-xs font-medium text-muted mb-1.5">
       {children}
     </p>
   )
@@ -46,28 +46,28 @@ export default function ReasoningPanel({ reasoning }) {
   const r = reasoning
   const t = r.thresholds ?? {}
   return (
-    <details className="bg-[#0f0f1a] border-t border-[#2d3148] group">
-      <summary className="px-6 py-3 cursor-pointer text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] hover:text-[#e2e8f0] select-none">
+    <details className="bg-surface border-t border-border group">
+      <summary className="px-6 py-3 cursor-pointer text-xs font-medium text-muted hover:text-ink select-none">
         Why this annotation?
-        <span className="ml-2 normal-case font-normal text-[#94a3b8]">
+        <span className="ml-2 font-normal text-muted">
           dev · {r.stage}
         </span>
         {r.prompt_truncated && (
-          <span className="ml-2 normal-case font-semibold text-[#f87171]">
+          <span className="ml-2 font-medium text-negative">
             prompt truncated
           </span>
         )}
       </summary>
-      <div className="px-6 pb-4 space-y-4 text-xs text-[#94a3b8]">
+      <div className="px-6 pb-4 space-y-4 text-xs text-muted">
         {/* Routing path: why earlier stages fell through before this one decided */}
         {r.skips?.length > 0 && (
           <div>
             <SectionLabel>Path</SectionLabel>
             <ol className="space-y-0.5">
               {r.skips.map((s, i) => (
-                <li key={i} className="text-[#94a3b8]">↳ {s}</li>
+                <li key={i} className="text-muted">↳ {s}</li>
               ))}
-              <li className="text-[#a5b4fc]">→ decided by {r.stage}</li>
+              <li className="text-ink">→ decided by {r.stage}</li>
             </ol>
           </div>
         )}
@@ -80,13 +80,13 @@ export default function ReasoningPanel({ reasoning }) {
               {r.neighbours.map(n => (
                 <div key={n.transaction_id} className="flex items-center justify-between gap-3">
                   <span className="truncate">
-                    <span className="text-[#a5b4fc]">{n.category ?? '-'}</span>
-                    {n.source && <span className="text-[#94a3b8]"> · {n.source}</span>}
+                    <span className="text-ink">{n.category ?? '-'}</span>
+                    {n.source && <span className="text-muted"> · {n.source}</span>}
                     {n.raw_description && (
-                      <span className="text-[#94a3b8]"> · {n.raw_description.slice(0, 40)}</span>
+                      <span className="text-muted"> · {n.raw_description.slice(0, 40)}</span>
                     )}
                   </span>
-                  <span className="tabular-nums text-[#cbd5e1] shrink-0">
+                  <span className="tabular-nums text-ink shrink-0">
                     sim {num(n.similarity, 3)}
                   </span>
                 </div>
@@ -109,17 +109,17 @@ export default function ReasoningPanel({ reasoning }) {
               </Row>
             )}
             {r.agreement_factor != null && (
-              <Row label="agreement factor"><span className="text-[#cbd5e1]">{num(r.agreement_factor, 3)}</span></Row>
+              <Row label="agreement factor"><span className="text-ink">{num(r.agreement_factor, 3)}</span></Row>
             )}
             {r.margin_factor != null && (
-              <Row label="margin factor"><span className="text-[#cbd5e1]">{num(r.margin_factor, 3)}</span></Row>
+              <Row label="margin factor"><span className="text-ink">{num(r.margin_factor, 3)}</span></Row>
             )}
             {r.vote_category != null && (
               <Row label="vote">
-                <span className="text-[#cbd5e1]">
+                <span className="text-ink">
                   {r.vote_category} @ {pct(r.vote_share)}
                   {t.rag_consensus_floor != null && (
-                    <span className="text-[#94a3b8]"> (floor {pct(t.rag_consensus_floor)})</span>
+                    <span className="text-muted"> (floor {pct(t.rag_consensus_floor)})</span>
                   )}
                 </span>
               </Row>
@@ -131,22 +131,22 @@ export default function ReasoningPanel({ reasoning }) {
             )}
             {r.raw_confidence != null && (
               <Row label="raw → final conf">
-                <span className="text-[#cbd5e1]">{pct(r.raw_confidence)} → {pct(r.final_confidence)}</span>
+                <span className="text-ink">{pct(r.raw_confidence)} → {pct(r.final_confidence)}</span>
               </Row>
             )}
             {r.dampening_factor != null && (
               <Row label="dampening">
-                <span className="text-[#cbd5e1]">
+                <span className="text-ink">
                   ×{num(r.dampening_factor, 3)}
                   {r.calibration_bucket && (
-                    <span className="text-[#94a3b8]"> ({r.calibration_bucket})</span>
+                    <span className="text-muted"> ({r.calibration_bucket})</span>
                   )}
                 </span>
               </Row>
             )}
             {t.confidence_threshold != null && (
               <Row label="review threshold">
-                <span className={r.final_confidence < t.confidence_threshold ? 'text-[#f59e0b]' : 'text-[#cbd5e1]'}>
+                <span className={r.final_confidence < t.confidence_threshold ? 'text-warning' : 'text-ink'}>
                   {pct(r.final_confidence)} {r.final_confidence < t.confidence_threshold ? '<' : '≥'} {pct(t.confidence_threshold)}
                   {r.final_confidence < t.confidence_threshold && ' → review'}
                 </span>
@@ -154,7 +154,7 @@ export default function ReasoningPanel({ reasoning }) {
             )}
           </div>
           {r.caps_applied?.length > 0 && (
-            <p className="mt-1.5 text-[#f59e0b]">caps applied: {r.caps_applied.join(', ')}</p>
+            <p className="mt-1.5 text-warning">caps applied: {r.caps_applied.join(', ')}</p>
           )}
         </div>
 
@@ -162,17 +162,17 @@ export default function ReasoningPanel({ reasoning }) {
         {r.counterparty_prior_category != null && (
           <div>
             <SectionLabel>Counterparty prior</SectionLabel>
-            <p className="text-[#cbd5e1] tabular-nums">
+            <p className="text-ink tabular-nums">
               {r.counterparty_prior_category}
               {r.counterparty_prior_probability != null && <> @ {pct(r.counterparty_prior_probability)}</>}
               {r.counterparty_prior_n != null && (
-                <span className="text-[#94a3b8]">
+                <span className="text-muted">
                   {' '}· n={r.counterparty_prior_n}
                   {t.counterparty_min_observations != null && <> (min {t.counterparty_min_observations})</>}
                 </span>
               )}
               {r.counterparty_prior_effect && r.counterparty_prior_effect !== 'neutral' && (
-                <span className="ml-2 text-[#f59e0b]">→ {r.counterparty_prior_effect}</span>
+                <span className="ml-2 text-warning">→ {r.counterparty_prior_effect}</span>
               )}
             </p>
           </div>
@@ -184,7 +184,7 @@ export default function ReasoningPanel({ reasoning }) {
             <SectionLabel>
               Prompt examples ({r.prompt_examples.length})
               {r.majority_category && (
-                <span className="ml-2 normal-case font-normal text-[#94a3b8]">
+                <span className="ml-2 font-normal text-muted">
                   hint: {r.majority_count} × {r.majority_category}
                 </span>
               )}
@@ -192,10 +192,10 @@ export default function ReasoningPanel({ reasoning }) {
             <div className="space-y-1">
               {r.prompt_examples.map((e, i) => (
                 <div key={i} className="flex items-center justify-between gap-3">
-                  <span className="truncate text-[#94a3b8]">{e.raw_description?.slice(0, 48) ?? '-'}</span>
+                  <span className="truncate text-muted">{e.raw_description?.slice(0, 48) ?? '-'}</span>
                   <span className="shrink-0">
-                    <span className="text-[#a5b4fc]">{e.category}{e.subcategory ? ` > ${e.subcategory}` : ''}</span>
-                    {e.source && <span className="text-[#94a3b8]"> · {e.source}</span>}
+                    <span className="text-ink">{e.category}{e.subcategory ? ` > ${e.subcategory}` : ''}</span>
+                    {e.source && <span className="text-muted"> · {e.source}</span>}
                   </span>
                 </div>
               ))}
@@ -207,7 +207,7 @@ export default function ReasoningPanel({ reasoning }) {
         {r.llm_reasoning && (
           <div>
             <SectionLabel>LLM reasoning</SectionLabel>
-            <p className="text-[#cbd5e1] italic">“{r.llm_reasoning}”</p>
+            <p className="text-ink italic">“{r.llm_reasoning}”</p>
           </div>
         )}
         {(r.llm_model || r.prompt_tokens != null || r.logprob_confidence != null) && (
@@ -215,18 +215,18 @@ export default function ReasoningPanel({ reasoning }) {
             <SectionLabel>LLM call</SectionLabel>
             <div className="grid grid-cols-2 gap-x-6 gap-y-1 tabular-nums">
               {r.llm_model && (
-                <Row label="model"><span className="text-[#cbd5e1]">{r.llm_model}</span></Row>
+                <Row label="model"><span className="text-ink">{r.llm_model}</span></Row>
               )}
               {r.prompt_tokens != null && (
                 <Row label="prompt tokens">
-                  <span className={r.prompt_truncated ? 'text-[#f87171]' : 'text-[#cbd5e1]'}>
+                  <span className={r.prompt_truncated ? 'text-negative' : 'text-ink'}>
                     {r.prompt_tokens}{r.prompt_truncated && ' - likely truncated'}
                   </span>
                 </Row>
               )}
               {r.verbalized_confidence != null && r.logprob_confidence != null && (
                 <Row label="verbalized vs logprob">
-                  <span className="text-[#cbd5e1]">{pct(r.verbalized_confidence)} vs {num(r.logprob_confidence, 3)}</span>
+                  <span className="text-ink">{pct(r.verbalized_confidence)} vs {num(r.logprob_confidence, 3)}</span>
                 </Row>
               )}
             </div>
@@ -237,7 +237,7 @@ export default function ReasoningPanel({ reasoning }) {
         {r.embed_text && (
           <div>
             <SectionLabel>Embed text</SectionLabel>
-            <p className="font-mono text-[11px] text-[#94a3b8] break-all bg-[#161625] rounded px-2 py-1.5">
+            <p className="font-mono text-xs text-muted break-all bg-raised rounded-control px-2 py-1.5">
               {r.embed_text}
             </p>
           </div>
@@ -247,7 +247,7 @@ export default function ReasoningPanel({ reasoning }) {
         {(r.stage === 'rule' || r.stage === 'user_rule' || r.stage === 'learned_rule') && r.matched_rule && (
           <div>
             <SectionLabel>Matched rule</SectionLabel>
-            <p className="text-[#cbd5e1]">{r.matched_rule}</p>
+            <p className="text-ink">{r.matched_rule}</p>
           </div>
         )}
       </div>
