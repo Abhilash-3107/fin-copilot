@@ -3,7 +3,7 @@
 // state, because "No transactions" and "Nothing here yet" tell a person with a
 // full ledger that their data is gone.
 import { test, expect } from '../fixtures.js'
-import { open, openSettingsView, waitForRows } from '../lib/ui.js'
+import { open, openSettingsView, waitForRows, pressShellButton } from '../lib/ui.js'
 
 /**
  * Make every request whose URL matches `pattern` fail with a 503, until `heal()`.
@@ -69,7 +69,7 @@ test.describe('J9 failure states', () => {
     page.on('request', (request) => {
       if (/\/api\/transactions\?/.test(request.url())) lists.push(request.url())
     })
-    await page.goto('/#/ledger')
+    await page.goto('/#/transactions')
     await expect(alertWith(page, "Couldn't load your payments.")).toBeVisible()
     await expect(page.getByText('No payments')).toHaveCount(0)
     // One failed ask, not one before the accounts arrived and another after.
@@ -82,9 +82,9 @@ test.describe('J9 failure states', () => {
     expect(lists).toHaveLength(2)
   })
 
-  test('To sort says the list could not load, never "all done", and recovers', async ({ page, tolerate }) => {
+  test('Check says the list could not load, never "all done", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/annotations\/review-queue(\?|$)/)
-    await page.goto('/#/sort')
+    await page.goto('/#/check')
     await expect(alertWith(page, "Couldn't load your payments to sort.")).toBeVisible()
     await expect(page.getByText("You're all done!")).toHaveCount(0)
 
@@ -100,7 +100,7 @@ test.describe('J9 failure states', () => {
   for (const [name, route, text, pattern] of [
     ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/],
     ['Money Map', '/#/money-map', "Couldn't load your money map.", /\/api\/insights/],
-    ['Ledger', '/#/ledger', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
+    ['Transactions', '/#/transactions', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
   ]) {
     test(`${name} asks once, so a slow account list never replaces its error`, async ({ page, tolerate }) => {
       const asked = []
@@ -193,7 +193,7 @@ test.describe('J9 failure states', () => {
   test('the search says it could not search, quietly, and Retry works', async ({ page, tolerate }) => {
     await open(page, '/month')
     const api = await breakApi(page, tolerate, /\/api\/transactions\?q=/)
-    await page.getByRole('button', { name: 'Search' }).click()
+    await pressShellButton(page, 'Search')
     await page.getByRole('combobox', { name: 'Search' }).fill('swiggy')
     await expect(page.getByText("Couldn't search just now.")).toBeVisible()
     await expect(page.getByText('No matches.')).toHaveCount(0)
@@ -222,9 +222,9 @@ test.describe('J9 failure states', () => {
       if (lists > 1) await new Promise((resolve) => setTimeout(resolve, 2500))
       await route.fallback()
     })
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
-    await page.goto(`/#/ledger?txn=${oldest.id}`)
+    await page.goto(`/#/transactions?txn=${oldest.id}`)
     const drawer = page.getByRole('dialog')
     await expect(drawer).toBeVisible()
     // Close it while the new month's list is still on its way.

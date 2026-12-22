@@ -2,13 +2,13 @@
 // a percentage of money: not in the text, a tooltip, a toast, the command
 // palette, a chart, a field, the accessibility tree, or a title or aria-label.
 import { test, expect } from '../fixtures.js'
-import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsView, skipToPayment, withFilters } from '../lib/ui.js'
+import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsView, skipToPayment, withFilters, pressShellButton } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
 const hideWithButton = async (page) => {
-  await page.getByRole('button', { name: 'Hide amounts' }).click()
-  await expect(page.getByRole('button', { name: 'Show amounts' })).toBeVisible()
+  await pressShellButton(page, 'Hide amounts', { back: true })
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('fc_privacy_hidden')), 'the choice is kept').toBe('1')
 }
 
 // Figures arrive after the heading does; blurred ones still hold their rupee sign.
@@ -16,7 +16,7 @@ const figuresLoaded = (page) => expect(page.getByText('₹').first()).toBeVisibl
 
 // A policy limit ("small payments to people up to 500") is a rule setting, not
 // a money figure, so it stays readable with amounts hidden: in its fields, in
-// the toast that confirms it, and in To sort's offer of a policy. Nothing else
+// the toast that confirms it, and in Check's offer of a policy. Nothing else
 // is excused, and the allowance names exactly these.
 const POLICY_LIMIT = {
   fields: ['Amount limit', 'Payments to people up to'],
@@ -34,10 +34,10 @@ async function addPolicy(app) {
 
 // What proves each screen has its content, so it is read after it has loaded and not before.
 const CONTENT = {
-  '/ledger': (page) => figuresLoaded(page),
+  '/transactions': (page) => figuresLoaded(page),
   '/people': (page) => figuresLoaded(page),
   '/people/groups': (page) => figuresLoaded(page),
-  '/sort': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
+  '/check': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
   // A statement row, under the table's header row.
   '/statements': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
 }
@@ -71,8 +71,8 @@ test.describe('J6 privacy mode', () => {
     for (const [route, name] of [
       ['/money-map', 'Money Map'],
       [`/month/${month}/summary`, 'the month summary'],
-      ['/ledger', 'Ledger'],
-      ['/sort', 'To sort'],
+      ['/transactions', 'Transactions'],
+      ['/check', 'Check'],
       ['/people', 'People'],
       ['/people/groups', 'Groups'],
       ['/statements', 'Statements'],
@@ -108,7 +108,7 @@ test.describe('J6 privacy mode', () => {
     expect((await accessibleMoneyLeaks(page)).length, 'figures in the accessibility tree with amounts shown').toBeGreaterThan(0)
     await hideWithButton(page)
 
-    for (const route of ['/month', '/money-map', `/month/${month}/summary`, '/ledger']) {
+    for (const route of ['/month', '/money-map', `/month/${month}/summary`, '/transactions']) {
       await open(page, route)
       await figuresLoaded(page)
       expect(await accessibleMoneyLeaks(page), `money read out on ${route} with amounts hidden`).toEqual([])
@@ -120,14 +120,14 @@ test.describe('J6 privacy mode', () => {
     await open(page, '/month')
     await figuresLoaded(page)
     await page.keyboard.press('Shift+P')
-    await expect(page.getByRole('button', { name: 'Show amounts' })).toBeVisible()
+    await expect(page.locator('[data-privacy-mask]').first()).toBeAttached()
     await expectNoLeaks(page, 'This month')
     await page.reload()
     await expect(page.getByRole('heading', { level: 1, name: /\d{4}/ })).toBeVisible()
     await figuresLoaded(page)
     await expectNoLeaks(page, 'This month after a reload')
     await page.keyboard.press('Shift+P')
-    await expect(page.getByRole('button', { name: 'Hide amounts' })).toBeVisible()
+    await expect(page.locator('[data-privacy-mask]')).toHaveCount(0)
     expect((await moneyLeaks(page)).length).toBeGreaterThan(0)
   })
 
@@ -215,14 +215,16 @@ test.describe('J6 privacy mode', () => {
   // are blurred like any other figure. The range sits in the bar from 1280px and in the filter
   // sheet below that, so the journey meets whichever the width gives it.
   test('an amount typed in the range filter is blurred, and stays editable', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await figuresLoaded(page)
     await withFilters(page, async (where) => {
       await where.getByLabel('Minimum amount').fill('500')
       // Shown: the check sees the typed amount, so it can catch it hidden.
       expect((await moneyLeaks(page)).length, 'the range field with amounts shown').toBeGreaterThan(0)
     })
-    await hideWithButton(page)
+    // By key, so the typed figure stays: in a narrow window the button is on More, another screen.
+    await page.evaluate(() => document.activeElement.blur()) // the key is not taken from a field
+    await page.keyboard.press('Shift+P')
     await withFilters(page, async (where) => {
       const min = where.getByLabel('Minimum amount')
       await expectNoLeaks(page, 'the amount range')
@@ -237,49 +239,15 @@ test.describe('J6 privacy mode', () => {
     })
   })
 
-  test('the toggle tooltip stays inside the window and in one piece', async ({ page }) => {
-    await open(page, '/month')
-    const button = page.getByRole('button', { name: 'Hide amounts' })
-    // The sample-data banner arrives after the page and moves the button down; a hover that
-    // began before that sits on empty space and never sees the pointer enter the button.
-    await expect(page.getByText("You're looking at sample data")).toBeVisible()
-    const tip = page.getByText('Hide all amounts (Shift+P)')
-    let buttonBox
-    await expect(async () => {
-      buttonBox = await button.boundingBox()
-      await button.hover()
-      await expect(tip).toBeVisible({ timeout: 2000 })
-    }).toPass()
-    const box = await tip.boundingBox()
-    const { width } = page.viewportSize()
-    expect(box.x + box.width, 'tooltip right edge').toBeLessThanOrEqual(width)
-    expect(box.height, 'tooltip height, one line').toBeLessThan(40)
-    const overlaps =
-      box.x < buttonBox.x + buttonBox.width && box.x + box.width > buttonBox.x &&
-      box.y < buttonBox.y + buttonBox.height && box.y + box.height > buttonBox.y
-    expect(overlaps, 'tooltip covering the button').toBe(false)
-    // Nor may it sit over the page's own controls, such as Add statement.
-    const covered = await page.evaluate(
-      ({ x, y, width: w, height: h }) =>
-        [...document.querySelectorAll('main a, main button, main h1')]
-          .filter((el) => {
-            const r = el.getBoundingClientRect()
-            return r.width > 0 && r.left < x + w && r.right > x && r.top < y + h && r.bottom > y
-          })
-          .map((el) => el.textContent.trim()),
-      box,
-    )
-    expect(covered, 'page controls under the tooltip').toEqual([])
-  })
 })
 
 test.describe('J6 privacy mode on a card the model sorted', () => {
-  test('the Why line on a To sort card keeps its clean sentence and carries no digit, with amounts hidden', async ({ page, app }) => {
+  test('the Why line on a Check card keeps its clean sentence and carries no digit, with amounts hidden', async ({ page, app }) => {
     await sortedByServer(app.api, (await uploadFixture(app.api)).id)
     const queue = await app.api.get('/annotations/review-queue')
     const item = queue.find((i) => i.suggestions.some((s) => s.why))
     expect(item, 'a payment the model sorted with a reason').toBeTruthy()
-    await open(page, '/sort')
+    await open(page, '/check')
     await hideWithButton(page)
     const card = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
     const why = card.locator('span', { hasText: /^Why: / }).first()

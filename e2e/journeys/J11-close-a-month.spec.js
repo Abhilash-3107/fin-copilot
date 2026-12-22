@@ -26,6 +26,8 @@ async function closeFromTheTitle(page) {
   await expect(dialog).toContainText('reopen it any time')
   await dialog.getByRole('button', { name: `Close ${NAME}`, exact: true }).click()
   await expect(page.getByText(`${NAME} is closed. Reopen it from the menu`)).toBeVisible()
+  // The toast of an earlier close can still be up, so the page itself says when this one landed.
+  await expect(page.getByRole('heading', { level: 1, name: /Closed/ })).toBeVisible()
 }
 
 async function reopenFromTheMenu(page) {
@@ -53,9 +55,9 @@ test.describe('J11 close a month', () => {
     await expect(closeButtons(page)).toBeDisabled()
     await expect(page.getByText('Sort the 1 payment with no category to close it.')).toBeVisible()
 
-    // The one primary action is to sort it, and the doorway leads to To sort.
+    // The one primary action is to sort it, and the doorway leads to Check.
     await page.getByRole('link', { name: 'Sort 1 payment', exact: true }).click()
-    await expect(page).toHaveURL(/#\/sort/)
+    await expect(page).toHaveURL(/#\/check/)
     // The queue sits beside the card from 1280px; below that it is a sheet behind the Queue button.
     await expect(page.getByRole('group', { name: /^Payment (to|from) / })).toBeVisible()
     const aside = page.getByRole('complementary', { name: 'Queue' })
@@ -111,7 +113,7 @@ test.describe('J11 close a month', () => {
     await expect(page.getByRole('columnheader', { name: /Nov 2026/ })).not.toContainText('Closed')
 
     // A payment of the closed month cannot change category in the drawer, and the server agrees.
-    await open(page, `/ledger?month=${MONTH}`)
+    await open(page, `/transactions?month=${MONTH}`)
     await waitForRows(page)
     await page.getByRole('row', { name: new RegExp(unsorted.payee ?? unsorted.raw_description) }).first().click()
     const drawer = page.getByRole('dialog')

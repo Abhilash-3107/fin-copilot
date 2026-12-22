@@ -1,17 +1,18 @@
 // J7 - Narrow screens. The suite runs at 1440, 768 and 390 (playwright.config.js), and this
 // journey holds what a narrower window must not lose: nothing scrolls sideways at page level,
 // every list still shows the amount of each of its rows, and the pieces that sit in a row with
-// others (the checkbox, the search box, the top bar) are where a person expects them.
+// others (the checkbox, the search box, the menu) are where a person expects them.
 // The checks hold at every width, so they run in every project.
 import { test, expect } from '../fixtures.js'
-import { open, sectionOf } from '../lib/ui.js'
+import { goTo, open, sectionOf } from '../lib/ui.js'
 
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
   ['This month', '/month'],
   ['Money Map', '/money-map'],
-  ['Ledger', '/ledger'],
-  ['To sort', '/sort'],
+  ['Transactions', '/transactions'],
+  ['Check', '/check'],
+  ['More', '/more'],
   ['Groups', '/people/groups'],
   ['People', '/people'],
   ['Statements', '/statements'],
@@ -31,7 +32,8 @@ test.describe('J7 narrow screens', () => {
 
   // Every route a bookmark or an older version may hold still arrives, with its query.
   for (const [from, to] of [
-    ['/dashboard', '/month'], ['/insights?month=2026-10', '/money-map/2026-10'], ['/review', '/sort'], ['/transactions?month=2026-10', '/ledger?month=2026-10'],
+    ['/dashboard', '/month'], ['/insights?month=2026-10', '/money-map/2026-10'], ['/review', '/check'], ['/sort', '/check'],
+    ['/transactions?month=2026-10', '/transactions?month=2026-10'], ['/ledger?month=2026-10&category=Uncategorized', '/transactions?month=2026-10&category=Uncategorized'],
     ['/upload', '/statements'], ['/groups?x=1', '/people/groups?x=1'], ['/settings', '/settings/model'], ['/settings?tab=ai', '/settings/model'],
     ['/settings?tab=general', '/settings/developer'], ['/settings?tab=teach', '/settings/sorting'],
   ]) {
@@ -116,22 +118,22 @@ test.describe('J7 narrow screens', () => {
   })
 
   test('Transactions shows the amount of every payment', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     const rows = page.getByRole('table', { name: 'Payments' }).locator('tbody tr')
     await expectAmounts(rows, 'the ledger')
     expect(await rows.count(), 'the demo ledger has a page of payments').toBeGreaterThan(20)
   })
 
-  test('To sort shows the amount of the payment in the card', async ({ page }) => {
-    await open(page, '/sort')
+  test('Check shows the amount of the payment in the card', async ({ page }) => {
+    await open(page, '/check')
     await expectAmounts(page.getByRole('group', { name: /^Payment (to|from) / }), 'the card')
   })
 
   // An amount in the queue is one line at every width, even a lakh or more: it never breaks at a comma.
   for (const width of [1024, 1440, 390]) {
-    test(`no amount in the To sort queue wraps at ${width}`, async ({ page }) => {
+    test(`no amount in the Check queue wraps at ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/sort')
+      await open(page, '/check')
       const card = page.getByRole('group', { name: /^Payment (to|from) / })
       await expect(card).toBeVisible()
       let panel = page.getByRole('complementary', { name: 'Queue' })
@@ -154,9 +156,9 @@ test.describe('J7 narrow screens', () => {
   }
 
   for (const width of [1024, 1100]) {
-    test(`every button of the To sort card sits inside the card at ${width}`, async ({ page }) => {
+    test(`every button of the Check card sits inside the card at ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/sort')
+      await open(page, '/check')
       const card = page.getByRole('group', { name: /^Payment (to|from) / })
       await expect(card.getByRole('button', { name: /^Undo/ })).toBeVisible()
       const outside = await card.evaluate((root) => {
@@ -190,7 +192,7 @@ test.describe('J7 narrow screens', () => {
   })
 
   test('the ledger checkbox sits level with the first line of its payment', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await expect(page.getByRole('checkbox', { name: 'Select payment' }).first()).toBeVisible()
     const gaps = await page.getByRole('table', { name: 'Payments' }).locator('tbody tr').evaluateAll((rows) =>
       rows.slice(0, 6).map((row) => {
@@ -206,7 +208,7 @@ test.describe('J7 narrow screens', () => {
   })
 
   test('the search box and the filter button both fit in the window', async ({ page }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     const width = page.viewportSize().width
     const search = await page.getByRole('searchbox').boundingBox()
     expect(search.x, 'the search box starts inside the window').toBeGreaterThanOrEqual(0)
@@ -230,7 +232,7 @@ test.describe('J7 narrow screens', () => {
     for (const [width, devMode] of [1440, 1366, 1280].flatMap((w) => [[w, true], [w, false]])) {
       await app.api.put('/config', { dev_mode: devMode })
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/ledger')
+      await open(page, '/transactions')
       const controls = [
         page.getByRole('searchbox'),
         page.getByRole('combobox', { name: 'Account' }),
@@ -261,7 +263,7 @@ test.describe('J7 narrow screens', () => {
     test.skip(page.viewportSize().width < 1440, 'the desktop project resizes its window to a laptop width')
     for (const width of [1024, 1100, 1279]) {
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/ledger')
+      await open(page, '/transactions')
       const controls = [
         page.getByRole('searchbox'),
         page.getByRole('combobox', { name: 'Account' }),
@@ -286,24 +288,38 @@ test.describe('J7 narrow screens', () => {
     }
   })
 
-  // The top bar and the page share one column (Page's COLUMN), so on every screen the bar's last
-  // control ends where the page's content ends, and from 1024px the search starts where the title does.
+  // There is no bar above a page: every title starts at the top, on the same left edge, and the
+  // menu is at the side from 800px and along the bottom below it.
   for (const [name, route] of SCREENS) {
-    test(`the top bar lines up with ${name}`, async ({ page }) => {
+    test(`${name} starts at the top of the page, with the menu where the width puts it`, async ({ page }) => {
       await open(page, route)
+      const narrow = page.viewportSize().width < 800
+      const gutter = narrow ? 16 : 40
       // A page that shows "getting ready" first draws its title again once it has loaded, so a measure
       // taken in between finds nothing: measure again until the page holds still.
       await expect(async () => {
-        const heading = page.getByRole('main').getByRole('heading', { level: 1 })
-        const header = await heading.locator('xpath=../..').boundingBox({ timeout: 2000 })
-        const amounts = await page.getByRole('banner').getByRole('button', { name: /amounts/i }).boundingBox({ timeout: 2000 })
-        expect(header, 'the page header is on screen').not.toBeNull()
-        expect(amounts.x + amounts.width, 'the top bar ends where the page content ends').toBeCloseTo(header.x + header.width, 0)
-        if (page.viewportSize().width >= 1024) {
-          const search = await page.getByRole('banner').getByRole('button', { name: 'Search' }).boundingBox()
-          expect(search.x, 'the search starts where the title starts').toBeCloseTo((await heading.boundingBox()).x, 0)
+        const main = await page.getByRole('main').boundingBox()
+        const title = await page.getByRole('main').getByRole('heading', { level: 1 }).boundingBox({ timeout: 2000 })
+        expect(title.y - main.y, 'space above the title').toBeLessThanOrEqual(narrow ? 16 : 28)
+        expect(title.x - main.x, 'the title starts on the gutter').toBeGreaterThanOrEqual(gutter - 1)
+        const menu = await page.getByRole('navigation', { name: 'Main' }).boundingBox({ timeout: 2000 })
+        if (narrow) {
+          expect(menu.y, 'the bar is under the page').toBeGreaterThanOrEqual(main.y + main.height - 1)
+          expect(menu.y + menu.height, 'the bar ends inside the window').toBeLessThanOrEqual(page.viewportSize().height)
+        } else {
+          expect(menu.x + menu.width, 'the menu is left of the page').toBeLessThanOrEqual(main.x)
         }
       }).toPass()
     })
   }
+
+  test('the menu leads to every screen, and This month stays current on Check', async ({ page }) => {
+    await open(page, '/month')
+    for (const [name, url] of [['Transactions', 'transactions'], ['Statements', 'statements'], ['Money Map', 'money-map'], ['People', 'people'], ['Settings', 'settings'], ['This month', 'month']]) {
+      await goTo(page, name)
+      await expect(page).toHaveURL(new RegExp(`#/${url}`))
+    }
+    await open(page, '/check')
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'This month' })).toHaveAttribute('aria-current', 'true')
+  })
 })

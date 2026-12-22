@@ -120,7 +120,7 @@ test.describe('J10 several statements in one month', () => {
   })
 
   test('the account filter shows each account, and the lists add up to all of them', async ({ page, app }) => {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option')).toHaveText(['All accounts', FIRST, SECOND]))
     const chooseAccount = (label) => withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label }))
     const summary = page.getByText(/^\d+ payments? · /).first()
