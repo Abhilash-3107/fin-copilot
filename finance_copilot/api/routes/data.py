@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
@@ -23,6 +24,7 @@ from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
     FOLDER,
     create_restore_point,
+    delete_saved_copies,
     forget_marker,
     list_restore_points,
     restore_point_path,
@@ -270,14 +272,24 @@ def remove_demo_data(conn: sqlite3.Connection = Depends(get_db)):
     return {"transactions": wipe(conn)}
 
 
+class DeleteAllRequest(BaseModel):
+    delete_saved_copies: bool = False
+
+
 @router.post("/delete-all")
-def delete_all(conn: sqlite3.Connection = Depends(get_db)):
+def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = Depends(get_db)):
     """Remove all user data (statements, transactions, annotations, groups, people,
     embeddings, settings, the statement bin), keeping only the seeded category taxonomy.
     A restore point is saved first. Vacuum afterward so the file actually shrinks.
 
+    With `delete_saved_copies` there is no way back: no restore point is saved, and the
+    ones there, with the copies older versions made, go too. They go last, so a wipe
+    that fails leaves them. `copies_left` names any that could not be removed.
+
     Refused while any job is waiting or running: a sort writing into rows that
     vanish under it dies with a foreign-key error."""
+    forget_copies = body is not None and body.delete_saved_copies
+    point = None
     deleted: dict[str, int] = {}
     conn.commit()
     # Defer FK enforcement so the wipe order can't trip on a transient dangling
@@ -287,7 +299,8 @@ def delete_all(conn: sqlite3.Connection = Depends(get_db)):
     try:
         with write_transaction(conn):
             _refuse_while_job_running(conn)
-            point = create_restore_point(conn, reason="delete_all", label="Before deleting all data")
+            if not forget_copies:
+                point = create_restore_point(conn, reason="delete_all", label="Before deleting all data")
             for table in _WIPE_ORDER:
                 deleted[table] = conn.execute(f"DELETE FROM {table}").rowcount
             # Virtual vector table may not exist without the sqlite-vec extension.
@@ -298,4 +311,9 @@ def delete_all(conn: sqlite3.Connection = Depends(get_db)):
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("VACUUM")
-    return {"deleted": deleted, "restore_point": point}
+    copies_left: list[str] = []
+    if forget_copies:
+        # The write-ahead log still holds the old pages until it is emptied.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        copies_left = delete_saved_copies()
+    return {"deleted": deleted, "restore_point": point, "copies_left": copies_left}

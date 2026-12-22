@@ -267,6 +267,65 @@ class TestRetention:
         assert len(restore_points.list_restore_points()) == 3
 
 
+class TestDeletingTheSavedCopies:
+    def _with_copies(self, client, tmp):
+        first = client.post("/api/data/delete-all").json()["restore_point"]
+        _go_back(client, first["id"])
+        for name in ("pre-restore-20260101-000000.db", "pre-restore-20260101-000000.db-wal",
+                     "pre-restore-notes.db", "mine.db"):
+            (tmp / name).write_bytes(b"x")
+        (restore_points.folder() / "holiday.db").write_bytes(b"x")
+
+    def test_unticked_keeps_every_copy_and_adds_one(self, file_db):  # noqa: F811
+        client, _, tmp = file_db
+        self._with_copies(client, tmp)
+        before = len(_points(client))
+        done = client.post("/api/data/delete-all", json={}).json()
+        assert done["restore_point"] and done["copies_left"] == []
+        assert len(_points(client)) == before + 1
+        assert (tmp / "pre-restore-20260101-000000.db").exists()
+
+    def test_ticked_leaves_no_copy_and_only_the_apps_own_files_go(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        self._with_copies(client, tmp)
+        assert _txn_ids(conn) == {"t1"}
+        done = client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        assert done.status_code == 200
+        assert done.json()["restore_point"] is None and done.json()["copies_left"] == []
+        assert _points(client) == [] and client.get("/api/statements").json() == []
+        assert _txn_ids(conn) == set()
+        assert {p.name for p in restore_points.folder().iterdir()} == {"holiday.db"}
+        assert not list(tmp.glob("pre-restore-2*"))
+        assert (tmp / "pre-restore-notes.db").exists() and (tmp / "mine.db").exists()
+
+    def test_no_file_still_holds_a_payment(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1", desc="UPI/CANARY-PAYEE/8812")
+        text = b"CANARY-PAYEE"
+        self._with_copies(client, tmp)
+        holds = lambda: [p.name for p in tmp.rglob("*") if p.is_file() and text in p.read_bytes()]  # noqa: E731
+        assert holds()
+        client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        assert holds() == []
+
+    def test_a_refused_wipe_keeps_the_copies(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        self._with_copies(client, tmp)
+        before = _points(client)
+        conn.execute("INSERT INTO annotation_jobs (id, status) VALUES ('j', 'running')")
+        conn.commit()
+        assert client.post("/api/data/delete-all", json={"delete_saved_copies": True}).status_code == 409
+        assert _points(client) == before
+
+    def test_a_copy_that_will_not_go_is_named(self, file_db, monkeypatch):  # noqa: F811
+        client, _, tmp = file_db
+        self._with_copies(client, tmp)
+        monkeypatch.setattr(restore_points, "_remove", lambda path: None)
+        left = client.post("/api/data/delete-all", json={"delete_saved_copies": True}).json()["copies_left"]
+        assert "pre-restore-20260101-000000.db" in left and len(left) >= 3
+
+
 class TestMatchingMemory:
     @staticmethod
     def _with_vector(conn, size: int):
