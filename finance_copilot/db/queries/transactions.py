@@ -308,6 +308,15 @@ def _parse_amount_query(q: str) -> float | None:
         return None
 
 
+def _guess_sql(conn: sqlite3.Connection) -> tuple[str, tuple]:
+    """annotations.guess_condition at the current review bar."""
+    # Imported here: annotations reaches this module through months.
+    from finance_copilot.db.queries.annotations import guess_condition
+    from finance_copilot.db.queries.app_settings import get_confidence_threshold
+
+    return guess_condition(get_confidence_threshold(conn))
+
+
 def _filter_conditions(
     conn: sqlite3.Connection,
     *,
@@ -323,6 +332,7 @@ def _filter_conditions(
     min_amount: float | None,
     max_amount: float | None,
     account_id: str | None = None,
+    guess: bool = False,
 ) -> tuple[list[str], list]:
     """WHERE conditions and params shared by the list and its summary, over
     transactions `t` LEFT JOINed to annotations `a`, so the summary can never
@@ -332,6 +342,11 @@ def _filter_conditions(
 
     if unannotated:
         conditions.append("a.id IS NULL")
+
+    if guess:
+        is_guess, guess_params = _guess_sql(conn)
+        conditions.append(is_guess)
+        params += guess_params
 
     if q:
         pattern = f"%{_escape_like(q.lower())}%"
@@ -445,6 +460,7 @@ def list_transactions(
     order: str = "desc",
     after: str | None = None,
     limit: int | None = None,
+    guess: bool = False,
 ) -> list[TxnRow]:
     """Return transactions as a list of dicts, with optional filters.
 
@@ -464,10 +480,7 @@ def list_transactions(
     """
     select_params: tuple = ()
     if include_annotation:
-        from finance_copilot.db.queries.annotations import guess_condition
-        from finance_copilot.db.queries.app_settings import get_confidence_threshold
-
-        is_guess, select_params = guess_condition(get_confidence_threshold(conn))
+        is_guess, select_params = _guess_sql(conn)
         query = f"""
             SELECT t.*, a.id AS annotation_id, a.merchant, a.category, a.subcategory,
                    a.tags, a.confidence, a.source, a.original_source, a.annotated_at,
@@ -483,9 +496,9 @@ def list_transactions(
         conn, statement_id=statement_id, month=month, unannotated=unannotated, q=q,
         categories=categories, sources=sources, merchant=merchant,
         payee_keys=payee_keys, person_token=person_token, min_amount=min_amount, max_amount=max_amount,
-        account_id=account_id,
+        account_id=account_id, guess=guess,
     )
-    needs_annotation_join = unannotated or q or categories or sources or merchant or payee_keys
+    needs_annotation_join = unannotated or q or categories or sources or merchant or payee_keys or guess
     if needs_annotation_join and not include_annotation:
         query += " LEFT JOIN annotations a ON a.transaction_id = t.id"
 
@@ -535,6 +548,7 @@ def summarize_transactions(
     min_amount: float | None = None,
     max_amount: float | None = None,
     account_id: str | None = None,
+    guess: bool = False,
 ) -> dict:
     """Count and debit/credit totals of exactly the rows list_transactions
     would return for the same filters (all pages, not just the first)."""
@@ -542,7 +556,7 @@ def summarize_transactions(
         conn, statement_id=statement_id, month=month, unannotated=unannotated, q=q,
         categories=categories, sources=sources, merchant=merchant,
         payee_keys=payee_keys, person_token=person_token, min_amount=min_amount, max_amount=max_amount,
-        account_id=account_id,
+        account_id=account_id, guess=guess,
     )
     where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
     row = conn.execute(
