@@ -741,7 +741,7 @@ export default function Upload() {
             ? 'cursor-not-allowed border-border-strong bg-raised'
             : dragOver
               ? 'cursor-pointer border-ink bg-raised'
-              : 'cursor-pointer border-control hover:bg-raised',
+              : 'cursor-pointer border-control hover:bg-hover',
         )}
       >
         <UploadIcon size={32} aria-hidden="true" className={cx('mb-3', removable ? 'text-faint' : 'text-muted')} />

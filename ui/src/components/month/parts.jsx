@@ -107,7 +107,7 @@ export function WhereItWent({ categories, breakdown, month, fill = false }) {
             <li key={c.category} className="border-t border-rule">
               <Link
                 to={txnFilterPath({ category: c.category, month })}
-                className={cx(ROW, 'transition-colors duration-base hover:bg-raised')}
+                className={cx(ROW, 'transition-colors duration-base hover:bg-hover')}
                 data-row="category"
               >
                 <span className="truncate text-ink">{categoryLabel(c.category)}</span>
@@ -123,7 +123,7 @@ export function WhereItWent({ categories, breakdown, month, fill = false }) {
               {e.key === 'transfers' ? (
                 <Link
                   to={txnFilterPath({ category: 'Transfers', month })}
-                  className={cx(ROW, 'text-muted transition-colors duration-base hover:bg-raised')}
+                  className={cx(ROW, 'text-muted transition-colors duration-base hover:bg-hover')}
                   data-row="extra"
                 >
                   <span className="truncate">{e.label}{e.count != null && <span className="text-xs"> × {e.count}</span>}</span>
@@ -163,7 +163,7 @@ export function WhereItWentTop({ categories, breakdown, month }) {
             <li key={c.category} className="border-t border-rule">
               <Link
                 to={txnFilterPath({ category: c.category, month })}
-                className={cx(ROW, 'transition-colors duration-base hover:bg-raised')}
+                className={cx(ROW, 'transition-colors duration-base hover:bg-hover')}
                 data-row="category"
               >
                 <span className="truncate text-ink">{categoryLabel(c.category)}</span>
@@ -197,7 +197,7 @@ export function TopPayees({ payees, month, fill = false }) {
               <Link
                 to={txnFilterPath({ payeeKeys: p.keys, month })}
                 state={{ payeeName: p.name }}
-                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised"
+                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-hover"
                 data-row="payee"
               >
                 <span className="min-w-0">
@@ -278,7 +278,7 @@ export function SpokenFor({ recurring, summary, month, over = false, limit = 5, 
               <Link
                 to={txnFilterPath({ payeeKeys: r.keys, month })}
                 state={{ payeeName: r.name }}
-                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-raised"
+                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm transition-colors duration-base hover:bg-hover"
                 data-row="commitment"
               >
                 <span className="min-w-0">
@@ -293,7 +293,7 @@ export function SpokenFor({ recurring, summary, month, over = false, limit = 5, 
             <li className="border-t border-rule">
               <Link
                 to={`/money-map/${month}`}
-                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm text-muted transition-colors duration-base hover:bg-raised hover:text-ink"
+                className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink"
               >
                 <span className="underline underline-offset-4">and {rest.length} more</span>
                 <Amount value={rest.reduce((sum, r) => sum + r.amount, 0)} decimals={0} />

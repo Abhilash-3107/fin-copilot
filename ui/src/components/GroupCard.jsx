@@ -66,7 +66,7 @@ function AddTransactionSearch({ existingIds, onAdd }) {
               key={r.id}
               type="button"
               onClick={async () => { await onAdd(r.id); setQuery(''); setResults([]); setOpen(false) }}
-              className="flex w-full items-center gap-2 border-b border-rule px-3 py-2 text-left transition-colors duration-fast last:border-b-0 hover:bg-active"
+              className="flex w-full items-center gap-2 border-b border-rule px-3 py-2 text-left transition-colors duration-fast last:border-b-0 hover:bg-hover"
             >
               <span className="num whitespace-nowrap text-xs text-muted">{dayjs(r.txn_date).format('DD MMM YY')}</span>
               <span className="flex-1 truncate text-sm text-ink">{r.payee}</span>

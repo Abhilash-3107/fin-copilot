@@ -32,7 +32,7 @@ export default function QueuePanel({ entries, currentId, onJump }) {
               type="button"
               aria-current={current ? 'true' : undefined}
               onClick={() => onJump(item.transaction_id)}
-              className={`flex min-h-9 w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm pointer-coarse:min-h-11 ${current ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink'}`}
+              className={`flex min-h-9 w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm pointer-coarse:min-h-11 ${current ? 'bg-active text-ink' : 'text-muted hover:bg-hover'}`}
             >
               <Icon size={14} aria-hidden="true" className={`shrink-0 ${tone}`} />
               <span className="sr-only">{words}: </span>

@@ -21,8 +21,8 @@ import { cx } from './cx.js'
  */
 const SIZE = { md: 'size-11', sm: 'size-8' }
 const VARIANT = {
-  ghost: 'text-muted hover:bg-raised hover:text-ink',
-  danger: 'text-muted hover:bg-raised hover:text-negative',
+  ghost: 'text-muted hover:bg-hover hover:text-ink',
+  danger: 'text-muted hover:bg-hover hover:text-negative',
   inverse: 'text-ground hover:bg-ground/15 focus-visible:outline-ground',
 }
 

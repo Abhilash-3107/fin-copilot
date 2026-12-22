@@ -151,7 +151,7 @@ export default function SortCard({
                     type="button"
                     aria-pressed={pressed}
                     onClick={e => onChoose(s, e)}
-                    className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-raised'}`}
+                    className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-hover'}`}
                   >
                     <Kbd>{keyLabel(TEACH_ME_KEYS.choose[i] ?? String(i + 1))}</Kbd>
                     <span className="min-w-0">
@@ -207,7 +207,7 @@ export default function SortCard({
 
           <div className="mt-auto flex items-center gap-2 border-t border-border px-6 py-4 sm:gap-3">
             {needsPick ? (
-              <Button aria-disabled="true" className="cursor-not-allowed text-muted">
+              <Button aria-disabled="true">
                 Pick a category
               </Button>
             ) : (

@@ -132,7 +132,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
               onMouseDown={e => e.preventDefault()}
               onMouseEnter={() => setMoved(i)}
               onClick={() => choose(option)}
-              className={`w-full cursor-pointer px-3 py-2 text-left text-sm text-ink transition-colors ${option.kind === 'person' ? '' : 'border-t border-border font-medium'} ${i === active ? 'bg-active' : 'hover:bg-active'}`}
+              className={`w-full cursor-pointer px-3 py-2 text-left text-sm text-ink transition-colors ${option.kind === 'person' ? '' : 'border-t border-border font-medium'} ${i === active ? 'bg-active' : 'hover:bg-hover'}`}
             >
               {option.kind === 'person' ? (
                 <>

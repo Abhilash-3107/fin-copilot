@@ -146,7 +146,7 @@ function GroupsSection({ txnId, locked = false }) {
                     key={g.id}
                     type="button"
                     onMouseDown={() => addToGroup(g)}
-                    className="w-full px-3 py-2 text-left text-sm text-ink hover:bg-active"
+                    className="w-full px-3 py-2 text-left text-sm text-ink hover:bg-hover"
                   >
                     {g.name}
                   </button>
@@ -155,7 +155,7 @@ function GroupsSection({ txnId, locked = false }) {
                   <button
                     type="button"
                     onMouseDown={() => createAndAdd(search.trim())}
-                    className="w-full border-t border-border px-3 py-2 text-left text-sm font-medium text-ink hover:bg-active"
+                    className="w-full border-t border-border px-3 py-2 text-left text-sm font-medium text-ink hover:bg-hover"
                   >
                     + Create group "{search.trim()}"
                   </button>
