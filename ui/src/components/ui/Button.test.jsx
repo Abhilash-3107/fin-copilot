@@ -18,10 +18,19 @@ describe('Button', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 
-  it('draws a disabled button on the active fill, which shows on the ground, a panel and a dialog', () => {
+  // The secondary button is a filled one now, so a disabled button is an outline: the two never look alike.
+  it('draws a disabled button as an outline with no fill', () => {
     render(<Button disabled>Save</Button>)
-    expect(screen.getByRole('button', { name: 'Save' }).className).toMatch(/disabled:bg-active/)
-    expect(screen.getByRole('button', { name: 'Save' }).className).not.toMatch(/disabled:bg-raised/)
+    const { className } = screen.getByRole('button', { name: 'Save' })
+    expect(className).toMatch(/disabled:bg-transparent/)
+    expect(className).toMatch(/disabled:border-border-strong/)
+  })
+
+  it('is 44px high by default, with the accent fill and semibold label on the primary', () => {
+    render(<><Button variant="primary">Go</Button><Button>Other</Button></>)
+    const primary = screen.getByRole('button', { name: 'Go' })
+    expect(primary).toHaveClass('h-11', 'bg-accent', 'text-on-accent', 'font-semibold')
+    expect(screen.getByRole('button', { name: 'Other' })).toHaveClass('h-11', 'bg-raised', 'font-medium')
   })
 
   it('runs onClick, and not when disabled', async () => {
@@ -116,13 +125,13 @@ describe('IconButton', () => {
     render(<IconButton icon={Trash2} label="Delete" />)
     const button = screen.getByRole('button', { name: 'Delete' })
     expect(button.className).toMatch(/pointer-coarse:after:size-11/)
-    // The visual is the 28 or 36px square, not the hit area.
-    expect(button).toHaveClass('size-9')
+    // The visual is the 32 or 44px square, not the hit area.
+    expect(button).toHaveClass('size-11')
   })
 
-  it('is 28px at size sm', () => {
+  it('is 32px at size sm', () => {
     render(<IconButton icon={Trash2} label="Delete" size="sm" />)
-    expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('size-7')
+    expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('size-8')
   })
 
   it('stays focusable while loading, like Button', () => {

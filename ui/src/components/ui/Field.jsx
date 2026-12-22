@@ -43,8 +43,8 @@ export function Field({ label, hint, error, required = false, hideLabel = false,
           {required && !hideLabel && <span aria-hidden="true" className="text-muted"> *</span>}
         </label>
         {children}
-        {hint && <p id={hintId} className="text-xs text-muted">{hint}</p>}
-        {error && <p id={errorId} className="text-xs text-negative">{error}</p>}
+        {hint && <p id={hintId} className="text-sm text-muted">{hint}</p>}
+        {error && <p id={errorId} className="text-sm text-negative">{error}</p>}
       </div>
     </FieldContext.Provider>
   )
@@ -68,7 +68,7 @@ function useFieldProps(props) {
 }
 
 const CONTROL =
-  'block h-9 w-full rounded-control border border-control bg-surface px-3 text-sm text-ink ' +
+  'block h-11 w-full rounded-control border border-control bg-surface px-3 text-base text-ink ' +
   'aria-[invalid=true]:border-negative disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted'
 
 export const Input = forwardRef(function Input({ className, ...rest }, ref) {
@@ -140,14 +140,14 @@ export const Checkbox = forwardRef(function Checkbox({ label, indeterminate = fa
           type="checkbox"
           className={
             'peer size-4 cursor-pointer appearance-none rounded-sm border border-control bg-surface ' +
-            'checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary ' +
+            'checked:border-accent checked:bg-accent indeterminate:border-accent indeterminate:bg-accent ' +
             'disabled:cursor-not-allowed disabled:opacity-60'
           }
           {...props}
         />
-        <Check size={12} strokeWidth={3} aria-hidden="true" className="pointer-events-none absolute inset-0 m-auto text-on-primary opacity-0 peer-checked:opacity-100" />
+        <Check size={12} strokeWidth={3} aria-hidden="true" className="pointer-events-none absolute inset-0 m-auto text-on-accent opacity-0 peer-checked:opacity-100" />
         {/* Drawn over the tick, so a mixed select-all shows a dash whatever `checked` says. */}
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-items-center rounded-sm bg-primary text-on-primary opacity-0 peer-indeterminate:opacity-100">
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-items-center rounded-sm bg-accent text-on-accent opacity-0 peer-indeterminate:opacity-100">
           <Minus size={12} strokeWidth={3} />
         </span>
       </span>
@@ -164,10 +164,10 @@ export const Switch = forwardRef(function Switch({ label, className, ...rest }, 
           ref={ref}
           type="checkbox"
           role="switch"
-          className="peer h-5 w-8 cursor-pointer appearance-none rounded-full bg-control transition-colors duration-base checked:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
+          className="peer h-5 w-8 cursor-pointer appearance-none rounded-full bg-control transition-colors duration-base checked:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
           {...props}
         />
-        <span aria-hidden="true" className="pointer-events-none absolute left-0.5 top-0.5 size-4 rounded-full bg-surface transition-transform duration-base peer-checked:translate-x-3 peer-checked:bg-on-primary" />
+        <span aria-hidden="true" className="pointer-events-none absolute left-0.5 top-0.5 size-4 rounded-full bg-surface transition-transform duration-base peer-checked:translate-x-3 peer-checked:bg-on-accent" />
       </span>
     </Toggle>
   )
