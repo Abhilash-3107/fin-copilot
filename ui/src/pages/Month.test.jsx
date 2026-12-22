@@ -110,7 +110,7 @@ describe('This month, open', () => {
     expect(within(strip).getByText('₹50,000')).toBeInTheDocument()
     expect(screen.getByText('Came in')).toBeInTheDocument()
     expect(screen.getByText('Went out', { selector: 'dt' })).toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: 'Check 1 guess' })).toHaveAttribute('href', '/sort')
+    expect(await screen.findByRole('link', { name: 'Check 1 guess' })).toHaveAttribute('href', '/check')
     // The checklist carries the action to sort: the title row has no Sort button.
     for (const link of screen.getAllByRole('link', { name: /^Sort \d+ payments?$/ })) expect(link.closest('[data-step]')).not.toBeNull()
     expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/statements')
@@ -131,11 +131,11 @@ describe('This month, open', () => {
     expect(close).toHaveAccessibleDescription('Sort the 2 payments with no category to close it.')
   })
 
-  it('shows the top categories, each a way into the Ledger, and the way to all of them', async () => {
+  it('shows the top categories, each a way into the Transactions, and the way to all of them', async () => {
     renderMonth()
     await screen.findByText('Where it went')
-    expect(screen.getByRole('link', { name: /Food & Dining/ })).toHaveAttribute('href', '/ledger?category=Food+%26+Dining&month=2026-10')
-    expect(screen.getByRole('link', { name: /Not sorted yet/ })).toHaveAttribute('href', '/ledger?category=Uncategorized&month=2026-10')
+    expect(screen.getByRole('link', { name: /Food & Dining/ })).toHaveAttribute('href', '/transactions?category=Food+%26+Dining&month=2026-10')
+    expect(screen.getByRole('link', { name: /Not sorted yet/ })).toHaveAttribute('href', '/transactions?category=Uncategorized&month=2026-10')
     expect(screen.getByRole('link', { name: 'All categories in Money Map' })).toHaveAttribute('href', '/money-map/2026-10')
     // The reconciling rows are Money Map's.
     expect(screen.queryByText(/Transfers and cash/)).toBeNull()

@@ -21,12 +21,12 @@ import { SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
 // a name a person no longer reads, so it stays out of the strings the vocabulary guard checks).
 const PAGES = [
   { to: '/month', icon: LayoutDashboard, label: 'This month' },
+  { to: '/transactions', icon: List, label: 'Transactions' },
+  { to: '/check', icon: ClipboardCheck, label: 'Check' },
+  { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/money-map', icon: MapIcon, label: 'Money Map' },
-  { to: '/sort', icon: ClipboardCheck, label: 'To sort' },
-  { to: '/ledger', icon: List, label: 'Ledger' },
   { to: '/people', icon: Users, label: 'People' },
   { to: '/people/groups', icon: Layers, label: 'Groups' },
-  { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
   ...SETTINGS_VIEWS.map(v => ({ to: `/settings/${v.id}`, icon: SettingsIcon, label: `Settings - ${v.label}` })),
 ]
@@ -50,7 +50,7 @@ export function payeeSummaries(rows) {
 }
 
 // Global search over payments / people / groups, plus jump-to-page. Opened with
-// Cmd/Ctrl-K or from the top bar's search field. Up/Down move, Enter opens, Esc closes.
+// Cmd/Ctrl-K or from Search in the menu. Up/Down move, Enter opens, Esc closes.
 export default function CommandPalette() {
   const [open, setOpen] = useState(false)
 
@@ -142,10 +142,10 @@ function Palette({ onClose }) {
       icon: Receipt,
       label: t.payee,
       meta: <>{dayjs(t.txn_date).format('DD MMM')} · <Amount value={t.amount} decimals={0} debitCredit={t.debit_credit} />{multiple && t.account_label ? ` · ${t.account_label}` : ''}</>,
-      run: () => navigate(`/ledger?txn=${encodeURIComponent(t.id)}`),
+      run: () => navigate(`/transactions?txn=${encodeURIComponent(t.id)}`),
     }))
 
-    // A person filters the Ledger to their payments across every month (the
+    // A person filters Transactions to their payments across every month (the
     // People page's "matched" link, over all time), never to a text search.
     const peopleMatches = people.map(p => ({
       kind: 'person',
@@ -193,7 +193,7 @@ function Palette({ onClose }) {
         role="dialog"
         aria-modal="true"
         aria-label="Search"
-        className="w-[36rem] max-w-full overflow-hidden rounded-panel border border-border bg-raised shadow-dialog outline-none"
+        className="w-[36rem] max-w-full overflow-hidden rounded-panel border border-border bg-surface shadow-dialog outline-none"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">

@@ -98,7 +98,7 @@ function MultiFilter({ label, options, selected, onChange, inline = false }) {
           role="group"
           aria-label={label}
           onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }}
-          className="absolute left-0 top-full z-dropdown mt-1 max-h-72 min-w-44 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
+          className="absolute left-0 top-full z-dropdown mt-1 max-h-72 min-w-44 overflow-y-auto rounded-panel border border-border bg-surface py-1 shadow-popover"
         >
           {options.length ? checklist : <p className="px-3 py-1.5 text-sm text-muted">Nothing to pick from yet.</p>}
         </div>
@@ -140,12 +140,12 @@ function buildAnnotationMap(txns) {
 const DEEP_LINK_KEYS = ['category', 'source', 'merchant', 'payee_key', 'person', 'q', 'month', 'txn', 'account']
 const isDeepLink = params => DEEP_LINK_KEYS.some(key => params.has(key))
 
-// What an unpair did, in words: `to_sort` are the payments that went back to To sort.
+// What an unpair did, in words: `to_sort` are the payments that went back to Check.
 function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
   if (waiting.length === 0) return 'Unpaired.'
-  if (waiting.length > 1) return 'Unpaired. Both payments are waiting in To sort.'
+  if (waiting.length > 1) return 'Unpaired. Both payments are waiting in Check.'
   const account = labels[waiting[0]]
-  return `Unpaired. ${account ? `The ${account} payment is` : 'One payment is'} waiting in To sort.`
+  return `Unpaired. ${account ? `The ${account} payment is` : 'One payment is'} waiting in Check.`
 }
 
 const NO_SOURCES = new Set()
@@ -796,7 +796,7 @@ export default function Transactions() {
 
   return (
     <Page>
-      <PageHeader title="Ledger" subtitle={summaryLine} />
+      <PageHeader title="Transactions" subtitle={summaryLine} />
 
       {/* Filter bar. From xl (1280px) it is one row of everything. From lg to xl there is no room for
           the amount range, the sources and the categories as well, so they join the sheet a tablet
@@ -857,7 +857,7 @@ export default function Transactions() {
 
       {/* Bulk action bar (4.12) */}
       {selected.size > 0 && (
-        <div className="sticky top-0 z-sticky mb-3 flex flex-wrap items-center gap-3 rounded-panel border border-border bg-raised px-4 py-2.5">
+        <div className="sticky top-0 z-sticky mb-3 flex flex-wrap items-center gap-3 rounded-panel border border-border bg-surface px-4 py-2.5">
           <span className="text-sm font-medium text-ink">{selected.size} selected</span>
           <Button size="sm" variant="ghost" onClick={clearSelection}>
             Clear
@@ -909,7 +909,7 @@ export default function Transactions() {
         />
       ) : (
         <>
-          <div className="overflow-hidden rounded-panel border border-border bg-surface">
+          <div className="overflow-hidden rounded-panel bg-surface">
             <TransactionTable
               transactions={transactions}
               annotationMap={annotationMap}

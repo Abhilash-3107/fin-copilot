@@ -154,7 +154,7 @@ export default function UserRules() {
         words in the description or your note.
       </p>
 
-      <form onSubmit={save} className="mb-4 space-y-4 rounded-panel border border-border bg-surface p-4">
+      <form onSubmit={save} className="mb-4 space-y-4 rounded-panel bg-surface p-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-3">
             <Field label="When the payment mentions" required>

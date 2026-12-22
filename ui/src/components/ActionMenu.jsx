@@ -124,7 +124,7 @@ export default function ActionMenu({ label, items, triggerRef }) {
           aria-label={label}
           onKeyDown={onMenuKeyDown}
           style={{ top: at.top, left: at.left, width: MENU_WIDTH }}
-          className="fixed z-dropdown rounded-panel border border-border bg-raised py-1 shadow-popover"
+          className="fixed z-dropdown rounded-panel border border-border bg-surface py-1 shadow-popover"
         >
           {items.map(item => (
             <button
@@ -133,7 +133,7 @@ export default function ActionMenu({ label, items, triggerRef }) {
               role="menuitem"
               tabIndex={-1}
               onClick={() => { close(); item.onSelect() }}
-              className={`block w-full px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-active focus:bg-active focus:outline-2 focus:-outline-offset-2 focus:outline-hue pointer-coarse:min-h-11 ${
+              className={`block w-full px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-active focus:bg-active focus:outline-2 focus:-outline-offset-2 focus:outline-accent pointer-coarse:min-h-11 ${
                 item.danger ? 'text-negative' : 'text-ink'
               }`}
             >

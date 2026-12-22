@@ -187,7 +187,7 @@ export default function CategoryTypeahead({
           id={listId}
           role="listbox"
           aria-label={grouped ? 'All categories' : 'Matching categories'}
-          className="absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
+          className="absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-surface py-1 shadow-popover"
         >
           {groups
             ? groups.map(group => (

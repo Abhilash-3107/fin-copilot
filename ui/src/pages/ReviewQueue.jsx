@@ -823,7 +823,7 @@ export default function ReviewQueue() {
   if (loading) {
     return (
       <Page>
-        <PageHeader title="To sort" />
+        <PageHeader title="Check" />
         <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your payments to sort…</p>
       </Page>
     )
@@ -841,7 +841,7 @@ export default function ReviewQueue() {
   if (outOfCards && loadError) {
     return (
       <Page>
-        <PageHeader title="To sort" />
+        <PageHeader title="Check" />
         <InlineError
           what="your payments to sort"
           error={loadError}
@@ -861,7 +861,7 @@ export default function ReviewQueue() {
     return (
       <Page>
         {propagateDialog}
-        <PageHeader title="To sort" />
+        <PageHeader title="Check" />
         <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Checking for anything left…</p>
       </Page>
     )
@@ -881,7 +881,7 @@ export default function ReviewQueue() {
     return (
       <Page>
         {propagateDialog}
-        <PageHeader title="To sort" />
+        <PageHeader title="Check" />
         <Card className="flex max-w-3xl flex-col items-center gap-3 px-6 py-10 text-center">
           {!hasTransactions ? (
             <>
@@ -973,7 +973,7 @@ export default function ReviewQueue() {
     <Page>
       {propagateDialog}
       <PageHeader
-        title="To sort"
+        title="Check"
         subtitle={`${count(total, 'payment')} from ${count(payees, 'payee')}. ${handled - stats.skipped} done this session.${waiting > queue.length ? ` Showing the first ${queue.length} of ${waiting} waiting.` : ''}`}
         actions={!sideBySide && (
           <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
@@ -1062,7 +1062,7 @@ export default function ReviewQueue() {
       </div>
       {sideBySide && (
         <aside aria-label="Queue" className="relative hidden lg:block">
-          <div className="absolute inset-x-0 top-0 flex max-h-full flex-col overflow-hidden rounded-panel border border-border bg-surface">
+          <div className="absolute inset-x-0 top-0 flex max-h-full flex-col overflow-hidden rounded-panel bg-surface">
             <h2 className="px-4 pb-2 pt-3 text-sm font-medium text-ink">
               Queue <span className="font-normal text-muted">· {waiting}</span>
             </h2>
