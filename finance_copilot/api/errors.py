@@ -1,4 +1,5 @@
-"""Turn the month lock's refusals into plain 409 answers, whichever route hit them.
+"""Turn refusals raised below the routes into plain 409 answers, whichever route hit them:
+the month lock's, the statement bin's, and an action whose restore point could not be saved.
 
 The database refuses a write into a closed month (migration 046 triggers) by aborting with
 the message 'month_closed'; the queries refuse earlier, naming the month, with MonthConflict.
@@ -13,12 +14,24 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from finance_copilot.db.queries.months import CLOSED_PAYMENT_MESSAGE, MonthConflict
+from finance_copilot.db.queries.statement_bin import BinError
+from finance_copilot.db.restore_points import RestorePointError
 
 
 def install(app: FastAPI) -> None:
     @app.exception_handler(MonthConflict)
     async def month_conflict(request: Request, exc: MonthConflict):
         return JSONResponse(status_code=409, content={"detail": exc.detail, "code": exc.code, **exc.extra})
+
+    @app.exception_handler(BinError)
+    async def bin_error(request: Request, exc: BinError):
+        status = 404 if exc.code == "not_in_bin" else 409
+        return JSONResponse(status_code=status, content={"detail": exc.detail, "code": exc.code})
+
+    # 409, not 500: the page shows the reason of a refusal and hides that of a crash.
+    @app.exception_handler(RestorePointError)
+    async def restore_point_error(request: Request, exc: RestorePointError):
+        return JSONResponse(status_code=409, content={"detail": str(exc), "code": "restore_point_failed"})
 
     @app.exception_handler(sqlite3.IntegrityError)
     async def integrity_error(request: Request, exc: sqlite3.IntegrityError):
