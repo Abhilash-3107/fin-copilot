@@ -18,6 +18,8 @@ import { sourceFilterOptions } from '../lib/sources.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
+import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
+import { closedMessage, monthOf } from '../lib/months.js'
 
 const PAGE_SIZE = 500
 
@@ -138,12 +140,12 @@ function buildAnnotationMap(txns) {
 const DEEP_LINK_KEYS = ['category', 'source', 'merchant', 'payee_key', 'person', 'q', 'month', 'txn', 'account']
 const isDeepLink = params => DEEP_LINK_KEYS.some(key => params.has(key))
 
-// What an unpair did, in words: `to_sort` are the payments that went back to Teach Me.
+// What an unpair did, in words: `to_sort` are the payments that went back to To sort.
 function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
   if (waiting.length === 0) return 'Unpaired.'
-  if (waiting.length > 1) return 'Unpaired. Both payments are waiting in Teach Me.'
+  if (waiting.length > 1) return 'Unpaired. Both payments are waiting in To sort.'
   const account = labels[waiting[0]]
-  return `Unpaired. ${account ? `The ${account} payment is` : 'One payment is'} waiting in Teach Me.`
+  return `Unpaired. ${account ? `The ${account} payment is` : 'One payment is'} waiting in To sort.`
 }
 
 const NO_SOURCES = new Set()
@@ -324,6 +326,11 @@ export default function Transactions() {
   }
 
   const [bulkCategory, setBulkCategory] = useState('')
+  // A selection that reaches into a closed month cannot be sorted: say which month.
+  const { isClosed } = useMonthStates()
+  const closedInSelection = selected.size > 0
+    ? transactions.filter(t => selected.has(t.id) && isClosed(monthOf(t.txn_date))).map(t => monthOf(t.txn_date)).sort()[0] ?? null
+    : null
   const [bulkApplying, setBulkApplying] = useState(false)
 
   // The bulk bar leaves the page when its Clear or Apply empties the selection, and focus
@@ -675,7 +682,7 @@ export default function Transactions() {
   }
 
   // Take this payment's transfer pair apart; the toast says what is waiting in
-  // Teach Me now (a side the user had labelled keeps its label and is not) and
+  // To sort now (a side the user had labelled keeps its label and is not) and
   // can bring the pair back.
   async function unpairPayment(txn) {
     try {
@@ -789,7 +796,7 @@ export default function Transactions() {
 
   return (
     <Page>
-      <PageHeader title="Transactions" subtitle={summaryLine} />
+      <PageHeader title="Ledger" subtitle={summaryLine} />
 
       {/* Filter bar. From xl (1280px) it is one row of everything. From lg to xl there is no room for
           the amount range, the sources and the categories as well, so they join the sheet a tablet
@@ -865,7 +872,8 @@ export default function Transactions() {
                 {bulkOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
               </Select>
             </div>
-            <Button variant="primary" onClick={applyBulkCategory} disabled={!bulkCategory} loading={bulkApplying}>
+            {closedInSelection && <span className="text-sm text-muted" data-closed-note>{closedMessage(closedInSelection)}</span>}
+            <Button variant="primary" onClick={applyBulkCategory} disabled={!bulkCategory || Boolean(closedInSelection)} loading={bulkApplying}>
               {bulkApplying ? 'Applying…' : 'Apply'}
             </Button>
           </div>

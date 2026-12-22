@@ -14,6 +14,8 @@ import { couldnt } from '../lib/errors.js'
 import { noteLabel } from './PayeeHeading.jsx'
 import { WAITING_WORDS, categoryText } from './CategoryPill.jsx'
 import { capCharacters } from '../lib/text.js'
+import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
+import { closedMessage, monthOf } from '../lib/months.js'
 
 // Same limits as the API, counted in characters the same way.
 const MAX_NAME = 80
@@ -21,7 +23,7 @@ const MAX_NOTE = 500
 
 // ─── GroupsSection ────────────────────────────────────────────────────────────
 
-function GroupsSection({ txnId }) {
+function GroupsSection({ txnId, locked = false }) {
   const toast = useToast()
   const [groups, setGroups] = useState([])
   const [loading, setLoading] = useState(true)
@@ -116,6 +118,7 @@ function GroupsSection({ txnId }) {
                   variant="danger"
                   icon={Trash2}
                   label={`Remove from ${g.name}`}
+                  disabled={locked}
                   onClick={() => removeFromGroup(g.id, g.name)}
                 />
               </div>
@@ -132,6 +135,7 @@ function GroupsSection({ txnId }) {
                 onFocus={() => search && setShowSuggestions(true)}
                 placeholder="Add to group…"
                 aria-label="Add to group"
+                disabled={locked}
                 className="pl-9"
               />
             </div>
@@ -337,6 +341,10 @@ export default function AnnotationPanel(props) {
 function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, onUnpair, loadError = null, onRetryLoad }) {
   const toast = useToast()
   const devMode = useDevMode()
+  // A closed month keeps its figures: the category, tags and groups wait for a reopen. The
+  // name and the note are words, and still change.
+  const month = monthOf(txn.txn_date)
+  const locked = useMonthStates().isClosed(month)
   const [renaming, setRenaming] = useState(false)
   const [noting, setNoting] = useState(false)
   const renameButton = useRef(null)
@@ -405,7 +413,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
       onSaved?.(txn.id, saved)
       onClose?.()
     } catch (e) {
-      toast(couldnt('save', e), 'error')
+      toast(couldnt('save', e, month), 'error')
     } finally {
       setSaving(false)
     }
@@ -457,7 +465,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         <>
           <Button onClick={onClose}>{loadError ? 'Close' : 'Cancel'}</Button>
           {!loadError && (
-            <Button variant="primary" onClick={handleSave} loading={saving}>
+            <Button variant="primary" onClick={handleSave} loading={saving} disabled={locked}>
               {saving ? 'Saving…' : annotation ? 'Update' : 'Save'}
             </Button>
           )}
@@ -524,8 +532,9 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
                 <span className="font-medium">{txn.transfer.text}.</span>{' '}
                 Paired with the payment on {dayjs(txn.transfer.txn_date).format('D MMM')} in {txn.transfer.account_label}.
                 Not counted as spending or income.
+                {locked && <span id="unpair-locked" className="mt-1 block text-muted">{closedMessage(month)}</span>}
               </p>
-              <Button size="sm" variant="ghost" onClick={handleUnpair} disabled={unpairing || !onUnpair}>
+              <Button size="sm" variant="ghost" onClick={handleUnpair} disabled={unpairing || !onUnpair || locked} aria-describedby={locked ? 'unpair-locked' : undefined}>
                 Unpair
               </Button>
             </div>
@@ -534,7 +543,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         {txn.waiting_on_pair && annotation && (
           <p className="mt-3 break-words rounded-control border border-warning bg-raised px-3 py-2 text-xs text-ink">
             <span className="font-medium text-warning">{WAITING_WORDS}.</span>{' '}
-            The guess was {categoryText(annotation)}. It is in Teach Me, where you can pair it with the other payment,
+            The guess was {categoryText(annotation)}. It is in To sort, where you can pair it with the other payment,
             or pick a category here.
           </p>
         )}
@@ -565,18 +574,23 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
           <InlineError what="this payment's details" error={loadError} onRetry={onRetryLoad} />
         ) : (
           <>
-            <CategoryPicker
-              category={form.category}
-              subcategory={form.subcategory}
-              onChange={vals => setForm(f => ({ ...f, ...vals }))}
-            />
+            {locked && <p className="text-sm text-muted" data-closed-note>{closedMessage(month)}</p>}
+            {/* A disabled fieldset disables everything inside it: the category, the tags and the groups. */}
+            <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
+              <CategoryPicker
+                category={form.category}
+                subcategory={form.subcategory}
+                onChange={vals => setForm(f => ({ ...f, ...vals }))}
+              />
 
-            <div className="grid gap-1.5">
-              <span className="text-sm font-medium text-ink">Tags</span>
-              <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
-            </div>
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium text-ink">Tags</span>
+                <TagInput tags={form.tags} onChange={tags => setForm(f => ({ ...f, tags }))} aria-label="Tags" />
+              </div>
 
-            <GroupsSection txnId={txn.id} />
+            </fieldset>
+            {/* Outside the locked fieldset: the groups stay readable, only adding and removing are off. */}
+            <GroupsSection txnId={txn.id} locked={locked} />
           </>
         )}
       </div>

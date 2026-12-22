@@ -4,8 +4,8 @@ import { shortcutScopes, modKeyLabel } from './shortcuts.js'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('shortcutScopes', () => {
-  it('lists the global, search, Teach Me and Transactions shortcuts', () => {
-    expect(shortcutScopes().map(s => s.scope)).toEqual(['Everywhere', 'Search', 'Teach Me', 'Transactions'])
+  it('lists the global, search, To sort and Ledger shortcuts', () => {
+    expect(shortcutScopes().map(s => s.scope)).toEqual(['Everywhere', 'Search', 'To sort', 'Ledger'])
   })
 
   it('gives every shortcut keys and a label, with no em dash', () => {

@@ -28,6 +28,7 @@ from finance_copilot.db.queries.accounts import (
 from finance_copilot.db.queries.annotations import sorted_counts_by_statement
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.embeddings import delete_embeddings
+from finance_copilot.db.queries.months import refuse_closed_payments
 from finance_copilot.db.queries.transactions import (
     delete_payments,
     list_transactions,
@@ -402,6 +403,14 @@ def patch_statement(
         ).fetchone()
         if not statement:
             raise HTTPException(status_code=404, detail="Statement not found")
+        if body.new_account or statement["account_id"] != body.account_id:
+            # Which account a payment is in decides which payments are transfers between
+            # accounts, so a move reaches the pairs of a closed month: refused, like delete.
+            refuse_closed_payments(
+                conn,
+                [r[0] for r in conn.execute("SELECT id FROM transactions WHERE statement_id = ?", (statement_id,))],
+                action="move this statement", with_partners=True,
+            )
         if body.new_account:
             siblings = conn.execute(
                 "SELECT COUNT(*) FROM statements WHERE account_id = ?", (statement["account_id"],)
@@ -499,6 +508,7 @@ def delete_statement(
             ).fetchall()
         ]
 
+        refuse_closed_payments(conn, txn_ids, action="delete this statement", with_partners=True)
         delete_payments(conn, txn_ids)
 
         conn.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
@@ -532,6 +542,7 @@ def reset_statement_data(
             ).fetchall()
         ]
 
+        refuse_closed_payments(conn, txn_ids, action="start this statement over", with_partners=True)
         annotations_deleted = 0
         if txn_ids:
             placeholders = ",".join("?" * len(txn_ids))

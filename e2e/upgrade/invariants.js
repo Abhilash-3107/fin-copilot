@@ -64,18 +64,25 @@ function upiMetaOnlyLosesSampleNotes(before, after) {
   return problems
 }
 
-/** The people panel is the month's share of what it used to show for all time under every month. */
-function peopleFiguresAddUpToTheOldTotals(before, after) {
+/**
+ * Money Map lists ten top payees where 0.3.0 listed eight. A payee may be added to a month's list only
+ * when the old list was full (exactly eight rows), the new one holds at most ten, and the added payee
+ * paid no more than the old list's eighth row: it is a ninth or tenth place, not a payee that should
+ * have ranked higher.
+ */
+function topPayeesOnlyGrowAtTheTail(before, after) {
   const problems = []
-  const old = new Map()
-  for (const month of Object.values(before.figures.months)) for (const p of month.people) if (!old.has(p.id)) old.set(p.id, p)
-  const ids = new Set([...old.keys(), ...Object.values(after.figures.months).flatMap((m) => m.people.map((p) => p.id))])
-  for (const id of ids) {
-    const rows = Object.values(after.figures.months).flatMap((m) => m.people.filter((p) => p.id === id))
-    for (const field of ['sent', 'received', 'net', 'count']) {
-      const was = old.get(id)?.[field] ?? 0
-      const now = sum(rows, (p) => p[field])
-      if (now !== cents(was)) problems.push(`person ${id}: ${field} over all months is ${now} after the upgrade but was ${was} for all time before`)
+  for (const [month, now] of Object.entries(after.figures.months)) {
+    const was = before.figures.months[month]?.topPayees
+    if (!was) continue
+    const known = new Set(was.map((p) => p.name))
+    const added = now.topPayees.filter((p) => !known.has(p.name))
+    if (added.length === 0) continue
+    if (was.length !== 8) problems.push(`${month}: ${added.map((p) => p.name).join(', ')} added to a list of ${was.length} top payees (only a list of 8 grows)`)
+    if (now.topPayees.length > 10) problems.push(`${month}: ${now.topPayees.length} top payees after, at most 10 allowed`)
+    const eighth = was.at(7)?.total
+    for (const p of added) {
+      if (eighth !== undefined && p.total > eighth) problems.push(`${month}: ${p.name} added with ${p.total}, more than the eighth top payee's ${eighth}`)
     }
   }
   return problems
@@ -323,23 +330,6 @@ function recurringRowsOnlyChangeTheirCase(before, after) {
       }
     }
     if (was.length !== now.recurring.length) problems.push(`${month}: ${was.length} recurring rows before and ${now.recurring.length} after`)
-  }
-  return problems
-}
-
-/**
- * Top payees are the same list as before (the journey renames nothing, so no
- * expected change names them), and each is called what its payments are called.
- */
-function topPayeesAreNamedLikeTheirPayments(before, after) {
-  const problems = []
-  const names = new Set(after.facts.transactions.flatMap((t) => [t.payee, t.payee_all]).filter(Boolean))
-  for (const [month, now] of Object.entries(after.figures.months)) {
-    for (const row of now.topPayees) {
-      if (!names.has(row.name)) problems.push(`${month}: the top payee "${row.name}" is not what any payment is called`)
-    }
-    const was = before.figures.months[month]?.topPayees
-    if (was && was.length !== now.topPayees.length) problems.push(`${month}: ${was.length} top payees before and ${now.topPayees.length} after`)
   }
   return problems
 }
@@ -607,16 +597,110 @@ function noSpreadsheetLayoutIsRememberedOnUpgrade(before, after) {
 }
 
 /**
- * What a release with no schema change still has to keep: the figures agree with each other, a
- * comparison is only made where it is fair, and the queue holds only payments not yet sorted. The
- * rest of checkInvariants is about what a migration did to a ledger of an older release (it reads
- * the old release's all-time figures and counters), and means nothing when the ledger is already in
- * the new shape and every stored fact must come out the same.
+ * The names of the triggers that lock a closed month (migration 046), written out here on purpose,
+ * apart from the app's own list, so a trigger a later migration forgets to recreate shows as missing.
+ */
+export const LOCK_TRIGGERS = [
+  'lock_closed_annotations_delete', 'lock_closed_annotations_insert', 'lock_closed_annotations_update',
+  'lock_closed_group_members_delete', 'lock_closed_group_members_insert', 'lock_closed_group_members_update',
+  'lock_closed_links_delete', 'lock_closed_links_insert', 'lock_closed_links_update',
+  'lock_closed_transactions_delete', 'lock_closed_transactions_insert', 'lock_closed_transactions_update',
+]
+
+/** Migration 046 adds the month state. The user has closed nothing yet, so an upgrade starts with both tables empty. */
+function noMonthIsClosedOnUpgrade(before, after) {
+  const problems = []
+  for (const table of ['month_closes', 'month_events']) {
+    const rows = after.facts.schema?.tableRows?.[table]
+    if (rows === null || rows === undefined) problems.push(`the ${table} table does not exist after the upgrade`)
+    else if (rows !== 0) problems.push(`${rows} rows in ${table} after the upgrade, the user closed no month`)
+  }
+  return problems
+}
+
+/** A closed month is locked by the database itself: every trigger is there, and no other lock is. */
+function everyLockTriggerIsInPlace(before, after) {
+  const have = new Set(after.facts.schema?.lockTriggers ?? [])
+  const missing = LOCK_TRIGGERS.filter((name) => !have.has(name))
+  const extra = [...have].filter((name) => !LOCK_TRIGGERS.includes(name))
+  return [
+    ...missing.map((name) => `the trigger ${name} is missing after the upgrade, so a closed month would not be locked on that write`),
+    ...extra.map((name) => `the trigger ${name} is not one the lock is made of`),
+  ]
+}
+
+/** One balance per person, and it is made of the parts shown on the groups: they add up to it to the paisa. */
+function personBalanceIsTheSumOfItsGroups(before, after) {
+  const problems = []
+  const groupIds = new Set(after.figures.groups.map((g) => g.id))
+  for (const p of after.figures.people) {
+    if (p.balance === undefined || typeof p.balanceByGroup !== 'object' || p.balanceByGroup === null) {
+      problems.push(`person ${p.id} has no balance or no list of the groups it is made of`)
+    } else if (Object.keys(p.balanceByGroup).some((id) => !groupIds.has(id))) {
+      problems.push(`person ${p.id}: the balance is made of ${Object.keys(p.balanceByGroup).filter((id) => !groupIds.has(id)).join(', ')}, which is not a group`)
+    } else if (cents(p.balance) !== sum(Object.values(p.balanceByGroup), (net) => net)) {
+      problems.push(`person ${p.id}: the balance is ${p.balance}, the groups add up to ${sum(Object.values(p.balanceByGroup), (net) => net)}`)
+    }
+  }
+  return problems
+}
+
+/**
+ * The spending pace is drawn from the same payments as the verdict. This month's line has one value per
+ * day up to `through`, never falls, and ends at Went out. The previous month's line exists exactly when
+ * the strip compares with a previous month, and ends at that month's Went out. `days` is the month's length.
+ */
+function paceAgreesWithTheVerdict(before, after) {
+  const problems = []
+  for (const [month, m] of Object.entries(after.figures.months)) {
+    const pace = m.pace
+    if (!pace) {
+      problems.push(`${month}: no spending pace`)
+      continue
+    }
+    const [year, mm] = month.split('-').map(Number)
+    const length = new Date(Date.UTC(year, mm, 0)).getUTCDate()
+    if (pace.days !== length) problems.push(`${month}: the pace says the month has ${pace.days} days, it has ${length}`)
+    if (pace.current.length !== pace.through) problems.push(`${month}: the pace runs through day ${pace.through} but has ${pace.current.length} values`)
+    if (pace.current.some((v, i) => i > 0 && cents(v) < cents(pace.current[i - 1]))) problems.push(`${month}: the pace falls from one day to the next`)
+    const end = pace.current.at(-1) ?? 0
+    if (cents(end) !== cents(m.out)) problems.push(`${month}: the pace ends at ${end}, Went out is ${m.out}`)
+    if ((pace.previous === null) !== (m.comparison === null)) {
+      problems.push(`${month}: the pace ${pace.previous === null ? 'has no' : 'has a'} previous month's line, the month ${m.comparison === null ? 'has no' : 'has a'} comparison`)
+    } else if (pace.previous !== null && cents(pace.previous.at(-1) ?? 0) !== cents(m.comparison.out)) {
+      problems.push(`${month}: the previous line ends at ${pace.previous.at(-1)}, the previous month's Went out is ${m.comparison.out}`)
+    }
+  }
+  return problems
+}
+
+/** The kept trend lists exactly the ledger's months, each with that month's Kept. */
+function keptTrendAgreesWithTheVerdict(before, after) {
+  const problems = []
+  const months = Object.keys(after.figures.months)
+  for (const [month, m] of Object.entries(after.figures.months)) {
+    const trend = m.keptTrend ?? {}
+    const keys = Object.keys(trend)
+    for (const k of months) {
+      if (trend[k] === undefined) problems.push(`${month}: the kept trend has no row for ${k}`)
+      else if (cents(trend[k]) !== cents(after.figures.months[k].kept)) problems.push(`${month}: the kept trend says ${trend[k]} for ${k}, Kept is ${after.figures.months[k].kept}`)
+    }
+    for (const k of keys) if (!months.includes(k)) problems.push(`${month}: the kept trend has a row for ${k}, which is not a month of the ledger`)
+  }
+  return problems
+}
+
+/**
+ * What a ledger that already has accounts (0.3.0 and later) must keep: the figures agree with each
+ * other, a comparison is only made where it is fair, and the queue holds only payments not yet sorted.
+ * The rest of checkInvariants is about what migrations 027 to 045 did to a ledger of an older release
+ * (it reads that release's all-time figures and counters), and means nothing on a ledger they already ran on.
  * @returns {string[]}
  */
 export function checkFigureInvariants(before, after) {
   return [
     ...unsortedOnlyGrows(before, after),
+    ...topPayeesOnlyGrowAtTheTail(before, after),
     ...figuresAgreeWithEachOther(before, after),
     ...comparisonsAreHonest(before, after),
     ...queueOnlyGainsUnsortedPayments(before, after),
@@ -626,9 +710,10 @@ export function checkFigureInvariants(before, after) {
 /**
  * What a ledger already in the new shape must hold in itself, whoever made it: the checks that read
  * only the upgraded ledger (an account's balance is its latest statement's, a group member shows its
- * payment, a category id names its label). They run for a release that changes no schema as well,
- * where a fact that came through the upgrade unchanged could still be wrong in itself. Checks that
- * assume nothing was renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
+ * payment, a category id names its label), and what the month close adds (nothing closed, every lock
+ * trigger, one balance per person, a pace and a kept trend that agree with the verdict). A fact that
+ * came through the upgrade unchanged could still be wrong in itself. Checks that assume nothing was
+ * renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
  * (statementsKeepTheirPaymentsAndBalance) are about a migration's work and stay out.
  * @returns {string[]}
  */
@@ -642,6 +727,11 @@ export function checkLedgerInvariants(before, after) {
     ...groupMembersAgreeWithTheirPayment(before, after),
     ...learnedRulePayeesAreThePayeesNames(before, after),
     ...categoryIdsNameTheirLabel(before, after),
+    ...noMonthIsClosedOnUpgrade(before, after),
+    ...everyLockTriggerIsInPlace(before, after),
+    ...personBalanceIsTheSumOfItsGroups(before, after),
+    ...paceAgreesWithTheVerdict(before, after),
+    ...keptTrendAgreesWithTheVerdict(before, after),
   ]
 }
 
@@ -663,11 +753,10 @@ export function checkInvariants(before, after) {
     ...groupMembersAgreeWithTheirPayment(before, after),
     ...learnedRulePayeesAreThePayeesNames(before, after),
     ...recurringRowsOnlyChangeTheirCase(before, after),
-    ...topPayeesAreNamedLikeTheirPayments(before, after),
     ...categoryIdsNameTheirLabel(before, after),
     ...upiMetaOnlyLosesSampleNotes(before, after),
-    ...peopleFiguresAddUpToTheOldTotals(before, after),
     ...unsortedOnlyGrows(before, after),
+    ...topPayeesOnlyGrowAtTheTail(before, after),
     ...unsortedMoneyInLeavesRefundsAndPaybacks(before, after),
     ...figuresAgreeWithEachOther(before, after),
     ...comparisonsAreHonest(before, after),

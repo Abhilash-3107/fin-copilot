@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Pencil } from 'lucide-react'
+import { Lock, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
 import Amount from './Amount.jsx'
 import NameField from './NameField.jsx'
@@ -208,8 +208,20 @@ export default function BooksGrid({ books, selected, onShowStatements, onRename 
                   Account
                 </th>
                 {months.map(m => (
-                  <th key={m} scope="col" className="h-9 whitespace-nowrap border-b border-border px-2 text-left text-xs font-normal text-muted">
+                  <th
+                    key={m}
+                    scope="col"
+                    data-month-state={books.month_states?.[m]}
+                    className={`h-9 whitespace-nowrap px-2 text-left text-xs font-normal text-muted ${
+                      books.month_states?.[m] === 'closed' ? 'border-b-[3px] border-double border-ink' : 'border-b border-border'
+                    }`}
+                  >
                     {dayjs(m).format('MMM YYYY')}
+                    {books.month_states?.[m] === 'closed' && (
+                      <span className="ml-1.5 inline-flex items-center gap-0.5 text-ink">
+                        <Lock size={10} aria-hidden="true" />Closed
+                      </span>
+                    )}
                   </th>
                 ))}
               </tr>

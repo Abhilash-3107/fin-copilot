@@ -19,18 +19,38 @@ const renderPanel = (props = {}) => render(
 )
 
 describe('QueuePanel', () => {
+  it('truncates a long payee with an ellipsis and keeps the full name on hover', () => {
+    const long = 'A very long payee name that cannot fit in the narrow queue column'
+    renderPanel({ entries: [{ item: item('z', long), state: 'waiting' }] })
+    const name = screen.getByText(long)
+    expect(name).toHaveClass('truncate')
+    expect(name).toHaveAttribute('title', long)
+  })
+
+  it('gives the amount a fixed right-aligned column in the muted colour', () => {
+    renderPanel()
+    const amount = screen.getAllByText(/₹250/)[0]
+    expect(amount).toHaveClass('min-w-[4.75rem]', 'text-right', 'text-muted')
+  })
+
+  it('shows whole rupees and never lets a large amount wrap', () => {
+    renderPanel({ entries: [{ item: item('big', 'Salary', { amount: 123456.78, debit_credit: 'credit' }), state: 'waiting' }] })
+    const amount = screen.getByText('+₹1,23,457')
+    expect(amount).toHaveClass('whitespace-nowrap', 'shrink-0')
+  })
+
   it('gives every date the same width, in tabular figures, so the column lines up', () => {
     renderPanel()
     const dates = screen.getAllByText(/^\d\d \w{3}$/)
     expect(dates).toHaveLength(3)
-    for (const d of dates) expect(d).toHaveClass('num', 'w-14')
+    for (const d of dates) expect(d).toHaveClass('num', 'w-12')
   })
 
   it('has one line per payment with its payee, date, amount and state in words', () => {
     renderPanel()
     const lines = screen.getAllByRole('button')
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toHaveTextContent('Sorted: Swiggy05 Jan−₹250.00')
+    expect(lines[0]).toHaveTextContent('Sorted: Swiggy05 Jan−₹250')
     expect(lines[1]).toHaveTextContent('Set aside: Uber')
     expect(lines[2]).toHaveTextContent('Waiting: Chai Wala')
   })

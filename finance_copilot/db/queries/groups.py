@@ -64,6 +64,16 @@ def search_groups(conn: sqlite3.Connection, query: str) -> list[dict]:
 
 
 def delete_group(conn: sqlite3.Connection, group_id: str) -> bool:
+    """Delete a group and its memberships. Refused (MonthConflict) when a member payment
+    is in a closed month: the group's refunds and shares net that month's figures."""
+    from finance_copilot.db.queries.months import refuse_closed_payments
+
+    refuse_closed_payments(
+        conn,
+        [r[0] for r in conn.execute(
+            "SELECT transaction_id FROM transaction_group_members WHERE group_id = ?", (group_id,))],
+        action="change this group",
+    )
     cursor = conn.execute("DELETE FROM transaction_groups WHERE id = ?", (group_id,))
     return cursor.rowcount > 0
 
@@ -280,7 +290,8 @@ def settle_up_for_group(conn: sqlite3.Connection, group_id: str) -> list[dict]:
     return _settle_up(members, names)
 
 
-def _settle_up(members: list[dict], names: dict[str, str]) -> list[dict]:
+def _group_nets(members: list[dict]) -> dict[str, float]:
+    """Each tagged person's raw net over one group's members (no threshold)."""
     balances: dict[str, float] = {}
     for m in members:
         people = m.get("people") or []
@@ -296,11 +307,59 @@ def _settle_up(members: list[dict], names: dict[str, str]) -> list[dict]:
         delta = round(delta, 2)
         for person in people:
             balances[person] = round(balances.get(person, 0.0) + delta, 2)
+    return balances
+
+
+def _settle_up(members: list[dict], names: dict[str, str]) -> list[dict]:
     return [
         {"person": person, "name": names.get(person, person), "net": net}
-        for person, net in sorted(balances.items(), key=lambda kv: -abs(kv[1]))
+        for person, net in sorted(_group_nets(members).items(), key=lambda kv: -abs(kv[1]))
         if abs(net) >= 0.5
     ]
+
+
+def person_balances(conn: sqlite3.Connection) -> dict[str, dict]:
+    """One balance per person over every group they are tagged on.
+
+    Returns {person: {name, balance, by_group: [{group_id, group_name, net}]}}.
+    Each part is the line that group's settle-up card shows (`_settle_up`, so a part
+    under half a rupee is left out of both), and the balance is the sum of the parts
+    rounded once: the parts always add up to the balance to the paisa and a card
+    can never disagree with it. Positive means they owe you. A tag that predates the
+    people table (or whose person was deleted) is keyed and named by its raw text.
+    """
+    groups = {g["id"]: g["name"] for g in list_groups(conn)}
+    members_by_group = _members_for_groups(conn, list(groups))
+    names = _person_names(
+        conn, sorted({p for ms in members_by_group.values() for m in ms for p in m["people"]})
+    )
+    result: dict[str, dict] = {}
+    for group_id, members in members_by_group.items():
+        for line in _settle_up(members, names):
+            entry = result.setdefault(
+                line["person"], {"name": line["name"], "balance": 0.0, "by_group": []}
+            )
+            entry["by_group"].append(
+                {"group_id": group_id, "group_name": groups[group_id], "net": line["net"]}
+            )
+    for entry in result.values():
+        entry["by_group"].sort(key=lambda g: (-abs(g["net"]), g["group_name"]))
+        entry["balance"] = round(sum(g["net"] for g in entry["by_group"]), 2)
+    return result
+
+
+def group_of_transaction(
+    conn: sqlite3.Connection, transaction_id: str, exclude_group_id: str | None = None
+) -> dict | None:
+    """The group this payment is in (id, name), ignoring `exclude_group_id`. A payment
+    belongs to at most one group, because every group's share of it would count again."""
+    row = conn.execute(
+        """SELECT g.id, g.name FROM transaction_group_members m
+           JOIN transaction_groups g ON g.id = m.group_id
+           WHERE m.transaction_id = ? AND g.id IS NOT ? LIMIT 1""",
+        (transaction_id, exclude_group_id),
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def _person_names(conn: sqlite3.Connection, person_ids: list[str]) -> dict[str, str]:

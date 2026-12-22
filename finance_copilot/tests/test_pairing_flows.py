@@ -435,7 +435,12 @@ class TestARelabelByHand:
         ann = conn.execute("SELECT id FROM annotations WHERE transaction_id = ?", (credit,)).fetchone()[0]
         client.patch(f"/api/annotations/{ann}", json={"tags": ["savings"]})
         assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == 1
+        # a words edit (tags) is not a decision about the label: the pair's source stays
+        assert conn.execute("SELECT source FROM annotations WHERE id = ?", (ann,)).fetchone()[0] == "pair"
+        # confirming (a decision) makes it the user's
+        client.patch(f"/api/annotations/{ann}", json={"confidence": 1.0})
         assert conn.execute("SELECT source FROM annotations WHERE id = ?", (ann,)).fetchone()[0] == "manual"
+        assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == 1
 
 
 class TestTheMoneyMath:
@@ -471,7 +476,7 @@ class TestTheMoneyMath:
         with_pair, without = self._ledger(True), self._ledger(False)
         assert with_pair.execute("SELECT COUNT(*) FROM transaction_links WHERE link_type = 'transfer'").fetchone()[0] == 1
         a, b = summarize_insights(with_pair, "2026-10"), summarize_insights(without, "2026-10")
-        for section in ("verdict", "categories", "breakdown", "recurring", "recurring_summary", "people", "merchants", "unexplained"):
+        for section in ("verdict", "categories", "breakdown", "recurring", "recurring_summary", "kept_trend", "unexplained"):
             assert a[section] == b[section], section
         assert a["verdict"]["money_in"] == 40412.0 and a["verdict"]["money_out"] == 450.0
         assert a["verdict"]["invested"] == 0

@@ -13,7 +13,7 @@ from finance_copilot.config import settings
 _DEV_MODE_KEY = "dev_mode"
 _CONFIDENCE_THRESHOLD_KEY = "confidence_threshold"
 
-# BYOM: LLM provider config the user edits at runtime (Settings › AI & Model),
+# BYOM: LLM provider config the user edits at runtime (Settings › Model),
 # stored here and applied onto the process-static `settings` so the pipeline reads
 # it live. Each maps to a field on finance_copilot.config.Settings. api_key is stored but never
 # returned to the client (see get_llm_config).
@@ -115,7 +115,7 @@ def ensure_llm_provider_default(conn: sqlite3.Connection, probe_timeout: float =
     the default Ollama URL one time: reachable keeps today's behavior, absent
     stores "none" so the app presents rules + history as the normal tier instead
     of timing out against a server that isn't there. The stored value makes the
-    choice stable; Settings > AI & Model changes it any time. Caller commits.
+    choice stable; Settings > Model changes it any time. Caller commits.
     """
     if _get(conn, "llm_provider") is not None:
         return  # already decided (by this probe or by the user)

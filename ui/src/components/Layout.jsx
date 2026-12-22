@@ -28,7 +28,7 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-ground text-ink">
+    <div data-app-shell className="flex h-dvh overflow-hidden bg-ground text-ink">
       <a
         href="#main"
         onClick={skip}
@@ -41,8 +41,8 @@ export default function Layout() {
         <DemoBanner />
         <TopBar onMenu={() => setNavOpen(true)} />
         <main id="main" ref={mainRef} tabIndex={-1} className="relative flex-1 overflow-y-auto bg-ground [container-type:size] focus:outline-none">
-          {/* Add Statement shows its own list, with its own Retry. */}
-          {ledgerError && pathname !== '/upload' && (
+          {/* Statements shows its own list, with its own Retry. */}
+          {ledgerError && pathname !== '/statements' && (
             <InlineError what="your accounts" error={ledgerError} onRetry={reloadLedger} compact className="px-4 pt-3 sm:px-8" />
           )}
           {/* Keyed on the route so navigating to another page clears a caught error. */}

@@ -120,8 +120,10 @@ export async function storedFacts(api, { ignore = [], version } = {}) {
     // null where the release has no accounts, so a release that has them shows as a change.
     accounts: accounts === null ? null : accounts.sort(byId),
     transactions: transactions.sort(byId),
-    people: people.sort(byId),
-    groups: groups.map((g) => ({ ...g, members: [...g.members].sort((a, b) => (a.transaction_id < b.transaction_id ? -1 : 1)) })).sort(byId),
+    // A balance is worked out from the groups, so it is read as a figure (derivedFigures), not stored.
+    people: people.filter((p) => !p.tag_only).map(({ balance: _b, balance_by_group: _g, tag_only: _t, ...stored }) => stored).sort(byId),
+    // `locked` follows the month's state, so it is not a fact the group stores.
+    groups: groups.map((g) => ({ ...g, members: g.members.map(({ locked: _l, ...m }) => m).sort((a, b) => (a.transaction_id < b.transaction_id ? -1 : 1)) })).sort(byId),
     rules: rules.sort(byId),
     policies: policies === null ? null : policies.sort(byId),
     categories: categories.sort(byId),
@@ -192,15 +194,20 @@ const FIGURES_FROM_INSIGHTS = {
     comparison: pickTotals(i.verdict.prev),
     // Why a month shows no comparison, one reason per account that could not be compared.
     comparisonNote: i.comparison_note.map((n) => n.reason),
-    whatChanged: i.what_changed,
+    whatChanged: i.what_changed ?? [],
+    // The spending pace and the Kept of every month are sent from 0.5.0; an older release shows as a change.
+    pace: i.pace ?? null,
+    keptTrend: Object.fromEntries((i.kept_trend ?? []).map(({ month, kept }) => [month, kept])),
     breakdown: i.categories.map((c) => ({ category: c.category, net: c.net })),
     breakdownExtras: i.breakdown.extras,
     recurringHeader: i.recurring_summary.monthly_total,
     committedEachMonth: i.recurring_summary.monthly_total,
     recurring: pickRecurring(i.recurring),
-    people: pickPeople(i.people.items),
+    // The insights payload of the release after 0.4 has no people panel, no top payees and no
+    // what_changed: a release that still sends them is read as before, one that does not has none.
+    people: i.people ? pickPeople(i.people.items) : [],
     unexplained: i.unexplained,
-    topPayees: pickTopPayees(i.merchants),
+    topPayees: i.merchants ? pickTopPayees(i.merchants) : [],
   }),
 }
 
@@ -225,7 +232,10 @@ export async function derivedFigures(api, { version } = {}) {
   // summary have in common. Newer fields (your share, who owes) are not
   // compared, because the old release had no such figure. Who owes whom is
   // top-level on a group in 0.1.2 and inside its summary since.
-  const people = (await api.get('/people')).map(({ id, stats }) => ({ id, ...stats }))
+  // A balance and the groups it is made of exist from 0.5.0; the old release shows as a change.
+  const people = (await api.get('/people')).map(({ id, stats, balance, balance_by_group: byGroup }) => ({
+    id, ...stats, ...(balance === undefined ? {} : { balance, balanceByGroup: Object.fromEntries(byGroup.map((g) => [g.group_id, g.net])) }),
+  }))
   const groups = await Promise.all(
     (await api.get('/groups')).map(async ({ id, summary }) => {
       const group = await api.get(`/groups/${id}`)

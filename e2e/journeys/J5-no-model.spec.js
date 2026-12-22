@@ -2,24 +2,24 @@
 // sort must still reach the user, and no screen may say "all done" while rows
 // are unsorted or before anything has been uploaded.
 import { test, expect } from '../fixtures.js'
-import { open, openSettingsTab } from '../lib/ui.js'
+import { open, openSettingsView } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 
 test.use({ modelMode: 'none' })
 
 async function openTeachMe(page) {
-  await open(page, '/review')
-  await expect(page.getByText('Getting your review list ready')).toBeHidden()
+  await open(page, '/sort')
+  await expect(page.getByText('Getting your payments to sort')).toBeHidden()
 }
 
 test.describe('J5 no model connected', () => {
-  test("a fresh install's Teach Me does not say all done before anything is uploaded", async ({ page }) => {
+  test("a fresh install's To sort does not say all done before anything is uploaded", async ({ page }) => {
     await openTeachMe(page)
     await expect(page.getByText(/all done|all caught up/i)).toHaveCount(0)
   })
 
   test('Settings says plainly that sorting uses your rules and remembered payees only', async ({ page }) => {
-    await openSettingsTab(page, 'AI & Model')
+    await openSettingsView(page, 'Model')
     await expect(page.getByRole('status').filter({ hasText: /^Sorting is using/ })).toContainText('rules and remembered payees only')
   })
 
@@ -28,7 +28,7 @@ test.describe('J5 no model connected', () => {
     const { unavailable, ready, total } = await app.api.get('/embeddings/coverage')
     expect(unavailable).toContain('turned off')
     expect(ready, 'payments ready to match with matching off').toBeLessThan(total)
-    await openSettingsTab(page, 'AI & Model')
+    await openSettingsView(page, 'Model')
     await page.getByRole('button', { name: 'Advanced' }).click()
     const update = page.getByRole('button', { name: 'Update now' })
     await expect(update).toBeDisabled()
@@ -50,16 +50,15 @@ test.describe('J5 no model connected', () => {
       expect(unsorted.length, 'rows the rules could not sort').toBeGreaterThan(0)
     })
 
-    test('rows that got no category appear in Teach Me', async ({ page }) => {
+    test('rows that got no category appear in To sort', async ({ page }) => {
       await openTeachMe(page)
-      const progressText = page.getByText(/^\d+\s*\/\s*\d+$/).first()
-      await expect(progressText, 'Teach Me should show a queue').toBeVisible({ timeout: 3000 })
-      const progress = await progressText.innerText()
-      const total = Number(progress.split('/')[1])
+      const progress = page.getByRole('progressbar', { name: 'To sort progress' })
+      await expect(progress, 'To sort should show a queue').toBeVisible({ timeout: 3000 })
+      const total = Number(await progress.getAttribute('aria-valuemax'))
       expect(total).toBeGreaterThanOrEqual(unsorted.length)
     })
 
-    test('Teach Me does not say all done while rows are unsorted', async ({ page }) => {
+    test('To sort does not say all done while rows are unsorted', async ({ page }) => {
       await openTeachMe(page)
       await expect(page.getByText(/all done|all caught up/i)).toHaveCount(0)
     })

@@ -8,9 +8,9 @@ import { Sparkles, ArrowRight } from 'lucide-react'
 // model download blocks sorting on this computer, so it shows here too: its
 // numbers are bytes. A kind this list has not met still gets a plain card.
 const KINDS = {
-  annotate: { title: 'Sorting your payments', to: '/transactions' },
-  reembed: { title: 'Updating matching', to: '/settings?tab=ai' },
-  model_download: { title: 'Downloading the AI model', to: '/settings?tab=ai', bytes: true },
+  annotate: { title: 'Sorting your payments', to: '/ledger' },
+  reembed: { title: 'Updating matching', to: '/settings/model' },
+  model_download: { title: 'Downloading the AI model', to: '/settings/model', bytes: true },
 }
 const UNKNOWN_KIND = { title: 'Working in the background', to: '/settings' }
 

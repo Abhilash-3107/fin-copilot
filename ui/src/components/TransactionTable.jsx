@@ -150,7 +150,7 @@ export default function TransactionTable({
 
   return (
     <DataTable
-      caption="Transactions"
+      caption="Payments"
       columns={columns}
       rows={transactions}
       rowKey={txn => txn.id}

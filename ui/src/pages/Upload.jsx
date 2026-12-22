@@ -386,7 +386,7 @@ export default function Upload() {
   }
 
   // When the job ends, what to tell the person comes from the same place as
-  // the statements table and Teach Me: the server's own count of sorted
+  // the statements table and To sort: the server's own count of sorted
   // payments for this statement, not the job's counters.
   function trackSorting(id, statementId, jobId) {
     pollAnnotationJob(jobId, j => patchEntry(id, { job: j }))
@@ -578,10 +578,10 @@ export default function Upload() {
     let kept = ''
     if (carried > 0) {
       const of = carried === already ? (already === 1 ? 'it' : 'them') : `${carried} of them`
-      kept = `; your labels and notes on ${of} were kept`
+      kept = `; your categories and notes on ${of} were kept`
     }
     const differed = notCarried > 0
-      ? ` ${count(notCarried, 'payment')} had a different label, note or transfer pair in this account, and the account's own was kept.`
+      ? ` ${count(notCarried, 'payment')} had a different category, note or transfer pair in this account, and the account's own was kept.`
       : ''
     if (made?.statement_deleted) {
       const was = already === 1 ? 'the one payment in it was' : `all ${count(already, 'payment')} in it were`
@@ -619,7 +619,7 @@ export default function Upload() {
     : null
 
   // The one primary action of the screen is adding what is waiting; once nothing is
-  // waiting, the way on (Teach Me) takes it.
+  // waiting, the way on (To sort) takes it.
   const addWaiting = entries.some(e => ['ready', 'failed', 'uploading'].includes(e.status))
 
   const statementColumns = [
@@ -642,7 +642,7 @@ export default function Upload() {
       key: 'sorted',
       header: 'Sorted',
       cell: s => (
-        <Tooltip content="Payments sorted without needing you. The rest are waiting for you in Teach Me.">
+        <Tooltip content="Payments sorted without needing you. The rest are waiting for you in To sort.">
           <CoverageBadge done={s.sorted_count} total={s.txn_count} />
         </Tooltip>
       ),
@@ -713,7 +713,7 @@ export default function Upload() {
 
   return (
     <Page className="space-y-6">
-      <PageHeader title="Add Statement" subtitle="Add your bank statements to your ledger." className="mb-0" />
+      <PageHeader title="Statements" subtitle="Add your bank statements to your ledger." className="mb-0" />
 
       {removable && (
         <div className="flex items-start gap-3 rounded-panel border border-warning bg-surface px-4 py-3">
@@ -795,7 +795,7 @@ export default function Upload() {
           </li>
           <li>
             What happens next: the balance is checked, then sorting starts by itself. Whatever
-            it can&apos;t decide waits for you in Teach Me.
+            it can&apos;t decide waits for you in To sort.
           </li>
         </ul>
       )}
@@ -842,11 +842,11 @@ export default function Upload() {
         <Card role="status" className="space-y-3">
           <p className="text-sm text-ink">{`Finished: ${sortedText(finished.sorted, finished.needYou)}`}</p>
           {finished.needYou > 0 ? (
-            <Button as={Link} to="/review" variant={addWaiting ? 'secondary' : 'primary'}>
-              Go to Teach Me to sort the rest <ArrowRight size={16} aria-hidden="true" />
+            <Button as={Link} to="/sort" variant={addWaiting ? 'secondary' : 'primary'}>
+              Sort the rest <ArrowRight size={16} aria-hidden="true" />
             </Button>
           ) : (
-            <Button as={Link} to="/transactions" variant={addWaiting ? 'secondary' : 'primary'}>
+            <Button as={Link} to="/ledger" variant={addWaiting ? 'secondary' : 'primary'}>
               See your payments <ArrowRight size={16} aria-hidden="true" />
             </Button>
           )}
@@ -854,14 +854,14 @@ export default function Upload() {
             <p className="text-xs text-warning">
               Your AI model stopped answering, so what it hadn&apos;t reached was left for you.
               Check it in{' '}
-              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings/model" className={LINK}>Settings › Model</Link>{' '}
               and use Sort again to try the rest.
             </p>
           )}
           {finished.noModel && (
             <p className="text-xs text-muted">
               No model is connected, so only your rules and remembered payees were used. Connect one in{' '}
-              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings/model" className={LINK}>Settings › Model</Link>{' '}
               and use Sort again to try the rest.
             </p>
           )}
@@ -883,14 +883,14 @@ export default function Upload() {
             <p className="mt-3 text-xs text-warning">
               Your AI model stopped answering, so this run stopped using it.
               Check it in{' '}
-              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings/model" className={LINK}>Settings › Model</Link>{' '}
               and use Sort again for what&apos;s left.
             </p>
           )}
           {lastResult.ai_active === false && (
             <p className="mt-3 text-xs text-muted">
               No AI model is connected, so only your rules and remembered payees did the work above. Connect one in{' '}
-              <Link to="/settings?tab=ai" className={LINK}>Settings › AI &amp; Model</Link>{' '}
+              <Link to="/settings/model" className={LINK}>Settings › Model</Link>{' '}
               to sort the rest automatically.
             </p>
           )}

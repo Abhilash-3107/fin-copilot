@@ -49,7 +49,7 @@ export const DISMISS_TOOLTIP = 'fc:dismiss-tooltip'
 
 // Keyboard and focus for a modal dialog. The kit's Dialog and Drawer
 // (components/ui/Dialog.jsx) are built on it, and so are the three overlays that have not
-// moved onto the kit yet (CommandPalette, ShortcutSheet, Teach Me's propagate dialog); it
+// moved onto the kit yet (CommandPalette, ShortcutSheet, To sort's propagate dialog); it
 // is retired when they do. A native <dialog> already makes the page inert and draws the
 // backdrop; this adds what the browser leaves to the page. Call it in the component that is
 // only mounted while the dialog is open, and spread the result on the dialog element.

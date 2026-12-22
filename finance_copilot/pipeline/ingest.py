@@ -17,6 +17,7 @@ from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 from finance_copilot.db.connection import get_migrated_db, write_transaction
 from finance_copilot.db.queries.accounts import account_labels, label_for_statement, resolve_account
+from finance_copilot.db.queries.months import refuse_closed
 from finance_copilot.db.queries.transactions import (
     balance_chain_check,
     insert_statement,
@@ -509,6 +510,9 @@ def ingest_parsed(
             split = split_new_rows(conn, statement.account_id, transactions, printed)
             if not split.new:
                 raise _AllAlreadyIn(len(transactions), statement.account_id)
+            # Payments the account already has are not new, so a file that only repeats them
+            # never gets here; one that adds to a closed month is refused before anything is written.
+            refuse_closed(conn, {t.txn_date.isoformat()[:7] for t in split.new}, action="add this statement")
             if hold_mostly_unmatched and _mostly_unmatched(split):
                 raise _HeldForConfirmation(split, statement.account_id)
             statement.rows_added = len(split.new)

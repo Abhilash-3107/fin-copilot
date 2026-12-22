@@ -94,9 +94,9 @@ It needs network access to PyPI.
 
 An entry has a `scope` (`stored` or `derived`), a `path` pattern or a list of them (`*` is one key, `**` is anything; `{firstMonth}` and `{lastMonth}` are the first and last month of the ledger (the last is the one its newest statement stops in the middle of), and the ids of the planted rows have their own names), optional `kinds` (`added`, `removed`, `changed`), optional `from` and `to` values, optional `appends` (a regular expression for the text a changed string gained at its end), and a `reason` written for the person reading the changelog.
 Pin `from` and `to` wherever the values are fixed, and scope a path to the rows or months it explains (`demo_*` rows, the first month): a loose entry lets a regression through.
-`upgrade/invariants.js` holds what paths cannot say: the new value in relation to the old one (an id names its label, a person's months add up to the old all-time figure, unsorted never shrinks, the headline equals Kept).
+`upgrade/invariants.js` holds what paths cannot say: the new value in relation to the old one (an id names its label, unsorted never shrinks, the headline equals Kept).
 `upgrade/compare.test.js` damages a good upgrade in one way at a time and checks the comparison fails each time, so an entry that gets looser breaks a test.
-It does so on a ledger of the old shape with the long list of 0.3.0, and on a small ledger of statements with no schema change (a payee name, a note, a statement or account balance, a payment the overlap should not add, a migration that ran, a fact wrong in itself in the ledger before and after).
+It does so on a ledger of the old shape with the long list of 0.3.0, and on a small ledger of statements in the 0.3.0 shape (a payee name, a note, a statement or account balance, a payment the overlap should not add, a migration nobody declared, a fact wrong in itself in the ledger before and after).
 Snapshots and a report go to `test-results/upgrade/<ledger>/`.
 
 J15 does not depend on the day it runs.
@@ -105,13 +105,10 @@ The verdict and the report are the same on the 15th, the 30th, the 1st, a 31-day
 Run it on another day to check that: `FC_UPGRADE_TODAY=2027-02-28 npm run upgrade`.
 
 For a new release, set `version` and `from` at the top of `expected-changes.json` and review every entry: the file describes one release.
-A release that changes no schema, coming from a release that already has accounts (0.4.0 from 0.3.0), says `"sameSchema": true` and lists no changes.
-`sameSchema` is a claim the journey holds the release to: it refuses to start when `changes` is not empty, and it fails when the migrations the two ledgers have applied (`schema.appliedMigrations`) differ, naming the ones that ran or went.
-Both ledgers are built on the previous release's API, so nothing is planted: there is no migration to repair anything.
-Every stored fact and every figure must come out the same.
-The figure checks (`checkFigureInvariants`) run, and so do the checks that read only the upgraded ledger (`checkLedgerInvariants`: an account's balance is its latest statement's, the accounts table matches the list, a group member shows its payment, a category id names its label, and the like), because a fact that comes through unchanged can still be wrong in itself.
-The checks about what a migration did (`checkInvariants`) are left out.
-A release that does change data drops `sameSchema`, lists its changes, and extends the statements ledger with whatever its migrations act on (the previous version of this journey planted rows through the SQLite file for that, and is in the git history).
+A ledger that already has accounts (made by 0.3.0 or later) is held to the checks that read the upgraded ledger by itself (`checkFigureInvariants` and `checkLedgerInvariants`: an account's balance is its latest statement's, a group member shows its payment, a category id names its label, nothing is closed and every lock trigger exists after the upgrade, a person's balance is the sum of their groups, the spending pace ends at Went out and has a previous line only with a comparison, the kept trend row of a month equals its Kept), because a fact that comes through unchanged can still be wrong in itself.
+The checks about what migrations 027 to 045 did (`checkInvariants`) run only when the old ledger has not had them.
+Both ledgers are built on the previous release's API, so nothing is planted for a migration to repair: a release that adds a migration declares what it adds (a new table is pinned to its row count after the upgrade) and extends the invariants.
+An entry that describes one ledger only (a value pinned to a person of the sample data) says `"ledger": "sample"` or `"ledger": "statements"`.
 `upgrade/expected-0.3.0.json` is the list of the 0.1.2 to 0.3.0 release, kept as a fixture for `compare.test.js`, so the comparison keeps being tested against a long list.
 A release candidate (`0.3.0rc1`) runs the file of the release it leads to (`0.3.0`): the journey compares base versions, and still checks that the server reports the wheel's exact version.
 `npm run test:lib` unit-tests the comparison and the damage it must catch, and the helper that keeps a Mac awake during a run.

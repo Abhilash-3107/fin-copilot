@@ -75,7 +75,6 @@ export function userStrings(source) {
 
 export function problems(strings) {
   return strings.flatMap(({ line, text }) => {
-    // "Transactions" is a page name and may stand alone; in running text it is "payments".
     if (words.wholeStringsAllowed.includes(text)) return []
     const hits = BANNED.filter(([re]) => re.test(text)).map(([re, use]) => `"${text.match(re)[0]}": use ${use}`)
     return hits.map(h => `line ${line}: ${h} in "${text.slice(0, 80)}"`)
@@ -99,7 +98,7 @@ describe('user-facing vocabulary', () => {
       const z = \`Upload failed: \${e}\`
     `))
     expect(bad.length).toBeGreaterThanOrEqual(4)
-    expect(problems(userStrings(`const ok = { source: 'annotate', url: '/annotations/jobs', name: 'Transactions' }`))).toEqual([])
+    expect(problems(userStrings(`const ok = { source: 'annotate', url: '/annotations/jobs', name: 'Ledger' }`))).toEqual([])
   })
 
   it('reads the single lowercase words in a label map', () => {
@@ -109,6 +108,11 @@ describe('user-facing vocabulary', () => {
     `))
     expect(bad).toHaveLength(1)
     expect(bad[0]).toContain('annotat')
+  })
+
+  it('flags the names the screens had before they were renamed', () => {
+    const bad = problems(userStrings(`const a = <h1>Teach Me</h1>; const b = 'Add Statement'; const c = <p>Dashboard</p>; const d = 'Settings > AI & Model'`))
+    expect(bad).toHaveLength(4)
   })
 
   it('flags first person ("I\'ll", "my") in text', () => {

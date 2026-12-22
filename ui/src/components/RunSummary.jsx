@@ -242,7 +242,7 @@ export default function RunSummary({ threshold }) {
   )
 }
 
-// Settings > Teach Me in developer mode: the run summary with its heading. The
+// Settings > Sorting in developer mode: the run summary with its heading. The
 // words here are the machinery's own, which is why this file is on the
 // vocabulary guard's developer-mode list.
 export function DeveloperInsights({ threshold }) {

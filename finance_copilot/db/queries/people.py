@@ -110,8 +110,33 @@ def update_person(
 
 
 def delete_person(conn: sqlite3.Connection, person_id: str) -> bool:
-    cursor = conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
-    return cursor.rowcount > 0
+    """Delete a person. Their id in group tags becomes their name as a raw tag, so the
+    group cards and the balances keep showing who it was. Tags are not locked by a closed
+    month, so this works there too."""
+    from finance_copilot.db.queries.common import dump_string_list, parse_string_list
+
+    person = get_person(conn, person_id)
+    if not person:
+        return False
+    rows = conn.execute(
+        "SELECT group_id, transaction_id, people FROM transaction_group_members WHERE people LIKE ?",
+        (f"%{person_id}%",),
+    ).fetchall()
+    for group_id, txn_id, people in rows:
+        tags = parse_string_list(people)
+        if person_id not in tags:
+            continue
+        kept: list[str] = []
+        for tag in tags:
+            tag = person["name"] if tag == person_id else tag
+            if tag not in kept:
+                kept.append(tag)
+        conn.execute(
+            "UPDATE transaction_group_members SET people = ? WHERE group_id = ? AND transaction_id = ?",
+            (dump_string_list(kept), group_id, txn_id),
+        )
+    conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
+    return True
 
 
 def person_token_matches(
@@ -170,9 +195,9 @@ def matched_transaction_ids(conn: sqlite3.Connection, token: str) -> list[str]:
 def people_transaction_stats(conn: sqlite3.Connection) -> dict[str, dict]:
     """Per-person match count and net sent/received over all transactions.
 
-    Returns {person_id: {matched, sent, received, net}}. `sent` is money that
+    Returns {person_id: {matched, sent, received}}. `sent` is money that
     left the account to this person (debits), `received` is money that came from
-    them (credits); net = received - sent. People with no match token, or whose
+    them (credits). They are context, not a balance: the balance is groups.person_balances. People with no match token, or whose
     token matches nothing, get zeroes.
     """
     people = list_people(conn)
@@ -203,6 +228,5 @@ def people_transaction_stats(conn: sqlite3.Connection) -> dict[str, dict]:
                         acc["received"] += r["amount"]
         acc["sent"] = round(acc["sent"], 2)
         acc["received"] = round(acc["received"], 2)
-        acc["net"] = round(acc["received"] - acc["sent"], 2)
         stats[p["id"]] = acc
     return stats
