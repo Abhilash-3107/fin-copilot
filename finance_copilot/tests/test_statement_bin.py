@@ -62,10 +62,16 @@ def rich(file_db):  # noqa: F811
     """Two accounts. s1 (kotak, all of its account) holds one payment of every kind of attachment;
     s2 (hdfc) holds the other sides."""
     from finance_copilot.config import current_embedding_dim
+    from finance_copilot.db.queries.app_settings import _set, apply_llm_config
     from finance_copilot.db.queries.embeddings import ensure_vec_dimension, upsert_embedding
     from finance_copilot.pipeline.pairing import pair_transfers_locked
 
     client, conn, tmp = file_db
+    # Every ledger the app has opened holds its choice of models. Without one a restore makes
+    # it, by looking for Ollama, and the size of the vectors then depends on the machine.
+    _set(conn, "llm_provider", "none")
+    _set(conn, "embedding_provider", "none")
+    apply_llm_config(conn)
     conn.execute("INSERT INTO accounts (id, bank_name, account_ref, name) VALUES ('a1', 'kotak', '1111222233', 'Salary')")
     conn.execute("INSERT INTO accounts (id, bank_name, account_ref) VALUES ('a2', 'hdfc', '9999888877')")
     conn.execute("INSERT INTO import_layouts (signature, mapping, account_id) VALUES ('sig', '{}', 'a1')")
