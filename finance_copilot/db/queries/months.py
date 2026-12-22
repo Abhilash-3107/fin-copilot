@@ -9,16 +9,19 @@ decides when a close is allowed, writes and removes the snapshot, and gives the 
 that run in the background the one SQL fragment that keeps them out of closed months
 (OUTSIDE_CLOSED_MONTHS_SQL).
 
-Checklist (open months):
-  statements     every account the month expects has statements covering every day of it,
-                 and none of the statements overlapping it fails its balance check. An
-                 account is expected when a statement of it overlaps the month or the month
-                 before; an account with nothing in either is treated as no longer used.
+Checklist (open months). Each step says `done` and `required`; only required steps decide
+whether a month is ready and whether it can be closed.
+  statements     at least one statement touches the month, and none of the statements
+                 overlapping it fails its balance check. `accounts` lists the accounts with
+                 a statement touching the month and how far each reaches; no account type
+                 is assumed, so one that stops early or has nothing in the month blocks
+                 nothing.
   uncategorised  no payment of the month is without a category.
-  to_confirm     no payment of the month that already has a category waits in the sort queue
-                 (a guess below the review bar; skipped ones included). The queue's other
-                 items have no category: they are `uncategorised`, so the two steps
-                 partition the month's queue and nothing is counted twice.
+  to_confirm     not required. No payment of the month is a best guess waiting to be
+                 checked (annotations.guess_condition; skipped ones included). The queue's
+                 other items have no category: they are `uncategorised`, so the two steps
+                 partition the month's queue and nothing is counted twice. Guesses still
+                 open at the close stay as they are and leave the queue until a reopen.
   month_over     the month's last day is before today.
 """
 from __future__ import annotations
@@ -168,9 +171,9 @@ class _Context:
         self.labels = account_labels(conn)
         self.today = clock.today()
         threshold = get_confidence_threshold(conn)
-        from finance_copilot.db.queries.annotations import _queue_condition
+        from finance_copilot.db.queries.annotations import guess_condition
 
-        condition, params = _queue_condition(threshold)
+        condition, params = guess_condition(threshold)
         self.uncategorised = {
             r["month"]: {"count": r["n"], "amount": round(r["total"], 2)}
             for r in conn.execute(
@@ -184,7 +187,7 @@ class _Context:
             for r in conn.execute(
                 f"SELECT substr(t.txn_date, 1, 7) AS month, COUNT(*) AS n "
                 f"FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
-                f"WHERE {condition} AND NOT {unsorted_sql('a')} GROUP BY 1",
+                f"WHERE {condition} GROUP BY 1",
                 params,
             )
         }
@@ -194,16 +197,13 @@ def _account_entry(ctx: _Context, account_id: str | None, items: list[dict], mon
     first, last = _bounds(month)
     found = touching(items, first, last)
     coverage = month_coverage(items, first, last)
-    if coverage is None:
-        state, start, through = "missing", None, None
-    else:
-        start, through = coverage["from"], coverage["through"]
-        # Every day of the month, except that the account's first month counts from the
-        # first day it has: a card cycle that starts on the 10th, or a first statement that
-        # begins mid-month, is not a hole before the account existed.
-        covered = coverage["ranges"] == [(start, last)]
-        full = covered and (start == first or not coverage["earlier"])
-        state = "in" if full else "partial"
+    start, through = coverage["from"], coverage["through"]
+    # Every day of the month, except that the account's first month counts from the
+    # first day it has: a card cycle that starts on the 10th, or a first statement that
+    # begins mid-month, is not a hole before the account existed.
+    covered = coverage["ranges"] == [(start, last)]
+    full = covered and (start == first or not coverage["earlier"])
+    state = "in" if full else "partial"
     verdicts = [ctx.checks[s["id"]] for s in found if s["id"] in ctx.checks and ctx.checks[s["id"]]["checked"] > 0]
     balanced = None if not verdicts else all(v["balanced"] for v in verdicts)
     row = ctx.conn.execute("SELECT bank_name, account_ref FROM accounts WHERE id = ?", (account_id,)).fetchone()
@@ -214,15 +214,14 @@ def _account_entry(ctx: _Context, account_id: str | None, items: list[dict], mon
 
 def _statements_step(ctx: _Context, month: str) -> dict:
     first, last = _bounds(month)
-    before_first, before_last = _bounds(_prev(month))
     accounts = [
         _account_entry(ctx, account_id, items, month)
         for account_id, items in ctx.spans.items()
-        if touching(items, first, last) or touching(items, before_first, before_last)
+        if touching(items, first, last)
     ]
     accounts.sort(key=lambda a: a["name"].lower())
-    done = bool(accounts) and all(a["state"] == "in" and a["balanced"] is not False for a in accounts)
-    return {"done": done, "accounts": accounts}
+    done = bool(accounts) and all(a["balanced"] is not False for a in accounts)
+    return {"done": done, "accounts": accounts, "required": True}
 
 
 def _open_checklist(ctx: _Context, month: str) -> dict:
@@ -232,14 +231,15 @@ def _open_checklist(ctx: _Context, month: str) -> dict:
     days_left = max(0, (last - ctx.today).days + 1)
     return {
         "statements": _statements_step(ctx, month),
-        "uncategorised": {"done": uncategorised["count"] == 0, **uncategorised},
-        "to_confirm": {"done": queued == 0, "count": queued},
-        "month_over": {"done": last < ctx.today, "days_left": days_left},
+        "uncategorised": {"done": uncategorised["count"] == 0, **uncategorised, "required": True},
+        "to_confirm": {"done": queued == 0, "count": queued, "required": False},
+        "month_over": {"done": last < ctx.today, "days_left": days_left, "required": True},
     }
 
 
 def open_steps(checklist: dict) -> list[str]:
-    return [name for name, step in checklist.items() if not step["done"]]
+    """The required steps still open: what keeps a month from being ready to close."""
+    return [name for name, step in checklist.items() if step["required"] and not step["done"]]
 
 
 def _state(ctx: _Context, month: str, closed: dict[str, sqlite3.Row]) -> dict:

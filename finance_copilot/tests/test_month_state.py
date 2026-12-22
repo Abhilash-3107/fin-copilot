@@ -68,17 +68,18 @@ def test_a_month_with_everything_done_is_ready(conn):
 def test_no_statements_is_not_ready(conn):
     state = month_state(conn, "2026-10")
     assert state["state"] == "open"
-    assert step(state, "statements") == {"done": False, "accounts": []}
+    assert step(state, "statements") == {"done": False, "accounts": [], "required": True}
 
 
-def test_a_partial_statement_blocks(conn):
+def test_an_account_that_stopped_mid_month_is_shown_and_does_not_block(conn):
     acct = add_account(conn, "a", name="Kotak")
     statement(conn, acct, "k10", "2026-10-01", "2026-10-15")
     seed(conn, "k10", "2026-10-05", 10, "debit", category="Shopping")
     state = month_state(conn, "2026-10")
     entry = step(state, "statements")["accounts"][0]
     assert (entry["state"], entry["from"], entry["through"]) == ("partial", "2026-10-01", "2026-10-15")
-    assert state["state"] == "open"
+    assert state["state"] == "ready"
+    assert close_month(conn, "2026-10")["state"] == "closed"
 
 
 def test_an_unbalanced_statement_blocks_and_one_without_balances_does_not(conn):
@@ -94,29 +95,32 @@ def test_an_unbalanced_statement_blocks_and_one_without_balances_does_not(conn):
     assert acct
 
 
-def test_two_accounts_one_missing_blocks(conn):
+def test_an_account_with_nothing_in_the_month_is_not_listed_and_does_not_block(conn):
     ready_october(conn)
     other = add_account(conn, "b", "sbi", name="SBI")
     statement(conn, other, "s9", "2026-09-01", "2026-09-30")
     seed(conn, "s9", "2026-09-04", 10, "debit", category="Shopping")
     state = month_state(conn, "2026-10")
-    by_name = {a["name"]: a for a in step(state, "statements")["accounts"]}
-    assert by_name["SBI"]["state"] == "missing" and by_name["SBI"]["through"] is None and by_name["SBI"]["from"] is None
-    assert by_name["Kotak"]["state"] == "in"
-    assert state["state"] == "open"
-
-
-def test_an_account_last_used_two_months_ago_is_no_longer_expected(conn):
-    ready_october(conn)
-    old = add_account(conn, "b", "sbi", name="Old SBI")
-    statement(conn, old, "s8", "2026-08-01", "2026-08-31")
-    seed(conn, "s8", "2026-08-04", 10, "debit", category="Shopping")
-    state = month_state(conn, "2026-10")
     assert [a["name"] for a in step(state, "statements")["accounts"]] == ["Kotak"]
     assert state["state"] == "ready"
-    # but September expects it: it had a statement the month before
-    assert "Old SBI" not in [a["name"] for a in step(month_state(conn, "2026-10"), "statements")["accounts"]]
-    assert "Old SBI" in [a["name"] for a in step(month_state(conn, "2026-09"), "statements")["accounts"]]
+    assert "SBI" in [a["name"] for a in step(month_state(conn, "2026-09"), "statements")["accounts"]]
+
+
+def test_one_failed_balance_among_two_accounts_blocks_the_close(conn):
+    ready_october(conn)
+    other = add_account(conn, "b", "sbi", name="SBI")
+    statement(conn, other, "s10", "2026-10-01", "2026-10-12", checked=2, consistent=1)
+    seed(conn, "s10", "2026-10-04", 10, "debit", category="Shopping")
+    with pytest.raises(MonthConflict) as refused:
+        close_month(conn, "2026-10")
+    assert refused.value.extra["open_steps"] == ["statements"]
+
+
+def test_a_month_no_statement_touches_cannot_close(conn):
+    ready_october(conn)
+    with pytest.raises(MonthConflict) as refused:
+        close_month(conn, "2026-08")
+    assert refused.value.extra["open_steps"] == ["statements"]
 
 
 def test_an_uncategorised_payment_blocks(conn):
@@ -124,19 +128,114 @@ def test_an_uncategorised_payment_blocks(conn):
     seed(conn, "k10", "2026-10-25", 120, "debit")
     seed(conn, "k10", "2026-10-26", 80, "debit", category="Uncategorized")
     state = month_state(conn, "2026-10")
-    assert step(state, "uncategorised") == {"done": False, "count": 2, "amount": 200.0}
+    assert step(state, "uncategorised") == {"done": False, "count": 2, "amount": 200.0, "required": True}
     assert state["state"] == "open"
 
 
-def test_a_guess_in_the_queue_blocks_and_a_skipped_one_still_does(conn):
+def guess(conn, stmt, date, amount, dc="debit", category="Shopping", **kwargs):
+    """A machine label below the review bar."""
+    txn = seed(conn, stmt, date, amount, dc, category=category, source="llm", **kwargs)
+    conn.execute("UPDATE annotations SET confidence = 0.3 WHERE transaction_id = ?", (txn,))
+    return txn
+
+
+def test_a_guess_is_shown_as_open_and_does_not_block_skipped_or_not(conn):
     ready_october(conn)
-    guess = seed(conn, "k10", "2026-10-25", 120, "debit", category="Shopping", source="llm")
-    conn.execute("UPDATE annotations SET confidence = 0.3 WHERE transaction_id = ?", (guess,))
+    txn = guess(conn, "k10", "2026-10-25", 120)
     state = month_state(conn, "2026-10")
-    assert step(state, "to_confirm") == {"done": False, "count": 1}
+    assert step(state, "to_confirm") == {"done": False, "count": 1, "required": False}
     assert step(state, "uncategorised")["done"] is True
-    conn.execute("UPDATE transactions SET review_snoozed_at = datetime('now') WHERE id = ?", (guess,))
-    assert step(month_state(conn, "2026-10"), "to_confirm") == {"done": False, "count": 1}
+    assert {n: s["required"] for n, s in state["checklist"].items()} == {
+        "statements": True, "uncategorised": True, "to_confirm": False, "month_over": True}
+    assert state["state"] == "ready"
+    conn.execute("UPDATE transactions SET review_snoozed_at = datetime('now') WHERE id = ?", (txn,))
+    assert step(month_state(conn, "2026-10"), "to_confirm")["count"] == 1
+
+
+def test_open_steps_of_a_refusal_list_required_steps_only(conn):
+    ready_october(conn)
+    guess(conn, "k10", "2026-10-25", 120)
+    seed(conn, "k10", "2026-10-26", 80, "debit")
+    with pytest.raises(MonthConflict) as refused:
+        close_month(conn, "2026-10")
+    assert refused.value.extra["open_steps"] == ["uncategorised"]
+
+
+def queue_readings(conn, txn):
+    """What every reader of the queue condition says about one payment."""
+    from finance_copilot.db.queries.annotations import (
+        count_in_review_queue,
+        list_review_queue,
+        queue_counts,
+        sorted_counts_by_statement,
+        sorted_payment_coverage,
+    )
+
+    return {
+        "listed": txn in {i["transaction_id"] for i in list_review_queue(conn, 0.85)},
+        "counted": count_in_review_queue(conn, 0.85, [txn]),
+        "counts": queue_counts(conn, 0.85),
+        "sorted": sorted_counts_by_statement(conn, 0.85)["k10"],
+        "coverage": sorted_payment_coverage(conn, 0.85, "m")[1],
+    }
+
+
+def test_closing_with_open_guesses_takes_them_out_of_the_queue_until_reopened(conn):
+    ready_october(conn)
+    txn = guess(conn, "k10", "2026-10-25", 120)
+    before = queue_readings(conn, txn)
+    assert (before["listed"], before["counted"], before["counts"]["guesses"]) == (True, 1, 1)
+    assert (before["sorted"], before["coverage"]) == (3, 3)
+    figures_before = summarize_insights(conn, "2026-10")
+
+    closed = close_month(conn, "2026-10")
+    assert step(closed, "to_confirm") == {"done": False, "count": 1, "required": False}
+    after = queue_readings(conn, txn)
+    assert (after["listed"], after["counted"], after["counts"]["guesses"]) == (False, 0, 0)
+    assert (after["sorted"], after["coverage"]) == (4, 4)
+    # the guess counts under its guessed category before and after
+    live = summarize_insights(conn, "2026-10")
+    assert live["verdict"] == figures_before["verdict"]
+    assert [(c["category"], c["net"]) for c in live["categories"]] == [
+        (c["category"], c["net"]) for c in figures_before["categories"]]
+    for key, value in closed["summary"]["figures"].items():
+        assert live[key] == value, key
+
+    reopen_month(conn, "2026-10")
+    assert queue_readings(conn, txn) == before
+
+
+def test_no_background_writer_touches_a_closed_months_guesses(conn):
+    from finance_copilot.db.queries.annotations import count_snoozed, unsnooze_all
+    from finance_copilot.pipeline.annotate import (
+        reevaluate_after_policy_change,
+        rescore_review_queue,
+    )
+
+    ready_october(conn)
+    txn = guess(conn, "k10", "2026-10-25", 120)
+    conn.execute("UPDATE transactions SET review_snoozed_at = '2026-11-01' WHERE id = ?", (txn,))
+    close_month(conn, "2026-10")
+    row = "SELECT * FROM annotations WHERE transaction_id = ?"
+    before = dict(conn.execute(row, (txn,)).fetchone())
+    assert rescore_review_queue(conn) == [] and reevaluate_after_policy_change(conn) == []
+    assert dict(conn.execute(row, (txn,)).fetchone()) == before
+    # Bring back skipped: a closed month's skip is left as it was.
+    assert count_snoozed(conn, 0.85) == 0 and unsnooze_all(conn, 0.85) == 0
+    assert conn.execute("SELECT review_snoozed_at FROM transactions WHERE id = ?", (txn,)).fetchone()[0]
+
+
+def test_a_snapshot_from_before_required_reads_the_same(conn):
+    ready_october(conn)
+    close_month(conn, "2026-10")
+    summary = json.loads(conn.execute("SELECT summary FROM month_closes").fetchone()[0])
+    for item in summary["checklist"].values():
+        del item["required"]
+    conn.execute("UPDATE month_closes SET summary = ?", (json.dumps(summary),))
+    state = month_state(conn, "2026-10")
+    assert state["state"] == "closed" and state["checklist"] == summary["checklist"]
+    assert state["summary"] == summary
+    assert [s["state"] for s in month_states(conn)] == ["closed", "open"]
 
 
 def test_a_month_with_only_a_skipped_item_is_not_ready(conn):
@@ -172,10 +271,10 @@ def test_the_current_month_is_not_over_and_cannot_be_ready(conn, monkeypatch):
     monkeypatch.setenv("FC_TODAY", "2026-10-20")
     ready_october(conn)
     state = month_state(conn, "2026-10")
-    assert step(state, "month_over") == {"done": False, "days_left": 12}
+    assert step(state, "month_over") == {"done": False, "days_left": 12, "required": True}
     assert state["state"] == "open"
     monkeypatch.setenv("FC_TODAY", "2026-11-01")
-    assert step(month_state(conn, "2026-10"), "month_over") == {"done": True, "days_left": 0}
+    assert step(month_state(conn, "2026-10"), "month_over") == {"done": True, "days_left": 0, "required": True}
     assert month_state(conn, "2026-10")["state"] == "ready"
 
 
@@ -288,7 +387,7 @@ def test_a_later_month_with_a_hole_at_its_start_is_partial_and_so_is_a_first_mon
     other = add_account(conn, "b", "sbi", name="SBI")
     statement(conn, other, "s11", "2026-11-14", "2026-11-20")
     seed(conn, "s11", "2026-11-15", 10, "debit", category="Shopping")
-    assert step(month_state(conn, "2026-11"), "statements")["accounts"][1]["state"] == "partial"
+    assert step(month_state(conn, "2026-11"), "statements")["accounts"][0]["state"] == "partial"
 
 
 def test_the_lock_triggers_exist_after_every_migration():
