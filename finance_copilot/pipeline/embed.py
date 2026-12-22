@@ -186,7 +186,8 @@ def embed_transactions(
 
     Best-effort like embed_transaction: missing ids are skipped, a dead
     provider stops the run, and a failed batch is logged and skipped (the bulk
-    /embeddings/generate endpoint backfills gaps). Never raises.
+    /embeddings/generate endpoint backfills gaps). A failed embedding call never
+    raises; a database write that fails does.
     """
     rows: list[dict] = []
     for i in range(0, len(transaction_ids), 500):
