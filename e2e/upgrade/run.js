@@ -4,9 +4,10 @@
 //
 //   uv build && cd e2e && npm run upgrade
 //
-// Two ledgers are made and upgraded one after the other: "statements" (no sample data; the
-// statements a user adds, sorted, corrected and named by hand) and "sample" (the demo ledger
-// and what a user does to it). FC_UPGRADE_LEDGER=statements or =sample runs one of them.
+// Three ledgers are made and upgraded one after the other: "statements" (no sample data; the
+// statements a user adds, sorted, corrected and named by hand), "sample" (the demo ledger
+// and what a user does to it) and "closed" (the statements, with a month closed).
+// FC_UPGRADE_LEDGER=statements, =sample or =closed runs one of them.
 //
 // Needs network access to PyPI for the previous release. The wheel to test is
 // FC_E2E_WHEEL (the .whl, or a folder holding exactly one) and defaults to ../dist.
@@ -22,7 +23,9 @@ import {
   FIXTURE_PDF, FIXTURE_PDF_NOV, FIXTURE_PDF_OVERLAP, FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT, sortedByServer,
 } from '../lib/statement.js'
 import { compareSnapshots } from './compare.js'
+import { closedMonthsInTheApp, closeTheMonth } from './closed-month.js'
 import { storedColumns } from './db.js'
+import { installedLaunch, previousRelease } from './previous.js'
 import { baseVersion } from './version.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -161,36 +164,43 @@ async function buildSampleLedger(api) {
   return { planted: { ids: { person: person.id, group: group.id }, typedMerchant: null } }
 }
 
-const LEDGERS = { statements: buildStatementsLedger, sample: buildSampleLedger }
+/** The ledger of statements, with its first month finished and closed. */
+async function buildClosedLedger(api) {
+  const made = await buildStatementsLedger(api)
+  await closeTheMonth(api, { person: made.planted.ids.person })
+  return made
+}
 
-async function snapshot(api, version) {
+const LEDGERS = { statements: buildStatementsLedger, sample: buildSampleLedger, closed: buildClosedLedger }
+
+async function snapshot(api, version, ledger) {
   const [facts, figures, accounts] = await Promise.all([storedFacts(api, { version }), derivedFigures(api, { version }), paymentAccounts(api)])
   // Not compared between the releases (it is each statement's account read through the row): checked against the statements.
-  return { facts, figures, copies: { paymentAccounts: accounts } }
+  // Tried last: it asks the app to change a closed month, and nothing may have changed if the lock holds.
+  const closedMonths = ledger === 'closed' ? await closedMonthsInTheApp(api) : {}
+  return { facts, figures, copies: { paymentAccounts: accounts, closedMonths } }
 }
 
 /** One ledger, made on the previous release and opened in the wheel. @returns the problems found */
 async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, today }) {
+  // While the previous stable release cannot close a month, closedFrom names the first one that can.
+  const { version: from, commit } = (ledger === 'closed' && expected.closedFrom) || { version: expected.from }
+  const previous = await previousRelease({ version: from, commit })
   const root = mkdtempSync(path.join(os.tmpdir(), `${TEMP_PREFIX}upgrade-${ledger}-`))
   const dataDir = path.join(root, 'data')
   mkdirSync(dataDir)
   let server
   try {
-    // 1. The previous published release, from PyPI, as a user runs it.
-    const previousLaunch = (dir, port) => ({
-      cmd: 'uvx',
-      args: ['--from', `finance-copilot==${expected.from}`, 'finance-copilot', '--data-dir', dir, '--port', String(port), '--no-browser'],
-      cwd: os.tmpdir(),
-    })
+    // 1. The previous release, as a user runs it.
     // The first start downloads the release and its dependencies, so it gets longer than a start from a cache.
     // A release that predates FC_TODAY (0.1.2) ignores it.
-    console.log(`\n[${ledger}] starting finance-copilot ${expected.from} from PyPI on ${dataDir}`)
-    if (ledger === 'sample') seedPreviousDemo(expected.from, dataDir)
-    server = await startServer(dataDir, null, { launch: previousLaunch, timeoutMs: 300_000, today: DEMO_DAY })
+    console.log(`\n[${ledger}] starting finance-copilot ${from} from ${previous.origin} on ${dataDir}`)
+    if (ledger === 'sample') seedPreviousDemo(from, dataDir)
+    server = await startServer(dataDir, null, { launch: previous.launch, timeoutMs: 300_000, today: DEMO_DAY })
     const running = (await makeApi(server.url).get('/health')).version
-    if (running !== expected.from) throw new Error(`Asked for ${expected.from} but the server reports ${running}`)
+    if (running !== from) throw new Error(`Asked for ${from} but the server reports ${running}`)
     const { planted } = await LEDGERS[ledger](makeApi(server.url))
-    const before = await snapshot(makeApi(server.url), expected.from)
+    const before = await snapshot(makeApi(server.url), from, ledger)
     await killTree(server.child)
     server = null
     Object.assign(before.facts, storedColumns(dataDir))
@@ -201,7 +211,7 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     const api = makeApi(server.url)
     const now = (await api.get('/health')).version
     if (now !== wheelVersion) throw new Error(`Expected ${wheelVersion} but the server reports ${now}`)
-    const after = await snapshot(api, undefined)
+    const after = await snapshot(api, undefined, ledger)
     const startupLog = server.log.all()
     await killTree(server.child)
     server = null
@@ -214,12 +224,13 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
       writeFileSync(path.join(where, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`)
     }
     const { problems, report } = compareSnapshots(before, after, expected, { planted, ledger })
-    writeFileSync(path.join(where, 'report.txt'), `${report.join('\n')}\n`)
+    writeFileSync(path.join(where, 'report.txt'), `${[...report, '', `${problems.length} problem(s)`, ...problems].join('\n')}\n`)
     console.log(report.join('\n'))
     if (/Traceback|ERROR/.test(startupLog)) problems.push('the new release logged an error while opening the old ledger')
     return problems.map((p) => `[${ledger}] ${p}`)
   } finally {
     if (server) await killTree(server.child)
+    previous.remove()
     rmSync(root, { recursive: true, force: true })
   }
 }
@@ -244,11 +255,7 @@ export async function main() {
   let venv
   try {
     venv = installWheel(wheel)
-    const currentLaunch = (dir, port) => ({
-      cmd: path.join(venv, 'bin', 'finance-copilot'),
-      args: ['--data-dir', dir, '--port', String(port), '--no-browser'],
-      cwd: os.tmpdir(),
-    })
+    const currentLaunch = installedLaunch(venv)
     const problems = []
     for (const ledger of ledgers) {
       const started = Date.now()
@@ -258,7 +265,7 @@ export async function main() {
     if (problems.length > 0) {
       fail(`${problems.length} problem(s)\n  - ${problems.slice(0, 40).join('\n  - ')}\nSnapshots and report: ${reportDir}`)
     } else {
-      console.log(`\nJ15 passed: ${expected.from} -> ${wheelVersion} with the ${ledgers.join(' and ')} ledger${ledgers.length > 1 ? 's' : ''}. Snapshots and report: ${reportDir}`)
+      console.log(`\nJ15 passed: ${wheelVersion} opens the ${ledgers.join(' and ')} ledger${ledgers.length > 1 ? 's' : ''}. Snapshots and report: ${reportDir}`)
     }
   } finally {
     if (venv) rmSync(venv, { recursive: true, force: true })
