@@ -20,7 +20,10 @@ from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.embeddings import (
     ensure_vec_dimension,
     get_embedding_stats,
+    has_embeddings,
+    vec_dimension_changed,
 )
+from finance_copilot.db.restore_points import create_restore_point
 from finance_copilot.pipeline.annotate import rescore_review_queue
 from finance_copilot.pipeline.embed import (
     matching_unavailable_reason,
@@ -122,8 +125,11 @@ def _run_reembed_job(job_id: str) -> None:
         conn.close()
 
 
-def enqueue_reembed_job(conn: sqlite3.Connection) -> tuple[dict | None, str | None]:
-    """Insert a queued 'reembed' job under the single-job guard.
+def enqueue_reembed_job(
+    conn: sqlite3.Connection, *, save_restore_point: bool = False
+) -> tuple[dict | None, str | None]:
+    """Insert a queued 'reembed' job under the single-job guard. A rebuild the user asks
+    for saves a restore point first (save_restore_point), when there is anything to lose.
 
     Returns (inflight_job, None) when another job already holds the guard, else
     (None, new_job_id); the caller runs _run_reembed_job(new_job_id).
@@ -140,6 +146,8 @@ def enqueue_reembed_job(conn: sqlite3.Connection) -> tuple[dict | None, str | No
         if inflight is not None:
             conn.commit()
             return dict(inflight), None
+        if save_restore_point and has_embeddings(conn):
+            create_restore_point(conn, reason="rebuild_matching", label="Before rebuilding matching")
         job_id = str(ulid.ULID())
         conn.execute("INSERT INTO annotation_jobs (id, kind) VALUES (?, 'reembed')", (job_id,))
         conn.commit()
@@ -160,6 +168,10 @@ def refresh_stale_embeddings_in_background() -> None:
 
         conn = _open_job_connection()
         try:
+            if vec_dimension_changed(conn):
+                # Startup kept the old vectors because no restore point could be saved
+                # (db/lifecycle.py), and this rebuild would clear them.
+                return
             stale = len(stale_embedding_rows(conn))
             if not stale:
                 return
@@ -185,7 +197,7 @@ def start_reembed_job(
     mid-rebuild, so annotation must wait its turn. Poll
     GET /api/annotations/jobs/{id} for progress.
     """
-    inflight, scheduled_job_id = enqueue_reembed_job(conn)
+    inflight, scheduled_job_id = enqueue_reembed_job(conn, save_restore_point=True)
     if inflight is not None:
         return {"job_id": inflight["id"], "status": inflight["status"], "kind": inflight["kind"]}
 

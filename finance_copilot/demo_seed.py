@@ -522,6 +522,8 @@ def wipe(conn) -> int:
     except sqlite3.OperationalError:
         pass  # the vector table only exists where sqlite-vec loaded
     conn.execute("DELETE FROM annotation_jobs WHERE statement_id GLOB 'demo_stmt*'")
+    # Sample statements deleted one by one can no longer be put back either.
+    conn.execute("DELETE FROM statement_bin WHERE statement_id GLOB 'demo_stmt*'")
     conn.execute(f"DELETE FROM transactions WHERE statement_id IN ({DEMO_STATEMENTS})")
     conn.execute("DELETE FROM statements WHERE id GLOB 'demo_stmt*'")
     # The account only the sample used goes with it; one a real statement
