@@ -355,7 +355,13 @@ test.describe('J7 narrow screens', () => {
         expect(box.width, `${name} width`).toBeGreaterThanOrEqual(44)
         expect(box.height, `${name} height`).toBeGreaterThanOrEqual(44)
         expect(await item.evaluate((el) => el.scrollWidth - el.clientWidth), `${name} is cut off by`).toBeLessThanOrEqual(0)
-        expect(box.height, `${name} is on one line`).toBeLessThanOrEqual(45)
+        // Two lines of small text still fit in 44px, so the lines themselves are counted.
+        const lines = await item.evaluate((el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return range.getClientRects().length
+        })
+        expect(lines, `${name} is on one line`).toBe(1)
         left = box.x + box.width
       }
     })
