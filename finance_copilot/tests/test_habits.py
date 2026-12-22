@@ -2,6 +2,8 @@
 insights, on the sample ledger and on the ledgers that are awkward."""
 from __future__ import annotations
 
+import calendar
+
 import pytest
 from fastapi.testclient import TestClient
 from test_insights_accounts import add_account, make_conn, seed
@@ -56,8 +58,9 @@ def check(conn, result, account_id=None):
         expected.update({e["key"]: e["total"] for e in one["breakdown"]["extras"]})
         assert {r["key"]: r["total"] for r in month["rows"]} == expected, month["month"]
     complete = [m for m in result["months"] if m["status"] == "complete"]
-    assert result["enough"] == {
-        "complete": len(complete), "compare": len(complete) >= 2, "trends": len(complete) >= 3}
+    year = habits(conn, months=12, account_id=account_id)["months"]
+    lookback = sum(m["status"] == "complete" for m in year)
+    assert result["enough"] == {"complete": lookback, "compare": lookback >= 2, "trends": lookback >= 3}
     average = result["average"]
     if not complete:
         assert average is None
@@ -230,3 +233,249 @@ def test_the_sample_ledger(monkeypatch):
     assert client.get("/api/insights/habits?months=7").status_code == 422
     assert len(client.get("/api/insights/habits").json()["months"]) <= 6
     conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Each rule, on both sides of its line, with figures worked out by hand
+# ---------------------------------------------------------------------------
+
+
+def months_of(conn, categories, *, year=2026, first=5, key="a"):
+    """An account with a full printed statement for each month from `first` (May) on, and
+    one payment a month in each category of `categories` ({name: [amounts]}, None or 0 for
+    none). The payee is the category's name."""
+    acct = add_account(conn, key, "kotak", name=key.upper())
+    count = max(len(amounts) for amounts in categories.values())
+    for n in range(count):
+        y, m = divmod(year * 12 + first - 1 + n, 12)
+        stmt = f"{key}{y}-{m + 1:02d}"
+        last = calendar.monthrange(y, m + 1)[1]
+        statement(conn, acct, stmt, f"{y}-{m + 1:02d}-01", f"{y}-{m + 1:02d}-{last}")
+        for name, amounts in categories.items():
+            if n < len(amounts) and amounts[n]:
+                seed(conn, stmt, f"{y}-{m + 1:02d}-03", amounts[n], "debit", category=name, counterparty=name)
+    return acct
+
+
+def by_key(result):
+    return {c["key"]: c for c in result["categories"]}
+
+
+def finding(result, kind):
+    return next((f for f in result["findings"] if f["type"] == kind), None)
+
+
+@pytest.mark.parametrize(("recent", "moved"), [(1100, True), (1099.99, False), (900, True), (900.01, False)])
+def test_moved_needs_a_change_of_a_tenth_of_what_it_was(conn, recent, moved):
+    months_of(conn, {"Shopping": [1000] * 3 + [recent] * 3})
+    assert by_key(habits(conn))["Shopping"]["moved"] is moved
+
+
+@pytest.mark.parametrize(("rent", "moved"), [(4875, True), (4875.02, False)])
+def test_moved_needs_a_change_of_a_hundredth_of_a_months_spending(conn, rent, moved):
+    # A month's spending averages rent + 125: 5,000 (50 is a hundredth) or 5,000.02.
+    months_of(conn, {"Shopping": [100] * 3 + [150] * 3, "Housing": [rent] * 6})
+    assert by_key(habits(conn))["Shopping"]["moved"] is moved
+
+
+@pytest.mark.parametrize("window", [6, 12])
+def test_both_windows_measure_a_change_against_the_last_twelve_months(conn, window):
+    # January to October: large rent until April. Over twelve months a month's spending is
+    # about 41,000, over the last six (May on) about 1,100. 33 is not a hundredth of the first.
+    months_of(conn, {"Housing": [100000] * 4 + [1000] * 6, "Shopping": [100] * 8 + [150] * 2}, first=1)
+    result = habits(conn, months=window)
+    shopping = by_key(result)["Shopping"]
+    assert (shopping["change"], shopping["moved"]) == (33.33, False)
+    assert finding(result, "rising") is None
+    assert result["enough"] == {"complete": 10, "compare": True, "trends": True}
+
+
+def test_enough_counts_the_last_twelve_months_so_no_trend_appears_without_it(conn):
+    # Four months early in the year and two now: six complete months in the last twelve.
+    acct = months_of(conn, {"Shopping": [100] * 4}, first=1)
+    for month in (10,):
+        statement(conn, acct, "late", f"2026-{month}-01", f"2026-{month}-31")
+        seed(conn, "late", f"2026-{month}-03", 500, "debit", category="Shopping")
+    for window in (6, 12):
+        result = habits(conn, months=window)
+        assert result["enough"] == {"complete": 5, "compare": True, "trends": True}
+        assert by_key(result)["Shopping"]["moved"] is True
+
+
+@pytest.mark.parametrize(("count", "trends"), [(2, False), (3, True)])
+def test_trends_need_three_complete_months_and_moved_needs_a_fourth(conn, count, trends):
+    months_of(conn, {"Shopping": [100, 500, 900][:count]})
+    result = habits(conn)
+    assert result["enough"] == {"complete": count, "compare": True, "trends": trends}
+    assert by_key(result)["Shopping"]["moved"] is None and finding(result, "rising") is None
+
+
+def test_recent_is_the_last_three_months_and_earlier_the_ones_before(conn):
+    months_of(conn, {"Shopping": [10, 20, 30, 40, 50, 70]})
+    shopping = by_key(habits(conn))["Shopping"]
+    assert (shopping["recent"], shopping["earlier"], shopping["change"], shopping["average"]) == (
+        53.33, 20.0, 33.33, 36.67)
+
+
+def test_earlier_stops_at_twelve_months_and_the_window_is_the_latest_ones(conn):
+    # September 2025 to October 2026: the two oldest months are outside the lookback.
+    months_of(conn, {"Shopping": [9000, 9000] + [100] * 9 + [200] * 3}, year=2025, first=9)
+    for window in (6, 12):
+        result = habits(conn, months=window)
+        assert [m["month"] for m in result["months"]][-1] == "2026-10" and len(result["months"]) == window
+        assert by_key(result)["Shopping"]["earlier"] == 100.0
+    assert [m["month"] for m in habits(conn)["months"]][0] == "2026-05"
+
+
+def test_rising_is_the_largest_upward_move(conn):
+    months_of(conn, {
+        "Shopping": [100] * 3 + [200] * 3,       # up 100
+        "Travel": [100] * 3 + [400] * 3,         # up 300
+        "Health": [900] * 3 + [100] * 3,         # down 800
+    })
+    assert finding(habits(conn), "rising")["key"] == "Travel"
+
+
+def test_a_fall_an_unsorted_row_and_a_row_outside_the_categories_are_never_rising(conn):
+    months_of(conn, {
+        "Health": [900] * 3 + [100] * 3,
+        "Transfers": [100] * 3 + [900] * 3,
+        "Uncategorized": [100] * 3 + [900] * 3,
+    })
+    result = habits(conn)
+    assert by_key(result)["transfers"]["moved"] and by_key(result)["Uncategorized"]["moved"]
+    assert finding(result, "rising") is None
+
+
+@pytest.mark.parametrize(("amounts", "month"), [
+    ([98] * 5 + [110], "2026-10"),                       # exactly a tenth above an average of 100
+    ([98] * 4 + [98.06, 109.94], None),                  # just under it
+    ([100, 100, 200, 100, 200, 100], "2026-09"),         # the latest of the two
+])
+def test_the_unusual_month_is_the_latest_one_a_tenth_above_average(conn, amounts, month):
+    months_of(conn, {"Shopping": amounts})
+    found = finding(habits(conn), "unusual_month")
+    assert (found and found["month"]) == month
+
+
+def adds_up(result):
+    for item in result["unusual"]:
+        assert cents(sum(r["difference"] for r in item["rows"])) == cents(item["difference"]), item["month"]
+
+
+def test_unusual_rows_are_the_largest_five_and_the_rest(conn):
+    names = ["Shopping", "Travel", "Health", "Utilities", "Education", "Entertainment", "Subscriptions"]
+    steps = dict(zip(names, [700, 600, 500, -400, 300, 20, -10], strict=True))
+    months_of(conn, {name: [1000, 1000 + 2 * step] for name, step in steps.items()})
+    result = habits(conn)
+    adds_up(result)
+    later = result["unusual"][1]
+    assert later["difference"] == 1710.0
+    assert [(r["key"], r["difference"]) for r in later["rows"]] == [
+        ("Shopping", 700.0), ("Travel", 600.0), ("Health", 500.0), ("Utilities", -400.0),
+        ("Education", 300.0), ("rest", 10.0)]
+    rest = later["rows"][-1]
+    assert (rest["kind"], rest["label"], rest["total"] - rest["average"]) == ("rest", "Everything else", 10.0)
+    assert [r["key"] for r in finding(result, "unusual_month")["rows"]] == ["Shopping", "Travel"]
+
+
+def test_a_refund_in_the_month_is_a_row_of_it_and_no_row_is_dropped(conn):
+    acct = months_of(conn, {"Food & Dining": [1000] * 6})
+    seed(conn, "a2026-10", "2026-10-05", 5000, "debit", category="Shopping", counterparty="amazon")
+    seed(conn, "a2026-10", "2026-10-07", 5000, "credit", category="Shopping", counterparty="amazon")
+    result = habits(conn)
+    check(conn, result)
+    adds_up(result)
+    october = result["unusual"][-1]
+    # Nothing of Shopping is left, and the line that takes the refund off is what moved.
+    assert [(r["key"], r["difference"]) for r in october["rows"]] == [("paid_back", 4166.67)]
+    assert [r["key"] for r in finding(result, "unusual_month")["rows"]] == ["paid_back"]
+    assert "paid_back" not in by_key(result) and acct
+
+
+def test_the_finding_names_only_rows_that_moved_the_same_way_as_the_month(conn):
+    months_of(conn, {
+        "Shopping": [1000] * 5 + [1600], "Health": [5000] * 5 + [1000], "Travel": [1000] * 5 + [9000]})
+    result = habits(conn)
+    adds_up(result)
+    assert [r["key"] for r in finding(result, "unusual_month")["rows"]] == ["Travel", "Shopping"]
+
+
+def test_yearly_is_for_active_monthly_charges_at_the_amount_last_charged(conn):
+    months_of(conn, {"Shopping": [1] * 10}, first=1)
+    for month in range(5, 11):
+        for name, amount in (("icloud", 0.49), ("netflix", 9.99)):
+            seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-04", amount, "debit",
+                 category="Subscriptions", counterparty=name)
+        seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-05", 777, "debit",
+             category="Investments", counterparty="sip")
+    for month in (6, 8, 10):
+        seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-06", 300, "debit",
+             category="Subscriptions", counterparty="alternate")
+    for month in (2, 3, 4):
+        seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-07", 50, "debit",
+             category="Subscriptions", counterparty="stopped")
+    result = habits(conn)
+    assert {i["keys"][0]: (i["amount"], i["yearly"], i["spending"]) for i in result["recurring"]
+            if i["keys"][0] != "Shopping"} == {
+        "icloud": (0.49, 5.88, True), "netflix": (9.99, 119.88, True), "sip": (777.0, 9324.0, False),
+        "alternate": (300.0, None, True), "stopped": (50.0, None, True),
+    }
+    # icloud, netflix and the Shopping payment of 1 a month; not the investment.
+    assert finding(result, "recurring_total") == {
+        "type": "recurring_total", "monthly": 11.48, "yearly": 137.76, "count": 3}
+    assert "last_amount" not in summarize_insights(conn, "2026-10")["recurring"][0]
+
+
+def test_frequent_is_ranked_by_how_often(conn):
+    months_of(conn, {"Shopping": [1000]}, first=10)
+    for day in (4, 5, 6):
+        seed(conn, "a2026-10", f"2026-10-0{day}", 2, "debit", category="Food & Dining", counterparty="chai")
+    assert [(p["keys"], p["count"]) for p in habits(conn)["frequent"]] == [(["CHAI"], 3), (["SHOPPING"], 1)]
+
+
+def test_payees_and_recurring_follow_the_account(conn):
+    one = months_of(conn, {"Shopping": [100] * 4}, first=7)
+    other = months_of(conn, {"Shopping": [900] * 4}, first=7, key="b")
+    for account_id, amount in ((one, 100.0), (other, 900.0)):
+        result = habits(conn, account_id=account_id)
+        assert [p["total"] for p in by_key(result)["Shopping"]["payees"]] == [amount * 4]
+        assert [i["amount"] for i in result["recurring"]] == [amount]
+
+
+def test_a_month_with_a_statement_and_no_payment_is_not_missing(conn):
+    months_of(conn, {"Shopping": [100, None, 100]}, first=8)
+    result = habits(conn)
+    assert [(m["month"], m["status"], m["money_out"]) for m in result["months"]] == [
+        ("2026-08", "complete", 100.0), ("2026-09", "complete", 0.0), ("2026-10", "complete", 100.0)]
+
+
+def test_the_share_not_spent_is_of_money_in(conn):
+    months_of(conn, {"Shopping": [250]}, first=10)
+    seed(conn, "a2026-10", "2026-10-01", 1000, "credit", category="Income")
+    average = habits(conn)["average"]
+    assert (average["not_spent"], average["not_spent_share"]) == (750.0, 0.75)
+
+
+@pytest.mark.parametrize(("spans", "status"), [
+    ([("2026-09-28", "2026-09-30")], "partial"),                                  # starts on the 28th
+    ([("2026-09-02", "2026-09-30")], "partial"),
+    ([("2026-09-01", "2026-09-29")], "partial"),
+    ([("2026-09-01", "2026-09-30")], "complete"),
+    ([("2026-09-01", "2026-09-15"), ("2026-09-16", "2026-09-30")], "complete"),
+    ([("2026-09-01", "2026-09-10"), ("2026-09-20", "2026-09-30")], "partial"),    # a hole
+])
+def test_a_month_is_complete_when_one_account_covers_all_of_it(conn, spans, status):
+    acct = add_account(conn, "a", name="Kotak")
+    for n, (start, end) in enumerate(spans):
+        statement(conn, acct, f"s{n}", start, end)
+    seed(conn, "s0", spans[0][0], 100, "debit", category="Shopping")
+    assert habits(conn)["months"][0]["status"] == status
+
+
+def test_two_accounts_that_each_cover_half_do_not_make_a_month_complete(conn):
+    for key, bank, start, end in (("a", "kotak", "01", "15"), ("b", "sbi", "16", "30")):
+        acct = add_account(conn, key, bank, name=key)
+        statement(conn, acct, key, f"2026-09-{start}", f"2026-09-{end}")
+    seed(conn, "a", "2026-09-02", 100, "debit", category="Shopping")
+    assert habits(conn)["months"][0]["status"] == "partial"

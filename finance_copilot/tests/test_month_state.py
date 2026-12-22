@@ -420,3 +420,70 @@ def test_the_lock_triggers_exist_after_every_migration():
         assert event in found[name][1], name
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"month_closes", "month_events"} <= tables
+
+
+def open_pair_question(conn):
+    """A guess of Transfers on 31 October that may be the other side of a credit in another
+    account on 1 November: the question of whether they are one transfer is open."""
+    a, b = add_account(conn, "a", name="Kotak"), add_account(conn, "b", "sbi", name="SBI")
+    statement(conn, a, "k10", "2026-10-01", "2026-10-31")
+    statement(conn, b, "s11", "2026-11-01", "2026-11-30")
+    asked = guess(conn, "k10", "2026-10-31", 500, category="Transfers")
+    other = guess(conn, "s11", "2026-11-01", 500, "credit", category="Income")
+    return asked, other
+
+
+def test_an_open_transfer_question_holds_the_months_of_both_payments_open(conn):
+    open_pair_question(conn)
+    before = summarize_insights(conn, "2026-10")["categories"]
+    assert step(month_state(conn, "2026-10"), "uncategorised") == {
+        "done": False, "count": 1, "amount": 500.0, "required": True}
+    assert step(month_state(conn, "2026-11"), "uncategorised") == {
+        "done": False, "count": 1, "amount": 500.0, "required": True, "other_months": ["2026-10"]}
+    for month in ("2026-10", "2026-11"):
+        with pytest.raises(MonthConflict) as refused:
+            close_month(conn, month)
+        assert refused.value.extra["open_steps"] == ["uncategorised"]
+    assert summarize_insights(conn, "2026-10")["categories"] == before
+
+
+def test_answering_the_transfer_question_lets_the_later_month_close(conn):
+    asked, _other = open_pair_question(conn)
+    conn.execute("UPDATE annotations SET source = 'manual' WHERE transaction_id = ?", (asked,))
+    assert close_month(conn, "2026-11")["state"] == "closed"
+
+
+def test_a_transfer_question_inside_one_month_is_counted_once(conn):
+    a, b = add_account(conn, "a", name="Kotak"), add_account(conn, "b", "sbi", name="SBI")
+    statement(conn, a, "k10", "2026-10-01", "2026-10-31")
+    statement(conn, b, "s10", "2026-10-01", "2026-10-31")
+    guess(conn, "k10", "2026-10-10", 500, category="Transfers")
+    guess(conn, "s10", "2026-10-11", 500, "credit", category="Income")
+    assert step(month_state(conn, "2026-10"), "uncategorised") == {
+        "done": False, "count": 1, "amount": 500.0, "required": True}
+
+
+def test_closing_a_month_is_seen_by_the_cached_offsets(tmp_path):
+    """A close can end a transfer question, which changes what a refund comes off."""
+    from finance_copilot.db.connection import get_connection, init_db
+
+    conn = get_connection(str(tmp_path / "offsets.db"))
+    init_db(conn)
+    a, b = add_account(conn, "a", name="Kotak"), add_account(conn, "b", "sbi", name="SBI")
+    statement(conn, a, "k10", "2026-10-01", "2026-10-31")
+    statement(conn, b, "s11", "2026-11-01", "2026-11-30")
+    seed(conn, "k10", "2026-10-05", 500, "debit", category="Shopping", counterparty="shop")
+    guess(conn, "k10", "2026-10-30", 500, category="Transfers", counterparty="ravi")
+    seed(conn, "k10", "2026-10-31", 500, "credit", category="Income", subcategory="Refund", counterparty="ravi")
+    guess(conn, "s11", "2026-11-01", 500, "credit", category="Income")
+    conn.commit()
+
+    def rows():
+        return {c["category"]: c["net"] for c in summarize_insights(conn, "2026-10")["categories"]}
+
+    assert rows() == {"Shopping": 500.0, "Uncategorized": 500.0}
+    # Closed by hand: the app now refuses this close, but ledgers already closed exist.
+    conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-11', '{}')")
+    conn.commit()
+    assert rows() == {"Shopping": 0.0}
+    conn.close()
