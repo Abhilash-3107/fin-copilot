@@ -559,7 +559,11 @@ def put_statement_back(statement_id: str, conn: sqlite3.Connection = Depends(get
                 "Remove the sample data first (Settings > Data), then put this statement back.",
             )
     if result.pop("was_waiting_to_sort"):
-        enqueue_annotation_job(conn, statement_id, queue=True)
+        # As for an upload: the statement is back, and "Sort again" works if this does not.
+        try:
+            enqueue_annotation_job(conn, statement_id, queue=True)
+        except Exception:
+            logger.exception("could not queue sorting for statement %s", statement_id)
     return {"put_back": statement_id, **result}
 
 
