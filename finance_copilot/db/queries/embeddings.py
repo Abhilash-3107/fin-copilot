@@ -1,6 +1,7 @@
 """Embedding metadata and vec_items (sqlite-vec) query/upsert helpers."""
 from __future__ import annotations
 
+import re
 import sqlite3
 import struct
 
@@ -57,6 +58,23 @@ def stored_embeddings(conn: sqlite3.Connection, transaction_ids: list[str]) -> d
     return out
 
 
+def vec_dimension_changed(conn: sqlite3.Connection) -> bool:
+    """Whether vec_items holds vectors of another size than the active model's, so
+    ensure_vec_dimension would clear it. False when sqlite-vec isn't loaded (the
+    table was never created)."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='vec_items'"
+    ).fetchone()
+    if row is None:
+        return False
+    match = re.search(r"FLOAT\[(\d+)\]", row[0], re.IGNORECASE)
+    return (int(match.group(1)) if match else None) != current_embedding_dim()
+
+
+def has_embeddings(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM embedding_meta)").fetchone()[0] == 1
+
+
 def ensure_vec_dimension(conn: sqlite3.Connection) -> bool:
     """Rebuild vec_items when the active embedding model's dimension differs.
 
@@ -67,22 +85,12 @@ def ensure_vec_dimension(conn: sqlite3.Connection) -> bool:
     treats everything as missing. Returns True when a rebuild happened.
     No-op (False) when sqlite-vec isn't loaded or the dimension already matches.
     """
-    row = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='vec_items'"
-    ).fetchone()
-    if row is None:
-        return False  # extension not loaded → table never created
-    import re
-
-    match = re.search(r"FLOAT\[(\d+)\]", row[0], re.IGNORECASE)
-    existing_dim = int(match.group(1)) if match else None
-    wanted = current_embedding_dim()
-    if existing_dim == wanted:
+    if not vec_dimension_changed(conn):
         return False
     conn.execute("DROP TABLE vec_items")
     conn.execute(
         f"CREATE VIRTUAL TABLE vec_items USING vec0("
-        f"transaction_id TEXT PRIMARY KEY, embedding FLOAT[{wanted}])"
+        f"transaction_id TEXT PRIMARY KEY, embedding FLOAT[{current_embedding_dim()}])"
     )
     conn.execute("DELETE FROM embedding_meta")
     conn.commit()
