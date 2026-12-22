@@ -163,10 +163,39 @@ describe('token layer wiring', () => {
   })
 
   it('uses Instrument Sans, self-hosted', () => {
-    expect(fonts['font-sans']).toMatch(/^"Instrument Sans Variable"/)
+    expect(fonts['font-sans']).toMatch(/^"FC Currency Signs", "Instrument Sans Variable"/)
     const main = fs.readFileSync(path.resolve(import.meta.dirname, '../main.jsx'), 'utf8')
     expect(main).toContain("import '@fontsource-variable/instrument-sans'")
-    expect(css + main).not.toMatch(/geist|fonts\.googleapis/i)
+    expect(css + main).not.toMatch(/@fontsource[\w-]*\/geist|fonts\.googleapis/i)
+  })
+
+  // Instrument Sans has no rupee or won: without a face of our own the system supplies one.
+  it('ships its own currency signs, and only signs, ahead of the text face', () => {
+    const faces = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)].map(m => m[0]).filter(f => f.includes('FC Currency Signs'))
+    const covered = new Set()
+    for (const face of faces) {
+      const file = face.match(/url\("\/(fonts\/[\w-]+\.woff2)"\)/)[1]
+      expect(fs.existsSync(path.resolve(import.meta.dirname, '../../public', file)), file).toBe(true)
+      for (const [, from, to] of face.match(/unicode-range:([^;]+);/)[1].matchAll(/U\+([0-9A-F]+)(?:-([0-9A-F]+))?/g)) {
+        for (let c = parseInt(from, 16); c <= parseInt(to ?? from, 16); c++) covered.add(c)
+      }
+    }
+    expect([...covered].every(c => c >= 0x20a0 && c <= 0x20c0), 'nothing but currency signs').toBe(true)
+    for (const sign of '₹€₩') expect(covered.has(sign.codePointAt(0)), sign).toBe(true)
+  })
+
+  it('hovers in the hover token, never the fill of a selected item or a secondary button', () => {
+    const src = path.resolve(import.meta.dirname, '..')
+    const offenders = fs.readdirSync(src, { recursive: true })
+      .filter(f => /\.jsx?$/.test(f) && !/\.test\./.test(f))
+      .flatMap(f => (fs.readFileSync(path.join(src, f), 'utf8').match(/(hover|focus):bg-(raised|active)/g) ?? []).map(m => `${f}: ${m}`))
+    expect(offenders).toEqual([])
+  })
+
+  // A pill's fill is the selected fill, so on a selected row raised becomes the ground.
+  it('keeps a pill or a cell visible on a selected row', () => {
+    const rule = block(css, ":is([aria-current='true'], [aria-selected='true'])")
+    expect(rule).toMatch(/--raised:\s*var\(--ground\)/)
   })
 
   it('rounds panels at 12px and controls at 8px', () => {
