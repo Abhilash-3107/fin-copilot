@@ -281,18 +281,15 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
         ]
 
     newest = conn.execute(f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params).fetchone()[0]
-    recurring = []
-    for item in recurring_charges(conn, newest, account_id, latest):
-        # Money Map says what each costs, to the cent: the last charge, not the rounded one.
-        charged = item.pop("last_amount")
-        recurring.append({
+    recurring = [
+        {
             **item,
-            "amount": charged,
-            "yearly": round(charged * 12, 2) if item["active"] and item["cadence"] == "monthly" else None,
+            "yearly": round(item["amount"] * 12, 2) if item["active"] and item["cadence"] == "monthly" else None,
             # An investment is a commitment but not spending, so no total of spending takes it.
             "spending": item["category"] not in OUT_EXCLUDED_CATEGORIES,
-        })
-    recurring.sort(key=lambda i: -i["amount"])
+        }
+        for item in recurring_charges(conn, newest, account_id, latest)
+    ]
     unusual = _unusual(complete, average, labels)
     return {
         "months": window,
