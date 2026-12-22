@@ -7,7 +7,7 @@ import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
 const hideWithButton = async (page) => {
-  await pressShellButton(page, 'Hide amounts', { back: true })
+  await pressShellButton(page, 'Hide amounts')
   await expect.poll(() => page.evaluate(() => localStorage.getItem('fc_privacy_hidden')), 'the choice is kept').toBe('1')
 }
 
@@ -222,9 +222,8 @@ test.describe('J6 privacy mode', () => {
       // Shown: the check sees the typed amount, so it can catch it hidden.
       expect((await moneyLeaks(page)).length, 'the range field with amounts shown').toBeGreaterThan(0)
     })
-    // By key, so the typed figure stays: in a narrow window the button is on More, another screen.
-    await page.evaluate(() => document.activeElement.blur()) // the key is not taken from a field
-    await page.keyboard.press('Shift+P')
+    // In a narrow window the button is in the More sheet, over the screen: what was typed stays.
+    await hideWithButton(page)
     await withFilters(page, async (where) => {
       const min = where.getByLabel('Minimum amount')
       await expectNoLeaks(page, 'the amount range')
@@ -239,6 +238,21 @@ test.describe('J6 privacy mode', () => {
     })
   })
 
+  test('hiding amounts leaves Check on the card the person had reached', async ({ page }) => {
+    await open(page, '/check')
+    const card = page.getByRole('group', { name: /^Payment (to|from) / })
+    for (let i = 0; i < 2; i++) {
+      const before = await card.getAttribute('aria-label')
+      await page.getByRole('button', { name: /^Next/ }).click()
+      await expect(card).not.toHaveAttribute('aria-label', before)
+    }
+    const reached = await card.getAttribute('aria-label')
+    await hideWithButton(page)
+    await expectNoLeaks(page, 'Check')
+    // A hidden amount reads differently in the name, so the payee and date are what is compared.
+    const who = (label) => label.replace(/[−+]?₹[\d,.]+|Amount hidden/g, '')
+    expect(who(await card.getAttribute('aria-label'))).toBe(who(reached))
+  })
 })
 
 test.describe('J6 privacy mode on a card the model sorted', () => {
