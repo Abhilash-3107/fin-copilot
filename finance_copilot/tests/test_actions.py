@@ -122,7 +122,7 @@ class TestRegistry:
             assert schema["type"] == "object" and "anyOf" not in schema
             assert schema["additionalProperties"] is False
             assert {"facts", "rows", "more", "link", "ref"} <= set(a.output_schema["properties"])
-            json.dumps([schema, a.output_schema])
+            assert '"title": "' not in json.dumps([schema, a.output_schema])
 
     def test_an_action_must_be_whole(self, monkeypatch):
         monkeypatch.setattr(registry, "_registry", {})

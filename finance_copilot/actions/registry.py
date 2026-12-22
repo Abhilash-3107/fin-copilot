@@ -62,11 +62,22 @@ class Action:
 
     @property
     def input_schema(self) -> dict[str, Any]:
-        return self.input_model.model_json_schema()
+        return _untitled(self.input_model.model_json_schema())
 
     @property
     def output_schema(self) -> dict[str, Any]:
-        return self.output_model.model_json_schema(mode="serialization")
+        return _untitled(self.output_model.model_json_schema(mode="serialization"))
+
+
+def _untitled(schema: Any) -> Any:
+    """The schema without the titles pydantic makes up from the names: a model pays for
+    every word of a tool definition and they say nothing new. A property that is itself
+    called "title" holds a schema, not text, and stays."""
+    if isinstance(schema, dict):
+        return {k: _untitled(v) for k, v in schema.items() if not (k == "title" and isinstance(v, str))}
+    if isinstance(schema, list):
+        return [_untitled(v) for v in schema]
+    return schema
 
 
 _registry: dict[str, Action] = {}
