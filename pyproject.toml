@@ -82,9 +82,12 @@ Changelog = "https://github.com/Abhilash-3107/fin-copilot/blob/main/CHANGELOG.md
 Issues = "https://github.com/Abhilash-3107/fin-copilot/issues"
 
 [dependency-groups]
-# httpx2: starlette.testclient deprecated plain httpx in favour of this fork
-# (3.11+ only; 3.10 falls back to httpx with a deprecation warning).
-dev = ["pytest>=8", "ruff>=0.6", "httpx2>=2.16; python_version >= '3.11'"]
+# What the test suite needs beyond the app itself. CI and the Release workflow install
+# this group beside the built wheel, so a test dependency is declared here once.
+# httpx2: starlette.testclient deprecated plain httpx in favour of this fork.
+# 2.14 is the last release for Python 3.10, so it is the lower bound.
+test = ["pytest>=8", "httpx2>=2.14"]
+dev = [{ include-group = "test" }, "ruff>=0.6"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["finance_copilot"]
