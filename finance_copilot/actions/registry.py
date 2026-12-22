@@ -1,0 +1,135 @@
+"""The action registry: every operation a front door (REST, chat, MCP) can offer, by name.
+
+An action is a class with an `Input` and an `Output` (pydantic models) and the methods its
+effect calls for, registered with @action:
+
+    @action(name="list_accounts", effect="read", summary="...")
+    class ListAccounts:
+        class Input(ActionInput): ...
+        Output = Result[Facts, Row]
+
+        @staticmethod
+        def run(conn, inp) -> Output: ...
+
+A caller needs three things: `actions()` to list them, `get_action(name)` for one (its
+`input_schema` is the tool definition a model reads), and `run(conn, name, input)`.
+
+A read has `run` and writes nothing. The effect "write" is reserved for the change sets
+built on top of this: such a class has `preview`, `apply` and `inverse` in place of `run`,
+the registry already refuses one that lacks any of them, and `run` never executes one, so
+nothing can change the ledger by being called as if it were a read.
+"""
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from finance_copilot.actions.errors import ActionError
+
+Effect = Literal["read", "write"]
+
+_METHODS: dict[str, tuple[str, ...]] = {
+    "read": ("run",),
+    "write": ("preview", "apply", "inverse"),
+}
+
+
+class ActionInput(BaseModel):
+    """Base of every action's Input. An argument that does not exist is refused: a
+    misspelt filter that was ignored would answer a wider question with total confidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    summary: str
+    effect: Effect
+    handler: type
+
+    @property
+    def input_model(self) -> type[BaseModel]:
+        return self.handler.Input
+
+    @property
+    def output_model(self) -> type[BaseModel]:
+        return self.handler.Output
+
+    @property
+    def input_schema(self) -> dict[str, Any]:
+        return self.input_model.model_json_schema()
+
+    @property
+    def output_schema(self) -> dict[str, Any]:
+        return self.output_model.model_json_schema(mode="serialization")
+
+
+_registry: dict[str, Action] = {}
+
+
+def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]:
+    """Register the decorated class as the action `name`."""
+
+    def register(handler: type) -> type:
+        if name in _registry:
+            raise ValueError(f"action {name!r} is already registered")
+        for model in ("Input", "Output"):
+            found = getattr(handler, model, None)
+            if not (isinstance(found, type) and issubclass(found, BaseModel)):
+                raise TypeError(f"action {name!r} needs a pydantic {model}")
+        for method in _METHODS[effect]:
+            if not callable(getattr(handler, method, None)):
+                raise TypeError(f"action {name!r} ({effect}) needs {method}()")
+        _registry[name] = Action(name=name, summary=summary, effect=effect, handler=handler)
+        return handler
+
+    return register
+
+
+def actions() -> list[Action]:
+    """Every registered action, by name."""
+    return [_registry[name] for name in sorted(_registry)]
+
+
+def get_action(name: str) -> Action:
+    try:
+        return _registry[name]
+    except KeyError:
+        raise ActionError("unknown_action", f"There is no action called {name!r}.") from None
+
+
+def parse_input(found: Action, data: BaseModel | dict | None) -> BaseModel:
+    """`data` as the action's Input, or an ActionError naming each argument that is wrong."""
+    if isinstance(data, found.input_model):
+        return data
+    try:
+        return found.input_model.model_validate(data or {})
+    except ValidationError as e:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in err['loc']) or 'input'}: {err['msg'].removeprefix('Value error, ')}"
+            for err in e.errors()
+        )
+        raise ActionError("invalid_input", problems) from None
+
+
+def run(conn: sqlite3.Connection, name: str, data: BaseModel | dict | None = None) -> BaseModel:
+    """Run a read action and return its Output. Raises ActionError.
+
+    The whole read sees one state of the ledger: a write that lands between the totals and
+    the rows would otherwise make them disagree."""
+    found = get_action(name)
+    if found.effect != "read":
+        raise TypeError(f"{name} changes the ledger, so it cannot be run as a read")
+    inp = parse_input(found, data)
+    if conn.in_transaction:
+        return found.handler.run(conn, inp)
+    conn.execute("BEGIN")
+    try:
+        return found.handler.run(conn, inp)
+    finally:
+        conn.rollback()
