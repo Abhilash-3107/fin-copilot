@@ -142,6 +142,8 @@ test.describe('J11 close a month', () => {
     // Close it again: a new snapshot, and the history has all three events.
     await open(page, `/month/${MONTH}`)
     await closeFromTheTitle(page)
+    // Kept reads the same before and after, so only the title says the close has landed.
+    await expect(page.getByRole('heading', { level: 1, name: /October 2026.*Closed \d+ \w+/ })).toBeVisible()
     expect(await figureNear(page, 'Kept')).toBe(keptBefore)
     expect((await app.api.get(`/months/${MONTH}`)).events.map((e) => e.event)).toEqual(['close', 'reopen', 'close'])
     await open(page, `/month/${MONTH}/summary`)
