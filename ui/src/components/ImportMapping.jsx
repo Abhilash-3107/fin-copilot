@@ -4,6 +4,7 @@ import { api } from '../lib/api.js'
 import { errorReason } from '../lib/errors.js'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import Amount, { maskRupees } from './Amount.jsx'
+import { Button, DataTable, Field, Input, Select } from './ui'
 
 // The one question a spreadsheet statement may ask: which column is which, and
 // which account the file is from. Shown on the file's own row. The server holds
@@ -76,40 +77,31 @@ function Message({ children }) {
 }
 
 // What the file would be read as with the chosen columns, or why it cannot be.
+const PREVIEW_COLUMNS = [
+  { key: 'date', header: 'Date', className: 'whitespace-nowrap', cell: r => dayjs(r.date).format('D MMM YYYY') },
+  { key: 'description', header: 'Description', stackRole: 'title', className: 'max-w-88 truncate', cell: r => <Description text={r.description} /> },
+  { key: 'amount', header: 'Amount', align: 'right', stackRole: 'amount', className: 'whitespace-nowrap', cell: r => <Amount value={r.amount} debitCredit={r.direction} /> },
+  {
+    key: 'balance',
+    header: 'Balance',
+    align: 'right',
+    className: 'whitespace-nowrap text-muted',
+    cell: r => (r.balance == null ? '-' : <Amount value={r.balance} />),
+  },
+]
+
 function ParsedPreview({ state, caption = 'How the first rows read with these choices' }) {
   if (state.loading && !state.rows.length && !state.error) {
-    return <p className="text-xs text-[#94a3b8]">Reading the first rows…</p>
+    return <p className="text-xs text-muted">Reading the first rows…</p>
   }
   if (state.error) {
-    return <p role="alert" className="text-xs text-[#fca5a5]"><Message>{state.error}</Message></p>
+    return <p role="alert" className="text-sm text-negative"><Message>{state.error}</Message></p>
   }
   return (
-    <div className="overflow-x-auto" aria-busy={state.loading}>
-      <table className="w-full text-xs">
-        <caption className="text-left text-[#94a3b8] pb-1">{caption}</caption>
-        <thead>
-          <tr className="text-[#94a3b8] text-left">
-            <th className="font-medium pr-3 pb-1">Date</th>
-            <th className="font-medium pr-3 pb-1">Description</th>
-            <th className="font-medium pr-3 pb-1 text-right">Amount</th>
-            <th className="font-medium pb-1 text-right">Balance</th>
-          </tr>
-        </thead>
-        <tbody>
-          {state.rows.map((r, i) => (
-            <tr key={i} className="text-[#e2e8f0]">
-              <td className="pr-3 py-0.5 whitespace-nowrap">{dayjs(r.date).format('D MMM YYYY')}</td>
-              <td className="pr-3 py-0.5 max-w-[22rem] truncate"><Description text={r.description} /></td>
-              <td className="pr-3 py-0.5 text-right whitespace-nowrap">
-                <Amount value={r.amount} debitCredit={r.direction} />
-              </td>
-              <td className="py-0.5 text-right whitespace-nowrap text-[#94a3b8]">
-                {r.balance == null ? '-' : <Amount value={r.balance} />}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div aria-busy={state.loading}>
+      {/* The table's own caption is for a screen reader; this is the same words, for the eye. */}
+      <p aria-hidden="true" className="mb-1 text-xs text-muted">{caption}</p>
+      <DataTable caption={caption} columns={PREVIEW_COLUMNS} rows={state.rows.map((r, i) => ({ ...r, position: i }))} rowKey={r => r.position} stackBelow />
     </div>
   )
 }
@@ -119,7 +111,6 @@ function ParsedPreview({ state, caption = 'How the first rows read with these ch
 // it is another account (an existing one, or a new one with a name), or leave it
 // out. Focus starts on the safe action.
 function OverlapNotice({ ask, onSubmit, onCancel }) {
-  const id = useId()
   const leaveRef = useRef(null)
   const anotherRef = useRef(null)
   const choiceRef = useRef(null)
@@ -142,10 +133,9 @@ function OverlapNotice({ ask, onSubmit, onCancel }) {
     // Back to the button that opened it: focus never falls to the page.
     requestAnimationFrame(() => anotherRef.current?.focus())
   }
-  const button = 'px-3 py-1.5 rounded-md text-sm'
   return (
     <div
-      className="mt-2 rounded-lg border border-[#451a03] bg-[#1c1208] p-3 space-y-2"
+      className="mt-2 space-y-3 rounded-panel border border-warning bg-surface p-3 sm:p-4"
       onKeyDown={e => {
         if (e.key !== 'Escape') return
         e.stopPropagation()
@@ -153,69 +143,38 @@ function OverlapNotice({ ask, onSubmit, onCancel }) {
         else onCancel()
       }}
     >
-      <p role="alert" className="text-sm text-[#fdba74]"><Message>{ask.detail}</Message></p>
+      <p role="alert" className="text-sm text-ink"><Message>{ask.detail}</Message></p>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => onSubmit({ confirm_overlap: true })}
-          className={`${button} bg-[#4f46e5] font-medium text-white hover:opacity-90`}
-        >
-          Add it anyway
-        </button>
-        <button
-          ref={anotherRef}
-          type="button"
-          aria-expanded={choosing}
-          onClick={() => setChoosing(true)}
-          className={`${button} bg-[#1e2235] text-[#e2e8f0] hover:opacity-90`}
-        >
+        <Button onClick={() => onSubmit({ confirm_overlap: true })}>Add it anyway</Button>
+        <Button ref={anotherRef} aria-expanded={choosing} onClick={() => setChoosing(true)}>
           This is another account
-        </button>
-        <button
-          ref={leaveRef}
-          type="button"
-          onClick={onCancel}
-          className={`${button} bg-[#1e2235] text-[#94a3b8] hover:text-[#e2e8f0]`}
-        >
-          Leave it out
-        </button>
+        </Button>
+        <Button ref={leaveRef} onClick={onCancel}>Leave it out</Button>
       </div>
       {choosing && (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={`${id}-account`} className="text-xs text-[#94a3b8]">Account</label>
-          <select
-            id={`${id}-account`}
-            ref={choiceRef}
-            value={account}
-            onChange={e => setAccount(e.target.value)}
-            className="bg-[#1e2235] border border-[#2d3148] focus:border-[#6366f1] text-[#e2e8f0] px-2 py-1 rounded text-sm focus:outline-none"
-          >
-            <option value="" disabled>Choose an account</option>
-            {others.map(a => <option key={a.id} value={a.id}>{a.account_label}</option>)}
-            <option value={NEW_ACCOUNT}>A new account</option>
-          </select>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Account" className="w-64 max-w-full">
+            <Select ref={choiceRef} value={account} onChange={e => setAccount(e.target.value)}>
+              <option value="" disabled>Choose an account</option>
+              {others.map(a => <option key={a.id} value={a.id}>{a.account_label}</option>)}
+              <option value={NEW_ACCOUNT}>A new account</option>
+            </Select>
+          </Field>
           {account === NEW_ACCOUNT && (
-            <input
-              ref={nameRef}
-              aria-label="Name for the new account"
-              placeholder="Name, for example Savings"
-              value={newName}
-              maxLength={60}
-              onChange={e => setNewName(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing && !e.repeat) submitAccount() }
-              }}
-              className="bg-[#1e2235] border border-[#2d3148] focus:border-[#6366f1] text-[#e2e8f0] px-2 py-1 rounded text-sm focus:outline-none w-64 placeholder:text-[#94a3b8]"
-            />
+            <Field label="Name for the new account" className="w-64 max-w-full">
+              <Input
+                ref={nameRef}
+                placeholder="Name, for example Savings"
+                value={newName}
+                maxLength={60}
+                onChange={e => setNewName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing && !e.repeat) submitAccount() }
+                }}
+              />
+            </Field>
           )}
-          <button
-            type="button"
-            onClick={submitAccount}
-            disabled={!ready}
-            className={`${button} bg-[#4f46e5] font-medium text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed`}
-          >
-            Add to this account
-          </button>
+          <Button variant="primary" onClick={submitAccount} disabled={!ready}>Add to this account</Button>
         </div>
       )}
     </div>
@@ -289,15 +248,15 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
     <div
       role="group"
       aria-labelledby={`${id}-title`}
-      className="mt-2 rounded-lg border border-[#2d3148] bg-[#0f1117] p-3 space-y-3"
+      className="mt-2 space-y-3 rounded-panel border border-border bg-surface p-3 sm:p-4"
       // A browser's open list takes its own Escape (it closes the list and the
       // page never sees the key), so an Escape that arrives here is the form's.
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel() } }}
     >
-      <p id={`${id}-title`} className="text-sm text-[#e2e8f0]">
+      <p id={`${id}-title`} className="text-sm font-medium text-ink">
         {asksMapping ? 'Check what each column is' : asksAccount ? 'Which account is this file from?' : 'Which way round are the dates?'}
       </p>
-      <p className="text-xs text-[#94a3b8]">
+      <p className="text-sm text-muted">
         {asksMapping
           ? "We couldn't tell the columns from the header. Choose what each one holds, and check the first rows read right. You are asked once: the next file with this header goes the same way."
           : asksAccount
@@ -308,34 +267,33 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
       <div className="overflow-x-auto">
         {/* Columns share the width, so the last select is never pushed off the edge;
             past seven columns the table keeps a readable minimum and scrolls. */}
-        <table className="text-xs w-full table-fixed" style={{ minWidth: `${ask.columns.length * MIN_COLUMN_REM}rem` }}>
+        <table className="w-full table-fixed text-xs" style={{ minWidth: `${ask.columns.length * MIN_COLUMN_REM}rem` }}>
           <thead>
             <tr>
               {ask.columns.map((c, i) => (
-                <th key={i} title={c} className="font-medium text-left text-[#94a3b8] pr-3 pb-1 align-bottom truncate">{c}</th>
+                <th key={i} title={c} className="truncate pb-1 pr-3 text-left align-bottom font-medium text-muted">{c}</th>
               ))}
             </tr>
             <tr>
               {ask.columns.map((c, i) => (
-                <th key={i} className="pr-3 pb-1.5 font-normal text-left">
-                  <select
+                <th key={i} className="pb-1.5 pr-3 text-left font-normal">
+                  <Select
                     ref={i === 0 ? firstControl : null}
                     aria-label={`What column ${c} holds`}
                     value={roles[i]}
                     onChange={e => setRoles(list => list.map((r, j) => (j === i ? e.target.value : r)))}
-                    className="w-full min-w-0 text-ellipsis bg-[#1e2235] border border-[#2d3148] focus:border-[#6366f1] text-[#e2e8f0] px-1.5 py-1 rounded text-xs focus:outline-none"
                   >
                     {ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
+                  </Select>
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {ask.preview.map((row, r) => (
-              <tr key={r} className="text-[#94a3b8]">
+              <tr key={r} className="text-muted">
                 {ask.columns.map((c, i) => (
-                  <td key={i} className="pr-3 py-0.5 truncate whitespace-nowrap">
+                  <td key={i} className="truncate whitespace-nowrap py-0.5 pr-3">
                     <RawCell text={row[i] ?? ''} role={roles[i]} />
                   </td>
                 ))}
@@ -345,23 +303,24 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
         </table>
       </div>
       {clash && (
-        <p role="alert" className="text-xs text-[#fca5a5]">
+        <p role="alert" className="text-sm text-negative">
           More than one column is set to {labelOf(clash)}. Each can be used once.
         </p>
       )}
 
       {preview.choices ? (
         <fieldset className="space-y-2">
-          <legend className="text-xs text-[#94a3b8] pb-1">Dates are</legend>
+          <legend className="pb-1 text-xs text-muted">Dates are</legend>
           {[['dmy', 'Day first (01/10 is 1 October)'], ['mdy', 'Month first (01/10 is 10 January)']].map(([value, label]) => (
             <div key={value} className="space-y-1">
-              <label className="flex items-center gap-2 text-sm text-[#e2e8f0]">
+              <label className="flex items-center gap-2 text-sm text-ink">
                 <input
                   type="radio"
                   name={`${id}-dates`}
                   value={value}
                   checked={dateOrder === value}
                   onChange={() => setDateOrder(value)}
+                  className="size-4 accent-primary"
                 />
                 {label}
               </label>
@@ -373,51 +332,36 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
         <ParsedPreview state={preview} />
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={`${id}-account`} className="text-xs text-[#94a3b8]">Account</label>
-        <select
-          id={`${id}-account`}
-          value={account}
-          onChange={e => setAccount(e.target.value)}
-          className="bg-[#1e2235] border border-[#2d3148] focus:border-[#6366f1] text-[#e2e8f0] px-2 py-1 rounded text-sm focus:outline-none"
-        >
-          {!noAccounts && <option value="" disabled>Choose an account</option>}
-          {ask.accounts.map(a => <option key={a.id} value={a.id}>{a.account_label}</option>)}
-          <option value={NEW_ACCOUNT}>A new account</option>
-        </select>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Account" className="w-64 max-w-full">
+          <Select value={account} onChange={e => setAccount(e.target.value)}>
+            {!noAccounts && <option value="" disabled>Choose an account</option>}
+            {ask.accounts.map(a => <option key={a.id} value={a.id}>{a.account_label}</option>)}
+            <option value={NEW_ACCOUNT}>A new account</option>
+          </Select>
+        </Field>
         {account === NEW_ACCOUNT && (
-          <input
-            aria-label="Name for the new account"
-            placeholder={ask.file_account_last4 ? `Name, for the account ending ${ask.file_account_last4}` : 'Name, for example Savings'}
-            value={newName}
-            maxLength={60}
-            onChange={e => setNewName(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing && !e.repeat) submit() }
-            }}
-            className="bg-[#1e2235] border border-[#2d3148] focus:border-[#6366f1] text-[#e2e8f0] px-2 py-1 rounded text-sm focus:outline-none w-64 placeholder:text-[#94a3b8]"
-          />
+          <Field label="Name for the new account" className="w-72 max-w-full">
+            <Input
+              placeholder={ask.file_account_last4 ? `Name, for the account ending ${ask.file_account_last4}` : 'Name, for example Savings'}
+              value={newName}
+              maxLength={60}
+              onChange={e => setNewName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing && !e.repeat) submit() }
+              }}
+            />
+          </Field>
         )}
       </div>
 
-      {error && <p role="alert" className="text-xs text-[#fca5a5]"><Message>{error}</Message></p>}
+      {error && <p role="alert" className="text-sm text-negative"><Message>{error}</Message></p>}
 
       <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!ready}
-          className="px-3 py-1.5 rounded-md bg-[#4f46e5] text-sm font-medium text-white hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-        >
+        <Button variant="primary" onClick={submit} disabled={!ready}>
           {busy ? 'Adding…' : 'Add this statement'}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="px-3 py-1.5 rounded-md bg-[#1e2235] text-sm text-[#94a3b8] hover:text-[#e2e8f0]"
-        >
-          Cancel
-        </button>
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
       </div>
     </div>
   )

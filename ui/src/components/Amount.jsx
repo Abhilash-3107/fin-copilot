@@ -15,6 +15,27 @@ export function formatRupees(amount, { decimals = 2, debitCredit } = {}) {
   return n < 0 ? `−₹${magnitude}` : `₹${magnitude}`
 }
 
+// A figure shortened for a chart axis or a tight tile: lakh and crore, the way it is
+// said in India. One decimal at most, no trailing zero: 150000 is ₹1.5L, 23000000 is
+// ₹2.3Cr, 12000 is ₹12k, 950 is ₹950. A figure that rounds up to the next unit (99,960
+// is almost a lakh) is written in that unit.
+const UNITS = [['k', 1e3], ['L', 1e5], ['Cr', 1e7]]
+export function formatRupeesCompact(amount) {
+  const n = Number(amount)
+  const sign = n < 0 ? '−' : ''
+  const abs = Math.abs(n)
+  let i = UNITS.length - 1
+  while (i >= 0 && abs < UNITS[i][1]) i--
+  if (i < 0) return `${sign}₹${Math.round(abs)}`
+  let scaled = Math.round((abs / UNITS[i][1]) * 10) / 10
+  // 100k is 1L and 100L is 1Cr.
+  if (scaled >= 100 && i < UNITS.length - 1) {
+    i++
+    scaled = Math.round((abs / UNITS[i][1]) * 10) / 10
+  }
+  return `${sign}₹${scaled}${UNITS[i][0]}`
+}
+
 // What a hidden figure becomes where it has to be a plain string (a toast, a
 // chart tooltip or tick) and cannot be blurred in place.
 export const HIDDEN_FIGURE = '••••'
@@ -38,16 +59,25 @@ function Masked({ text, label, className, style }) {
 }
 
 // Polarity belongs here so no screen can drift: money out is plain ink with a
-// minus (the colour of whatever it sits in), money in is green with a plus.
-// Red is for a change in the bad direction (Delta), never for a plain debit,
-// so callers do not pass a colour for a payment.
-const CREDIT_COLOUR = 'text-green-400'
+// minus (the colour of whatever it sits in), money in is the positive colour with
+// a plus. The negative colour is for a change in the bad direction (Stat, Delta),
+// never for a plain debit, so callers do not pass a colour for a payment.
+const TONE = {
+  positive: 'text-positive',
+  negative: 'text-negative',
+  muted: 'text-muted',
+}
 
-// Renders a rupee amount, honoring the global privacy mode.
-export default function Amount({ value, debitCredit, decimals = 2, className = '', style }) {
+// Renders a rupee amount, honoring the global privacy mode. Figures use tabular
+// numerals (.num), so a column of amounts lines up.
+// `tone` colours it: 'auto' (default) is positive for money in (debitCredit
+// 'credit') and the surrounding ink otherwise; 'neutral' never colours it;
+// 'positive', 'negative' and 'muted' say it outright.
+export default function Amount({ value, debitCredit, decimals = 2, tone = 'auto', className = '', style }) {
   const { hidden } = usePrivacy()
   const text = formatRupees(value, { decimals, debitCredit })
-  const classes = debitCredit === 'credit' ? `${CREDIT_COLOUR} ${className}`.trim() : className
+  const resolved = tone === 'auto' ? (debitCredit === 'credit' ? 'positive' : null) : TONE[tone] ? tone : null
+  const classes = ['num', resolved && TONE[resolved], className].filter(Boolean).join(' ')
 
   if (hidden) return <Masked text={text} label="Amount hidden" className={classes} style={style} />
   return <span className={classes} style={style}>{text}</span>
@@ -59,18 +89,20 @@ export default function Amount({ value, debitCredit, decimals = 2, className = '
 export function Percent({ value, className = '', style }) {
   const { hidden } = usePrivacy()
   const text = `${Math.round(value * 100)}%`
+  const classes = `num ${className}`.trim()
 
-  if (hidden) return <Masked text={text} label="Percentage hidden" className={className} style={style} />
-  return <span className={className} style={style}>{text}</span>
+  if (hidden) return <Masked text={text} label="Percentage hidden" className={classes} style={style} />
+  return <span className={classes} style={style}>{text}</span>
 }
 
 // Privacy-safe money strings for the places JSX cannot reach: toast messages,
 // chart tooltips and axis ticks. `money` takes formatRupees' arguments; `tick`
-// is the compact label for a chart axis.
+// is the thousands label for a chart axis, `compact` the lakh and crore one.
 export function useMoney() {
   const { hidden } = usePrivacy()
   return {
     money: (amount, options) => (hidden ? HIDDEN_FIGURE : formatRupees(amount, options)),
     tick: value => (hidden ? HIDDEN_FIGURE : `₹${Math.round(value / 1000)}k`),
+    compact: value => (hidden ? HIDDEN_FIGURE : formatRupeesCompact(value)),
   }
 }

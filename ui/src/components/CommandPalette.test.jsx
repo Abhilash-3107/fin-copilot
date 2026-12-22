@@ -12,6 +12,7 @@ vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class extends Error {}
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { LedgerProvider } from '../contexts/LedgerContext.jsx'
 import CommandPalette from './CommandPalette.jsx'
+import { Drawer } from './ui'
 
 function renderPalette() {
   return render(
@@ -297,5 +298,51 @@ describe('CommandPalette results', () => {
     await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/accounts'))
     await new Promise(r => setTimeout(r, 30))
     expect(screen.queryByText(/Kotak savings/)).not.toBeInTheDocument()
+  })
+})
+
+describe('CommandPalette over an open modal dialog', () => {
+  function Scene({ onClose = () => {} }) {
+    return (
+      <PrivacyProvider>
+        <MemoryRouter>
+          <Drawer open title="Annotate payment" onClose={onClose}>
+            <textarea aria-label="Note" />
+          </Drawer>
+          <CommandPalette />
+        </MemoryRouter>
+      </PrivacyProvider>
+    )
+  }
+
+  // A modal dialog makes everything outside it inert, so a palette drawn in the page would
+  // look open but take no key: the text would land in the drawer's note field.
+  it('is drawn inside the open dialog and takes the typed text', () => {
+    render(<Scene />)
+    const drawer = screen.getByRole('dialog', { name: 'Annotate payment' })
+    const note = screen.getByRole('textbox', { name: 'Note' })
+    note.focus()
+    fireEvent.keyDown(note, { key: 'k', metaKey: true })
+    const palette = screen.getByRole('dialog', { name: 'Search' })
+    expect(drawer).toContainElement(palette)
+    const input = screen.getByRole('combobox')
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: 'swig' } })
+    expect(input).toHaveValue('swig')
+    expect(note).toHaveValue('')
+  })
+
+  it('closes first on Escape, then the dialog on the next Escape, and hands focus back to the note field', () => {
+    const onClose = vi.fn()
+    render(<Scene onClose={onClose} />)
+    const note = screen.getByRole('textbox', { name: 'Note' })
+    note.focus()
+    fireEvent.keyDown(note, { key: 'k', metaKey: true })
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(note).toHaveFocus()
+    fireEvent.keyDown(note, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

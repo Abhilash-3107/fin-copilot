@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { api } from '../lib/api.js'
 import { reloadWithToast, useToast } from '../contexts/ToastContext.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
+import Button from './ui/Button.jsx'
 import { couldnt } from '../lib/errors.js'
 
-// The one way out of the sample ledger, used by the banner, the upload page and
-// Settings > Data. Asks first, removes only the sample rows, then reloads onto
-// the dashboard so no page keeps figures from the data that just went.
+// The one way out of the sample ledger, used by the banner and Settings > Data. Asks
+// first, removes only the sample rows, then reloads onto the dashboard so no page keeps
+// figures from the data that just went.
+// Without a className it is a kit button. A caller that draws it into its own strip (the
+// banner) passes the classes it wants and gets a bare button, so the two never fight.
 export default function RemoveSampleData({ className }) {
   const toast = useToast()
   const [asking, setAsking] = useState(false)
@@ -27,9 +30,15 @@ export default function RemoveSampleData({ className }) {
 
   return (
     <>
-      <button type="button" className={className} disabled={busy} onClick={() => setAsking(true)}>
-        {busy ? 'Removing…' : 'Remove sample data'}
-      </button>
+      {className ? (
+        <button type="button" className={className} disabled={busy} onClick={() => setAsking(true)}>
+          {busy ? 'Removing…' : 'Remove sample data'}
+        </button>
+      ) : (
+        <Button disabled={busy} onClick={() => setAsking(true)}>
+          {busy ? 'Removing…' : 'Remove sample data'}
+        </Button>
+      )}
       <ConfirmDialog
         open={asking}
         danger

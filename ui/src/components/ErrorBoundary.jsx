@@ -1,4 +1,6 @@
 import { Component } from 'react'
+import { AlertTriangle } from 'lucide-react'
+import { Button } from './ui'
 
 // A render-time exception anywhere below this boundary would otherwise unmount
 // the whole SPA to a blank screen. Catch it and show a recoverable message while
@@ -20,18 +22,13 @@ export default class ErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <div className="flex flex-col items-center justify-center h-full gap-4 px-6 text-center">
-          <div className="text-4xl">⚠️</div>
-          <h2 className="text-lg font-semibold text-[#e2e8f0]">Something broke on this page</h2>
-          <p className="text-sm text-[#94a3b8] max-w-md">
+        <div role="alert" className="flex h-full flex-col items-center justify-center gap-4 px-6 py-16 text-center">
+          <AlertTriangle size={28} aria-hidden="true" className="text-warning" />
+          <h1 className="text-2xl font-medium text-ink">Something broke on this page</h1>
+          <p className="max-w-md text-sm text-muted">
             {this.state.error.message || 'An unexpected error occurred while rendering.'}
           </p>
-          <button
-            onClick={() => window.location.reload()}
-            className="mt-1 text-sm text-[#94a3b8] hover:text-[#e2e8f0] border border-[#2d3148] px-4 py-2 rounded-lg transition-colors"
-          >
-            Reload
-          </button>
+          <Button onClick={() => window.location.reload()}>Reload</Button>
         </div>
       )
     }

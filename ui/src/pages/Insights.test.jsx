@@ -23,7 +23,7 @@ vi.mock('../contexts/ToastContext.jsx', () => {
 // tooltip and axis callbacks that chart.js would run on a canvas.
 const chart = vi.hoisted(() => ({ options: null }))
 vi.mock('react-chartjs-2', () => ({
-  Line: ({ options }) => {
+  Chart: ({ options }) => {
     chart.options = options
     return <div data-testid="balance-chart" />
   },
@@ -122,6 +122,33 @@ beforeEach(() => {
 })
 
 describe('Insights (Money Map)', () => {
+  it('names the page: one h1, the tab, and a heading for every block', async () => {
+    renderInsights()
+    await screen.findByText('Kept')
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(document.title).toBe('Money Map - Finance Copilot')
+    const names = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
+    expect(names).toEqual(expect.arrayContaining([
+      'Balance over time', 'What changed vs January', 'Where it went - February 2026',
+      'Recurring and subscriptions', 'Sent and received in February', 'Top payees - February 2026',
+    ]))
+  })
+
+  it('draws the balance as one image that says where it went, and lists the readings in a table', async () => {
+    renderInsights()
+    expect(await screen.findByRole('img', { name: /^Balance in Kotak ····1234 went from ₹71,000 on 31 Jan to ₹50,000 on 28 Feb/ })).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: /^Balance in Kotak/ })
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+  })
+
+  it('keeps the payee table a table, with its amount in every row', async () => {
+    renderInsights()
+    const table = await screen.findByRole('table', { name: 'Top payees - February 2026' })
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Payee', 'Total', 'Orders', 'Avg order'])
+    expect(within(table).getByRole('rowheader', { name: 'Zomato' })).toBeInTheDocument()
+    expect(within(table).getByText('₹4,470')).toBeInTheDocument()
+  })
+
   it('renders the cash-view verdict strip with the kept rate', async () => {
     renderInsights()
     expect(await screen.findByText('Kept')).toBeInTheDocument()
@@ -201,14 +228,17 @@ describe('Insights (Money Map)', () => {
 
   it('closes the breakdown on Out with the reconciling rows and a total', async () => {
     renderInsights()
-    const card = (await screen.findByText(/Where it went/)).closest('.overflow-hidden')
+    const card = await screen.findByRole('region', { name: /^Where it went/ })
     expect(within(card).getByText('Transfers and cash')).toBeInTheDocument()
     expect(within(card).getByText('Refunds and paybacks taken off the rows above')).toBeInTheDocument()
     expect(within(card).getByText('Other money out')).toBeInTheDocument()
-    const total = within(card).getByText('Total out').closest('div')
-    expect(total).toHaveTextContent('₹77,763')
-    // Rows (net) plus the reconciling rows are exactly the total.
-    const amounts = [...card.querySelectorAll('li > div > span.text-right.tabular-nums')]
+    const rows = within(card).getAllByRole('listitem')
+    expect(rows.at(-1)).toHaveTextContent('Total out')
+    expect(rows.at(-1)).toHaveTextContent('₹77,763')
+    // Rows (net) plus the reconciling rows are exactly the total. A row's own amount is the
+    // first figure standing alone in it; a delta or a note comes after.
+    const amounts = rows
+      .map(row => within(row).getAllByText(/^[−-]?₹[\d,]+$/)[0])
       .map(el => Number(el.textContent.replace(/[^\d]/g, '')))
     const total_ = amounts.pop()
     expect(amounts.reduce((a, b) => a + b, 0)).toBe(total_)
@@ -216,18 +246,19 @@ describe('Insights (Money Map)', () => {
 
   it('lists active monthly items under the header total, then the rest apart', async () => {
     renderInsights()
-    const title = await screen.findByText(/Recurring/)
-    const card = title.closest('.overflow-hidden')
-    expect(card.querySelector('thead')).toBeNull()
+    const card = await screen.findByRole('region', { name: 'Recurring and subscriptions' })
+    const title = within(card).getByRole('heading', { name: 'Recurring and subscriptions' })
     expect(title.parentElement).toHaveTextContent('₹8,000/mo across 1')
-    const rows = [...card.querySelectorAll('tbody tr')].map(tr => tr.textContent)
+    // Each group is its own table under its own heading, in the order a person reads them.
+    const rows = [...card.querySelectorAll('h3, tbody tr')].map(el => el.textContent)
     expect(rows[0]).toMatch(/INDmoney.*₹8,000/)
     expect(rows[1]).toMatch(/not in the monthly total/)
     expect(rows[2]).toMatch(/BESCOM.*₹2,260/)
     expect(rows[3]).toMatch(/Stopped/)
     expect(rows[4]).toMatch(/LinkedIn/)
+    expect(rows).toHaveLength(5)
     // The header is the sum of the monthly rows listed first.
-    expect(rows.filter(r => /Monthly/.test(r) && !/Stopped/.test(r)).length).toBe(2) // INDmoney + stopped LinkedIn
+    expect(within(card).getByRole('table', { name: 'Monthly charges' })).toHaveTextContent('INDmoney')
   })
 
   it('offers no All time and shows the latest month when the period is All time', async () => {
@@ -252,7 +283,7 @@ describe('Insights (Money Map)', () => {
   it('hides the In tile note amount in privacy mode', async () => {
     localStorage.setItem('fc_privacy_hidden', '1')
     renderInsights()
-    const note = (await screen.findByText(/in refunds and paybacks/)).closest('span.text-xs')
+    const note = await screen.findByText(/in refunds and paybacks/)
     expect(note.querySelector('[data-privacy-mask]')).toHaveTextContent('₹43,138')
   })
 

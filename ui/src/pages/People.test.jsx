@@ -119,6 +119,44 @@ describe('People', () => {
     expect(document.body.textContent).not.toContain('\u2014')
   })
 
+  it('names the page: one h1, the tab, a table with named columns', async () => {
+    renderPeople()
+    const table = await screen.findByRole('table', { name: 'People' })
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(document.title).toBe('People - Finance Copilot')
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual([
+      'Name', 'Sent and received, all time', 'Payments', 'Statement match', 'Relationship', 'Actions',
+    ])
+    expect(within(table).getByRole('rowheader', { name: 'Karabi' })).toBeInTheDocument()
+  })
+
+  it('reaches the match, the payments and delete from the keyboard, each with a name', async () => {
+    renderPeople()
+    await screen.findByText('Karabi')
+    expect(screen.getByRole('button', { name: 'Edit statement match for Karabi' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'View 3 payments for Karabi' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete Karabi' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Relationship for Karabi' })).toHaveValue('sister')
+  })
+
+  it('moves focus to the match field when editing starts, and Escape closes it without saving', async () => {
+    renderPeople()
+    await screen.findByText('Karabi')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit statement match for Karabi' }))
+    const field = await screen.findByRole('textbox', { name: 'Statement match for Karabi' })
+    await waitFor(() => expect(field).toHaveFocus())
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.queryByRole('textbox', { name: 'Statement match for Karabi' })).not.toBeInTheDocument()
+    expect(mockApi.patch).not.toHaveBeenCalled()
+  })
+
+  it('explains the columns in words under the table', async () => {
+    renderPeople()
+    await screen.findByText('Karabi')
+    expect(screen.getByText('What the columns mean')).toBeInTheDocument()
+    expect(screen.getByText(/It is not a group balance/)).toBeInTheDocument()
+  })
+
   it('counts people with the right plural', async () => {
     mockApi.get.mockResolvedValue([PEOPLE[0]])
     renderPeople()

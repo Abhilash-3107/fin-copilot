@@ -1,5 +1,6 @@
 import dayjs from 'dayjs'
 import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
+import { Select } from './ui'
 
 // The single month selector shared across Dashboard, Money Map and
 // Transactions. Whatever the user picks follows them between those pages.
@@ -11,7 +12,7 @@ import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
 // month the page is displaying) and `months` (every month the server reports,
 // ascending) so the options and the value come from the data itself, not from
 // statement metadata that can disagree with it.
-export default function PeriodPicker({ className = '', allowAll = true, shown, months: dataMonths }) {
+export default function PeriodPicker({ className = 'w-40 max-w-full', allowAll = true, shown, months: dataMonths }) {
   const { month, setMonth, months: ledgerMonths } = usePeriod()
   const months = dataMonths ? [...dataMonths].reverse() : ledgerMonths
   const chosen = month && month !== ALL_TIME ? month : null
@@ -22,16 +23,13 @@ export default function PeriodPicker({ className = '', allowAll = true, shown, m
   else value = months[0] ?? ''
 
   return (
-    <select
-      value={value}
-      onChange={e => setMonth(e.target.value)}
-      aria-label="Period"
-      className={`bg-[#13151f] border border-[#2d3148] text-[#e2e8f0] px-2.5 py-1.5 rounded-md text-sm focus:outline-none focus:border-[#6366f1] cursor-pointer ${className}`}
-    >
-      {allowAll && <option value={ALL_TIME}>All time</option>}
-      {months.map(m => (
-        <option key={m} value={m}>{dayjs(m).format('MMM YYYY')}</option>
-      ))}
-    </select>
+    <div className={className}>
+      <Select value={value} onChange={e => setMonth(e.target.value)} aria-label="Period">
+        {allowAll && <option value={ALL_TIME}>All time</option>}
+        {months.map(m => (
+          <option key={m} value={m}>{dayjs(m).format('MMM YYYY')}</option>
+        ))}
+      </Select>
+    </div>
   )
 }

@@ -1,0 +1,69 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import QueuePanel from './QueuePanel.jsx'
+
+const item = (id, payee, extra = {}) => ({
+  transaction_id: id, payee, txn_date: '2026-01-05', amount: 250, debit_credit: 'debit', raw_description: payee,
+  source: 'llm', confidence: 0.4, ...extra,
+})
+const ENTRIES = [
+  { item: item('a', 'Swiggy'), state: 'done' },
+  { item: item('b', 'Uber'), state: 'skipped' },
+  { item: item('c', 'Chai Wala'), state: 'waiting' },
+]
+
+const renderPanel = (props = {}) => render(
+  <PrivacyProvider><QueuePanel entries={ENTRIES} currentId="c" onJump={() => {}} {...props} /></PrivacyProvider>,
+)
+
+describe('QueuePanel', () => {
+  it('gives every date the same width, in tabular figures, so the column lines up', () => {
+    renderPanel()
+    const dates = screen.getAllByText(/^\d\d \w{3}$/)
+    expect(dates).toHaveLength(3)
+    for (const d of dates) expect(d).toHaveClass('num', 'w-14')
+  })
+
+  it('has one line per payment with its payee, date, amount and state in words', () => {
+    renderPanel()
+    const lines = screen.getAllByRole('button')
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toHaveTextContent('Sorted: Swiggy05 Jan−₹250.00')
+    expect(lines[1]).toHaveTextContent('Set aside: Uber')
+    expect(lines[2]).toHaveTextContent('Waiting: Chai Wala')
+  })
+
+  it('marks the payment on screen as current, and only that one', () => {
+    renderPanel({ currentId: 'b' })
+    const current = screen.getAllByRole('button').filter(b => b.getAttribute('aria-current') === 'true')
+    expect(current).toHaveLength(1)
+    expect(current[0]).toHaveTextContent('Uber')
+  })
+
+  it('jumps to a payment on click and on Enter', async () => {
+    const user = userEvent.setup()
+    const onJump = vi.fn()
+    renderPanel({ onJump })
+    await user.click(screen.getByRole('button', { name: /Swiggy/ }))
+    expect(onJump).toHaveBeenLastCalledWith('a')
+    screen.getByRole('button', { name: /Uber/ }).focus()
+    await user.keyboard('{Enter}')
+    expect(onJump).toHaveBeenLastCalledWith('b')
+  })
+
+  it('shows no source and no confidence', () => {
+    renderPanel()
+    expect(document.body).not.toHaveTextContent(/guess|history|%|llm/i)
+  })
+
+  it('keeps the current line in view when it changes', () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    const { rerender } = renderPanel({ currentId: 'a' })
+    rerender(<PrivacyProvider><QueuePanel entries={ENTRIES} currentId="c" onJump={() => {}} /></PrivacyProvider>)
+    expect(scroll).toHaveBeenCalledTimes(2)
+    delete Element.prototype.scrollIntoView
+  })
+})

@@ -5,7 +5,7 @@ import Amount from './Amount.jsx'
 // (`unsorted`), which are never called refunds. One component so Dashboard and
 // Money Map word them the same way, and the amounts go through Amount so
 // privacy mode hides them.
-export default function OtherInNote({ amount, unsorted, className = 'text-xs text-[#94a3b8]' }) {
+export default function OtherInNote({ amount, unsorted, className = 'text-xs text-muted' }) {
   const hasRefunds = amount > 0
   const hasUnsorted = unsorted > 0
   if (!hasRefunds && !hasUnsorted) return null

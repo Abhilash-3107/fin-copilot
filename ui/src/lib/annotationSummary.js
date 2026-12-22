@@ -4,9 +4,13 @@
 // logs, and "Test connection" in Settings is where a provider problem is explained.
 import { count } from './plural.js'
 
-export function annotationSummary(result) {
+// `devMode` is the only thing that adds which stage sorted how many: by rules, from history, by AI.
+// Without it the line says how many were sorted and how many wait for the user.
+export function annotationSummary(result, devMode = false) {
   const fromRules = (result.rule_matched ?? 0) + (result.learned_rule_annotated ?? 0)
   const fromHistory = (result.rag_direct_annotated ?? 0) + (result.rag_prompted_annotated ?? 0)
+
+  if (!devMode) return plainSummary(result, fromRules + fromHistory)
 
   if (result.ai_active === false) {
     // No LLM configured: rules + history are the whole run, and the
@@ -56,4 +60,22 @@ export function sortedText(sorted, needYou) {
 // Toast duration: errors stay up long enough to read.
 export function summaryDuration(summary) {
   return summary.type === 'error' ? 9000 : 5000
+}
+
+function plainSummary(result, fromRulesAndHistory) {
+  const sorted = fromRulesAndHistory + (result.llm_annotated ?? 0)
+  const waiting = (result.llm_failed ?? 0) + (result.low_confidence ?? 0)
+  if (result.ai_active !== false && result.llm_error) {
+    return {
+      type: 'error',
+      message: `Your AI model isn't answering. ${sorted} sorted, ${result.llm_failed ?? 0} left for the next run`,
+    }
+  }
+  const done = waiting > 0
+    ? `Sorted ${count(sorted, 'payment')}, ${waiting} waiting for you`
+    : `Sorted ${count(sorted, 'payment')}`
+  if (result.ai_active !== false && (result.embed_error || result.rag_prompted_error)) {
+    return { type: 'info', message: `${done}. Part of this run had less help from your earlier answers than usual.` }
+  }
+  return { type: 'success', message: done }
 }
