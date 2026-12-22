@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Sequence
 
+from finance_copilot.db.connection import fold
 from finance_copilot.db.queries.common import (
     UNCATEGORIZED,
     account_condition_sql,
@@ -288,9 +289,8 @@ def insert_transaction(conn: sqlite3.Connection, txn: Transaction) -> None:
     )
 
 
-def _escape_like(value: str) -> str:
-    """Escape LIKE wildcards so user input matches literally (ESCAPE '\\')."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+# The UPI note as stored (NULL when there is none, or the stored text is not JSON).
+_UPI_NOTE = "CASE WHEN json_valid(t.upi_meta) THEN json_extract(t.upi_meta, '$.note') END"
 
 
 def _parse_amount_query(q: str) -> float | None:
@@ -334,18 +334,16 @@ def _filter_conditions(
         conditions.append("a.id IS NULL")
 
     if q:
-        pattern = f"%{_escape_like(q.lower())}%"
+        # fold (db/connection.py) on both sides, so case is ignored in every script.
         clauses = [
-            "LOWER(t.raw_description) LIKE ? ESCAPE '\\'",
-            "LOWER(a.merchant) LIKE ? ESCAPE '\\'",
-            "(json_valid(t.upi_meta) AND LOWER(json_extract(t.upi_meta, '$.note')) LIKE ? ESCAPE '\\')",
-            # What the user wrote: the name of this payment or its payee, and its note.
-            "LOWER(t.display_name) LIKE ? ESCAPE '\\'",
-            "LOWER(t.user_note) LIKE ? ESCAPE '\\'",
-            "t.counterparty_key IN (SELECT counterparty_key FROM payee_names "
-            "WHERE LOWER(name) LIKE ? ESCAPE '\\')",
+            *(f"instr(fold({column}), ?) > 0" for column in (
+                "t.raw_description", "a.merchant", _UPI_NOTE,
+                # What the user wrote: the name of this payment, and its note.
+                "t.display_name", "t.user_note",
+            )),
+            "t.counterparty_key IN (SELECT counterparty_key FROM payee_names WHERE instr(fold(name), ?) > 0)",
         ]
-        params += [pattern] * 6
+        params += [fold(q)] * 6
         # A numeric query also matches on amount (exact or, for a whole-rupee
         # query, the rupee part), so "1200" finds the ₹1,200 transaction.
         amount = _parse_amount_query(q)
