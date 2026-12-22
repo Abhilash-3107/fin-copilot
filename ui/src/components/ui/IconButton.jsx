@@ -9,21 +9,21 @@ import { cx } from './cx.js'
  * Props
  * - icon: a lucide icon component.
  * - label: the accessible name, e.g. "Delete Priya".
- * - size: 'md' (36px square, default) or 'sm' (28px).
+ * - size: 'md' (44px square, default) or 'sm' (32px).
  * - variant: 'ghost' (default), 'danger' (turns red on hover, for delete) or
- *   'inverse' (for a control that sits on a primary-coloured surface, such as a toast).
+ *   'inverse' (for a control that sits on an ink-coloured surface, such as a toast).
  * - loading: as on Button; the icon becomes a spinner and clicks are ignored.
  *
  * On a touch screen the hit area grows to 44px through an invisible pseudo-element,
  * so the icon and its square do not change size and neighbours do not move. At `sm`
- * (28px) that area reaches 8px past each edge, so keep neighbouring controls at least 8px
+ * (32px) that area reaches 6px past each edge, so keep neighbouring controls at least 8px
  * apart or their touch areas overlap.
  */
-const SIZE = { md: 'size-9', sm: 'size-7' }
+const SIZE = { md: 'size-11', sm: 'size-8' }
 const VARIANT = {
   ghost: 'text-muted hover:bg-raised hover:text-ink',
   danger: 'text-muted hover:bg-raised hover:text-negative',
-  inverse: 'text-on-primary hover:bg-on-primary/15 focus-visible:outline-on-primary',
+  inverse: 'text-ground hover:bg-ground/15 focus-visible:outline-ground',
 }
 
 const IconButton = forwardRef(function IconButton(

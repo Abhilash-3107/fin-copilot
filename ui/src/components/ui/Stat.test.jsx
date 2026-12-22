@@ -75,7 +75,8 @@ describe('Stat', () => {
 
   it('draws its own panel unless it is bare', () => {
     const { container, rerender } = wrap(<Stat label="Kept" value="x" />)
-    expect(container.firstChild).toHaveClass('rounded-panel', 'border', 'bg-surface')
+    expect(container.firstChild).toHaveClass('rounded-panel', 'bg-surface')
+    expect(container.firstChild).not.toHaveClass('border')
     rerender(<PrivacyProvider><Stat label="Kept" value="x" bare /></PrivacyProvider>)
     const bare = container.firstChild
     expect(bare).not.toHaveClass('rounded-panel')
