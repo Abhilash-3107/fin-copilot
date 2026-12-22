@@ -139,6 +139,17 @@ def map_orphan_subcategory(conn: sqlite3.Connection, category_id: str, name: str
     target = conn.execute("SELECT name, parent_id FROM categories WHERE id = ?", (target_id,)).fetchone()
     if target is None or target["parent_id"] != category_id:
         raise CategoryError("Pick a subcategory of the same category")
+    from finance_copilot.db.queries.months import refuse_closed
+
+    refuse_closed(
+        conn,
+        [r[0] for r in conn.execute(
+            "SELECT DISTINCT substr(t.txn_date, 1, 7) FROM annotations a "
+            "JOIN transactions t ON t.id = a.transaction_id "
+            "WHERE a.category_id = ? AND a.subcategory = ? AND a.subcategory_id IS NULL", (category_id, name),
+        )],
+        action="move these payments",
+    )
     return conn.execute(
         "UPDATE annotations SET subcategory = ?, subcategory_id = ? "
         "WHERE category_id = ? AND subcategory = ? AND subcategory_id IS NULL",

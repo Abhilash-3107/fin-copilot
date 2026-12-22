@@ -11,7 +11,7 @@ import sqlite3
 
 import pytest
 import ulid
-from test_insights import seed_txn
+from test_insights import seed_txn, what_changed
 
 from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.insights import summarize_insights
@@ -251,7 +251,7 @@ class TestIdentities:
             assert (s["verdict"]["prev"] is not None) is has
             assert all((c["delta"] is not None) is has for c in s["categories"])
             if not has:
-                assert s["what_changed"] == []
+                assert what_changed(s) == []
 
 
 @pytest.mark.parametrize("seed", range(25))
@@ -420,7 +420,7 @@ class TestPeriodWindows:
         s = summarize_insights(conn, "2026-01")
         assert s["comparison"] is None
         assert s["verdict"]["prev"] is None
-        assert s["what_changed"] == []
+        assert what_changed(s) == []
         assert all(c["delta"] is None and c["prev_net"] is None for c in s["categories"])
 
     def test_a_first_statement_with_no_printed_period_starts_at_its_first_payment(self, conn):
@@ -449,7 +449,7 @@ class TestPeriodWindows:
         assert s["comparison"] is None
         assert s["comparison_note"] == [{"account_label": "Other statements", "reason": "has no statement for October"}]
         assert s["verdict"]["prev"] is None
-        assert s["what_changed"] == []
+        assert what_changed(s) == []
         assert all(c["delta"] is None for c in s["categories"])
 
     def test_what_changed_never_names_uncategorized(self, conn):
@@ -458,7 +458,7 @@ class TestPeriodWindows:
         seed_txn(conn, "2026-10-06", 9000, "debit")  # unsorted jump
         seed_txn(conn, "2026-10-07", 4000, "debit", category="Travel")
         s = summarize_insights(conn, "2026-10")
-        assert [c["category"] for c in s["what_changed"]] == ["Travel"]
+        assert [c["category"] for c in what_changed(s)] == ["Travel"]
         # The breakdown row still carries it, with its delta.
         assert any(c["category"] == "Uncategorized" for c in s["categories"])
 
@@ -545,29 +545,3 @@ class TestRecurringSummary:
         # Only Netflix and Spotify are active and monthly.
         assert s["recurring_summary"] == {"monthly_total": 649 + 119, "count": 2}
 
-
-class TestPeopleWindow:
-    def _person(self, conn, name):
-        conn.execute(
-            "INSERT INTO people (id, name, upi, relationship) VALUES (?, ?, ?, 'friend')",
-            (str(ulid.ULID()), name, name),
-        )
-
-    def test_only_transfers_in_the_month_count(self, conn):
-        self._person(conn, "neha")
-        self._person(conn, "rahul")
-        seed_txn(conn, "2026-10-13", 440, "debit", category="Transfers", merchant="neha")
-        seed_txn(conn, "2026-11-04", 3000, "debit", category="Transfers", merchant="rahul")
-        seed_txn(conn, "2026-11-09", 1000, "credit", category="Transfers", merchant="rahul")
-        s = summarize_insights(conn, "2026-11")
-        assert [p["name"] for p in s["people"]["items"]] == ["rahul"]
-        rahul = s["people"]["items"][0]
-        assert (rahul["sent"], rahul["received"], rahul["count"]) == (3000, 1000, 2)
-        octo = summarize_insights(conn, "2026-10")
-        assert [p["name"] for p in octo["people"]["items"]] == ["neha"]
-
-    def test_unmatched_is_windowed_too(self, conn):
-        seed_txn(conn, "2026-10-13", 440, "debit", category="Transfers", merchant="stranger")
-        seed_txn(conn, "2026-11-04", 3000, "debit", category="Transfers", merchant="other")
-        s = summarize_insights(conn, "2026-11")
-        assert s["people"]["unmatched"]["sent"] == 3000

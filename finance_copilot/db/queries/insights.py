@@ -62,7 +62,7 @@ They do not add up for
 - recurring charges: a charge is recurring when it repeats across months at one
   merchant, which is judged over the payments in view, so two accounts' halves of a
   pattern may each fall short and the whole may qualify (or the reverse);
-- top merchants: ranked and cut to eight in each view;
+- top merchants: ranked and cut to ten in each view;
 - what changed: the top three shifts of each view;
 - the balance line: always one account's, never a sum;
 - the period itself: a month is complete only when every counted account is.
@@ -76,7 +76,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from statistics import median
 
-from finance_copilot.db.queries.accounts import account_label, account_labels
+from finance_copilot.db.queries.accounts import account_labels
 from finance_copilot.db.queries.common import (
     ALL_ACCOUNTS,
     UNCATEGORIZED,
@@ -736,7 +736,9 @@ def _out_breakdown(
     return {"total": money_out, "extras": extras}
 
 
-def _recurring(conn: sqlite3.Connection, latest_date: str, account_id: str | None = None) -> list[dict]:
+def _recurring(
+    conn: sqlite3.Connection, latest_date: str, account_id: str | None = None, month: str | None = None
+) -> list[dict]:
     """Detect committed money: charges of the same amount from the same
     counterparty across months (SIPs, subscriptions, rent-like transfers).
 
@@ -746,6 +748,10 @@ def _recurring(conn: sqlite3.Connection, latest_date: str, account_id: str | Non
     charged more than ~1.5 times per active month are habitual spending at a
     fixed price point (canteens, metro fares), not commitments, and are dropped.
     With an account, only its payments are looked at and `latest_date` is its newest.
+
+    `month` adds what the month page marks: `paid_on`, the day this unit was paid in that
+    month (None while it is still to come), and `usual_day`, the day of the month it
+    usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th".
     """
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
@@ -804,6 +810,8 @@ def _recurring(conn: sqlite3.Connection, latest_date: str, account_id: str | Non
             "months_span": span,
             "cadence": "monthly" if gaps and 25 <= median(gaps) <= 35 else "irregular",
             "last_date": last_date,
+            "paid_on": next((d for d in dates if month and d[:7] == month), None),
+            "usual_day": int(median(int(d[8:10]) for d in dates)),
             "active": _days_between(last_date, latest_date) <= STOPPED_AFTER_DAYS,
         })
     items.sort(key=lambda i: -i["amount"])
@@ -822,85 +830,47 @@ def _days_between(earlier: str, later: str) -> int:
     return (d2 - d1).days
 
 
-def _people_ledger(
-    conn: sqlite3.Connection, settled_ids: set[str], start: str, end: str, account_id: str | None = None
-) -> dict:
-    """Net position per person over the Transfers dated in [start, end].
-
-    Transactions carry no person foreign key; the annotation pipeline labels
-    person payments as Transfers with the person's short name as merchant.
-    Match each Transfers row to a person by exact merchant name, then by the
-    person's name/UPI appearing in the counterparty or merchant string
-    (4+ characters, so short names like "ma" only match exactly).
-
-    Credits already consumed as spend offsets (a friend paying back their
-    share of a linked/grouped expense) are settlements of that expense, not
-    money the person gave the user, so they are excluded here. ATM
-    withdrawals live under Transfers in the taxonomy but are cash to self,
-    not money between people, so they are excluded too.
-    """
-    people = conn.execute("SELECT id, name, upi, relationship FROM people").fetchall()
+def _unexplained(conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None) -> dict:
+    """Debits in [start, end] that are not sorted (common.unsorted_sql)."""
     scope, scope_params = account_scope_sql(account_id)
-    rows = conn.execute(
+    row = conn.execute(
         f"""
-        SELECT t.id, t.amount, t.debit_credit, t.txn_date,
-               LOWER(COALESCE(t.counterparty_key, '')) AS cpk,
-               LOWER(COALESCE(a.merchant, '')) AS merchant
+        SELECT COUNT(*) AS n, COALESCE(SUM(t.amount), 0) AS total
         FROM transactions t
-        JOIN annotations a ON a.transaction_id = t.id
-        WHERE {effective_category_sql("a")} = 'Transfers'
-          AND COALESCE({effective_subcategory_sql("a")}, '') != 'ATM Withdrawal'
-          AND date(t.txn_date) BETWEEN ? AND ?{scope}
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE t.debit_credit = 'debit' AND date(t.txn_date) BETWEEN ? AND ?{scope}
+          AND {unsorted_sql("a")}
         """,
         (start, end, *scope_params),
+    ).fetchone()
+    return {"count": row["n"], "total": round(row["total"], 2)}
+
+
+def _daily_out(conn: sqlite3.Connection, windows: list[tuple[str | None, str, str]]) -> dict[int, float]:
+    """Out per day of the month over `windows`: the verdict's own definition of Out, cut by day."""
+    excluded = ",".join("?" for _ in OUT_EXCLUDED_CATEGORIES)
+    condition, condition_params = windows_condition_sql(windows)
+    rows = conn.execute(
+        f"""
+        SELECT day, SUM(amount) AS total FROM (
+          SELECT CAST(strftime('%d', t.txn_date) AS INTEGER) AS day, t.amount,
+                 {effective_category_sql("a")} AS cat
+          FROM transactions t
+          LEFT JOIN annotations a ON a.transaction_id = t.id
+          WHERE t.debit_credit = 'debit' AND {condition}
+        ) WHERE cat NOT IN ({excluded}) GROUP BY day
+        """,
+        (*condition_params, *OUT_EXCLUDED_CATEGORIES),
     ).fetchall()
-    rows = [r for r in rows if r["id"] not in settled_ids]
+    return {r["day"]: r["total"] for r in rows}
 
-    def match(row) -> str | None:
-        for p in people:
-            if row["merchant"] and row["merchant"] == p["name"].lower():
-                return p["id"]
-        for p in people:
-            for token in (p["name"], p["upi"]):
-                token = (token or "").lower()
-                if len(token) >= 4 and (token in row["cpk"] or token in row["merchant"]):
-                    return p["id"]
-        return None
 
-    stats = {p["id"]: {"sent": 0.0, "received": 0.0, "count": 0, "last_date": None} for p in people}
-    unmatched = {"sent": 0.0, "received": 0.0, "count": 0}
-    for row in rows:
-        person_id = match(row)
-        if person_id is None:
-            direction = "sent" if row["debit_credit"] == "debit" else "received"
-            unmatched[direction] += row["amount"]
-            unmatched["count"] += 1
-            continue
-        entry = stats[person_id]
-        entry["sent" if row["debit_credit"] == "debit" else "received"] += row["amount"]
-        entry["count"] += 1
-        if entry["last_date"] is None or row["txn_date"] > entry["last_date"]:
-            entry["last_date"] = row["txn_date"]
-
-    items = []
-    for p in people:
-        entry = stats[p["id"]]
-        if entry["count"] == 0:
-            continue
-        items.append({
-            "id": p["id"],
-            "name": p["name"],
-            "relationship": p["relationship"],
-            "sent": round(entry["sent"], 2),
-            "received": round(entry["received"], 2),
-            "net": round(entry["received"] - entry["sent"], 2),
-            "count": entry["count"],
-            "last_date": entry["last_date"],
-        })
-    items.sort(key=lambda i: -(abs(i["net"])))
-    for key in ("sent", "received"):
-        unmatched[key] = round(unmatched[key], 2)
-    return {"items": items, "unmatched": unmatched}
+def _cumulative(by_day: dict[int, float], days: int) -> list[float]:
+    total, series = 0.0, []
+    for day in range(1, days + 1):
+        total += by_day.get(day, 0.0)
+        series.append(round(total, 2))
+    return series
 
 
 def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None) -> list[dict]:
@@ -941,109 +911,50 @@ def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str |
         for entry in agg.values()
     ]
     items.sort(key=lambda i: -i["total"])
-    return items[:8]
+    return items[:10]
 
 
-def _balance_series(
-    conn: sqlite3.Connection, month: str, max_points: int = 240, account_id: str | None = None
+def _pace(
+    conn: sqlite3.Connection, month: str, period: dict, previous_windows: list | None, account_id: str | None
 ) -> dict:
-    """Running balance over the full history for a single account, one point per
-    day (last balance of the day), downsampled evenly if the history outgrows
-    max_points.
+    """Cumulative Out by day of the month against the previous month's, for the pace chart.
 
-    running_balance is a per-account chain: each statement continues its own
-    account's balance. Interleaving two real accounts by date produces a sawtooth
-    that represents neither, and a sum of accounts would be a line nobody holds, so the
-    series is always one account's: the selected one, or with all accounts the one with the
-    most balance-carrying rows in `month` (the month the page shows), and only when no
-    account has any in that month, the one with the most over the whole history. Which
-    statements belong to an account is decided once, at ingest (db/queries/accounts.py).
-
-    Returns {"account": <label or None>, "series": [{date, balance}, ...], "no_balances": bool}.
-    A selected account with no balances answers with its label and no points, so the page
-    can say which account has none. `no_balances` is true when the account drawn has no
-    balance at all (or, with no account drawn, when no statement carries one), so the page
-    can say the statements have none to chart rather than that nothing is imported.
-    """
-    if account_id:
-        chosen = conn.execute(
-            "SELECT id, name, bank_name, account_ref FROM accounts WHERE id = ?", (account_id,)
-        ).fetchone()
-    else:
-        busiest = """
-            SELECT a.id AS id, a.name AS name, a.bank_name AS bank_name,
-                   a.account_ref AS account_ref, COUNT(*) AS n
-            FROM transactions t
-            JOIN statements s ON s.id = t.statement_id
-            JOIN accounts a ON a.id = s.account_id
-            WHERE t.running_balance IS NOT NULL{in_month}
-            GROUP BY a.id
-            ORDER BY n DESC, a.id
-            LIMIT 1
-        """
-        chosen = conn.execute(
-            busiest.format(in_month=" AND strftime('%Y-%m', t.txn_date) = ?"), (month,)
-        ).fetchone() or conn.execute(busiest.format(in_month="")).fetchone()
-    if chosen is None:
-        return {"account": None, "series": [], "no_balances": True}
-    label = account_label(chosen["name"], chosen["bank_name"], chosen["account_ref"])
-
-    rows = conn.execute(
-        """
-        SELECT t.txn_date AS date, t.running_balance AS balance
-        FROM transactions t
-        JOIN statements s ON s.id = t.statement_id
-        WHERE t.running_balance IS NOT NULL AND s.account_id = ?
-        ORDER BY t.txn_date, t.rowid
-        """,
-        (chosen["id"],),
-    ).fetchall()
-    by_day: dict[str, float] = {}
-    for row in rows:
-        by_day[row["date"]] = row["balance"]
-    series = [{"date": d, "balance": b} for d, b in sorted(by_day.items())]
-    if len(series) > max_points:
-        step = -(-len(series) // max_points)
-        sampled = series[::step]
-        if sampled[-1]["date"] != series[-1]["date"]:
-            sampled.append(series[-1])
-        series = sampled
-
-    return {"account": label, "series": series, "no_balances": not series}
+    `current` runs from day 1 to `through`: the last day the statements cover, or the day of the
+    last payment of the month when that is later, so it always ends at the verdict's Out.
+    `previous` is built from the same windows as the strip's comparison (each account over the
+    days it is compared on), so the grey line ends where the strip's previous Went out does.
+    It is None whenever the strip has no comparison."""
+    scope = account_id or ALL_ACCOUNTS
+    _first, last = _month_bounds(month)
+    through = max(
+        int(period["covered_through"][8:10]) if period["covered_through"][:7] == month else 1,
+        1,
+    )
+    current_by_day = _daily_out(conn, [(scope, period["start"], period["end"])])
+    through = max([through, *current_by_day])
+    previous = None
+    if previous_windows:
+        days = max(int(end[8:10]) for _scope, _start, end in previous_windows)
+        previous = _cumulative(_daily_out(conn, previous_windows), days)
+    return {
+        "days": last.day,
+        "through": through,
+        "current": _cumulative(current_by_day, through),
+        "previous": previous,
+    }
 
 
-def _unexplained(conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None) -> dict:
-    """Debits in [start, end] that are not sorted (common.unsorted_sql)."""
-    scope, scope_params = account_scope_sql(account_id)
-    row = conn.execute(
-        f"""
-        SELECT COUNT(*) AS n, COALESCE(SUM(t.amount), 0) AS total
-        FROM transactions t
-        LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE t.debit_credit = 'debit' AND date(t.txn_date) BETWEEN ? AND ?{scope}
-          AND {unsorted_sql("a")}
-        """,
-        (start, end, *scope_params),
-    ).fetchone()
-    return {"count": row["n"], "total": round(row["total"], 2)}
-
-
-def _annotation_coverage(conn: sqlite3.Connection, month: str, account_id: str | None = None) -> dict:
-    """How much of the month the pipeline has touched. annotated == 0 with
-    transactions present means auto-annotation never ran for this month; the
-    dashboard uses that to hold back insights until the user starts it."""
-    scope, scope_params = account_scope_sql(account_id)
-    row = conn.execute(
-        f"""
-        SELECT COUNT(DISTINCT t.id) AS total,
-               COUNT(DISTINCT a.transaction_id) AS annotated
-        FROM transactions t
-        LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE strftime('%Y-%m', t.txn_date) = ?{scope}
-        """,
-        (month, *scope_params),
-    ).fetchone()
-    return {"total": row["total"], "annotated": row["annotated"]}
+def _kept_trend(conn: sqlite3.Connection, months: list[str], account_id: str | None) -> list[dict]:
+    """Kept in each month of the ledger (the verdict's own figure), oldest first."""
+    scope = account_id or ALL_ACCOUNTS
+    trend = []
+    for month in months:
+        first, last = _month_bounds(month)
+        verdict = _verdict(conn, [(scope, first.isoformat(), last.isoformat())])
+        # `partial`: the statements stop before the month does, so this Kept is a month so far.
+        partial = _period_windows(conn, month, account_id)[0]["partial"]
+        trend.append({"month": month, "kept": verdict["kept"], "money_in": verdict["money_in"], "partial": partial})
+    return trend
 
 
 def summarize_insights(
@@ -1065,7 +976,7 @@ def summarize_insights(
     start, end = period["start"], period["end"]
     whole = [(account_id or ALL_ACCOUNTS, start, end)]
 
-    cat_offsets, settled_ids = _spend_offsets(conn)
+    cat_offsets, _settled = _spend_offsets(conn)
 
     current = _categories_for_range(conn, whole, cat_offsets)
     # What the deltas measure: this month against the previous month's same days of the same
@@ -1091,33 +1002,17 @@ def summarize_insights(
     ]
     categories.sort(key=lambda c: -c["net"])
 
-    deltas = []
-    if previous is not None:
-        # Uncategorized is never a shift worth naming: the unsorted figure and
-        # its own breakdown row already cover it.
-        for name in (set(current) | set(previous)) - {UNCATEGORIZED}:
-            cur_net = current.get(name, {}).get("net", 0.0)
-            prev_net = previous.get(name, {}).get("net", 0.0)
-            delta = round(cur_net - prev_net, 2)
-            if abs(delta) >= 1:
-                deltas.append({
-                    "category": name, "delta": delta,
-                    "current": cur_net, "previous": prev_net,
-                })
-        deltas.sort(key=lambda d: -abs(d["delta"]))
-
     scope, scope_params = account_scope_sql(account_id)
     latest_date = conn.execute(
         f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params
     ).fetchone()[0]
     verdict = _verdict(conn, whole)
-    recurring = _recurring(conn, latest_date, account_id) if latest_date else []
+    recurring = _recurring(conn, latest_date, account_id, month) if latest_date else []
 
     return {
         "month": month,
         "prev_month": prev,
         "months": months,
-        "account": _account_ref(conn, account_id),
         "period": period,
         "comparison": comparison,
         "comparison_note": comparison_note,
@@ -1127,22 +1022,14 @@ def summarize_insights(
             # delta is the tile minus this.
             "prev": _verdict(conn, previous_windows) if previous_windows else None,
         },
-        "what_changed": deltas[:3],
         "categories": categories,
         "breakdown": _out_breakdown(conn, start, end, current, verdict["money_out"], account_id),
         "recurring": recurring,
         "recurring_summary": _recurring_summary(recurring),
-        "people": _people_ledger(conn, settled_ids, start, end, account_id),
         "merchants": _merchants(conn, start, end, account_id),
-        "balance": _balance_series(conn, month, account_id=account_id),
+        "pace": _pace(conn, month, period, previous_windows, account_id),
+        "kept_trend": _kept_trend(conn, months, account_id),
         "unexplained": _unexplained(conn, start, end, account_id),
-        "annotation": _annotation_coverage(conn, month, account_id),
     }
 
 
-def _account_ref(conn: sqlite3.Connection, account_id: str | None) -> dict | None:
-    """{id, label} of the account the figures are for, None for all accounts."""
-    if not account_id:
-        return None
-    label = account_labels(conn).get(account_id)
-    return {"id": account_id, "label": label} if label else None

@@ -33,9 +33,9 @@ snoozed = [{"transaction_id": row[0], "review_snoozed_at": row[1]} for row in co
 # The schema: migrations run, rows in the tables that hold what the user types
 # (None where the table does not exist yet), the columns that later migrations add
 # (a column the release does not have yet is simply not listed), and how many times
-# each sorting job has been started (migration 040; None before it exists).
+# each sorting job has been started (migration 040; None before it exists), and the triggers that lock a closed month.
 tables = {}
-for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts"):
+for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events"):
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
     tables[name] = conn.execute("SELECT COUNT(*) FROM " + name).fetchone()[0] if exists else None
 added = [
@@ -59,7 +59,12 @@ if "attempts" in columns("annotation_jobs"):
     attempts = [{"id": row[0], "attempts": row[1]} for row in conn.execute("SELECT id, attempts FROM annotation_jobs")]
 else:
     attempts = [{"id": row[0], "attempts": None} for row in conn.execute("SELECT id FROM annotation_jobs")]
+# The triggers that lock a closed month (migration 046): their names, sorted, none before it.
+locks = sorted(
+    row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'lock_closed_%'")
+)
 schema = {
+    "lockTriggers": locks,
     "appliedMigrations": sorted(row[0].removesuffix(".sql") for row in conn.execute("SELECT version FROM schema_migrations")),
     "tableRows": tables,
     "addedColumns": added,

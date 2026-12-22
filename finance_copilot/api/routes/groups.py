@@ -16,6 +16,7 @@ from finance_copilot.db.queries.groups import (
     empty_summary,
     find_group_by_name,
     get_group,
+    group_of_transaction,
     list_groups_for_transaction,
     list_members_for_group,
     remove_member,
@@ -23,6 +24,7 @@ from finance_copilot.db.queries.groups import (
     summarize_groups,
     update_member,
 )
+from finance_copilot.db.queries.months import closed_months, refuse_closed_payments
 from finance_copilot.db.queries.payee import with_payee
 
 router = APIRouter()
@@ -89,6 +91,10 @@ def get(group_id: str, conn: sqlite3.Connection = Depends(get_db)):
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
     group["members"] = with_payee(conn, list_members_for_group(conn, group_id))
+    closed = closed_months(conn)
+    for m in group["members"]:
+        # Its type and place in the group are frozen with the month; its tags are not.
+        m["locked"] = m["txn_date"][:7] in closed
     # Same rollup the list serves, so the open card's header refreshes from the
     # server after every membership change instead of keeping the list's copy.
     group["summary"] = summarize_groups(conn, [group_id]).get(group_id, empty_summary())
@@ -138,6 +144,13 @@ def remove(group_id: str, conn: sqlite3.Connection = Depends(get_db)):
 def add(group_id: str, body: MemberAdd, conn: sqlite3.Connection = Depends(get_db)):
     if not get_group(conn, group_id):
         raise HTTPException(status_code=404, detail="Group not found")
+    refuse_closed_payments(conn, [body.transaction_id], action="add it to a group")
+    other = group_of_transaction(conn, body.transaction_id, exclude_group_id=group_id)
+    if other:
+        raise HTTPException(
+            status_code=409,
+            detail=f"That payment is already in {other['name']}. Remove it there first.",
+        )
     add_member(conn, group_id, body.transaction_id, body.role, body.people or None, txn_type=body.txn_type)
     conn.commit()
     return {"group_id": group_id, "transaction_id": body.transaction_id, "role": body.role, "people": body.people, "txn_type": body.txn_type}
@@ -149,6 +162,8 @@ def patch_member(
 ):
     if not get_group(conn, group_id):
         raise HTTPException(status_code=404, detail="Group not found")
+    if body.txn_type is not None:
+        refuse_closed_payments(conn, [transaction_id], action="change this payment's type")
     update_member(conn, group_id, transaction_id, body.people, body.labels, body.txn_type, body.role)
     conn.commit()
     return {"group_id": group_id, "transaction_id": transaction_id, "people": body.people, "labels": body.labels, "txn_type": body.txn_type, "role": body.role}
@@ -158,6 +173,7 @@ def patch_member(
 def remove_member_route(
     group_id: str, transaction_id: str, conn: sqlite3.Connection = Depends(get_db)
 ):
+    refuse_closed_payments(conn, [transaction_id], action="take it out of the group")
     if not remove_member(conn, group_id, transaction_id):
         raise HTTPException(status_code=404, detail="Member not found")
     conn.commit()

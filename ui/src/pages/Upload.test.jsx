@@ -150,7 +150,7 @@ describe('Upload', () => {
     expect(screen.getByText('Matched by rules: 5')).toBeInTheDocument()
   })
 
-  it('counts a statement as sorted by what Teach Me is not waiting on', async () => {
+  it('counts a statement as sorted by what To sort is not waiting on', async () => {
     ledger.statements = [{ ...stmt, sorted_count: 6 }]
     renderUpload()
     expect(await screen.findByText(/Partial · 6\/10/)).toBeInTheDocument()
@@ -179,7 +179,7 @@ describe('Upload', () => {
 
   // The page lives under a HashRouter, so a plain href="/settings" opens the
   // dashboard; the links must go through the router and name the tab.
-  it('links to the AI & Model tab of Settings through the router', async () => {
+  it('links to the Model view of Settings through the router', async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, llm_annotated: 0, llm_failed: 3,
@@ -187,11 +187,11 @@ describe('Upload', () => {
     })
     renderUpload()
     fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
-    const link = await screen.findByRole('link', { name: /Settings › AI & Model/ })
-    expect(link.getAttribute('href')).toBe('#/settings?tab=ai')
+    const link = await screen.findByRole('link', { name: /Settings › Model/ })
+    expect(link.getAttribute('href')).toBe('#/settings/model')
   })
 
-  it('links to the AI & Model tab when AI is off', async () => {
+  it('links to the Model view when AI is off', async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, llm_annotated: 0, llm_failed: 3,
@@ -199,8 +199,8 @@ describe('Upload', () => {
     })
     renderUpload()
     fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
-    const link = await screen.findByRole('link', { name: /Settings › AI & Model/ })
-    expect(link.getAttribute('href')).toBe('#/settings?tab=ai')
+    const link = await screen.findByRole('link', { name: /Settings › Model/ })
+    expect(link.getAttribute('href')).toBe('#/settings/model')
   })
 
   it('tells you to remove sample data before adding a statement, and points at the bar', async () => {
@@ -283,7 +283,7 @@ describe('Upload', () => {
     expect(within(rows[1]).getByText('Partial · 4/10').className).toMatch(/text-warning/)
   })
 
-  it('has one primary action at a time: adding what is waiting, then the way on to Teach Me', async () => {
+  it('has one primary action at a time: adding what is waiting, then the way on to To sort', async () => {
     ledger.statements = ledgerRows(['s1', 8, 7])
     mockApi.upload.mockResolvedValue(uploaded('s1'))
     pollJob.mockResolvedValueOnce(SORTED)
@@ -293,7 +293,7 @@ describe('Upload', () => {
     expect(add.className).toMatch(/bg-primary/)
     fireEvent.click(add)
     const summary = (await screen.findByText(/^Finished:/)).closest('[role=status]')
-    const next = await within(summary).findByRole('link', { name: /Teach Me|See your payments/ })
+    const next = await within(summary).findByRole('link', { name: /Sort the rest|See your payments/ })
     expect(next.className).toMatch(/bg-primary/)
     expect(screen.queryByRole('button', { name: /^Add statement$/ })).not.toBeInTheDocument()
   })
@@ -667,7 +667,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 2 payments already there, so left out; your labels and notes on them were kept.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 2 payments already there, so left out; your categories and notes on them were kept.', 'info',
       ))
     })
 
@@ -680,7 +680,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out; your labels and notes on 1 of them were kept.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out; your categories and notes on 1 of them were kept.', 'info',
       ))
     })
 
@@ -693,7 +693,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        "Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out. 1 payment had a different label, note or transfer pair in this account, and the account's own was kept.", 'info',
+        "Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out. 1 payment had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
       ))
     })
 
@@ -706,7 +706,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        "Jul 2026 was not moved: all 8 payments in it were already in HDFC ··5678, so it was removed. 2 payments had a different label, note or transfer pair in this account, and the account's own was kept.", 'info',
+        "Jul 2026 was not moved: all 8 payments in it were already in HDFC ··5678, so it was removed. 2 payments had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
       ))
     })
 
@@ -751,7 +751,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Jul 2026 was not moved: the one payment in it was already in HDFC ··5678, so it was removed; your labels and notes on it were kept.', 'info',
+        'Jul 2026 was not moved: the one payment in it was already in HDFC ··5678, so it was removed; your categories and notes on it were kept.', 'info',
       ))
     })
 
@@ -988,7 +988,7 @@ describe('Upload', () => {
       expect(screen.getAllByText(/Balance checks out/)).toHaveLength(2)
       // One account of the whole drop, with the way on.
       expect(screen.getByRole('status')).toHaveTextContent('Finished: 15 sorted, 1 needs you')
-      expect(screen.getByRole('link', { name: /Teach Me/ }).getAttribute('href')).toBe('#/review')
+      expect(screen.getByRole('link', { name: /Sort the rest/ }).getAttribute('href')).toBe('#/sort')
     })
 
     it('keeps a drop in progress when more files are picked mid-drop', async () => {
@@ -1091,7 +1091,7 @@ describe('Upload', () => {
 
   describe('sorting starts by itself', () => {
     it('reports what the statements table says, not the job counters', async () => {
-      // The job counted 7 of 8 as decided, but by the review bar Teach Me uses
+      // The job counted 7 of 8 as decided, but by the review bar To sort uses
       // only 5 are sorted: the page must agree with the table and the queue.
       ledger.statements = ledgerRows(['s1', 8, 5])
       const { container } = renderUpload()
@@ -1120,7 +1120,7 @@ describe('Upload', () => {
 
       finish(SORTED)
       expect(await screen.findByText('7 sorted, 1 needs you')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Teach Me/ })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /Sort the rest/ })).toBeInTheDocument()
       // The table is reloaded so its Sorted column catches up.
       expect(mockApi.get.mock.calls.filter(([p]) => p === '/statements').length).toBeGreaterThan(1)
     })
@@ -1141,7 +1141,7 @@ describe('Upload', () => {
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText(/No model is connected/)).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › AI & Model/ }).getAttribute('href')).toBe('#/settings?tab=ai')
+      expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
     })
 
     it('says when the model stopped answering partway, with the way to Settings', async () => {
@@ -1151,7 +1151,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText(/Your AI model stopped answering/)).toBeInTheDocument()
       expect(screen.queryByText(/connection refused/)).not.toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › AI & Model/ }).getAttribute('href')).toBe('#/settings?tab=ai')
+      expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
     })
 
     it('reports a sorting job that failed, and keeps the statement', async () => {

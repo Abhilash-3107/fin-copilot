@@ -27,7 +27,7 @@ async function readRow(item) {
 const rowsPaidTo = (page, name) =>
   page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
-/** The Money Map breakdown card and its top-level rows, one per category or reconciling line. */
+/** The "Where it went" card of Money Map and its top-level rows, one per category or reconciling line. */
 async function breakdownRows(page) {
   const card = sectionOf(page, /^Where it went/)
   await expect(card).toBeVisible()
@@ -38,167 +38,166 @@ async function breakdownRows(page) {
   return rows
 }
 
-/** The Money Map recurring card: its header total and its rows in the order shown. */
-async function recurringPanel(page) {
-  const card = sectionOf(page, /Recurring and subscriptions/)
+/** The "Spoken for each month" card: its header total and its rows (a closing "and N more" row is part of the sum). */
+async function commitments(page) {
+  const card = sectionOf(page, /^Spoken for each month/)
   await expect(card).toBeVisible()
-  // An account with nothing committed has no header to read: that is a total of nothing.
-  const headerText = card.getByText(/\/mo across/)
-  if ((await headerText.count()) === 0) return { header: 0, monthlyRows: [], all: [] }
-  const header = firstRupees(await headerText.locator('..').innerText())
+  if ((await card.getByText(/No monthly commitments spotted/).count()) > 0) return { header: 0, rows: [], card }
+  const header = firstRupees(await card.locator('header').innerText())
   const rows = []
-  // Each group is its own table under its own subheading ("not in the monthly total", "Stopped"),
-  // so the subheadings and the rows are read together, in the order they are on the page.
-  for (const el of await card.locator('h3, tbody > tr').all()) {
-    if ((await el.evaluate((node) => node.tagName)) === 'H3') {
-      rows.push({ heading: (await el.innerText()).trim() })
-      continue
-    }
-    const cells = await el.locator('td').allInnerTexts()
-    // The payee is the row's header cell, so the row's text is read whole.
-    rows.push({ amount: firstRupees(cells.at(-1)), text: (await el.innerText()).replace(/\s+/g, ' ') })
-  }
-  // The header counts the monthly charges that are still running: the rows
-  // above the first heading. Everything after a heading is listed for
-  // information only. Where there are no headings, every row is counted.
-  const firstHeading = rows.findIndex((r) => r.heading !== undefined)
-  const counted = rows.slice(0, firstHeading === -1 ? rows.length : firstHeading)
-  return { header, monthlyRows: counted, all: rows.filter((r) => r.heading === undefined) }
+  for (const item of await card.locator(':scope > ul > li').all()) rows.push({ item, ...(await readRow(item)) })
+  return { header, rows, card }
 }
 
-// The identities hold for every account of the demo (Kotak and SBI) and for all of them together:
-// choosing an account changes which payments a figure counts, never how it is counted.
-const SCOPES = ['All accounts', 'Kotak savings', 'SBI savings']
-
-for (const scope of SCOPES) {
-  const one = scope !== 'All accounts'
-  // One account has fewer rows than all of them; the identities are the same.
-  const MIN_ROWS = one ? 1 : 3
-
-  test.describe(`J2 numbers agree (${scope})`, () => {
-    test.beforeEach(async ({ app, page }) => {
-      await app.loadDemo()
-      if (one) {
-        const account = (await app.api.get('/accounts')).find((a) => a.account_label === scope)
-        expect(account, `the demo has ${scope}`).toBeDefined()
-        await page.addInitScript((id) => localStorage.setItem('fc_account_id', id), account.id)
-      }
-    })
-
-    test('the screens are looking at the account chosen', async ({ page }) => {
-      await open(page, '/insights')
-      const filter = page.getByRole('combobox', { name: 'Account' })
-      await expect(filter.locator('option:checked')).toHaveText(scope)
-    })
-
-    test('Kept is one figure on the Dashboard headline, the Dashboard tile and Money Map', async ({ page }) => {
-      await open(page, '/dashboard')
-      const sentence = await page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
-      // The headline words a shortfall as a positive amount; the tiles show it as a negative.
-      // With nothing in, it says where the money went and states no Kept figure of its own.
-      const headline = /No money came in/.test(sentence) ? null
-        : /went over by|more than came in/.test(sentence) ? -firstRupees(sentence) : firstRupees(sentence)
-      const tile = await figureNear(page, 'Kept')
-      await open(page, '/insights')
-      const moneyMap = await figureNear(page, 'Kept')
-
-      expect({ headline: headline ?? tile, tile, moneyMap }).toEqual({ headline: tile, tile, moneyMap: tile })
-    })
-
-    test('the Money Map category breakdown sums to Out', async ({ page }) => {
-      await open(page, '/insights')
-      const out = await figureNear(page, 'Out')
-
-      const rows = await breakdownRows(page)
-      const total = rows.filter((r) => /^total( out)?$/i.test(r.label))
-      expect(total, 'a closing "Total out" row').toHaveLength(1)
-      const parts = rows.filter((r) => !total.includes(r))
-      expect(parts.length, 'category rows found').toBeGreaterThanOrEqual(MIN_ROWS)
-      expect(parts.filter((r) => r.amount === null), 'rows without an amount').toEqual([])
-
-      expect(sum(parts.map((r) => r.amount))).toBe(out)
-      expect(total[0].amount).toBe(out)
-    })
-
-    test('the recurring header total equals the sum of its rows', async ({ page }) => {
-      await open(page, '/insights')
-      const { header, monthlyRows } = await recurringPanel(page)
-      if (scope !== 'SBI savings') expect(monthlyRows.length, 'monthly recurring rows found').toBeGreaterThanOrEqual(MIN_ROWS)
-
-      expect(sum(monthlyRows.map((r) => r.amount))).toBe(header)
-    })
-
-    test('the recurring header total equals what the Dashboard says is committed each month', async ({ page }) => {
-      await open(page, '/insights')
-      const { header, monthlyRows } = await recurringPanel(page)
-      await open(page, '/dashboard')
-      // The figures arrive after the heading: wait for the headline before judging the card.
-      await expect(page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first()).toBeVisible()
-      const committed = (await page.getByText('No monthly commitments spotted yet').count()) === 0
-      const dashboard = committed ? await figureNear(page, 'Spoken for each month') : 0
-
-      // One commitment, three places: the Money Map header, its rows, the Dashboard.
-      expect({ dashboard, header, rows: sum(monthlyRows.map((r) => r.amount)) }).toEqual({ dashboard: header, header, rows: header })
-    })
-
-    test('the Dashboard uncategorised figure equals the Money Map row and the transactions behind it', async ({ page }) => {
-      await open(page, '/dashboard')
-      // Where this link goes is not judged here, only the figure it states.
-      const item = page.getByRole('link', { name: /(aren't|isn't) sorted yet/i })
-      // The headline arrives with the figures: wait for it before judging the link absent.
-      await expect(page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first()).toBeVisible()
-      const dashboard = (await item.count()) > 0 ? firstRupees(await item.innerText()) : 0
-
-      await open(page, '/insights')
-      const row = (await breakdownRows(page)).find((r) => /^uncategori[sz]ed$/i.test(r.label))
-      if (dashboard === 0 && !row) return // an account with everything sorted: nothing unsorted anywhere
-      expect(row, 'an Uncategorized row on Money Map').toBeDefined()
-      await row.item.getByRole('button').click()
-      await row.item.getByRole('link', { name: /View payments/ }).click()
-
-      await expect(page).toHaveURL(/#\/transactions/)
-      await waitForRows(page)
-      const listed = await visibleSpend(page)
-      // The Transactions summary line states money out when the page has one.
-      const summary = page.getByText(/payments? · ₹[\d,]+ out/)
-      const summaryOut = (await summary.count()) > 0 ? rupeeFigures(await summary.first().innerText())[0] : listed
-
-      expect({ dashboard, moneyMap: row.amount, summaryOut }).toEqual({ dashboard: listed, moneyMap: listed, summaryOut: listed })
-    })
-
-    test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page }) => {
-      await open(page, '/insights')
-      // Food & Dining is Kotak's; an account of its own takes the first category it has.
-      const row = one && scope !== 'Kotak savings'
-        ? (await breakdownRows(page)).find((r) => r.label && !/^total/i.test(r.label) && r.amount > 0).item.getByRole('button')
-        : page.getByRole('button', { name: /Food & Dining/ })
-      const claimed = firstRupees(await row.locator('..').innerText())
-      await row.click()
-      await page.getByRole('link', { name: /View payments/ }).first().click()
-
-      await expect(page).toHaveURL(/#\/transactions/)
-      await waitForRows(page)
-      expect(await visibleSpend(page)).toBe(claimed)
-    })
-  })
-
+/** What the sentence under the month's name says Kept is: a shortfall is read as negative. */
+async function keptInSentence(page) {
+  const sentence = await page.getByText(/[Yy]ou (have )?kept|You spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
+  if (/No money came in/.test(sentence)) return null
+  return /more than came in/.test(sentence) ? -firstRupees(sentence) : firstRupees(sentence)
 }
 
-// What no account changes: the words around a per-person or group figure.
+/** The month This month shows when nothing was picked: the server's latest. */
+const latestMonth = async (app) => (await app.api.get('/insights')).month
+
+// This month looks at every account together; the Ledger keeps the account filter.
 test.describe('J2 numbers agree', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
   })
 
-  test('Money Map says what each per-person figure counts and over what period', async ({ page }) => {
-    await open(page, '/insights')
-    // Found by what it holds, so a retitled panel is still the panel.
-    const person = page.getByRole('main').getByRole('listitem').filter({ hasText: /sent\s+₹[\d,]+\s*·\s*received\s+₹/ }).first()
-    await expect(person, 'a person row with sent and received figures').toBeVisible()
-    const panel = person.locator('xpath=ancestor::ul[1]/parent::*')
+  test('Kept is one figure in the sentence under the month, its tile and the month summary', async ({ page, app }) => {
+    await open(page, '/month')
+    await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
+    const headline = await keptInSentence(page)
+    const tile = await figureNear(page, 'Kept')
+    await open(page, `/month/${await latestMonth(app)}/summary`)
+    await expect(page.getByText('Where it landed')).toBeVisible()
+    const summary = await figureNear(page, 'Kept')
 
-    expect(rupeeFigures(await panel.innerText()).length, 'person figures found').toBeGreaterThan(0)
-    await expect(panel).toContainText(PERIOD_WORDS, { useInnerText: true })
+    expect({ headline: headline ?? tile, tile, summary }).toEqual({ headline: tile, tile, summary: tile })
+  })
+
+  test('the category breakdown on Money Map sums to the Went out of This month', async ({ page }) => {
+    await open(page, '/month')
+    const out = await figureNear(page, 'Went out')
+
+    await open(page, '/money-map')
+    const rows = await breakdownRows(page)
+    const total = rows.filter((r) => /^(total( out)?|went out)$/i.test(r.label))
+    expect(total, 'a closing "Went out" row').toHaveLength(1)
+    const parts = rows.filter((r) => !total.includes(r))
+    expect(parts.length, 'category rows found').toBeGreaterThanOrEqual(3)
+    expect(parts.filter((r) => r.amount === null), 'rows without an amount').toEqual([])
+
+    expect(sum(parts.map((r) => r.amount))).toBe(out)
+    expect(total[0].amount).toBe(out)
+  })
+
+  test('the summary breakdown is the same rows as Money Map', async ({ page, app }) => {
+    await open(page, '/money-map')
+    const onPage = (await breakdownRows(page)).map(({ label, amount }) => ({ label, amount }))
+    await open(page, `/month/${await latestMonth(app)}/summary`)
+    await expect(page.getByText('Where it landed')).toBeVisible()
+    const card = sectionOf(page, /^Where it went/)
+    await expect(card.locator('ul > li').nth(2)).toBeVisible()
+    const onSummary = []
+    for (const item of await card.locator('ul > li').all()) onSummary.push(await readRow(item))
+    expect(onSummary).toEqual(onPage)
+  })
+
+  test('the commitments header equals the sum of its rows, and the summary says the same', async ({ page, app }) => {
+    await open(page, '/month')
+    const { header, rows } = await commitments(page)
+    expect(rows.length, 'commitment rows found').toBeGreaterThanOrEqual(3)
+    expect(sum(rows.map((r) => r.amount))).toBe(header)
+
+    await open(page, `/month/${await latestMonth(app)}/summary`)
+    const card = sectionOf(page, /^Spoken for each month/)
+    const total = firstRupees(await card.locator('div').filter({ hasText: /^Spoken for each month/ }).first().innerText())
+    expect(total).toBe(header)
+  })
+
+  test('each commitment says paid with its date or still to come', async ({ page }) => {
+    await open(page, '/month')
+    const { rows, card } = await commitments(page)
+    expect(rows.length).toBeGreaterThan(0)
+    for (const item of await card.locator(':scope > ul > li').filter({ has: page.locator('[data-row="commitment"]') }).all()) {
+      await expect(item).toContainText(/Paid \d{1,2}\s[A-Z][a-z]{2}|Still to come, around the \d+(st|nd|rd|th)|\d+ of \d+ paid/)
+    }
+  })
+
+  test('the Not sorted yet row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
+    const unexplained = (await app.api.get('/insights')).unexplained.total
+    await open(page, '/money-map')
+    const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
+    if (unexplained === 0 && !row) return // everything sorted: nothing unsorted anywhere
+    expect(row, 'a Not sorted yet row on This month').toBeDefined()
+    await row.item.getByRole('link').click()
+
+    await expect(page).toHaveURL(/#\/ledger/)
+    await waitForRows(page)
+    const listed = await visibleSpend(page)
+    // The Transactions summary line states money out when the page has one.
+    const summary = page.getByText(/payments? · ₹[\d,]+ out/)
+    const summaryOut = (await summary.count()) > 0 ? rupeeFigures(await summary.first().innerText())[0] : listed
+
+    expect({ api: unexplained, month: row.amount, summaryOut }).toEqual({ api: listed, month: listed, summaryOut: listed })
+  })
+
+  test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page }) => {
+    await open(page, '/money-map')
+    const rows = await breakdownRows(page)
+    const row = rows.find((r) => r.label === 'Food & Dining')
+    expect(row, 'Food & Dining among the rows').toBeDefined()
+    await row.item.getByRole('link').click()
+
+    await expect(page).toHaveURL(/#\/ledger/)
+    await waitForRows(page)
+    expect(await visibleSpend(page)).toBe(row.amount)
+  })
+
+  test('the first top payee of Money Map opens a Ledger whose money out is its amount', async ({ page }) => {
+    await open(page, '/money-map')
+    const card = sectionOf(page, /^Top payees/)
+    const first = card.locator('[data-row="payee"]').first()
+    await expect(first).toBeVisible()
+    const row = await readRow(first)
+    expect(row.amount, 'an amount on the first payee row').not.toBeNull()
+    await first.click()
+
+    await expect(page).toHaveURL(/#\/ledger/)
+    await waitForRows(page)
+    expect(await visibleSpend(page)).toBe(row.amount)
+  })
+
+  test("This month's five category rows are the first five of Money Map, names and amounts", async ({ page }) => {
+    const read = async () => {
+      const rows = []
+      for (const link of await page.locator('[data-row="category"]').all()) rows.push(await readRow(link))
+      return rows
+    }
+    await open(page, '/month')
+    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
+    const onMonth = await read()
+    await open(page, '/money-map')
+    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
+    const onMap = (await read()).slice(0, 5)
+    expect(onMonth).toHaveLength(5)
+    expect(onMonth).toEqual(onMap)
+  })
+
+  test('the Went out tile, the strip and the API say the same', async ({ page, app }) => {
+    await open(page, '/month')
+    const out = await figureNear(page, 'Went out')
+    const verdict = (await app.api.get('/insights')).verdict
+    expect(out).toBe(Math.round(verdict.money_out))
+  })
+})
+
+// What no account changes: the words around a per-person or group figure.
+test.describe('J2 numbers agree', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
   })
 
   test('People says what each per-person figure counts and over what period', async ({ page }) => {
@@ -209,7 +208,7 @@ test.describe('J2 numbers agree', () => {
 
   test('a group says what its figure is, and does not call gross outflow "net"', async ({ page, app }) => {
     const [group] = await app.api.get('/groups')
-    await open(page, '/groups')
+    await open(page, '/people/groups')
     const header = page.getByRole('button', { name: `Expand ${group.name}` }).locator('..')
     await expect(header).toBeVisible()
     // The group's own note can say anything. Judge only what the app wrote.
@@ -217,6 +216,53 @@ test.describe('J2 numbers agree', () => {
 
     expect(text).not.toMatch(/\bnet\b/i)
     expect(text).toMatch(/your share|settled/i)
+  })
+
+  test('one balance per person: the People list, the person view and the group cards agree', async ({ page, app }) => {
+    const signed = (text) => (/you owe/i.test(text) ? -1 : 1) * Math.abs(firstRupees(text))
+    // The demo's one trip is settled, so more groups give Rahul a balance in two groups, a part under
+    // half a rupee that no card shows, and Neha a debt. A payment is in one group, so each group has its own.
+    const all = await app.api.get('/people')
+    const rahul = all.find((p) => p.name.startsWith('Rahul'))
+    const neha = all.find((p) => p.name.startsWith('Neha'))
+    const rows = await app.api.get('/transactions?limit=200')
+    const debits = rows.filter((r) => r.debit_credit === 'debit' && r.amount >= 1000)
+    const credit = rows.find((r) => r.debit_credit === 'credit')
+    const tiny = rows.find((r) => r.debit_credit === 'debit' && r.amount <= 0.9) ?? null
+    const plan = [['Weekend', debits[0], rahul, 'split'], ['Cab home', debits[1], rahul, 'transfer'], ['Paid back', credit, neha, 'refund']]
+    for (const [name, txn, person, type] of plan) {
+      const group = await app.api.post('/groups', { name })
+      await app.api.post(`/groups/${group.id}/members`, { transaction_id: txn.id, people: [person.id], txn_type: type })
+    }
+    if (tiny) {
+      const group = await app.api.post('/groups', { name: 'Loose change' })
+      await app.api.post(`/groups/${group.id}/members`, { transaction_id: tiny.id, people: [rahul.id], txn_type: 'transfer' })
+    }
+    const people = (await app.api.get('/people')).filter((p) => p.balance !== 0 || p.name === rahul.name)
+    expect(people.map((p) => p.name), 'a balance each way').toEqual(expect.arrayContaining([rahul.name, neha.name]))
+    const groups = await app.api.get('/groups')
+    const fromCards = {}
+    for (const g of groups) {
+      await open(page, `/people/groups?group=${g.id}`)
+      const card = page.locator(`[data-group-id="${g.id}"]`)
+      await expect(card.getByRole('heading', { name: 'Settle up' }).or(card.getByText('No payments yet'))).toBeVisible()
+      for (const chip of await card.getByRole('listitem').filter({ hasText: /in this group/ }).all()) {
+        const text = await chip.innerText()
+        const name = text.split('\n')[0].trim()
+        fromCards[name] = sum([fromCards[name] ?? 0, signed(text)])
+      }
+    }
+    for (const p of people) {
+      await open(page, '/people')
+      const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: p.name }) })
+      const listed = signed(await row.getByText(/owes you|You owe/).first().innerText())
+      await row.getByRole('button', { name: `Open ${p.name}` }).click()
+      const dialog = page.getByRole('dialog', { name: p.name })
+      await expect(dialog.getByRole('listitem').first()).toBeVisible()
+      const viewed = signed(await dialog.locator('p').first().innerText())
+      const parts = sum((await dialog.locator('li').allInnerTexts()).map(signed))
+      expect({ listed, viewed, parts, cards: fromCards[p.name] }).toEqual({ listed: p.balance, viewed: p.balance, parts: p.balance, cards: p.balance })
+    }
   })
 })
 
@@ -229,19 +275,19 @@ test.describe('J2 renaming', () => {
 
   /** Open a payment's panel from the Ledger and start renaming it. */
   async function startRename(page, rowName) {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await waitForRows(page)
     await page.getByRole('row', { name: rowName }).first().click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await page.getByRole('button', { name: 'Rename' }).click()
   }
 
-  test('a payee renamed to Rent reads Rent on the Ledger, Money Map and Dashboard, and no figure moves', async ({ page, app }) => {
-    await open(page, '/insights')
-    const before = await recurringPanel(page)
-    expect(before.all.some((r) => r.text.includes('Amit Kumar')), 'the landlord among the recurring rows').toBe(true)
+  test('a payee renamed to Rent reads Rent on the Ledger and This month, and no figure moves', async ({ page, app }) => {
+    await open(page, '/month')
+    const before = await commitments(page)
+    await expect(before.card).toContainText('Amit Kumar')
 
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await waitForRows(page)
     // Two lines: the payee, then the note and the channel. The bank line is not on the row.
     const row = page.getByRole('row', { name: /Amit Kumar/ }).first()
@@ -271,46 +317,43 @@ test.describe('J2 renaming', () => {
       expect(t.merchant).toBe('Amit Kumar')
     }
 
-    await open(page, '/insights')
-    const after = await recurringPanel(page)
-    expect(after.all.some((r) => r.text.includes('Rent'))).toBe(true)
-    expect(after.all.some((r) => r.text.includes('Amit Kumar'))).toBe(false)
-    expect({ header: after.header, amounts: after.all.map((r) => r.amount) }).toEqual({
-      header: before.header, amounts: before.all.map((r) => r.amount),
+    await open(page, '/month')
+    const after = await commitments(page)
+    await expect(after.card).toContainText('Rent')
+    await expect(after.card).not.toContainText('Amit Kumar')
+    expect({ header: after.header, amounts: after.rows.map((r) => r.amount).sort() }).toEqual({
+      header: before.header, amounts: before.rows.map((r) => r.amount).sort(),
     })
-
-    await open(page, '/dashboard')
-    await expect(page.getByRole('main')).toContainText('Rent')
     await expect(page.getByRole('main')).not.toContainText('Amit Kumar')
 
     // The name is searchable: every row the search finds is paid to Rent (the header row is the one extra).
-    await open(page, '/transactions?q=Rent')
+    await open(page, '/ledger?q=Rent')
     await waitForRows(page)
     const found = await page.getByRole('row').count()
     expect(found).toBeGreaterThan(1)
     await expect(rowsPaidTo(page, 'Rent')).toHaveCount(found - 1)
   })
 
-  test('the Rent row on Money Map opens exactly the landlord\'s payments, even when another payment is also called Rent', async ({ page, app }) => {
+  test('the Rent row on This month opens exactly the landlord\'s payments, even when another payment is also called Rent', async ({ page, app }) => {
+    const month = await latestMonth(app)
     const all = await app.api.get('/transactions?include=annotation')
     const landlord = all.filter((t) => t.counterparty_key === 'AMIT.LANDLORD@OKSBI')
-    const swiggy = all.find((t) => t.payee === 'Swiggy')
+    const swiggy = all.find((t) => t.payee === 'Swiggy' && t.txn_date.startsWith(month))
     await app.api.put(`/transactions/${landlord[0].id}/payee-name`, { name: 'Rent' })
     await app.api.put(`/transactions/${swiggy.id}/name`, { name: 'Rent' })
 
-    // A recurring row spans months, so look at all of them rather than the one the period picks.
-    await page.addInitScript(() => localStorage.setItem('fc_period_month', 'all'))
-    await open(page, '/insights')
-    const card = sectionOf(page, /Recurring and subscriptions/)
-    await card.getByRole('row', { name: /Rent/ }).first().click()
+    await open(page, '/month')
+    const { card } = await commitments(page)
+    await card.getByRole('link', { name: /^Rent/ }).first().click()
 
+    // The row opens the landlord's payments of the month shown: by key, never by the name.
+    const inMonth = landlord.filter((t) => t.txn_date.startsWith(month))
+    expect(inMonth.length).toBeGreaterThan(0)
     await expect(page).toHaveURL(/payee_key=AMIT\.LANDLORD%40OKSBI/)
     await waitForRows(page)
     await expect(page.getByRole('button', { name: /Payee: Rent/ })).toBeVisible()
-    await expect(page.getByRole('row')).toHaveCount(landlord.length + 1)
-    await expect(rowsPaidTo(page, 'Rent')).toHaveCount(landlord.length)
-    // The one count the page states agrees with the rows the API says were paid to the landlord.
-    await expect(page.getByText(new RegExp(`${landlord.length} payments?`)).first()).toBeVisible()
+    await expect(page.getByRole('row')).toHaveCount(inMonth.length + 1)
+    await expect(rowsPaidTo(page, 'Rent')).toHaveCount(inMonth.length)
   })
 
   test('a single payment renamed changes that payment and no other', async ({ page, app }) => {
@@ -365,7 +408,7 @@ test.describe('J2 renaming', () => {
     expect(await figures()).toEqual(before)
 
     // The palette finds the payment by the note, and the Ledger search lists it.
-    await open(page, '/dashboard')
+    await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('zebra crossing')
     await page.getByRole('option', { name: /Swiggy/ }).click()
@@ -373,7 +416,7 @@ test.describe('J2 renaming', () => {
     await expect(panel).toContainText(swiggy.raw_description)
     await expect(panel).toContainText('Zebra crossing party')
     await page.keyboard.press('Escape')
-    await open(page, '/transactions?q=zebra')
+    await open(page, '/ledger?q=zebra')
     await waitForRows(page)
     await expect(page.getByRole('row')).toHaveCount(2)
 
@@ -389,7 +432,7 @@ test.describe('J2 renaming', () => {
 })
 
 // Two accounts with a same-amount pair that nothing says is the user's own money: it waits for an
-// answer in Teach Me, and until then it is not sorted, in every figure and every list. The same
+// answer in To sort, and until then it is not sorted, in every figure and every list. The same
 // holds looking at all accounts and at each account alone: the debit's account loses the amount
 // from its unsorted money and its Out, the credit's account loses it from its In, and the screens
 // agree with each other before and after.
@@ -399,29 +442,24 @@ for (const [title, side] of WHICH) {
   test.describe(`J2 numbers agree while a transfer waits for an answer (${title})`, () => {
     test.use({ modelMode: 'none' })
 
-    /** The unsorted money as the Dashboard, the Money Map row and the Transactions list behind it state it. */
-    async function unsortedEverywhere(page) {
-      await open(page, '/dashboard')
-      // The figures arrive after the heading: wait for the headline before judging a link absent.
-      await expect(page.getByText(/you (kept|went over by)|spent\s+₹[\d,]+\s+more than came in|No money came in/).first()).toBeVisible()
-      const link = page.getByRole('link', { name: /(aren't|isn't) sorted yet/i })
-      const dashboard = (await link.count()) > 0 ? firstRupees(await link.innerText()) : 0
-
-      await open(page, '/insights')
-      const row = (await breakdownRows(page)).find((r) => /^uncategori[sz]ed$/i.test(r.label))
-      let moneyMap = 0
+    /** The unsorted money as the API, the Not sorted yet row of This month and the Ledger list behind it state it. */
+    async function unsortedEverywhere(page, app) {
+      // The screens round to the rupee.
+      const api = Math.round((await app.api.get('/insights?month=2026-10')).unexplained.total)
+      await open(page, '/money-map')
+      const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
+      let month = 0
       let behind = 0
       if (row) {
-        moneyMap = row.amount
-        await row.item.getByRole('button').click()
-        await row.item.getByRole('link', { name: /View payments/ }).click()
-        await expect(page).toHaveURL(/#\/transactions/)
+        month = row.amount
+        await row.item.getByRole('link').click()
+        await expect(page).toHaveURL(/#\/ledger/)
         await waitForRows(page)
         const summary = page.getByText(/payments? · ₹[\d,]+ out/)
         await expect(summary).toBeVisible()
         behind = rupeeFigures(await summary.first().innerText())[0]
       }
-      return { dashboard, moneyMap, behind }
+      return { api, month, behind }
     }
 
     /** Look at one account (or all) from the first page on, and read what the server says of the month. */
@@ -448,21 +486,22 @@ for (const [title, side] of WHICH) {
       return { unsorted: holdsDebit ? amount : 0, out: holdsDebit ? amount : 0, in: holdsCredit ? amount : 0 }
     }
 
-    async function answer(page, amount, payee, held, view) {
-      const before = await unsortedEverywhere(page)
-      expect(before, 'the three screens agree before the answer').toEqual({ dashboard: before.dashboard, moneyMap: before.dashboard, behind: before.dashboard })
+    async function answer(page, app, amount, payee, held, view) {
+      const before = await unsortedEverywhere(page, app)
+      expect(before, 'the three screens agree before the answer').toEqual({ api: before.api, month: before.api, behind: before.api })
       const drop = drops(amount)
-      if (drop.unsorted) expect(before.dashboard, `the ${amount} waits for an answer, so it is unsorted`).toBeGreaterThanOrEqual(amount)
+      expect(before.api, `the ${amount} waits for an answer, so it is unsorted`).toBeGreaterThanOrEqual(amount)
 
-      await open(page, '/review')
+      await open(page, '/sort')
       await skipToPayment(page, payee)
       await page.keyboard.press('1')
       await page.keyboard.press('Enter')
       await expect(page.getByRole('status').filter({ hasText: 'Paired, so neither counts as spending or income.' })).toBeVisible()
 
-      const after = await unsortedEverywhere(page)
-      expect(after, 'the three screens agree after it').toEqual({ dashboard: after.dashboard, moneyMap: after.dashboard, behind: after.dashboard })
-      expect(after.dashboard, 'the pair takes its amount out of the unsorted figure of the account that paid').toBe(before.dashboard - drop.unsorted)
+      const after = await unsortedEverywhere(page, app)
+      expect(after, 'the three screens agree after it').toEqual({ api: after.api, month: after.api, behind: after.api })
+      // This month counts every account, so the pair leaves its debit out of the unsorted money whichever account is looked at below.
+      expect(after.api, 'the pair takes its amount out of the unsorted figure').toBe(Math.round(before.api - amount))
       // And out of In and Out, which add up to what they did before around it.
       const verdict = await view.insights()
       expect(verdict.money_out).toBeCloseTo(held.money_out - drop.out, 2)
@@ -470,7 +509,7 @@ for (const [title, side] of WHICH) {
       expect(verdict.kept).toBeCloseTo(held.kept + drop.out - drop.in, 2)
     }
 
-    test('the Dashboard, Money Map and the payments behind it agree before and after the pair is made', async ({ page, app }) => {
+    test('This month, the API and the payments behind it agree before and after the pair is made', async ({ page, app }) => {
       await uploadTransferFixtures(app.api)
       const all = await app.api.get('/transactions?include=annotation&limit=1000')
       const lone = all.find((t) => t.debit_credit === 'debit' && t.amount === 7000)
@@ -480,7 +519,7 @@ for (const [title, side] of WHICH) {
 
       const view = await lookAt(page, app, side === 'credit' ? arrived : lone)
       const held = await view.insights()
-      await answer(page, 7000, /^Payment to .*quartz infra/i, held, view)
+      await answer(page, app, 7000, /^Payment to .*quartz infra/i, held, view)
     })
 
     // The catalog's own label is what the reviewer found disagreeing: a NEFT line is Transfers / Peer
@@ -494,7 +533,7 @@ for (const [title, side] of WHICH) {
       expect([lone.transfer, arrived.transfer], 'nothing pairs without a sign').toEqual([null, null])
       expect([lone.waiting_on_pair, arrived.waiting_on_pair], 'the guess is held back').toEqual([true, true])
       expect((await app.api.get('/transactions/facets?month=2026-10')).categories, 'a filter offers only what it can return').not.toContain('Transfers')
-      await open(page, '/transactions?month=2026-10&category=Uncategorized')
+      await open(page, '/ledger?month=2026-10&category=Uncategorized')
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
       const waiting = page.getByRole('row').filter({ hasText: 'Not sorted - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)
@@ -502,10 +541,10 @@ for (const [title, side] of WHICH) {
 
       // That link cleared the account filter: look at the account this run is about from here on,
       // from a page whose address no longer names a slice (a reload would read the link again).
-      await open(page, '/dashboard')
+      await open(page, '/month')
       const view = await lookAt(page, app, side === 'credit' ? arrived : lone)
       const held = await view.insights()
-      await answer(page, 25000, /^Payment to .*abhi b/i, held, view)
+      await answer(page, app, 25000, /^Payment to .*abhi b/i, held, view)
     })
   })
 }

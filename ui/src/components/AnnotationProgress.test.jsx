@@ -13,14 +13,14 @@ describe('AnnotationProgress', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
-  it('links the running-job card to the transactions page', () => {
+  it('links the running-job card to the ledger', () => {
     render(
       <MemoryRouter>
         <AnnotationProgress job={{ kind: 'annotate', status: 'running', processed: 40, total: 120 }} />
       </MemoryRouter>
     )
     const link = screen.getByRole('link', { name: /sorting your payments/i })
-    expect(link).toHaveAttribute('href', '/transactions')
+    expect(link).toHaveAttribute('href', '/ledger')
     expect(screen.getByText('40 of 120')).toBeInTheDocument()
   })
 
@@ -30,7 +30,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'reembed', status: 'running', processed: 544, total: 668 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings?tab=ai')
+    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings/model')
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
 
@@ -40,7 +40,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'model_download', status: 'running', processed: 1288490189, total: 2899102925 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings?tab=ai')
+    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings/model')
     expect(screen.getByText('1.2 GB of 2.7 GB')).toBeInTheDocument()
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })

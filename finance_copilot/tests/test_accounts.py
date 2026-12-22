@@ -851,15 +851,6 @@ class TestAccountRoutes:
         assert {a["id"] for a in client.get("/api/accounts").json()} == {k1.account_id}
         assert conn.execute("SELECT COUNT(*) FROM accounts WHERE id = ?", (h1.account_id,)).fetchone()[0] == 0
 
-    def test_the_balance_chart_names_the_account_it_draws(self, api):
-        client, conn = api
-        k1, _, _ = _two_accounts(conn)
-        client.patch(f"/api/accounts/{k1.account_id}", json={"name": "Kotak savings"})
-        # The account with the most balance rows in the month shown: Kotak in May, HDFC in June.
-        assert client.get("/api/insights", params={"month": "2026-05"}).json()["balance"]["account"] == "Kotak savings"
-        assert client.get("/api/insights", params={"month": "2026-06"}).json()["balance"]["account"] == "HDFC ··2222"
-
-
 class TestUploadResponse:
     def test_the_upload_says_which_account_and_whether_it_is_new(self, api):
         client, conn = api

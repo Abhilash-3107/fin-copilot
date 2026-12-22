@@ -42,7 +42,7 @@ describe('TopBar menu', () => {
     renderBar(onMenu)
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }))
     expect(onMenu).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/month')
   })
 
   it('shows the menu button and the name only below lg, and keeps the name free of a second hamburger-like mark', () => {

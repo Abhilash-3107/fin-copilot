@@ -6,7 +6,7 @@ import { cx } from './cx.js'
  * (COLUMN: centred, 1152px with its gutters, so 1088px of content on a wide screen), and the
  * top bar draws the same COLUMN, so the bar's edges and every block of a page share their
  * left and right edges. A page has no width of its own. A block that needs a reading width
- * (Teach Me's card) narrows itself and stays on the left edge. It is not the <main>
+ * (To sort's card) narrows itself and stays on the left edge. It is not the <main>
  * landmark: the app shell owns that.
  *
  * PageHeader: the screen's one h1, a subtitle, and the actions on the right.

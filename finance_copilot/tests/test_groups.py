@@ -9,6 +9,8 @@ from finance_copilot.db.connection import init_db
 from finance_copilot.db.queries.groups import (
     add_member,
     create_group,
+    group_of_transaction,
+    person_balances,
     settle_up_for_group,
     summarize_groups,
     update_member,
@@ -355,3 +357,135 @@ class TestUpdateMemberRole:
             (g["id"], "t1"),
         ).fetchone()
         assert row["txn_type"] is None
+
+
+class TestPersonBalances:
+    """One balance per person: the sum of their per-group settle-up parts."""
+
+    @staticmethod
+    def _person(conn, name):
+        from finance_copilot.db.queries.people import create_person
+
+        return create_person(conn, name)["id"]
+
+    def test_person_in_two_groups_sums_the_parts(self, conn):
+        neha = self._person(conn, "Neha")
+        stay, dinner = create_group(conn, "Stay"), create_group(conn, "Dinner")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        _txn(conn, "t2", "2026-01-06", 600.0, "debit")
+        add_member(conn, stay["id"], "t1", people=[neha])
+        add_member(conn, dinner["id"], "t2", people=[neha])
+        conn.commit()
+
+        b = person_balances(conn)[neha]
+        assert b["balance"] == 740.0
+        assert {p["group_id"]: p["net"] for p in b["by_group"]} == {stay["id"]: 440.0, dinner["id"]: 300.0}
+        assert {p["group_name"] for p in b["by_group"]} == {"Stay", "Dinner"}
+
+    def test_a_repayment_credit_offsets_in_full(self, conn):
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        _txn(conn, "t2", "2026-01-09", 100.0, "credit")
+        add_member(conn, g["id"], "t1", people=[neha])
+        add_member(conn, g["id"], "t2", people=[neha])
+        conn.commit()
+        assert person_balances(conn)[neha]["balance"] == 340.0
+
+    def test_a_reimbursement_changes_nothing(self, conn):
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 500.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha], txn_type="reimbursement")
+        conn.commit()
+        assert person_balances(conn).get(neha, {"balance": 0.0})["balance"] == 0.0
+
+    def test_a_transfer_is_owed_back_in_full(self, conn):
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Loan")
+        _txn(conn, "t1", "2026-01-05", 500.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha], txn_type="transfer")
+        conn.commit()
+        assert person_balances(conn)[neha]["balance"] == 500.0
+
+    def test_a_negative_balance_is_what_you_owe(self, conn):
+        ravi = self._person(conn, "Ravi")
+        g = create_group(conn, "Cab")
+        _txn(conn, "t1", "2026-01-05", 300.0, "credit")
+        add_member(conn, g["id"], "t1", people=[ravi])
+        conn.commit()
+        assert person_balances(conn)[ravi]["balance"] == -300.0
+
+    def test_a_raw_name_tag_shows_under_its_name(self, conn):
+        g = create_group(conn, "Old")
+        _txn(conn, "t1", "2026-01-05", 300.0, "debit")
+        add_member(conn, g["id"], "t1", people=["Alice"])
+        conn.commit()
+        b = person_balances(conn)["Alice"]
+        assert b["name"] == "Alice" and b["balance"] == 150.0
+
+    def test_three_groups_of_thirds_agree_to_the_paisa(self, conn):
+        neha, ravi = self._person(conn, "Neha"), self._person(conn, "Ravi")
+        for i in range(3):
+            g = create_group(conn, f"G{i}")
+            _txn(conn, f"t{i}", "2026-01-05", 100.0, "debit")
+            add_member(conn, g["id"], f"t{i}", people=[neha, ravi])
+        conn.commit()
+        b = person_balances(conn)[neha]
+        assert round(sum(p["net"] for p in b["by_group"]), 2) == b["balance"] == 99.99
+
+    def test_each_group_part_equals_that_groups_settle_up_line(self, conn):
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha])
+        conn.commit()
+        card = settle_up_for_group(conn, g["id"])[0]["net"]
+        assert person_balances(conn)[neha]["by_group"][0]["net"] == card
+
+    def test_a_part_under_half_a_rupee_is_left_out_like_on_the_card(self, conn):
+        # The card drops a part under 0.50, so the balance, which is the sum of the shown parts, must too.
+        neha = self._person(conn, "Neha")
+        tiny, stay = create_group(conn, "Tiny"), create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 0.66, "debit")
+        _txn(conn, "t2", "2026-01-06", 880.0, "debit")
+        add_member(conn, tiny["id"], "t1", people=[neha])
+        add_member(conn, stay["id"], "t2", people=[neha])
+        conn.commit()
+        b = person_balances(conn)[neha]
+        assert b["balance"] == 440.0
+        assert [p["group_name"] for p in b["by_group"]] == ["Stay"]
+
+    def test_deleting_a_person_keeps_their_name_as_the_tag(self, conn):
+        from finance_copilot.db.queries.people import delete_person
+
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha, "Alice"])
+        conn.commit()
+        assert delete_person(conn, neha)
+        conn.commit()
+        assert person_balances(conn)["Neha"]["balance"] == 293.33
+        members = conn.execute("SELECT people FROM transaction_group_members").fetchone()[0]
+        assert "Neha" in members and neha not in members
+
+    def test_deleting_a_person_works_for_a_payment_in_a_closed_month(self, conn):
+        from finance_copilot.db.queries.people import delete_person
+
+        neha = self._person(conn, "Neha")
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 880.0, "debit")
+        add_member(conn, g["id"], "t1", people=[neha])
+        conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-01', '{}')")
+        conn.commit()
+        assert delete_person(conn, neha)
+        assert person_balances(conn)["Neha"]["balance"] == 440.0
+
+    def test_group_of_transaction_names_the_group_it_is_in(self, conn):
+        g = create_group(conn, "Stay")
+        _txn(conn, "t1", "2026-01-05", 10.0, "debit")
+        assert group_of_transaction(conn, "t1") is None
+        add_member(conn, g["id"], "t1")
+        assert group_of_transaction(conn, "t1")["name"] == "Stay"
+        assert group_of_transaction(conn, "t1", exclude_group_id=g["id"]) is None

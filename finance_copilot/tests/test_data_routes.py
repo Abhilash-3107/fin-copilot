@@ -278,3 +278,67 @@ class TestAccountsInBackupsAndWipes:
         assert client.post("/api/data/delete-all").status_code == 200
         assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
+
+
+class TestClosedMonthsInBackups:
+    @staticmethod
+    def _october(conn):
+        conn.execute(
+            "INSERT INTO statements (id, bank_name, parser_version, statement_month, printed_start, printed_end) "
+            "VALUES ('s1', 'kotak', '1', '2026-10', '2026-10-01', '2026-10-31')"
+        )
+        conn.execute(
+            "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+            "VALUES ('t1', 's1', '2026-10-10', 10.0, 'debit', 'X')"
+        )
+        conn.execute(
+            "INSERT INTO annotations (id, transaction_id, category, confidence, source) "
+            "VALUES ('a1', 't1', 'Shopping', 1.0, 'manual')"
+        )
+        conn.commit()
+
+    def test_a_closed_month_survives_a_backup_and_stays_locked_after_the_restore(self, file_db, monkeypatch):
+        import sqlite3
+
+        monkeypatch.setenv("FC_TODAY", "2026-12-05")
+        client, conn, _ = file_db
+        self._october(conn)
+        assert client.post("/api/months/2026-10/close").status_code == 200, client.get("/api/months/2026-10").text
+        backup = client.get("/api/data/backup").content
+        assert client.post("/api/months/2026-10/reopen").status_code == 200
+        assert _restore(client, backup).status_code == 200
+        assert client.get("/api/months/2026-10").json()["state"] == "closed"
+        with pytest.raises(sqlite3.IntegrityError, match="month_closed"):
+            conn.execute("DELETE FROM transactions WHERE id = 't1'")
+
+    def test_restoring_a_backup_made_before_months_could_close_adds_the_tables_and_the_lock(
+        self, file_db, tmp_path, monkeypatch
+    ):
+        import shutil
+        import sqlite3
+
+        from finance_copilot.db import connection
+
+        client, conn, _ = file_db
+        old_migrations = tmp_path / "migrations_045"
+        old_migrations.mkdir()
+        for path in sorted(connection.MIGRATIONS_DIR.glob("*.sql")):
+            if path.name < "046":
+                shutil.copy(path, old_migrations / path.name)
+        pre_046 = tmp_path / "pre-046.db"
+        with monkeypatch.context() as patched:
+            patched.setattr(connection, "MIGRATIONS_DIR", old_migrations)
+            old = get_connection(str(pre_046))
+            init_db(old)
+            self._october(old)
+            old.close()
+        probe = sqlite3.connect(pre_046)
+        assert "month_closes" not in {r[0] for r in probe.execute("SELECT name FROM sqlite_master")}
+        probe.close()
+
+        r = _restore(client, pre_046.read_bytes())
+        assert r.status_code == 200, r.text
+        monkeypatch.setenv("FC_TODAY", "2026-12-05")
+        assert client.get("/api/months/2026-10").json()["state"] in ("open", "ready")
+        assert client.post("/api/months/2026-10/close").status_code == 200
+        assert client.delete("/api/statements/s1").status_code == 409

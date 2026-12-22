@@ -1,20 +1,19 @@
 import { useEffect, useRef } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import {
-  LayoutDashboard, List, ClipboardCheck, Layers,
-  Users, Upload, BarChart2, Settings,
+  LayoutDashboard, List, Map as MapIcon, ClipboardCheck,
+  Users, Upload, Settings,
 } from 'lucide-react'
 import { Drawer, Mark } from './ui'
 import { cx } from './ui/cx.js'
 
 const NAV = [
-  { to: '/dashboard',    icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/transactions', icon: List,             label: 'Transactions' },
-  { to: '/review',       icon: ClipboardCheck,  label: 'Teach Me' },
-  { to: '/groups',       icon: Layers,           label: 'Groups' },
+  { to: '/month',        icon: LayoutDashboard, label: 'This month' },
+  { to: '/money-map',    icon: MapIcon,              label: 'Money Map' },
+  { to: '/sort',         icon: ClipboardCheck,  label: 'To sort' },
+  { to: '/ledger',       icon: List,             label: 'Ledger' },
   { to: '/people',       icon: Users,            label: 'People' },
-  { to: '/upload',       icon: Upload,           label: 'Add Statement' },
-  { to: '/insights',     icon: BarChart2,        label: 'Money Map' },
+  { to: '/statements',   icon: Upload,           label: 'Statements' },
 ]
 
 // The same width as Tailwind's `lg` breakpoint, used below: from here up the menu is a
@@ -28,7 +27,7 @@ const linkClass = ({ isActive }) => cx(
 
 function Brand({ className }) {
   return (
-    <Link to="/dashboard" className={cx('flex items-center gap-2.5 rounded-control font-medium text-ink', className)}>
+    <Link to="/month" className={cx('flex items-center gap-2.5 rounded-control font-medium text-ink', className)}>
       <Mark className="size-5.5" />
       Finance Copilot
     </Link>

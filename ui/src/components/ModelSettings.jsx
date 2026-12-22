@@ -259,7 +259,7 @@ function MatchingCoverage({ health, reloadKey }) {
   )
 }
 
-// Settings › AI & Model: which AI sorts your payments, in plain words first,
+// Settings › Model: which AI sorts your payments, in plain words first,
 // then the provider choice (bring your own model: provider, endpoint, model,
 // key) with a test-connection button. What the machinery does behind it sits
 // under Advanced.

@@ -299,24 +299,6 @@
       "reason": "The Dashboard's 'Spoken for each month' added every active recurring charge, whatever its cadence, and so disagreed with Money Map. Both now show the monthly charges that are still running. The journey checks it equals Money Map's header."
     },
     {
-      "id": "figures-people-panel-scope-rows",
-      "scope": "derived",
-      "path": "months.*.people[*]",
-      "kinds": [
-        "removed"
-      ],
-      "reason": "The people panel shows the month it sits on. It used to show all time under every month, so a person with no payments in a month is no longer listed there."
-    },
-    {
-      "id": "figures-people-panel-scope-figures",
-      "scope": "derived",
-      "path": "months.*.people[*].*",
-      "kinds": [
-        "changed"
-      ],
-      "reason": "The same: a person's sent, received, net and count are the month's. The journey checks that a person's months add up to the all-time figure the panel used to show."
-    },
-    {
       "id": "figures-unsorted",
       "scope": "derived",
       "path": "months.*.unexplained.*",

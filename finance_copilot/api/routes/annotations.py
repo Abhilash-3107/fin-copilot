@@ -34,6 +34,11 @@ from finance_copilot.db.queries.categories import (
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
+from finance_copilot.db.queries.months import (
+    closed_months_among,
+    ids_touching_closed,
+    refuse_closed_payments,
+)
 from finance_copilot.db.queries.payee import payee_labels, with_payee
 from finance_copilot.db.queries.review_undo import (
     RETAIN_ANSWERS,
@@ -489,11 +494,13 @@ def _record(conn: sqlite3.Connection, capture: UndoCapture | None, source: str, 
         capture.feedback(conn, source, category, feedback_type)
 
 
-def _apply_correction(conn: sqlite3.Connection, existing: dict, patch: dict, capture: UndoCapture | None = None) -> None:
+def _apply_correction(
+    conn: sqlite3.Connection, existing: dict, patch: dict, capture: UndoCapture | None = None, *, decision: bool = True
+) -> None:
     """Record calibration feedback against the machine label, then apply. Caller commits."""
     if existing["source"] in _MODEL_SOURCES:
         _record(conn, capture, existing["source"], existing["category"], _classify_feedback(existing, patch))
-    update_annotation(conn, existing["id"], patch)
+    update_annotation(conn, existing["id"], patch, decision=decision)
 
 
 def _apply_confirmation(conn: sqlite3.Connection, existing: dict, capture: UndoCapture | None = None) -> None:
@@ -514,8 +521,19 @@ def patch_annotation(
         raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
 
     patch = _patch_from_body(conn, existing, body)
+    # An edit form sends the label it shows. When that is the label already stored it is no
+    # change to the category. On an open month saving it still counts as the user's decision
+    # (source becomes manual, as before). On a closed month the label is locked, so only the
+    # words go through and the source stays.
+    if all(patch.get(f, existing.get(f)) == existing.get(f) for f in ("category", "subcategory")):
+        if any(k in patch for k in ("category", "subcategory")) and closed_months_among(
+            conn, [r[0] for r in conn.execute(
+                "SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = ?", (existing["transaction_id"],))]
+        ):
+            for column in ("category", "subcategory", "category_id", "subcategory_id"):
+                patch.pop(column, None)
     if patch:
-        _apply_correction(conn, existing, patch)
+        _apply_correction(conn, existing, patch, decision=bool(set(patch) - {"merchant", "tags"}))
         conn.commit()
         # Corrected annotations are trusted donors - refresh the embedding (best-effort)
         embed_transaction(conn, existing["transaction_id"])
@@ -622,6 +640,9 @@ def bulk_label(body: BulkLabelRequest, conn: sqlite3.Connection = Depends(get_db
     if "tags" in body.label.model_fields_set:
         patch["tags"] = dump_string_list(body.label.tags)
     answered = list(dict.fromkeys(body.transaction_ids))
+    # One answer for a group applies to all of it or none: a payment in a closed month
+    # refuses the whole request, before anything is written.
+    refuse_closed_payments(conn, answered, action="change these payments", with_partners=True)
     capture = UndoCapture(conn, answered)
     taught = []
     for transaction_id in answered:
@@ -684,6 +705,8 @@ def bulk_set_category(
         )
     to_update = [t for t in dict.fromkeys(body.transaction_ids) if t in known]
     skipped = [t for t in body.transaction_ids if t not in known]
+    # All or none: a payment in a closed month refuses the whole request.
+    refuse_closed_payments(conn, to_update, action="change these payments", with_partners=True)
 
     updated = 0
     for txn_id in to_update:
@@ -777,8 +800,9 @@ def similar_candidates(
     ).fetchall()
 
     out = []
+    frozen = ids_touching_closed(conn, [r["transaction_id"] for r in rows])
     for r in rows:
-        if r["source"] not in _MACHINE_SOURCES:
+        if r["source"] not in _MACHINE_SOURCES or r["transaction_id"] in frozen:
             continue
         item = dict(r)
         item["similarity"] = candidate_ids.get(r["transaction_id"])
@@ -812,9 +836,10 @@ def apply_to_similar(
     capture = UndoCapture(conn, list(dict.fromkeys(body.transaction_ids)))
     applied = 0
     skipped = 0
+    frozen = ids_touching_closed(conn, list(dict.fromkeys(body.transaction_ids)))
     for txn_id in body.transaction_ids:
         target = get_annotation_by_transaction(conn, txn_id)
-        if target is None or target["source"] not in _MACHINE_SOURCES:
+        if target is None or target["source"] not in _MACHINE_SOURCES or txn_id in frozen:
             skipped += 1
             continue
         patch = {

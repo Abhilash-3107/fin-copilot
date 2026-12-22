@@ -859,16 +859,16 @@ describe('Transactions unpairing a transfer', () => {
     expect(screen.queryByText('Moved to SBI savings')).not.toBeInTheDocument()
     expect(await screen.findByText('Sort this payment')).toBeInTheDocument()
     const [message, type, options] = toastSpy.mock.calls.at(-1)
-    expect(message).toBe('Unpaired. Both payments are waiting in Teach Me.')
+    expect(message).toBe('Unpaired. Both payments are waiting in To sort.')
     expect(type).toBe('success')
     expect(options.action.label).toBe('Undo')
   })
 
   it.each([
-    ['one side the user had labelled keeps its label', ['p2'], 'Unpaired. The SBI savings payment is waiting in Teach Me.'],
-    ['the clicked side is the one waiting', ['p1'], 'Unpaired. The Kotak savings payment is waiting in Teach Me.'],
+    ['one side the user had labelled keeps its label', ['p2'], 'Unpaired. The SBI savings payment is waiting in To sort.'],
+    ['the clicked side is the one waiting', ['p1'], 'Unpaired. The Kotak savings payment is waiting in To sort.'],
     ['neither is waiting', [], 'Unpaired.'],
-  ])('the toast says what is waiting in Teach Me when %s', async (_name, toSort, expected) => {
+  ])('the toast says what is waiting in To sort when %s', async (_name, toSort, expected) => {
     unpairBody = { ...unpairBody, to_sort: toSort }
     renderPage(['/transactions?txn=p1'])
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Unpair' }))
@@ -912,10 +912,10 @@ describe('Transactions unpairing a transfer', () => {
 describe('Transactions layout and filter sheet', () => {
   it('is a page with its own heading, and Refresh is a named button beside it', async () => {
     renderPage()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Transactions' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ledger' })).toBeInTheDocument()
     await rowsSettled()
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
-    expect(document.title).toBe('Transactions - Finance Copilot')
+    expect(document.title).toBe('Ledger - Finance Copilot')
   })
 
   it('refreshing asks for the list again', async () => {

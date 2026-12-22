@@ -46,14 +46,14 @@ def _span_months(span: dict) -> list[str]:
 
 
 def books(conn: sqlite3.Connection) -> dict:
-    """{months, accounts, transfers}: see the module docstring. Months are oldest first."""
+    """{months, month_states, accounts, transfers}: see the module docstring. Months are oldest first."""
     spans = statement_spans(conn)
     touched: dict[str | None, set[str]] = {
         account: {m for span in items for m in _span_months(span)} for account, items in spans.items()
     }
     held = sorted({m for months in touched.values() for m in months})
     if not held:
-        return {"months": [], "accounts": [], "transfers": []}
+        return {"months": [], "month_states": {}, "accounts": [], "transfers": []}
     shown = held[-MONTHS_SHOWN:]
     months = _months_between(shown[0], shown[-1])
 
@@ -109,7 +109,17 @@ def books(conn: sqlite3.Connection) -> dict:
         accounts.append({**account, "cells": cells})
     accounts.sort(key=lambda a: a["account_label"].lower())
 
-    return {"months": months, "accounts": accounts, "transfers": _transfers(conn, months)}
+    from finance_copilot.db.queries.months import month_states_by_month
+
+    # Where each month stands (open, ready or closed), beside `months` so existing readers of
+    # the list are not disturbed. A month with no payments at all reads as open.
+    states = month_states_by_month(conn)
+    return {
+        "months": months,
+        "month_states": {m: states.get(m, "open") for m in months},
+        "accounts": accounts,
+        "transfers": _transfers(conn, months),
+    }
 
 
 def _label(labels: dict[str, str], row: sqlite3.Row, side: str) -> str:

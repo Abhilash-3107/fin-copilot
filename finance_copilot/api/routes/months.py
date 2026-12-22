@@ -1,0 +1,49 @@
+"""Month routes: where each month stands, and closing and reopening one.
+
+A month is open, ready (every step of its checklist done) or closed. Closing stores a
+snapshot of the month's figures and the checklist as it stood; reopening deletes it.
+Both are logged. What a closed month protects is enforced in the database (migration 046),
+so a refused write answers 409 `month_closed` wherever it comes from (api/errors.py).
+"""
+from __future__ import annotations
+
+import sqlite3
+
+from fastapi import APIRouter, Depends, Path
+
+from finance_copilot import clock
+from finance_copilot.api.deps import get_db
+from finance_copilot.db.queries.months import (
+    MONTH_PATTERN,
+    close_month,
+    month_state,
+    month_states,
+    reopen_month,
+)
+
+router = APIRouter()
+
+_MONTH = Path(..., pattern=MONTH_PATTERN, description="YYYY-MM")
+
+
+@router.get("")
+def get_months(conn: sqlite3.Connection = Depends(get_db)):
+    """Every month with payments, every closed month and the current one, oldest first."""
+    return {"current": clock.today().isoformat()[:7], "months": month_states(conn)}
+
+
+@router.get("/{month}")
+def get_month(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
+    return month_state(conn, month)
+
+
+@router.post("/{month}/close")
+def post_close(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
+    """Close a ready month. 409 `not_ready` (with `open_steps`) or `already_closed`."""
+    return close_month(conn, month)
+
+
+@router.post("/{month}/reopen")
+def post_reopen(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
+    """Reopen a closed month, deleting its snapshot. 409 `not_closed`."""
+    return reopen_month(conn, month)

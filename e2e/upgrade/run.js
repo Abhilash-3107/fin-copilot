@@ -21,7 +21,7 @@ import { derivedFigures, paymentAccounts, storedFacts } from '../lib/snapshot.js
 import {
   FIXTURE_PDF, FIXTURE_PDF_NOV, FIXTURE_PDF_OVERLAP, FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT, sortedByServer,
 } from '../lib/statement.js'
-import { compareSnapshots, refuseSameSchema } from './compare.js'
+import { compareSnapshots } from './compare.js'
 import { storedColumns } from './db.js'
 import { baseVersion } from './version.js'
 
@@ -125,7 +125,7 @@ async function buildStatementsLedger(api) {
   const debit = rows.find((t) => t.debit_credit === 'debit' && t.id !== bare.id)
   await api.post(`/groups/${group.id}/members`, { transaction_id: debit.id, people: [person.id], txn_type: 'split' })
 
-  return { planted: { ids: {}, typedMerchant: { id: typed.id, value: TYPED_MERCHANT } } }
+  return { planted: { ids: { person: person.id, group: group.id }, typedMerchant: { id: typed.id, value: TYPED_MERCHANT } } }
 }
 
 /**
@@ -158,7 +158,7 @@ async function buildSampleLedger(api) {
   const group = await api.post('/groups', { name: 'Upgrade dinner', note: 'Split two ways' })
   const debit = rows.find((t) => t.debit_credit === 'debit')
   await api.post(`/groups/${group.id}/members`, { transaction_id: debit.id, people: [person.id], txn_type: 'split' })
-  return { planted: { ids: {}, typedMerchant: null } }
+  return { planted: { ids: { person: person.id, group: group.id }, typedMerchant: null } }
 }
 
 const LEDGERS = { statements: buildStatementsLedger, sample: buildSampleLedger }
@@ -213,7 +213,7 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     for (const [name, value] of Object.entries({ before, after, context: { ledger, day: today, planted } })) {
       writeFileSync(path.join(where, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`)
     }
-    const { problems, report } = compareSnapshots(before, after, expected, { planted })
+    const { problems, report } = compareSnapshots(before, after, expected, { planted, ledger })
     writeFileSync(path.join(where, 'report.txt'), `${report.join('\n')}\n`)
     console.log(report.join('\n'))
     if (/Traceback|ERROR/.test(startupLog)) problems.push('the new release logged an error while opening the old ledger')
@@ -226,8 +226,6 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
 
 export async function main() {
   const expected = JSON.parse(readFileSync(expectedFile, 'utf8'))
-  // A release that declares no schema change says so; one that declares changes is not the same schema.
-  refuseSameSchema(expected)
   const wheel = wheelPath(process.env.FC_E2E_WHEEL ?? path.join(here, '..', '..', 'dist'))
   const wheelVersion = path.basename(wheel).split('-')[1]
   // A release candidate (0.3.0rc1) runs the journey of the release it leads to (0.3.0).

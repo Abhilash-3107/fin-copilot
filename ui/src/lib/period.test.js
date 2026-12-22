@@ -30,14 +30,14 @@ describe('comparisonLabel', () => {
     expect(comparisonLabel({ month: '2026-09', start: '2026-09-01', end: '2026-09-30' })).toBe('September')
   })
   it('names the same days of the previous month as a range', () => {
-    expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-15' })).toBe('1-15 Oct')
+    expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-15' })).toBe('1-\u206015\u00a0Oct')
   })
   it('calls a window that happens to span the whole month by its name', () => {
     // Covered to the 30th of March against 28-day February.
     expect(comparisonLabel({ month: '2026-02', start: '2026-02-01', end: '2026-02-28' })).toBe('February')
   })
   it('names a single-day window as one day', () => {
-    expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-01' })).toBe('1 Oct')
+    expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-01' })).toBe('1\u00a0Oct')
   })
   it('is null when there is no comparison', () => {
     expect(comparisonLabel(null)).toBeNull()
@@ -61,7 +61,7 @@ describe('accounts that stop on different days', () => {
   })
   it('names the month and says the days are each account\'s own in the comparison', () => {
     expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-31', uniform: false })).toBe('October, same days for each account')
-    expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-15', uniform: true })).toBe('1-15 Oct')
+    expect(comparisonLabel({ month: '2026-10', start: '2026-10-01', end: '2026-10-15', uniform: true })).toBe('1-\u206015\u00a0Oct')
   })
 })
 

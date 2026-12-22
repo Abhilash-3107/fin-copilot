@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  Search, LayoutDashboard, List, ClipboardCheck, Layers,
-  Users, Upload, BarChart2, Settings as SettingsIcon, Receipt,
+  Search, LayoutDashboard, Map as MapIcon, List, ClipboardCheck, Layers,
+  Users, Upload, Settings as SettingsIcon, Receipt,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -14,17 +14,21 @@ import { topDialog, useDialog } from '../lib/useDialog.js'
 import { ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { OPEN_PALETTE_EVENT, PALETTE_KEY } from '../lib/shortcuts.js'
 import { Kbd } from './ui'
+import oldNames from '../lib/oldNames.json'
+import { SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
 
-// Static destinations, always searchable by label.
+// Static destinations, searchable by label and by the names they had before (lib/oldNames.json:
+// a name a person no longer reads, so it stays out of the strings the vocabulary guard checks).
 const PAGES = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/transactions', icon: List, label: 'Transactions' },
-  { to: '/review', icon: ClipboardCheck, label: 'Teach Me' },
-  { to: '/groups', icon: Layers, label: 'Groups' },
+  { to: '/month', icon: LayoutDashboard, label: 'This month' },
+  { to: '/money-map', icon: MapIcon, label: 'Money Map' },
+  { to: '/sort', icon: ClipboardCheck, label: 'To sort' },
+  { to: '/ledger', icon: List, label: 'Ledger' },
   { to: '/people', icon: Users, label: 'People' },
-  { to: '/upload', icon: Upload, label: 'Add Statement' },
-  { to: '/insights', icon: BarChart2, label: 'Money Map' },
+  { to: '/people/groups', icon: Layers, label: 'Groups' },
+  { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
+  ...SETTINGS_VIEWS.map(v => ({ to: `/settings/${v.id}`, icon: SettingsIcon, label: `Settings - ${v.label}` })),
 ]
 
 // Payments fetched per search. A few are listed; the rest only show that a payee repeats.
@@ -114,7 +118,7 @@ function Palette({ onClose }) {
   const items = useMemo(() => {
     const term = query.trim().toLowerCase()
     const pageMatches = (term
-      ? PAGES.filter(p => p.label.toLowerCase().includes(term))
+      ? PAGES.filter(p => [p.label, ...(oldNames[p.to] ?? [])].some(w => w.toLowerCase().includes(term)))
       : PAGES
     ).map(p => ({ kind: 'page', key: `page:${p.to}`, icon: p.icon, label: p.label, run: () => navigate(p.to) }))
 
@@ -138,7 +142,7 @@ function Palette({ onClose }) {
       icon: Receipt,
       label: t.payee,
       meta: <>{dayjs(t.txn_date).format('DD MMM')} · <Amount value={t.amount} decimals={0} debitCredit={t.debit_credit} />{multiple && t.account_label ? ` · ${t.account_label}` : ''}</>,
-      run: () => navigate(`/transactions?txn=${encodeURIComponent(t.id)}`),
+      run: () => navigate(`/ledger?txn=${encodeURIComponent(t.id)}`),
     }))
 
     // A person filters the Ledger to their payments across every month (the
@@ -160,7 +164,7 @@ function Palette({ onClose }) {
       icon: Layers,
       label: g.name,
       meta: 'group',
-      run: () => navigate('/groups'),
+      run: () => navigate(`/people/groups?group=${encodeURIComponent(g.id)}`),
     }))
 
     return [...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches]
@@ -178,7 +182,7 @@ function Palette({ onClose }) {
     else if (e.key === 'Enter') { e.preventDefault(); runItem(items[active]) }
   }
 
-  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Transactions', person: 'People', group: 'Groups' }
+  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Payments', person: 'People', group: 'Groups' }
   const optionId = i => `${listId}-${i}`
   let lastKind = null
 
@@ -199,7 +203,7 @@ function Palette({ onClose }) {
             value={query}
             onChange={e => { setQuery(e.target.value); setActive(0) }}
             onKeyDown={onKeyDown}
-            placeholder="Search payments, people, groups… or jump to a page"
+            placeholder="Search payments or jump to a page"
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}

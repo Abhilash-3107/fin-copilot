@@ -20,7 +20,7 @@ test.use({ modelMode: 'none' })
 
 test.describe('J10 several statements in one month', () => {
   test.beforeEach(async ({ page }) => {
-    await open(page, '/upload')
+    await open(page, '/statements')
     await page.locator('input[type=file]').setInputFiles([
       upload('first-account-october.pdf', FIXTURE_PDF_TRANSFER_OUT),
       upload('second-account-october.pdf', FIXTURE_PDF_TRANSFER_IN),
@@ -120,7 +120,7 @@ test.describe('J10 several statements in one month', () => {
   })
 
   test('the account filter shows each account, and the lists add up to all of them', async ({ page, app }) => {
-    await open(page, '/transactions')
+    await open(page, '/ledger')
     await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option')).toHaveText(['All accounts', FIRST, SECOND]))
     const chooseAccount = (label) => withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label }))
     const summary = page.getByText(/^\d+ payments? · /).first()
@@ -146,19 +146,14 @@ test.describe('J10 several statements in one month', () => {
     await expect(page.getByRole('row').filter({ hasText: `Moved to ${SECOND}` })).toHaveCount(1)
     await expect(page.getByRole('row').filter({ hasText: `Moved from ${FIRST}` })).toHaveCount(1)
 
-    // The Money Map for each account, and for all of them, says what the server counts.
-    await open(page, '/insights')
-    const accounts = await app.api.get('/accounts')
-    const scopes = [['All accounts', ''], ...accounts.map((a) => [a.account_label, a.id])]
-    for (const [label, id] of scopes) {
-      await page.getByRole('combobox', { name: 'Account' }).selectOption({ label })
-      const { verdict } = await app.api.get(`/insights?month=2026-10${id ? `&account_id=${id}` : ''}`)
-      // The screen rounds to the rupee.
-      const near = (figure, value) => Math.abs(figure - value) <= 0.5
-      await expect.poll(async () => near(await figureNear(page, 'Out'), verdict.money_out), { message: `Out for ${label}` }).toBe(true)
-      expect(near(await figureNear(page, 'In'), verdict.money_in), `In for ${label}`).toBe(true)
-      expect(near(await figureNear(page, 'Kept'), verdict.kept), `Kept for ${label}`).toBe(true)
-    }
+    // This month counts every account together and says what the server counts.
+    await open(page, '/month')
+    const { verdict } = await app.api.get('/insights?month=2026-10')
+    // The screen rounds to the rupee.
+    const near = (figure, value) => Math.abs(figure - value) <= 0.5
+    await expect.poll(async () => near(await figureNear(page, 'Went out'), verdict.money_out), { message: 'Went out for all accounts' }).toBe(true)
+    expect(near(await figureNear(page, 'Came in'), verdict.money_in), 'Came in for all accounts').toBe(true)
+    expect(near(await figureNear(page, 'Kept'), verdict.kept), 'Kept for all accounts').toBe(true)
   })
 
   test('money in that is not sorted yet is not called a refund or payback', async ({ page, app }) => {
@@ -169,7 +164,7 @@ test.describe('J10 several statements in one month', () => {
     // is either earned or not sorted yet.
     expect(verdict.money_in).toBeCloseTo(verdict.earned + verdict.unsorted_in, 2)
 
-    for (const route of ['/dashboard', '/insights']) {
+    for (const route of ['/month', '/month/2026-10/summary']) {
       await open(page, route)
       await expect(page.getByText(/incl ₹7,000 not sorted yet/)).toBeVisible()
       await expect(page.getByText(/refunds and paybacks/), `${route} calls unsorted money a refund`).toHaveCount(0)

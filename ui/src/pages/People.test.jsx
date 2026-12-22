@@ -16,13 +16,14 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import People from './People.jsx'
 
-function renderPeople() {
+function renderPeople(path = '/people') {
   return render(
     <PrivacyProvider>
-      <MemoryRouter initialEntries={['/people']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/people" element={<People />} />
-          <Route path="/transactions" element={<div>Transactions Page</div>} />
+          <Route path="/people/groups" element={<People view="groups" />} />
+          <Route path="/ledger" element={<div>Ledger Page</div>} />
         </Routes>
       </MemoryRouter>
     </PrivacyProvider>
@@ -30,8 +31,8 @@ function renderPeople() {
 }
 
 const PEOPLE = [
-  { id: 'p1', name: 'Karabi', upi: 'karabi', relationship: 'sister', stats: { matched: 3, sent: 500, received: 200, net: -300 } },
-  { id: 'p2', name: 'NoMatch', upi: null, relationship: null, stats: { matched: 0, sent: 0, received: 0, net: 0 } },
+  { id: 'p1', name: 'Karabi', upi: 'karabi', relationship: 'sister', balance: 440, balance_by_group: [{ group_id: 'g1', group_name: 'Coorg stay', net: 440 }], stats: { matched: 3, sent: 500, received: 200 } },
+  { id: 'p2', name: 'NoMatch', upi: null, relationship: null, balance: 0, balance_by_group: [], stats: { matched: 0, sent: 0, received: 0 } },
 ]
 
 describe('People', () => {
@@ -40,18 +41,79 @@ describe('People', () => {
     mockApi.get.mockResolvedValue(PEOPLE)
   })
 
-  it('shows matched count and net columns', async () => {
+  it('shows the balance as the figure, with sent and received as secondary text', async () => {
     renderPeople()
-    await waitFor(() => expect(screen.getByText('Karabi')).toBeInTheDocument())
+    expect(await screen.findByText(/Karabi owes you/)).toHaveTextContent('Karabi owes you ₹440')
     expect(screen.getByText('3')).toBeInTheDocument()
-    // net -300 renders with the rupee sign
-    expect(screen.getByText(/₹300/)).toBeInTheDocument()
+    expect(screen.getByText((_, el) => el.tagName === 'DIV' && el.textContent === 'Sent ₹500 · Received ₹200')).toBeInTheDocument()
+    expect(screen.queryByText(/net/i)).not.toBeInTheDocument()
+  })
+
+  it('says Settled for a balance of nothing, and "You owe" for a negative one', async () => {
+    mockApi.get.mockResolvedValue([
+      { ...PEOPLE[1] },
+      { ...PEOPLE[0], id: 'p3', name: 'Ravi', balance: -300, balance_by_group: [] },
+    ])
+    renderPeople()
+    expect(await screen.findByText(/You owe Ravi/)).toHaveTextContent('You owe Ravi ₹300')
+    expect(screen.getByText('Settled')).toBeInTheDocument()
+  })
+
+  it('opens a person to the groups their balance is made of, each a link to the group', async () => {
+    renderPeople()
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Karabi' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Karabi' })
+    expect(within(dialog).getAllByText(/Karabi owes you/)[0]).toHaveTextContent('Karabi owes you ₹440')
+    expect(within(dialog).getByRole('link', { name: 'Coorg stay' })).toHaveAttribute('href', '/people/groups?group=g1')
+    expect(within(dialog).getByText(/^owes you/)).toHaveTextContent('owes you ₹440')
+    expect(within(dialog).getByRole('button', { name: /3 payments in the ledger/ })).toBeInTheDocument()
+  })
+
+  it('lists a name that is only a tag read-only, with its balance and no way to edit or delete it', async () => {
+    mockApi.get.mockResolvedValue([
+      ...PEOPLE,
+      { id: 'tag:Alice', name: 'Alice', tag_only: true, upi: null, relationship: null, balance: 150, balance_by_group: [{ group_id: 'g2', group_name: 'Dinner', net: 150 }], stats: { matched: 0, sent: 0, received: 0 } },
+    ])
+    renderPeople()
+    expect(await screen.findByText(/Alice owes you/)).toHaveTextContent('Alice owes you ₹150')
+    expect(screen.queryByRole('button', { name: 'Delete Alice' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Relationship for Alice' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Alice' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Alice' })
+    expect(within(dialog).getByRole('link', { name: 'Dinner' })).toBeInTheDocument()
+  })
+
+  it('keeps focus on the link pressed when the view changes, and the Groups view keeps its count', async () => {
+    mockApi.get.mockImplementation(path => Promise.resolve(path.startsWith('/groups') ? [{ id: 'g1', name: 'Goa', labels: [], summary: { member_count: 0, settle_up: [] } }] : PEOPLE))
+    renderPeople()
+    await screen.findByText('Karabi')
+    // The count reaches the header a render after the list: wait for it.
+    expect(await screen.findByText('2 people')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'Groups' })
+    link.focus()
+    fireEvent.click(link)
+    expect(await screen.findByText('Goa')).toBeInTheDocument()
+    expect(await screen.findByText('1 group')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Groups' })).toHaveFocus()
+  })
+
+  it('switches between People and Groups with links, and keeps one h1', async () => {
+    renderPeople()
+    await screen.findByText('Karabi')
+    const nav = screen.getByRole('navigation', { name: 'People views' })
+    expect(within(nav).getByRole('link', { name: 'People' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByRole('link', { name: 'Groups' })).toHaveAttribute('href', '/people/groups')
+    fireEvent.click(within(nav).getByRole('link', { name: 'Groups' }))
+    expect(await screen.findByRole('searchbox', { name: 'Search groups' })).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(document.title).toBe('Groups - Finance Copilot')
+    expect(screen.getByRole('link', { name: 'Groups' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('offers Landlord and shows a relationship the list does not know', async () => {
     mockApi.get.mockResolvedValue([
-      { id: 'p5', name: 'Amit', upi: 'amit', relationship: 'landlord', stats: { matched: 1, sent: 100, received: 0, net: -100 } },
-      { id: 'p6', name: 'Zoya', upi: 'zoya', relationship: 'cousin', stats: { matched: 1, sent: 100, received: 0, net: -100 } },
+      { id: 'p5', name: 'Amit', upi: 'amit', relationship: 'landlord', balance: 0, balance_by_group: [], stats: { matched: 1, sent: 100, received: 0 } },
+      { id: 'p6', name: 'Zoya', upi: 'zoya', relationship: 'cousin', balance: 0, balance_by_group: [], stats: { matched: 1, sent: 100, received: 0 } },
     ])
     renderPeople()
     await waitFor(() => expect(screen.getByText('Amit')).toBeInTheDocument())
@@ -80,37 +142,37 @@ describe('People', () => {
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalledWith('/people/p1', { relationship: 'friend' }))
   })
 
-  it('states what the figure counts and over what period', async () => {
+  it('states what the figures count and over what period', async () => {
     renderPeople()
     await waitFor(() => expect(screen.getByText('Karabi')).toBeInTheDocument())
-    expect(screen.getByText(/Sent and received/)).toBeInTheDocument()
-    expect(screen.getByText(/all time/i)).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Balance' })).toBeInTheDocument()
+    expect(screen.getByText(/Sent and Received are all the money/)).toBeInTheDocument()
     expect(screen.queryByText('Net')).not.toBeInTheDocument()
   })
 
-  it('reads the sign in words and does not colour sending money red', async () => {
+  it('colours what you owe as a warning and what is owed to you as money in', async () => {
     mockApi.get.mockResolvedValue([
       PEOPLE[0],
-      { id: 'p3', name: 'Neha', upi: 'neha', relationship: null, stats: { matched: 2, sent: 100, received: 4800, net: 4700 } },
+      { ...PEOPLE[0], id: 'p3', name: 'Ravi', balance: -300, balance_by_group: [] },
     ])
     renderPeople()
-    await waitFor(() => expect(screen.getByText('Karabi')).toBeInTheDocument())
-    const sent = screen.getByText(/more sent/)
-    expect(sent).toHaveTextContent('₹300 more sent')
-    expect(screen.getByText(/more received/)).toHaveTextContent('₹4,700 more received')
-    expect(sent.className).not.toMatch(/red|green/)
-    expect(screen.getByText(/more received/).className).not.toMatch(/red|green/)
+    const owed = await screen.findByText(/Karabi owes you/)
+    expect(owed).toHaveTextContent('Karabi owes you ₹440')
+    expect(owed.className).toMatch(/positive/)
+    const owe = screen.getByText(/You owe Ravi/)
+    expect(owe).toHaveTextContent('You owe Ravi ₹300')
+    expect(owe.className).toMatch(/warning/)
   })
 
-  it('says Even for a net that rounds to zero rupees, never "₹0 more sent"', async () => {
+  it('says Settled for a balance under half a rupee, never "₹0"', async () => {
     mockApi.get.mockResolvedValue([
-      { id: 'p4', name: 'Tiny', upi: 'tiny', relationship: null, stats: { matched: 2, sent: 100, received: 99.7, net: -0.3 } },
-      { id: 'p5', name: 'Flat', upi: 'flat', relationship: null, stats: { matched: 2, sent: 100, received: 100, net: 0 } },
+      { ...PEOPLE[0], balance: 0.3, balance_by_group: [] },
+      { ...PEOPLE[1], id: 'p4', name: 'Flat', balance: 0 },
     ])
     renderPeople()
-    await waitFor(() => expect(screen.getByText('Tiny')).toBeInTheDocument())
-    expect(screen.getAllByText('Even')).toHaveLength(2)
-    expect(screen.queryByText(/more sent/)).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('Flat')).toBeInTheDocument())
+    expect(screen.getAllByText('Settled')).toHaveLength(2)
+    expect(screen.queryByText(/owes you/)).not.toBeInTheDocument()
   })
 
   it('uses plain hyphens, not em dashes, for empty cells', async () => {
@@ -125,7 +187,7 @@ describe('People', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(document.title).toBe('People - Finance Copilot')
     expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual([
-      'Name', 'Sent and received, all time', 'Payments', 'Statement match', 'Relationship', 'Actions',
+      'Name', 'Balance', 'Payments', 'Statement match', 'Relationship', 'Actions',
     ])
     expect(within(table).getByRole('rowheader', { name: 'Karabi' })).toBeInTheDocument()
   })
@@ -154,7 +216,7 @@ describe('People', () => {
     renderPeople()
     await screen.findByText('Karabi')
     expect(screen.getByText('What the columns mean')).toBeInTheDocument()
-    expect(screen.getByText(/It is not a group balance/)).toBeInTheDocument()
+    expect(screen.getByText(/They are context, not a balance/)).toBeInTheDocument()
   })
 
   it('counts people with the right plural', async () => {
@@ -167,7 +229,7 @@ describe('People', () => {
     renderPeople()
     await waitFor(() => expect(screen.getByText('Karabi')).toBeInTheDocument())
     fireEvent.click(screen.getByText('3'))
-    await waitFor(() => expect(screen.getByText('Transactions Page')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Ledger Page')).toBeInTheDocument())
   })
 
   it('opens the add-person modal instead of an inline form', async () => {

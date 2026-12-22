@@ -58,6 +58,8 @@ def fits_sql(x: str, y: str, *, respect_unpaired: bool = True) -> str:
       - at most WINDOW_DAYS apart,
       - neither in a transfer link,
       - neither labelled by the user (manual, imported, user_rule) as anything but Self Transfers,
+      - neither in a closed month (a closed month's figures cannot change, so no payment
+        of another month may become its pair candidate; reopening brings it back),
       - and, unless `respect_unpaired` is False (the user choosing the pair is a new
         decision), not a pair the user took apart before.
 
@@ -81,6 +83,8 @@ def fits_sql(x: str, y: str, *, respect_unpaired: bool = True) -> str:
         f"AND {_account_of(x)} IS NOT NULL AND {_account_of(y)} IS NOT NULL "
         f"AND {_account_of(x)} != {_account_of(y)} "
         f"AND ABS(julianday(date({x}.txn_date)) - julianday(date({y}.txn_date))) <= {WINDOW_DAYS} "
+        f"AND substr({x}.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes) "
+        f"AND substr({y}.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes) "
         f"AND {_free(x)} AND {_free(y)}{unpaired}"
     )
 
@@ -338,7 +342,8 @@ def repoint_unpairings(conn: sqlite3.Connection, duplicate_id: str, survivor_id:
 def unpair_same_account(conn: sqlite3.Connection) -> list[str]:
     """Take apart every transfer whose two payments now sit in one account (the
     user moved a statement): money does not transfer within an account. Not
-    remembered as a decision of the user's. Returns the payments freed."""
+    remembered as a decision of the user's. A pair with a side in a closed month stays as
+    it is (the month's figures are frozen). Returns the payments freed."""
     freed: list[str] = []
     for link in conn.execute(
         """
@@ -346,6 +351,8 @@ def unpair_same_account(conn: sqlite3.Connection) -> list[str]:
         JOIN transactions a ON a.id = l.txn_a JOIN statements sa ON sa.id = a.statement_id
         JOIN transactions b ON b.id = l.txn_b JOIN statements sb ON sb.id = b.statement_id
         WHERE l.link_type = ? AND sa.account_id IS sb.account_id
+          AND substr(a.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes)
+          AND substr(b.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes)
         """,
         (LINK_TYPE,),
     ).fetchall():

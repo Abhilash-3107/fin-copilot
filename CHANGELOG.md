@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.5.0rc1 - 2026-12-14
+
+A release candidate: the month close.
+A month is now something you finish.
+You add its statements, sort what is left, and close it.
+A closed month keeps a summary, and nobody changes its payments by accident.
+Run it on a copy of your ledger for a few days before 0.5.0.
+
+### What you will notice
+
+- This month replaces the Dashboard, and it is short enough to read on one screen.
+  It shows Kept, Came in, Went out and Invested, the checklist for closing the month, the five biggest categories, and what is spoken for each month and whether it was paid.
+- Money Map stays, under This month in the menu.
+  It holds the detail: every category, the top payees of the month (ten, each a way into the Ledger), the spending pace against the month before, and Kept in each month.
+  Kept in each month now draws a month that lost money to the left of a zero line in red; before, it drew it like a gain.
+- To sort is calmer.
+  One progress bar sits on the card, the queue ends where the card ends, a long payee name wraps to two lines, Undo sits quietly beside Skip, and a guess that is weak says "A weak guess" instead of "Best match for this kind of payment".
+- Each month has a checklist, one line per account: the statements cover the month, every balance checks, every payment has a category, nothing is waiting in To sort.
+  When every line is done you can close the month, and until then the button says what is missing.
+- Closing keeps a summary of the month, which you can print (Hide amounts applies to it), and tells you which payees you sorted that now sort themselves.
+  A closed month is locked: its payments, categories, pairings and groups cannot be changed, and every screen says so in plain words.
+  Names and notes can still be edited.
+  Reopen the month to change it.
+  A statement that would add payments to a closed month is refused, naming the month.
+- People holds Groups, and every person has one balance: what they owe you less what you owe them, made of the groups they are in, which add up to it.
+  Sent and received are shown as they are, and "net" is gone.
+- The menu says what things are: This month, To sort, Ledger, People, Statements, Settings.
+  Old links and bookmarks still arrive in the right place, and Settings is split into views with their own addresses (Teach Me is now Sorting).
+- Closed months show a mark in Your books on Statements.
+- A payment can now be in only one group: adding it to a second is refused.
+  Payments that are already in two groups are left as they are.
+
+### Before you upgrade
+
+This release adds a migration (two tables for closed months, and the rules that lock them).
+It changes none of your existing data, but download a backup first: Settings > Data > Download backup.
+
+### Figures that change in this release
+
+None of your figures move.
+Every payment, balance, category, person, group, rule and every month's In, Out, Invested and Kept is the same as in 0.3.0.
+One thing you may look for is gone: a person's "net" (replaced by their balance).
+Money Map's top payees list ten payees where 0.3.0 listed eight; the first eight are the same.
+The upgrade test opens a ledger made by 0.3.0 in this release and lists each difference.
+
 ## 0.4.0 - 2026-11-30
 
 A new look, and the app now works on a tablet and a phone.
