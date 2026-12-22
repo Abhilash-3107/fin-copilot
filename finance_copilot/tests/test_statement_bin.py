@@ -61,7 +61,8 @@ def _label(conn, tid, category="Shopping", source="manual"):
 def rich(file_db):  # noqa: F811
     """Two accounts. s1 (kotak, all of its account) holds one payment of every kind of attachment;
     s2 (hdfc) holds the other sides."""
-    from finance_copilot.db.queries.embeddings import upsert_embedding
+    from finance_copilot.config import current_embedding_dim
+    from finance_copilot.db.queries.embeddings import ensure_vec_dimension, upsert_embedding
     from finance_copilot.pipeline.pairing import pair_transfers_locked
 
     client, conn, tmp = file_db
@@ -90,7 +91,9 @@ def rich(file_db):  # noqa: F811
         "INSERT INTO transaction_group_members (group_id, transaction_id, txn_type, people, labels) "
         "VALUES ('g1', 't3', 'split', '[\"p1\"]', '[\"food\"]')")
     if _has_vec(conn):
-        upsert_embedding(conn, "t1", [0.123456789] * 768, "some-model", "hash")
+        # The size this machine's model uses: going back to a point clears vectors of any other.
+        ensure_vec_dimension(conn)
+        upsert_embedding(conn, "t1", [0.123456789] * current_embedding_dim(), "some-model", "hash")
     conn.commit()
     return client, conn, tmp
 
@@ -254,7 +257,7 @@ class TestTheLedgerMovedOn:
             pytest.skip("sqlite-vec is not available")
         _delete(client, "s1")
         conn.execute("DROP TABLE vec_items")
-        conn.execute("CREATE VIRTUAL TABLE vec_items USING vec0(transaction_id TEXT PRIMARY KEY, embedding FLOAT[384])")
+        conn.execute("CREATE VIRTUAL TABLE vec_items USING vec0(transaction_id TEXT PRIMARY KEY, embedding FLOAT[16])")
         conn.commit()
         assert _put_back(client, "s1").status_code == 200
         assert conn.execute("SELECT COUNT(*) FROM embedding_meta").fetchone()[0] == 0
