@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from test_data_routes import CANARY, _restore, _seed_txn, _txn_ids, file_db  # noqa: F401
@@ -214,7 +214,7 @@ class TestRetention:
     @staticmethod
     def _make(monkeypatch, conn, ages_in_days: list[int], **kwargs) -> list[str]:
         """Points taken this many days ago, in this order."""
-        today = datetime.now(UTC)
+        today = datetime.now(timezone.utc)
         made = []
         for age in ages_in_days:
             monkeypatch.setattr(restore_points, "_now", lambda age=age: today - timedelta(days=age))
@@ -261,7 +261,7 @@ class TestRetention:
 
         _, conn, _ = file_db
         self._make(monkeypatch, conn, [20, 19, 18, 17])
-        later = datetime.now(UTC) + timedelta(days=60)
+        later = datetime.now(timezone.utc) + timedelta(days=60)
         monkeypatch.setattr(restore_points, "_now", lambda: later)
         reconcile_database(conn)
         assert len(restore_points.list_restore_points()) == 3

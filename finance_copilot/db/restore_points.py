@@ -24,7 +24,7 @@ import sqlite3
 import threading
 from collections.abc import Collection
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from finance_copilot import app_version
@@ -49,7 +49,7 @@ class RestorePointError(Exception):
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    return datetime.now(timezone.utc)
 
 
 def folder() -> Path:
