@@ -8,6 +8,7 @@
 // each payment's upi_meta already parsed by compare.js) and returns the problems
 // it finds, as sentences.
 
+import { isDeepStrictEqual } from 'node:util'
 import { expectedAccounts, lastFour } from './accounts-oracle.js'
 
 const cents = (n) => Math.round(n * 100) / 100
@@ -607,13 +608,97 @@ export const LOCK_TRIGGERS = [
   'lock_closed_transactions_delete', 'lock_closed_transactions_insert', 'lock_closed_transactions_update',
 ]
 
-/** Migration 046 adds the month state. The user has closed nothing yet, so an upgrade starts with both tables empty. */
+/** An upgrade closes no month and writes no event: the two tables hold as many rows as before, none where the old release had no such table. */
 function noMonthIsClosedOnUpgrade(before, after) {
   const problems = []
   for (const table of ['month_closes', 'month_events']) {
+    const had = before.facts.schema?.tableRows?.[table] ?? 0
     const rows = after.facts.schema?.tableRows?.[table]
     if (rows === null || rows === undefined) problems.push(`the ${table} table does not exist after the upgrade`)
-    else if (rows !== 0) problems.push(`${rows} rows in ${table} after the upgrade, the user closed no month`)
+    else if (rows !== had) problems.push(`${rows} rows in ${table} after the upgrade, ${had} before`)
+  }
+  return problems
+}
+
+const LOCKED = 'month_closed'
+
+/**
+ * A month the user closed is still closed: the row, the day it was closed, the saved summary and its
+ * history are the ones the old release wrote, and the app says closed and shows that summary. Held
+ * whatever expected-changes.json declares.
+ */
+function closedMonthsStayClosed(before, after) {
+  const problems = []
+  const now = new Map((after.facts.closedMonths ?? []).map((m) => [m.id, m]))
+  const history = (snapshot, month) => snapshot.facts.monthEvents.filter((e) => e.month === month)
+  for (const was of before.facts.closedMonths ?? []) {
+    const month = was.id
+    const kept = now.get(month)
+    const shown = after.copies?.closedMonths?.[month]
+    if (!kept) problems.push(`${month} was closed before the upgrade and is not after it`)
+    else {
+      if (kept.closed_at !== was.closed_at) problems.push(`${month} was closed at ${was.closed_at}, the upgraded ledger says ${kept.closed_at}`)
+      if (!isDeepStrictEqual(kept.summary, was.summary)) problems.push(`${month}: the summary saved when it was closed changed in the upgrade`)
+    }
+    if (!isDeepStrictEqual(history(after, month), history(before, month))) problems.push(`${month}: its history of closing and reopening changed in the upgrade`)
+    if (shown?.state !== 'closed') problems.push(`${month} was closed before the upgrade and the app no longer says so`)
+    else if (!isDeepStrictEqual(shown.summary, was.summary)) problems.push(`${month}: the app shows another summary than the one saved when it was closed`)
+  }
+  return problems
+}
+
+/**
+ * A closed month is still locked, tried and not only read off the trigger names: the app refuses each
+ * change a person could make to its figures, the database refuses each write under the app, and a
+ * payment's name and the open months can still be changed.
+ */
+function closedMonthsStayLocked(before, after) {
+  const problems = []
+  for (const { id: month } of before.facts.closedMonths ?? []) {
+    const answers = Object.entries(after.copies?.closedMonths?.[month]?.answers ?? {})
+    const writes = Object.entries(after.facts.lock?.[month] ?? {})
+    if (answers.length === 0) problems.push(`${month}: no change to the closed month was tried in the app`)
+    if (writes.length === 0) problems.push(`${month}: no write to the closed month was tried in the database`)
+    for (const [change, answer] of answers) {
+      if (answer !== LOCKED) problems.push(`${month} is closed, but the app answered "${answer}" to: ${change}`)
+    }
+    for (const [write, answer] of writes) {
+      const wanted = write.startsWith('allowed: ') ? 'written' : LOCKED
+      if (answer !== wanted) problems.push(`${month} is closed, but the database answered "${answer}" to: ${write} (expected "${wanted}")`)
+    }
+  }
+  return problems
+}
+
+/**
+ * A closed month has the figures it was closed with: what the app works out for it now is what it
+ * worked out before the upgrade and what the saved summary says. A release may move the figures of
+ * an open month by declaring it; nothing it declares may move a closed one.
+ */
+function closedMonthsKeepTheirFigures(before, after) {
+  const problems = []
+  const pick = (m) => ({
+    in: m.in, out: m.out, invested: m.invested, kept: m.kept,
+    ...Object.fromEntries(m.breakdown.map((c) => [`category ${c.category}`, c.net])),
+    ...Object.fromEntries((m.breakdownExtras ?? []).map((e) => [`line ${e.label}`, e.total])),
+  })
+  for (const { id: month, summary } of before.facts.closedMonths ?? []) {
+    const [was, now] = [before.figures.months[month], after.figures.months[month]]
+    if (!now) {
+      problems.push(`${month} is closed and has no figures after the upgrade`)
+      continue
+    }
+    const { verdict, categories, breakdown } = summary.figures
+    const saved = pick({
+      in: verdict.money_in, out: verdict.money_out, invested: verdict.invested, kept: verdict.kept,
+      breakdown: categories, breakdownExtras: breakdown.extras,
+    })
+    const live = pick(now)
+    for (const [whose, figures] of [['before the upgrade', pick(was)], ['in the summary saved when it was closed', saved]]) {
+      for (const key of new Set([...Object.keys(figures), ...Object.keys(live)])) {
+        if (figures[key] !== live[key]) problems.push(`${month} is closed, but ${key} is ${live[key]} after the upgrade and ${figures[key]} ${whose}`)
+      }
+    }
   }
   return problems
 }
@@ -717,8 +802,8 @@ export function checkFigureInvariants(before, after) {
 /**
  * What a ledger already in the new shape must hold in itself, whoever made it: the checks that read
  * only the upgraded ledger (an account's balance is its latest statement's, a group member shows its
- * payment, a category id names its label), and what the month close adds (nothing closed, every lock
- * trigger, one balance per person, a pace and a kept trend that agree with the verdict). A fact that
+ * payment, a category id names its label), and what the month close adds (nothing closed by the upgrade,
+ * a month the user closed still closed, locked and with its figures, every lock trigger, one balance per person, a pace and a kept trend that agree with the verdict). A fact that
  * came through the upgrade unchanged could still be wrong in itself. Checks that assume nothing was
  * renamed (payeeLabelsNameTheirKey) or that a statement brought all its file
  * (statementsKeepTheirPaymentsAndBalance) are about a migration's work and stay out.
@@ -735,6 +820,9 @@ export function checkLedgerInvariants(before, after) {
     ...learnedRulePayeesAreThePayeesNames(before, after),
     ...categoryIdsNameTheirLabel(before, after),
     ...noMonthIsClosedOnUpgrade(before, after),
+    ...closedMonthsStayClosed(before, after),
+    ...closedMonthsStayLocked(before, after),
+    ...closedMonthsKeepTheirFigures(before, after),
     ...everyLockTriggerIsInPlace(before, after),
     ...personBalanceIsTheSumOfItsGroups(before, after),
     ...paceAgreesWithTheVerdict(before, after),
