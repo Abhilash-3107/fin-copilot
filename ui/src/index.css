@@ -109,10 +109,35 @@
   }
 }
 
+/* The currency signs. Instrument Sans has no rupee (or won, and so on), and a system fallback
+   would make an amount look different on every computer. Two small subsets come first in the
+   stack, limited by unicode-range to U+20A0-20C0, so nothing else is drawn with them and the
+   browser never asks Instrument's latin-ext file for a sign it does not have. Geist has six of
+   the signs; Noto Sans (the latin-ext file of @fontsource-variable/noto-sans 5.3.1) the rest.
+   Licences: public/fonts/OFL-Geist.txt and OFL-NotoSans.txt. Made with
+     pyftsubset <source> --unicodes=<the unicode-range below> --flavor=woff2 --layout-features='*'
+   from geist 1.10.0 dist/fonts/geist-sans/Geist-Variable.woff2 for the first. */
+@font-face {
+  font-family: "FC Currency Signs";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/currency-geist.woff2") format("woff2");
+  unicode-range: U+20AA, U+20AC, U+20B1, U+20B4, U+20B9, U+20BD;
+}
+@font-face {
+  font-family: "FC Currency Signs";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/currency-noto.woff2") format("woff2");
+  unicode-range: U+20A0-20A9, U+20AB, U+20AD-20B0, U+20B2-20B3, U+20B5-20B8, U+20BA-20BC, U+20BE-20C0;
+}
+
 /* Fonts, radii and the shell's one breakpoint. Instrument Sans is self-hosted (main.jsx
    imports it): the app never calls a font CDN. */
 @theme {
-  --font-sans: "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "FC Currency Signs", "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
   /* Radius: 12 on panels, 8 on controls, full on pills. Nothing else. */
