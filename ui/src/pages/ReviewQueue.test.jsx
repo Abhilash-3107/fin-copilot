@@ -146,7 +146,7 @@ function renderPage() {
 }
 
 const expectProgress = (done, of) => {
-  const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
+  const bar = screen.getByRole('progressbar', { name: 'Check progress' })
   expect(bar).toHaveAttribute('aria-valuenow', String(done))
   expect(bar).toHaveAttribute('aria-valuemax', String(of))
 }
@@ -176,7 +176,7 @@ describe('the sort card', () => {
     expect(screen.queryByText('Progress')).not.toBeInTheDocument()
     expect(screen.queryByText(/confirmed/)).not.toBeInTheDocument()
     expect(screen.getAllByRole('progressbar')).toHaveLength(1)
-    const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
+    const bar = screen.getByRole('progressbar', { name: 'Check progress' })
     expect(bar).toHaveAttribute('aria-valuemax', '2')
     expect(screen.getByRole('group', { name: /Payment to SWIGGY/ })).toContainElement(bar)
     expect(screen.getByText('2 payments from 2 payees. 0 done this session.')).toBeInTheDocument()
@@ -491,7 +491,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     expect(tags).toHaveValue('sz1')
   })
 
-  it('has no merchant field: naming a payee is Rename, in the Ledger', async () => {
+  it('has no merchant field: naming a payee is Rename, in the Transactions', async () => {
     const user = userEvent.setup()
     stubGet([makeCard()])
     await renderQueue()
@@ -533,7 +533,7 @@ describe('answering and undoing', () => {
     await act(async () => options.action.onClick())
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     expect(await heading('SWIGGY')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'To sort progress' })).toHaveAttribute('aria-valuenow', '0')
+    expect(screen.getByRole('progressbar', { name: 'Check progress' })).toHaveAttribute('aria-valuenow', '0')
   })
 
   it('Z undoes the last answer and the card comes back', async () => {
@@ -1504,7 +1504,7 @@ describe('ReviewQueue wording and counts', () => {
   })
 })
 
-describe('the keys To sort lists', () => {
+describe('the keys Check lists', () => {
   const sugg = [
     { category: 'Food', subcategory: null, reason: 'one' },
     { category: 'Transport', subcategory: null, reason: 'two' },
@@ -1551,7 +1551,7 @@ describe('the keys To sort lists', () => {
   })
 })
 
-describe('an open dialog on To sort', () => {
+describe('an open dialog on Check', () => {
   it('blocks the page keys, and Escape still closes it once focus has left', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
@@ -1571,7 +1571,7 @@ describe('an open dialog on To sort', () => {
   })
 })
 
-describe('To sort offers a transfer between your own accounts', () => {
+describe('Check offers a transfer between your own accounts', () => {
   const moved = (id, title = 'Moved to SBI savings, 28 Oct') => ({
     category: 'Self Transfers', subcategory: 'Self Transfer', pair_with: id, title,
     reason: 'Same amount, 1 day apart. Pairing keeps both out of spending.',
@@ -1700,13 +1700,13 @@ describe('To sort offers a transfer between your own accounts', () => {
   })
 })
 
-describe('To sort as a page', () => {
+describe('Check as a page', () => {
   it('has its own heading and a progress bar that says how far along it is', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
-    expect(screen.getByRole('heading', { level: 1, name: 'To sort' })).toBeInTheDocument()
-    expect(document.title).toBe('To sort - Finance Copilot')
-    const bar = screen.getByRole('progressbar', { name: 'To sort progress' })
+    expect(screen.getByRole('heading', { level: 1, name: 'Check' })).toBeInTheDocument()
+    expect(document.title).toBe('Check - Finance Copilot')
+    const bar = screen.getByRole('progressbar', { name: 'Check progress' })
     expect(bar).toHaveAttribute('aria-valuenow', '0')
     expect(bar).toHaveAttribute('aria-valuemax', '2')
     expectProgress(0, 2)
@@ -1755,7 +1755,7 @@ describe('To sort as a page', () => {
     await renderQueue()
     key('Enter')
     await screen.findByText("You're all done!")
-    expect(screen.getByRole('heading', { level: 1, name: 'To sort' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Check' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
   })
 })

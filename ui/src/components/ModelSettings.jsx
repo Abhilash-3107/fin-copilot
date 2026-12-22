@@ -32,7 +32,7 @@ function ChoiceCard({ name, checked, disabled = false, onChange, title, children
     <label
       className={cx(
         'flex items-start gap-3 rounded-panel border px-4 py-3 transition-colors duration-base',
-        'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hue',
+        'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
         disabled
           ? 'cursor-not-allowed border-border'
           : checked
@@ -46,7 +46,7 @@ function ChoiceCard({ name, checked, disabled = false, onChange, title, children
         checked={checked}
         disabled={disabled}
         onChange={onChange}
-        className="mt-0.5 size-4 accent-primary"
+        className="mt-0.5 size-4 accent-accent"
       />
       <div>
         <div className="text-sm text-ink">{title}</div>
@@ -110,7 +110,7 @@ function LocalAICard() {
   const pct = downloading && job.total ? Math.round((job.processed / job.total) * 100) : 0
 
   return (
-    <div className="space-y-3 rounded-panel border border-border bg-surface px-4 py-3">
+    <div className="space-y-3 rounded-panel bg-surface px-4 py-3">
       {!status.extra_installed ? (
         <>
           <p className="text-sm text-ink">The local-llm add-on isn't installed.</p>
@@ -131,7 +131,7 @@ function LocalAICard() {
             aria-valuenow={pct}
             className="h-1.5 overflow-hidden rounded-full bg-active"
           >
-            <div className="h-full bg-primary transition-[width] duration-slow" style={{ width: `${pct}%` }} />
+            <div className="h-full bg-accent transition-[width] duration-slow" style={{ width: `${pct}%` }} />
           </div>
           <p className="text-xs text-muted">
             Safe to keep using the app. If the download is interrupted, it resumes where it left off.
@@ -187,7 +187,7 @@ function AiStatus({ saved, health, localReady }) {
   return (
     <p
       role="status"
-      className="flex items-start gap-2 rounded-panel border border-border bg-surface px-4 py-3 text-sm text-ink"
+      className="flex items-start gap-2 rounded-panel bg-surface px-4 py-3 text-sm text-ink"
     >
       <span
         aria-hidden="true"

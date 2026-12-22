@@ -4,15 +4,18 @@
     "home",
     "overview"
   ],
-  "/sort": [
+  "/check": [
+    "to sort",
+    "sort",
     "teach me",
     "teach",
     "review",
+    "categorise",
     "categorize",
     "queue"
   ],
-  "/ledger": [
-    "transactions",
+  "/transactions": [
+    "ledger",
     "payments"
   ],
   "/statements": [

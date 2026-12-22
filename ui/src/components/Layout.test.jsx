@@ -7,7 +7,7 @@ const { statementCtx } = vi.hoisted(() => ({ statementCtx: { error: null, reload
 vi.mock('../contexts/LedgerContext.jsx', () => ({ useLedger: () => statementCtx }))
 vi.mock('../contexts/AnnotationJobContext.jsx', () => ({ useAnnotationJob: () => ({ job: null }) }))
 vi.mock('./Sidebar.jsx', () => ({ default: () => <nav /> }))
-vi.mock('./TopBar.jsx', () => ({ default: () => <header /> }))
+vi.mock('./BottomBar.jsx', () => ({ default: () => <nav /> }))
 vi.mock('./AnnotationProgress.jsx', () => ({ default: () => null }))
 vi.mock('./CommandPalette.jsx', () => ({ default: () => null }))
 vi.mock('./ShortcutSheet.jsx', () => ({ default: () => null }))

@@ -97,7 +97,7 @@ export default function MonthSummary() {
               <div className={LINE}>
                 <dt className="font-medium text-ink">Kept</dt>
                 <dd className={FIGURE}>
-                  <span className="num text-2xl font-bold text-ink print:text-xl"><KeptFigure value={verdict.kept} closed={closed} /></span>
+                  <span className="num text-2xl font-medium text-ink print:text-xl"><KeptFigure value={verdict.kept} closed={closed} /></span>
                   <Moved delta={tileDelta(verdict, 'kept')} />
                 </dd>
               </div>

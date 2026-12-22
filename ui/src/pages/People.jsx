@@ -300,7 +300,7 @@ function PeopleList({ onSubtitle }) {
         <Skeleton label="Loading your people…" lines={4} />
       ) : (
         <>
-          <div className="rounded-panel border border-border bg-surface">
+          <div className="rounded-panel bg-surface">
             <DataTable
               caption="People"
               columns={columns}

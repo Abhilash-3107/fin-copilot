@@ -80,7 +80,7 @@ describe('Settings', () => {
     expect(await screen.findByText('When to ask you')).toBeInTheDocument()
     expect(screen.getByRole('slider')).toBeInTheDocument()
     expect(screen.getByText('85% sure')).toBeInTheDocument()
-    expect(screen.getByText(/in To sort/)).toBeInTheDocument()
+    expect(screen.getByText(/in Check/)).toBeInTheDocument()
   })
 
   it('words the slider and the unsaved hint for a person, with no preview outside developer mode', async () => {
@@ -165,7 +165,7 @@ describe('Settings', () => {
     expect(screen.queryByText('RAVI KUMAR')).not.toBeInTheDocument()
     expect(screen.queryByText('PRACTO TECHNOLO')).not.toBeInTheDocument()
     // The link filters by payee, not by the typed merchant name.
-    expect(screen.getByRole('link', { name: 'Practo' })).toHaveAttribute('href', '/ledger?payee_key=PRACTO+TECHNOLO')
+    expect(screen.getByRole('link', { name: 'Practo' })).toHaveAttribute('href', '/transactions?payee_key=PRACTO+TECHNOLO')
   })
 
   it('writes the view into the path when you pick one', async () => {

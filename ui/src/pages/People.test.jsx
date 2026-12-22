@@ -23,7 +23,7 @@ function renderPeople(path = '/people') {
         <Routes>
           <Route path="/people" element={<People />} />
           <Route path="/people/groups" element={<People view="groups" />} />
-          <Route path="/ledger" element={<div>Ledger Page</div>} />
+          <Route path="/transactions" element={<div>Transactions Page</div>} />
         </Routes>
       </MemoryRouter>
     </PrivacyProvider>
@@ -229,7 +229,7 @@ describe('People', () => {
     renderPeople()
     await waitFor(() => expect(screen.getByText('Karabi')).toBeInTheDocument())
     fireEvent.click(screen.getByText('3'))
-    await waitFor(() => expect(screen.getByText('Ledger Page')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Transactions Page')).toBeInTheDocument())
   })
 
   it('opens the add-person modal instead of an inline form', async () => {

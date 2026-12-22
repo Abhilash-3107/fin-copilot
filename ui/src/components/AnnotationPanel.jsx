@@ -140,7 +140,7 @@ function GroupsSection({ txnId, locked = false }) {
               />
             </div>
             {showSuggestions && (suggestions.length > 0 || showCreate) && (
-              <div className="absolute left-0 right-0 top-full z-dropdown mt-1 overflow-hidden rounded-panel border border-border bg-raised shadow-popover">
+              <div className="absolute left-0 right-0 top-full z-dropdown mt-1 overflow-hidden rounded-panel border border-border bg-surface shadow-popover">
                 {suggestions.slice(0, 6).map(g => (
                   <button
                     key={g.id}
@@ -221,12 +221,12 @@ function RenameForm({ txn, onRenamed, onCancel }) {
       <div className="flex flex-col gap-1.5 text-sm text-ink">
         {canRenamePayee && (
           <label className="flex items-center gap-2 pointer-coarse:min-h-11">
-            <input type="radio" name="rename-scope" checked={scope === 'payee'} onChange={() => pick('payee')} className="accent-primary" />
+            <input type="radio" name="rename-scope" checked={scope === 'payee'} onChange={() => pick('payee')} className="accent-accent" />
             Every payment to {txn.payee_all}
           </label>
         )}
         <label className="flex items-center gap-2 pointer-coarse:min-h-11">
-          <input type="radio" name="rename-scope" checked={scope === 'payment'} onChange={() => pick('payment')} className="accent-primary" />
+          <input type="radio" name="rename-scope" checked={scope === 'payment'} onChange={() => pick('payment')} className="accent-accent" />
           Just this payment
         </label>
       </div>
@@ -543,7 +543,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         {txn.waiting_on_pair && annotation && (
           <p className="mt-3 break-words rounded-control border border-warning bg-raised px-3 py-2 text-xs text-ink">
             <span className="font-medium text-warning">{WAITING_WORDS}.</span>{' '}
-            The guess was {categoryText(annotation)}. It is in To sort, where you can pair it with the other payment,
+            The guess was {categoryText(annotation)}. It is in Check, where you can pair it with the other payment,
             or pick a category here.
           </p>
         )}

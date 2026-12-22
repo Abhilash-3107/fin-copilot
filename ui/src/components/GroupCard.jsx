@@ -60,7 +60,7 @@ function AddTransactionSearch({ existingIds, onAdd }) {
         className="max-w-md"
       />
       {open && results.length > 0 && (
-        <div className="absolute inset-x-4 z-dropdown mt-1 max-h-64 max-w-md overflow-auto rounded-control border border-border bg-raised shadow-popover">
+        <div className="absolute inset-x-4 z-dropdown mt-1 max-h-64 max-w-md overflow-auto rounded-control border border-border bg-surface shadow-popover">
           {results.map(r => (
             <button
               key={r.id}

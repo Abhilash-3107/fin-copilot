@@ -216,7 +216,7 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
     <li
       ref={rowRef}
       tabIndex={-1}
-      className="flex items-start gap-3 px-3 py-3 outline-none sm:px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-hue"
+      className="flex items-start gap-3 px-3 py-3 outline-none sm:px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
     >
       <FileText size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted max-sm:hidden" />
       <div className="min-w-0 flex-1">
@@ -642,7 +642,7 @@ export default function Upload() {
       key: 'sorted',
       header: 'Sorted',
       cell: s => (
-        <Tooltip content="Payments sorted without needing you. The rest are waiting for you in To sort.">
+        <Tooltip content="Payments sorted without needing you. The rest are waiting for you in Check.">
           <CoverageBadge done={s.sorted_count} total={s.txn_count} />
         </Tooltip>
       ),
@@ -736,9 +736,9 @@ export default function Upload() {
         // input inside it is what assistive tech reads as off.
         className={cx(
           'relative flex flex-col items-center rounded-panel border-2 border-dashed px-6 py-10 text-center transition-colors duration-base',
-          'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hue',
+          'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
           removable
-            ? 'cursor-not-allowed border-border bg-raised'
+            ? 'cursor-not-allowed border-border-strong bg-raised'
             : dragOver
               ? 'cursor-pointer border-ink bg-raised'
               : 'cursor-pointer border-control hover:bg-raised',
@@ -795,7 +795,7 @@ export default function Upload() {
           </li>
           <li>
             What happens next: the balance is checked, then sorting starts by itself. Whatever
-            it can&apos;t decide waits for you in To sort.
+            it can&apos;t decide waits for you in Check.
           </li>
         </ul>
       )}
@@ -842,11 +842,11 @@ export default function Upload() {
         <Card role="status" className="space-y-3">
           <p className="text-sm text-ink">{`Finished: ${sortedText(finished.sorted, finished.needYou)}`}</p>
           {finished.needYou > 0 ? (
-            <Button as={Link} to="/sort" variant={addWaiting ? 'secondary' : 'primary'}>
+            <Button as={Link} to="/check" variant={addWaiting ? 'secondary' : 'primary'}>
               Sort the rest <ArrowRight size={16} aria-hidden="true" />
             </Button>
           ) : (
-            <Button as={Link} to="/ledger" variant={addWaiting ? 'secondary' : 'primary'}>
+            <Button as={Link} to="/transactions" variant={addWaiting ? 'secondary' : 'primary'}>
               See your payments <ArrowRight size={16} aria-hidden="true" />
             </Button>
           )}

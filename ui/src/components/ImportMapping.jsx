@@ -248,7 +248,7 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
     <div
       role="group"
       aria-labelledby={`${id}-title`}
-      className="mt-2 space-y-3 rounded-panel border border-border bg-surface p-3 sm:p-4"
+      className="mt-2 space-y-3 rounded-panel bg-surface p-3 sm:p-4"
       // A browser's open list takes its own Escape (it closes the list and the
       // page never sees the key), so an Escape that arrives here is the form's.
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel() } }}
@@ -320,7 +320,7 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
                   value={value}
                   checked={dateOrder === value}
                   onChange={() => setDateOrder(value)}
-                  className="size-4 accent-primary"
+                  className="size-4 accent-accent"
                 />
                 {label}
               </label>

@@ -87,7 +87,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
 
   return (
     <div ref={ref} className="relative">
-      <div className={`flex flex-wrap items-center rounded-control border border-control bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-hue ${compact ? 'min-h-7 gap-1 px-1.5 py-0.5' : 'min-h-9 gap-1.5 px-2 py-1'}`}>
+      <div className={`flex flex-wrap items-center rounded-control border border-control bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${compact ? 'min-h-7 gap-1 px-1.5 py-0.5' : 'min-h-9 gap-1.5 px-2 py-1'}`}>
         {selected.map(p => (
           <span key={p.id} className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-raised font-medium text-ink ${compact ? 'h-5 pl-1.5 pr-0.5 text-xs' : 'h-6 pl-2 pr-0.5 text-xs'}`}>
             {p.name}
@@ -121,7 +121,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
           id={listId}
           role="listbox"
           aria-label="People"
-          className="absolute z-dropdown top-full left-0 right-0 mt-1 overflow-hidden rounded-panel border border-border bg-raised shadow-popover"
+          className="absolute z-dropdown top-full left-0 right-0 mt-1 overflow-hidden rounded-panel border border-border bg-surface shadow-popover"
         >
           {options.map((option, i) => (
             <div
