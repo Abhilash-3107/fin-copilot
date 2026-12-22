@@ -26,6 +26,15 @@ describe('Button', () => {
     expect(className).toMatch(/disabled:border-border-strong/)
   })
 
+  // aria-disabled keeps the button in the Tab order; it still has to look unavailable. A button at work does not.
+  it('draws an aria-disabled button like a disabled one, unless it is only busy', () => {
+    render(<Button aria-disabled="true">Pick</Button>)
+    const { className } = screen.getByRole('button', { name: 'Pick' })
+    for (const look of ['border-border-strong', 'bg-transparent', 'text-muted', 'cursor-not-allowed']) {
+      expect(className).toContain(`aria-disabled:not-aria-busy:${look}`)
+    }
+  })
+
   it('is 44px high by default, with the accent fill and semibold label on the primary', () => {
     render(<><Button variant="primary">Go</Button><Button>Other</Button></>)
     const primary = screen.getByRole('button', { name: 'Go' })

@@ -428,7 +428,7 @@ export default function ModelSettings() {
           onClick={() => setAdvanced(a => !a)}
           aria-expanded={advanced}
           aria-controls="advanced-model-settings"
-          className="flex w-full items-center justify-between rounded-panel px-4 py-3 text-sm text-ink transition-colors duration-base hover:bg-raised pointer-coarse:min-h-11"
+          className="flex w-full items-center justify-between rounded-panel px-4 py-3 text-sm text-ink transition-colors duration-base hover:bg-hover pointer-coarse:min-h-11"
         >
           Advanced
           <ChevronDown size={16} aria-hidden="true" className={cx('text-muted transition-transform duration-base', advanced && 'rotate-180')} />

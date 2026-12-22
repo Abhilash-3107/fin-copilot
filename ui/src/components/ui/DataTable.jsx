@@ -105,8 +105,9 @@ export default function DataTable({
                       type="button"
                       onClick={() => onSort(col.key)}
                       className={cx(
-                        'inline-flex items-center gap-1 rounded-control hover:text-ink',
-                        col.align === 'right' && 'flex-row-reverse',
+                        // A block of its own width, so its words sit where a plain heading's do.
+                        'flex w-fit items-center gap-1 rounded-control hover:text-ink',
+                        col.align === 'right' && 'ml-auto flex-row-reverse',
                       )}
                     >
                       {col.header}

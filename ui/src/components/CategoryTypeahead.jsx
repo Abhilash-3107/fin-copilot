@@ -128,7 +128,7 @@ export default function CategoryTypeahead({
         // Keep the input focused through the click, so a pick does not blur it first.
         onMouseDown={e => e.preventDefault()}
         onClick={() => choose(choice)}
-        className={`flex min-h-9 cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm text-ink pointer-coarse:min-h-11 ${sub ? 'pl-7' : 'pl-3'} ${i === current ? 'bg-active' : 'hover:bg-active'} ${pick && !sub ? 'font-medium' : ''} ${pick ? '' : 'font-medium'}`}
+        className={`flex min-h-9 cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm text-ink pointer-coarse:min-h-11 ${sub ? 'pl-7' : 'pl-3'} ${i === current ? 'bg-active' : 'hover:bg-hover'} ${pick && !sub ? 'font-medium' : ''} ${pick ? '' : 'font-medium'}`}
       >
         <span className="min-w-0 flex-1">{sub ? choice.option.subcategory : choice.label}</span>
         {chosen && <Check size={14} aria-hidden="true" className="shrink-0 text-muted" />}

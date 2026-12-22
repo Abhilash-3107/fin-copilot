@@ -59,7 +59,7 @@ function MultiFilter({ label, options, selected, onChange, inline = false }) {
               }
               onChange(next)
             }}
-            className="w-full px-3 py-1.5 hover:bg-active pointer-coarse:min-h-11"
+            className="w-full px-3 py-1.5 hover:bg-hover pointer-coarse:min-h-11"
           />
         )
       })}

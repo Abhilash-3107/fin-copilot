@@ -27,7 +27,7 @@ const RELATIONSHIP_LABELS = { self: 'You (your other account)' }
 
 // People and its Groups view are one page: links with routes, so the view is in the address.
 function ViewSwitch() {
-  const link = ({ isActive }) => `rounded-control px-3 py-1.5 text-sm ${isActive ? 'bg-active font-medium text-ink' : 'text-muted hover:bg-raised hover:text-ink'}`
+  const link = ({ isActive }) => `rounded-control px-3 py-1.5 text-sm ${isActive ? 'bg-active font-medium text-ink' : 'text-muted hover:bg-hover'}`
   return (
     <nav aria-label="People views" className="mb-4 flex gap-1">
       <NavLink to="/people" end className={link}>People</NavLink>

@@ -91,6 +91,17 @@ describe.each(Object.keys(themes))('%s tokens', name => {
     expect(ratio(hex(key), hex('tint'))).toBeGreaterThanOrEqual(4.5)
   })
 
+  // A selected item is `active`, one under the pointer is `hover`: each shows on the page
+  // and on a panel, and the two are not each other.
+  it.each(['ground', 'surface'])('hover and selected are both seen on %s, and differ', ground => {
+    for (const key of ['hover', 'active']) expect(ratio(hex(key), hex(ground)), `${key} on ${ground}`).toBeGreaterThanOrEqual(1.1)
+    expect(ratio(hex('hover'), hex('active'))).toBeGreaterThanOrEqual(1.09)
+  })
+
+  it.each(['positive', 'negative', 'warning', 'accent'])('a %s figure reads at 4.5:1 on a hovered row', key => {
+    expect(ratio(hex(key), hex('hover'))).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('the filled button label reads at 4.5:1 on the accent', () => {
     expect(ratio(hex('on-accent'), hex('accent'))).toBeGreaterThanOrEqual(4.5)
   })

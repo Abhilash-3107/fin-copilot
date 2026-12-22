@@ -178,6 +178,12 @@
   --color-axis: var(--axis);
 }
 
+/* The raised fill (a pill, a cell) is the fill of a selected item too, so on a selected row
+   it is the ground instead and still shows. */
+:is([aria-current='true'], [aria-selected='true']) {
+  --raised: var(--ground);
+}
+
 /* z-index, motion and elevation are plain variables with a utility each:
    z-modal, duration-base, shadow-dialog. */
 @utility z-sticky { z-index: var(--z-sticky); }

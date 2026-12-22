@@ -8,7 +8,8 @@ import { cx } from './cx.js'
  * Props
  * - variant: 'primary' (filled with the accent: one per screen), 'secondary'
  *   (default, a quiet fill), 'ghost' (text until hovered), 'danger' (destructive
- *   confirm). A disabled button of any kind is an outline.
+ *   confirm). A disabled button of any kind is an outline, whether it says `disabled` or
+ *   `aria-disabled` (which keeps it in the Tab order).
  * - size: 'md' (44px, default) or 'sm' (32px, for rows; 44px on a touch screen).
  * - icon: a lucide icon component drawn before the label, as decoration.
  * - loading: the work is running. The button keeps its label and its focus, says
@@ -21,7 +22,7 @@ import { cx } from './cx.js'
 export const VARIANT = {
   primary: 'border-transparent bg-accent font-semibold text-on-accent hover:opacity-90',
   secondary: 'border-transparent bg-raised font-medium text-ink hover:bg-hover',
-  ghost: 'border-transparent bg-transparent font-medium text-muted hover:bg-raised hover:text-ink',
+  ghost: 'border-transparent bg-transparent font-medium text-muted hover:bg-hover hover:text-ink',
   danger: 'border-transparent bg-negative font-semibold text-on-accent hover:opacity-90',
 }
 
@@ -56,6 +57,9 @@ const Button = forwardRef(function Button(
         'inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-control border',
         'transition-colors duration-base motion-safe:active:translate-y-px',
         'disabled:cursor-not-allowed disabled:border-border-strong disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent',
+        // aria-disabled looks the same. A busy button is aria-disabled too, and keeps its own look.
+        'aria-disabled:not-aria-busy:cursor-not-allowed aria-disabled:not-aria-busy:border-border-strong aria-disabled:not-aria-busy:bg-transparent',
+        'aria-disabled:not-aria-busy:text-muted aria-disabled:not-aria-busy:translate-y-0',
         loading && 'cursor-progress',
         VARIANT[variant],
         SIZE[size],
