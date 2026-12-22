@@ -492,3 +492,12 @@ def test_this_month_and_money_map_say_the_same_recurring_amounts(conn):
     assert amounts(month["recurring"]) == amounts(habits(conn)["recurring"]) == {
         "netflix": 9.99, "icloud": 0.49, "Shopping": 1.0}
     assert month["recurring_summary"] == {"monthly_total": 11.48, "count": 3}
+
+
+def test_the_recurring_amount_is_the_last_charge_not_the_first(conn):
+    months_of(conn, {"Shopping": [1] * 3}, first=8)
+    for month, amount in ((8, 9.6), (9, 9.99), (10, 10.4)):   # one unit: all round to 10
+        seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-04", amount, "debit",
+             category="Subscriptions", counterparty="netflix")
+    for rows in (habits(conn)["recurring"], summarize_insights(conn, "2026-10")["recurring"]):
+        assert [r["amount"] for r in rows if r["keys"] == ["netflix"]] == [10.4]

@@ -43,7 +43,7 @@ from finance_copilot.db.queries.review_policies import (
     list_policies,
     match_policy,
 )
-from finance_copilot.db.queries.review_undo import UndoCapture
+from finance_copilot.db.queries.review_undo import CarriedRecords, UndoCapture
 from finance_copilot.db.queries.transactions import list_transactions
 from finance_copilot.db.queries.user_rules import annotation_for as user_rule_annotation
 from finance_copilot.db.queries.user_rules import list_user_rules, match_user_rule
@@ -1487,7 +1487,7 @@ def _label_tuple(source, category, subcategory, merchant, confidence) -> tuple:
 
 def reevaluate_machine_labels(
     conn: sqlite3.Connection, transaction_ids: list[str], *, reason: str, retrieval: bool = True,
-    withdrawn: bool = False, capture: UndoCapture | None = None,
+    withdrawn: bool = False, capture: UndoCapture | CarriedRecords | None = None,
 ) -> list[dict]:
     """Re-decide existing machine labels with the deterministic stages only.
 
@@ -1618,35 +1618,64 @@ def reevaluate_after_teaching(
     return reevaluate_machine_labels(conn, candidates, reason="teaching", capture=capture)
 
 
-# The stages that decide from the user's own earlier labels.
-_TAUGHT_SOURCES = ("learned_rule", "rag_direct", "rag_prompted")
+def _rested_by_retrieval(conn: sqlite3.Connection, undone: list[str], since: str) -> list[str]:
+    """Retrieval labels made since `since` whose recorded evidence (annotations.reasoning,
+    stored for every run) has one of `undone` speaking for their category."""
+    return [
+        r[0] for r in conn.execute(
+            f"SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE a.source IN ('rag_direct', 'rag_prompted') AND a.annotated_at >= ? "
+            f"AND {OUTSIDE_CLOSED_MONTHS_SQL} AND EXISTS ("
+            f"SELECT 1 FROM json_each(a.reasoning, '$.neighbours') n "
+            f"WHERE json_extract(n.value, '$.transaction_id') IN ({','.join('?' * len(undone))}) "
+            f"AND json_extract(n.value, '$.category') = a.category "
+            f"AND NOT json_extract(n.value, '$.below_floor')) ORDER BY t.id",
+            (since, *undone),
+        )
+    ]
+
+
+def _rested_on_a_rule(conn: sqlite3.Connection, taught: list[tuple[str, str]], since: str) -> list[str]:
+    """Learned-rule labels made since `since` for the payee, direction and category of an
+    undone label, where the rule no longer says so."""
+    lessons = set()
+    for transaction_id, category in taught:
+        row = conn.execute(
+            "SELECT counterparty_key, debit_credit FROM transactions WHERE id = ?", (transaction_id,)
+        ).fetchone()
+        if row and row["counterparty_key"]:
+            lessons.add((row["counterparty_key"], row["debit_credit"], category))
+    found = []
+    for key, direction, category in sorted(lessons):
+        for (transaction_id,) in conn.execute(
+            f"SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE a.source = 'learned_rule' AND t.counterparty_key = ? AND t.debit_credit = ? "
+            f"AND a.category = ? AND a.annotated_at >= ? AND {OUTSIDE_CLOSED_MONTHS_SQL} ORDER BY t.id",
+            (key, direction, category, since),
+        ).fetchall():
+            rule = lookup_learned_rule(
+                conn, key, direction, before_txn_date=None, exclude_transaction_id=transaction_id
+            )
+            if rule is None or rule.category != category:
+                found.append(transaction_id)
+    return found
 
 
 def reevaluate_after_undo(
     conn: sqlite3.Connection, taught: list[tuple[str, str]], since: str, restored: list[str]
 ) -> list[dict]:
-    """Decide again the labels made since `since` from labels an undo has taken away:
-    `taught` is [(payment, category)]. Those are the same payees' labels of that category
-    from a stage that learns from the user. The restored payments, the user's own labels
-    and closed months are left alone."""
-    lessons = set()
-    for transaction_id, category in taught:
-        row = conn.execute("SELECT counterparty_key FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
-        if row and row["counterparty_key"]:
-            lessons.add((row["counterparty_key"], category))
-    found: dict[str, None] = {}
-    marks = ",".join("?" * len(_TAUGHT_SOURCES))
-    for key, category in sorted(lessons):
-        found.update(dict.fromkeys(
-            r[0] for r in conn.execute(
-                f"SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
-                f"WHERE t.counterparty_key = ? AND a.category = ? AND a.annotated_at >= ? "
-                f"AND a.source IN ({marks}) AND {OUTSIDE_CLOSED_MONTHS_SQL} ORDER BY t.id",
-                (key, category, since, *_TAUGHT_SOURCES),
-            )
-        ))
+    """Decide again the labels made since `since` that rested on labels an undo has taken
+    away: `taught` is [(payment, category)]. A label rests on them when its recorded
+    evidence names one, or its payee's learned rule no longer holds without them. A label
+    with no such record is left alone, as are the restored payments, the user's own labels
+    and closed months."""
+    if not taught:
+        return []
+    found = dict.fromkeys(
+        _rested_by_retrieval(conn, [t for t, _ in taught], since) + _rested_on_a_rule(conn, taught, since)
+    )
     ids = [t for t in found if t not in set(restored)]
-    return reevaluate_machine_labels(conn, ids, reason="undo", withdrawn=True)
+    return reevaluate_machine_labels(conn, ids, reason="undo", withdrawn=True, capture=CarriedRecords())
 
 
 def rescore_review_queue(conn: sqlite3.Connection) -> list[dict]:

@@ -12,6 +12,13 @@ a change is never committed without its undo. `undo` restores the recorded payme
 exactly, or refuses when one of them has changed since. What the answer taught and
 others have used since is the caller's to decide again (`undo` says what and when).
 
+Records overlap when a later answer decided again a payment an earlier one had. They can
+be undone in any order: an undo that finds such a payment further along leaves it, and
+hands its own "before" to the next record, so the last undo puts it back. What an undo
+itself decides again is written into the records that hold it (`CarriedRecords`). Only
+decisions of the machine are passed on this way; a payment the person answered since
+still refuses the undo.
+
 Counters are recorded from the answer's own feedback calls (`capture.feedback`),
 never by diffing the table, so an answer another request lands meanwhile is not
 swept into this record. Embeddings (vec_items, embedding_meta) are not restored:
@@ -24,10 +31,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
 
 import ulid
 
 from finance_copilot.db.queries.feedback_stats import record_feedback
+from finance_copilot.pipeline.sources import MACHINE_SOURCES
 
 RETAIN_ANSWERS = 50
 RETAIN_DAYS = 1
@@ -137,7 +146,7 @@ class UndoCapture:
                 "SELECT updated_at FROM feedback_stats WHERE source = ? AND category = ?", key
             ).fetchone()
             self._counters[key] = {
-                "delta": [0, 0, 0], "existed": row is not None,
+                "delta": [0, 0, 0],
                 "updated_at": row["updated_at"] if row else None,
             }
         self._counters[key]["delta"][_FEEDBACK_COLUMNS.index(feedback_type)] += 1
@@ -186,6 +195,63 @@ class UndoCapture:
         token = self.save(conn)
         conn.commit()
         return token
+
+
+def _live_records(conn: sqlite3.Connection, but: str | None = None) -> Iterator[tuple[str, dict]]:
+    """(token, changes) of every answer not undone yet."""
+    for row in conn.execute("SELECT token, changes FROM review_undo WHERE undone_at IS NULL AND token IS NOT ?", (but,)):
+        yield row["token"], json.loads(row["changes"])
+
+
+def _rewrite(conn: sqlite3.Connection, records: dict[str, dict]) -> None:
+    for token, changes in records.items():
+        conn.execute("UPDATE review_undo SET changes = ? WHERE token = ?", (json.dumps(changes), token))
+
+
+def _later_link(records: dict[str, dict], transaction_id: str, left: dict, now: dict | None) -> tuple | None:
+    """The record that took `transaction_id` on from the state `left`, when later answers'
+    decisions lead from there to `now`: (token, its row), else None."""
+    first, state, seen = None, _complete(left), set()
+    while state != now:
+        step = next(
+            (
+                (token, row)
+                for token, changes in records.items() if token not in seen
+                for row in changes["rows"]
+                if row["transaction_id"] == transaction_id and _complete(row["before"]) == state
+                and ((row["after"] or {}).get("annotation") or {}).get("source") in MACHINE_SOURCES
+            ),
+            None,
+        )
+        if step is None:
+            return None
+        first = first or step
+        seen.add(step[0])
+        state = _complete(step[1]["after"])
+    return first
+
+
+class CarriedRecords:
+    """For decisions no new answer owns (those after an undo): the live records that hold
+    a rewritten payment as it was are brought up to what it is now. The same calls as
+    UndoCapture, inside the transaction that rewrites."""
+
+    def __init__(self):
+        self._before: dict[str, dict] = {}
+
+    def include(self, conn: sqlite3.Connection, transaction_ids: list[str]) -> None:
+        self._before = _snapshot(conn, _with_partners(conn, transaction_ids))
+
+    def save(self, conn: sqlite3.Connection, transaction_ids: list[str]) -> None:
+        now = _snapshot(conn, list(self._before))
+        touched = {}
+        for token, changes in _live_records(conn):
+            for row in changes["rows"]:
+                tid = row["transaction_id"]
+                if tid in self._before and _complete(row["after"]) == self._before[tid] != now.get(tid):
+                    row["after"] = now.get(tid)
+                    touched[token] = changes
+        _rewrite(conn, touched)
 
 
 def _write_annotation(conn: sqlite3.Connection, transaction_id: str, row: dict | None) -> None:
@@ -281,19 +347,27 @@ def undo(conn: sqlite3.Connection, token: str) -> dict:
         changes = json.loads(record["changes"])
 
         now = _snapshot(conn, [row["transaction_id"] for row in changes["rows"]])
-        changed = [
-            row["transaction_id"] for row in changes["rows"]
-            if now.get(row["transaction_id"]) != _complete(row["after"])
-        ]
+        others = dict(_live_records(conn, but=token))
+        rows, handed_on, changed = [], {}, []
+        for row in changes["rows"]:
+            tid = row["transaction_id"]
+            if now.get(tid) == _complete(row["after"]):
+                rows.append(row)
+            elif link := _later_link(others, tid, row["after"], now.get(tid)):
+                link[1]["before"] = row["before"]
+                handed_on[link[0]] = others[link[0]]
+            else:
+                changed.append(tid)
         if changed:
             raise UndoError("Those payments have changed since, so this answer can't be undone.", changed)
 
-        _refuse_a_transfer_inside_one_account(conn, [_complete(row["before"]) for row in changes["rows"]])
-        _restore_transfers(conn, [(row["transaction_id"], _complete(row["before"])) for row in changes["rows"]])
-        for row in changes["rows"]:
+        _refuse_a_transfer_inside_one_account(conn, [_complete(row["before"]) for row in rows])
+        _restore_transfers(conn, [(row["transaction_id"], _complete(row["before"])) for row in rows])
+        for row in rows:
             tid, before = row["transaction_id"], row["before"]
             _write_annotation(conn, tid, before["annotation"])
             conn.execute("UPDATE transactions SET review_snoozed_at = ? WHERE id = ?", (before["snoozed_at"], tid))
+        _rewrite(conn, handed_on)
         for entry in changes["feedback"]:
             _subtract_feedback(conn, entry)
         conn.execute("UPDATE review_undo SET undone_at = datetime('now') WHERE token = ?", (token,))
@@ -302,7 +376,7 @@ def undo(conn: sqlite3.Connection, token: str) -> dict:
         conn.rollback()
         raise
     return {
-        "restored": [row["transaction_id"] for row in changes["rows"]],
+        "restored": [row["transaction_id"] for row in rows],
         "since": record["created_at"],
         "taught": _taught(changes["rows"]),
     }
@@ -310,7 +384,7 @@ def undo(conn: sqlite3.Connection, token: str) -> dict:
 
 def _subtract_feedback(conn: sqlite3.Connection, entry: dict) -> None:
     """Take the answer's share back out of one counter row, leaving what other
-    answers added; a row the answer created goes when nothing else is on it."""
+    answers added; the row goes when nothing is left on it."""
     confirmed, refined, corrected = entry["delta"]
     conn.execute(
         "UPDATE feedback_stats SET confirmed = MAX(confirmed - ?, 0), refined = MAX(refined - ?, 0), "
@@ -323,9 +397,9 @@ def _subtract_feedback(conn: sqlite3.Connection, entry: dict) -> None:
             "UPDATE feedback_stats SET updated_at = ? WHERE source = ? AND category = ? AND updated_at = ?",
             (entry["updated_at"], entry["source"], entry["category"], entry["updated_after"]),
         )
-    if not entry["existed"]:
-        conn.execute(
-            "DELETE FROM feedback_stats WHERE source = ? AND category = ? "
-            "AND confirmed = 0 AND refined = 0 AND corrected = 0",
-            (entry["source"], entry["category"]),
-        )
+    # Only an undo leaves a row with nothing on it, whichever answer made the row: it goes.
+    conn.execute(
+        "DELETE FROM feedback_stats WHERE source = ? AND category = ? "
+        "AND confirmed = 0 AND refined = 0 AND corrected = 0",
+        (entry["source"], entry["category"]),
+    )
