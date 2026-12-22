@@ -897,7 +897,7 @@ function ledgerOfStatements() {
     settings: { config: { confidence_threshold: 0.85 }, llm: {} },
     schema: {
       appliedMigrations: ['044_transfer_pairing', '045_import_layouts'],
-      tableRows: { payee_names: 1, review_undo: 0, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0 },
+      tableRows: { payee_names: 1, review_undo: 0, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0 },
       addedColumns: ['transactions.display_name', 'transactions.user_note'],
       jobAttempts: [],
       lockTriggers: [...LOCK_TRIGGERS],
@@ -1044,6 +1044,8 @@ for (const [name, damage, message] of [
   ['a month is closed by the upgrade', (l) => { l.facts.schema.tableRows.month_closes = 1 }, /1 rows in month_closes after the upgrade/],
   ['a month event is written by the upgrade', (l) => { l.facts.schema.tableRows.month_events = 2 }, /2 rows in month_events after the upgrade/],
   ['the month table is missing', (l) => { l.facts.schema.tableRows.month_closes = null }, /the month_closes table does not exist/],
+  ['a statement is in the bin after the upgrade', (l) => { l.facts.schema.tableRows.statement_bin = 1 }, /1 statements in the bin after the upgrade/],
+  ['the bin table is missing', (l) => { l.facts.schema.tableRows.statement_bin = null }, /the statement_bin table does not exist/],
   ['a lock trigger is missing', (l) => { l.facts.schema.lockTriggers = l.facts.schema.lockTriggers.filter((n) => n !== 'lock_closed_links_update') }, /the trigger lock_closed_links_update is missing/],
   ['all lock triggers are missing', (l) => { l.facts.schema.lockTriggers = [] }, /the trigger lock_closed_transactions_insert is missing/],
   ['a person balance is not the sum of its groups', (l) => { l.figures.people[0].balance = 101 }, /person p1: the balance is 101, the groups add up to 100/],
