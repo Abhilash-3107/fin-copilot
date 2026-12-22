@@ -9,15 +9,18 @@ from typing import Literal
 
 import ulid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.api.live_jobs import JobRunner, live_job_ids, tracks_live_job
 from finance_copilot.config import settings
+from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import with_account
 from finance_copilot.db.queries.annotations import (
     get_annotation,
     get_annotation_by_transaction,
+    guess_condition,
     insert_annotation,
     list_review_queue,
     queue_counts,
@@ -662,6 +665,67 @@ def bulk_label(body: BulkLabelRequest, conn: sqlite3.Connection = Depends(get_db
     capture.include(conn, candidates)
     reevaluated = reevaluate_after_teaching(conn, taught, candidates)
     return {"updated": len(taught), "reevaluated": reevaluated, "undo_token": capture.finish(conn)}
+
+
+class SeenGuess(BaseModel):
+    transaction_id: str
+    # The label the person saw on it, which is the label they are vouching for.
+    category: str
+    subcategory: str | None = None
+
+
+class ConfirmGuessesRequest(BaseModel):
+    items: list[SeenGuess] = Field(min_length=1)
+
+
+def _changed_guesses(conn: sqlite3.Connection, items: list[SeenGuess]) -> list[str]:
+    """The ids that are no longer a best guess carrying the label that was seen."""
+    condition, params = guess_condition(get_confidence_threshold(conn))
+    ids = [i.transaction_id for i in items]
+    current: dict[str, tuple] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        for row in conn.execute(
+            f"SELECT t.id, a.category, a.subcategory FROM transactions t "
+            f"LEFT JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE t.id IN ({','.join('?' * len(chunk))}) AND {condition}",
+            (*chunk, *params),
+        ):
+            current[row["id"]] = (row["category"], row["subcategory"])
+    return list(dict.fromkeys(
+        i.transaction_id for i in items if current.get(i.transaction_id) != (i.category, i.subcategory)
+    ))
+
+
+@router.post("/confirm-guesses")
+def confirm_guesses(body: ConfirmGuessesRequest, conn: sqlite3.Connection = Depends(get_db)):
+    """Confirm many best guesses in one answer, each keeping its own label: what
+    POST /{id}/confirm does, for all of them or none. 409 `guesses_changed` names the
+    ids that are no longer a guess with the label sent, and 409 `month_closed` refuses
+    a closed month; either way nothing is written. The one undo_token takes back all
+    of it through POST /review-queue/undo."""
+    ids = list(dict.fromkeys(i.transaction_id for i in body.items))
+    # The write lock is held from the check to the commit, so no label can change between.
+    with write_transaction(conn):
+        refuse_closed_payments(conn, ids, action="change these payments")
+        changed = _changed_guesses(conn, body.items)
+        if changed:
+            return JSONResponse(status_code=409, content={
+                "detail": "Some of these guesses have changed since they were shown. Nothing was confirmed.",
+                "code": "guesses_changed", "changed": changed,
+            })
+        capture = UndoCapture(conn, ids)
+        for transaction_id in ids:
+            _apply_confirmation(conn, get_annotation_by_transaction(conn, transaction_id), capture)
+    embed_transactions(conn, ids)
+    # Searched one payment at a time, as single confirms do: a lone payment's neighbours
+    # are looked for too, not only its payee's other payments.
+    candidates = list(dict.fromkeys(
+        c for transaction_id in ids for c in reevaluation_candidates(conn, [transaction_id])
+    ))
+    capture.include(conn, candidates)
+    reevaluated = reevaluate_after_teaching(conn, ids, candidates)
+    return {"updated": len(ids), "reevaluated": reevaluated, "undo_token": capture.finish(conn)}
 
 
 class BulkCategoryRequest(BaseModel):
