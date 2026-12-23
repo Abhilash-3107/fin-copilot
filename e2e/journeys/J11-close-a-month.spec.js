@@ -1,8 +1,9 @@
-// J11 - Close a month. The last full month of the demo is sorted from the checklist's own
-// doorway, closed, read on its summary, found locked in the payment drawer, reopened (the
+// J11 - Close a month. The last full month of the demo gets its one missing category from the
+// month page's own line, is closed with best guesses still open, read on its summary, found locked in the payment drawer, reopened (the
 // event is listed) and closed again. Expected values come from the screen or the API.
 import { test, expect } from '../fixtures.js'
-import { figureNear, firstRupees, open, waitForRows } from '../lib/ui.js'
+import { figureNear, firstRupees, open, skipToPayment, waitForRows } from '../lib/ui.js'
+import { sortedByServer, uploadFixture } from '../lib/statement.js'
 
 const MONTH = '2026-10'
 const NAME = 'October'
@@ -18,8 +19,8 @@ async function leaveOneUnsorted(app) {
 
 const closeButtons = (page) => page.getByRole('button', { name: `Close ${NAME}`, exact: true })
 
-async function closeFromTheTitle(page) {
-  await closeButtons(page).first().click()
+async function closeFromTheFoot(page) {
+  await closeButtons(page).click()
   const dialog = page.getByRole('dialog', { name: `Close ${NAME}?` })
   await expect(dialog).toContainText('locks its figures')
   await expect(dialog).toContainText('Renames and notes still work')
@@ -40,70 +41,65 @@ async function reopenFromTheMenu(page) {
 }
 
 test.describe('J11 close a month', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.loadDemo()
+  test.beforeEach(async ({ app }, testInfo) => {
+    // The one about open guesses brings its own statement, so it starts with an empty ledger.
+    if (!testInfo.title.startsWith('best guesses')) await app.loadDemo()
   })
 
   test('sort what is left, close, read the summary, find it locked, reopen, close again', async ({ page, app }) => {
     const unsorted = await leaveOneUnsorted(app)
 
-    // The checklist says what is left, and Close waits with the reason in words.
+    // One line says what stops the close, with the way to deal with it; there is no button yet.
     await open(page, `/month/${MONTH}`)
-    await expect(page.getByText(/^3 of 4 done: /)).toBeVisible()
-    await expect(page.getByText('1 payment has no category')).toBeVisible()
-    await expect(closeButtons(page)).toHaveCount(1)
-    await expect(closeButtons(page)).toBeDisabled()
-    await expect(page.getByText('Sort the 1 payment with no category to close it.')).toBeVisible()
+    await expect(page.getByText(`${NAME} can close once 1 transaction has a category.`)).toBeVisible()
+    await expect(closeButtons(page)).toHaveCount(0)
 
-    // The one primary action is to sort it, and the doorway leads to Check.
-    await page.getByRole('link', { name: 'Sort 1 payment', exact: true }).click()
+    await page.getByRole('link', { name: 'Categorise it', exact: true }).click()
     await expect(page).toHaveURL(/#\/check/)
-    // The queue sits beside the card from 1280px; below that it is a sheet behind the Queue button.
-    await expect(page.getByRole('group', { name: /^Payment (to|from) / })).toBeVisible()
-    const aside = page.getByRole('complementary', { name: 'Queue' })
-    const queue = (await aside.isVisible()) ? aside : null
-    if (!queue) await page.getByRole('button', { name: 'Queue', exact: true }).click()
-    const lines = (queue ?? page.getByRole('dialog', { name: /^Queue/ })).getByRole('list', { name: 'Payments in this session' })
-    await lines.getByRole('button', { name: new RegExp(unsorted.payee ?? unsorted.raw_description, 'i') }).click()
-    await expect(page.getByRole('group', { name: new RegExp(unsorted.payee ?? unsorted.raw_description, 'i') })).toBeVisible()
-    await page.getByRole('combobox', { name: 'Another category' }).click()
-    await page.getByRole('combobox', { name: 'Another category' }).fill('shop')
+    const who = new RegExp(unsorted.payee ?? unsorted.raw_description, 'i')
+    await skipToPayment(page, who)
+    const another = page.getByRole('combobox', { name: /^(Another|Choose a) category$/ })
+    // A card with a suggestion keeps the list of categories behind Change.
+    if (!(await another.isVisible())) await page.getByRole('group', { name: who }).getByRole('button', { name: 'Change', exact: true }).click()
+    await another.click()
+    await another.fill('shop')
+    // On a card with nothing to suggest, choosing is the answer.
+    const atOnce = (await another.getAttribute('aria-label')) === 'Choose a category'
     await page.getByRole('option').first().click()
-    await page.getByRole('button', { name: /^Confirm/ }).click()
+    if (!atOnce) await page.getByRole('button', { name: /^(Yes,|Save as) / }).click()
     await expect.poll(async () => (await app.api.get(`/months/${MONTH}`)).checklist.uncategorised.count).toBe(0)
 
-    // Four of four: the month is ready, with one primary action.
+    // Ready to close: one quiet line, at the foot of the month.
     await open(page, `/month/${MONTH}`)
-    await expect(page.getByText(/^4 of 4 done: /)).toBeVisible()
-    await expect(closeButtons(page)).toHaveCount(1)
+    await expect(page.getByText(/can close once/)).toHaveCount(0)
     await expect(closeButtons(page)).toBeEnabled()
-    await expect(page.getByRole('link', { name: /^Sort \d+/ })).toHaveCount(0)
-    const keptBefore = await figureNear(page, 'Kept')
+    const keptBefore = await figureNear(page, 'Left')
 
-    await closeFromTheTitle(page)
+    await closeFromTheFoot(page)
 
     // The closed month: marked, the same Kept, what was learned, the way to the summary, no primary action.
-    await expect(page.getByRole('heading', { level: 1, name: /October 2026.*Closed \d+ \w+/ })).toBeVisible()
-    expect(await figureNear(page, 'Kept')).toBe(keptBefore)
+    await expect(page.getByRole('heading', { level: 1, name: /October.*Closed \d+ \w+/ })).toBeVisible()
+    expect(await figureNear(page, 'Left')).toBe(keptBefore)
     await expect(page.getByText('Payees remembered this month')).toHaveCount(0)
-    await expect(page.getByRole('link', { name: 'Open the October summary' })).toBeVisible()
-    await expect(page.getByText(/(\d+ payees will sort themselves|1 payee will sort itself) from now on\.|No payee needed teaching this month\./)).toBeVisible()
+    await expect(page.getByText(/(\d+ payees will be categorised on their own|1 payee will be categorised on its own) from now on\.|No new payee to remember this month\./)).toBeVisible()
     await expect(closeButtons(page)).toHaveCount(0)
     await expect(page.getByRole('combobox', { name: 'Period' }).locator('option', { hasText: `Oct 2026 (closed)` })).toHaveCount(1)
     const state = await app.api.get(`/months/${MONTH}`)
     expect(state.state).toBe('closed')
-    expect(Math.round(state.summary.figures.verdict.kept)).toBe(keptBefore)
+    // Left as shown: what remains of the other three, each rounded.
+    const left = (v) => Math.round(v.money_in) - Math.round(v.money_out) - Math.round(v.invested)
+    expect(left(state.summary.figures.verdict)).toBe(keptBefore)
     // The saved page and the live figures say the same: all four strip figures and the breakdown total.
     const live = await app.api.get(`/insights?month=${MONTH}`)
-    for (const [label, key] of [['Kept', 'kept'], ['Came in', 'money_in'], ['Went out', 'money_out'], ['Invested', 'invested']]) {
-      expect(await figureNear(page, label), `${label} on the closed page`).toBe(Math.round(live.verdict[key]))
+    for (const [label, key] of [['Left', 'kept'], ['Came in', 'money_in'], ['Spent', 'money_out'], ['Saved', 'invested']]) {
+      expect(await figureNear(page, label), `${label} on the closed page`).toBe(key === 'kept' ? left(live.verdict) : Math.round(live.verdict[key]))
     }
     expect(Math.round(state.summary.figures.breakdown.total)).toBe(Math.round(live.verdict.money_out))
 
-    // The summary shows the same Kept as the page, and says when it closed.
+    // The summary shows the same Left as the page, and says when it closed.
     await page.getByRole('link', { name: 'Summary', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'October 2026 summary' })).toBeVisible()
-    expect(await figureNear(page, 'Kept')).toBe(keptBefore)
+    expect(await figureNear(page, 'Left')).toBe(keptBefore)
     await expect(page.getByText(/^Closed\s\d+\s\w+\s2026/).first()).toBeVisible()
     await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed\s\d+\s\w+\s2026/)
 
@@ -143,12 +139,34 @@ test.describe('J11 close a month', () => {
 
     // Close it again: a new snapshot, and the history has all three events.
     await open(page, `/month/${MONTH}`)
-    await closeFromTheTitle(page)
-    expect(await figureNear(page, 'Kept')).toBe(keptBefore)
+    await closeFromTheFoot(page)
+    expect(await figureNear(page, 'Left')).toBe(keptBefore)
     expect((await app.api.get(`/months/${MONTH}`)).events.map((e) => e.event)).toEqual(['close', 'reopen', 'close'])
     await open(page, `/month/${MONTH}/summary`)
     await expect(page.getByRole('region', { name: 'History' })).toContainText(/Closed .* · Reopened .* · Closed /)
-    expect(firstRupees(await page.getByText('Kept', { exact: true }).first().locator('..').innerText())).toBe(keptBefore)
+    expect(firstRupees(await page.getByText('Left', { exact: true }).first().locator('..').innerText())).toBe(keptBefore)
+  })
+
+  test('best guesses never block the close: the dialog says how many, and they stay', async ({ page, app }) => {
+    const statement = await uploadFixture(app.api)
+    await sortedByServer(app.api, statement.id)
+    // What no one could categorise gets a category; the best guesses are left open.
+    for (const row of await app.api.get(`/transactions?month=${MONTH}&include=annotation&limit=1000`)) {
+      if (!row.category || row.category === 'Uncategorized') await app.api.patch(`/annotations/${row.annotation_id}`, { category: 'Shopping' })
+    }
+    const { checklist } = await app.api.get(`/months/${MONTH}`)
+    const guesses = checklist.to_confirm.count
+    expect(guesses, 'best guesses still open').toBeGreaterThan(0)
+
+    await open(page, `/month/${MONTH}`)
+    await expect(page.getByText(new RegExp(`^${guesses} transactions? (is|are) our best guess$`))).toBeVisible()
+    await closeButtons(page).click()
+    const dialog = page.getByRole('dialog', { name: `Close ${NAME}?` })
+    await expect(dialog).toContainText(new RegExp(`${guesses} transactions? (is|are) still our best guess\\.`))
+    await dialog.getByRole('button', { name: `Close ${NAME}`, exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: /Closed/ })).toBeVisible()
+    const after = await app.api.get(`/months/${MONTH}`)
+    expect([after.state, after.checklist.to_confirm.count]).toEqual(['closed', guesses])
   })
 
   test('the summary prints on one A4 page, for the fullest month of the demo', async ({ page, app }) => {
@@ -161,7 +179,7 @@ test.describe('J11 close a month', () => {
       if (!fullest || rows > fullest.rows) fullest = { month: m, rows }
     }
     await open(page, `/month/${fullest.month}/summary`)
-    await expect(page.getByText('Where it landed')).toBeVisible()
+    await expect(page.getByText('Where it went')).toBeVisible()
     // A dark screen prints on white: no near-black frame round the sheet.
     await page.emulateMedia({ media: 'print', colorScheme: 'dark' })
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light')
@@ -171,10 +189,9 @@ test.describe('J11 close a month', () => {
     expect(pages, `pages in the printed ${fullest.month} summary`).toBe(1)
   })
 
-  test('a month that is not over cannot be closed, and says why', async ({ page }) => {
+  test('a month that is not over is not offered for closing', async ({ page }) => {
     await open(page, '/month/2026-11')
-  
-    await expect(page.getByRole('button', { name: 'Close November', exact: true })).toBeDisabled()
-    await expect(page.getByText(/Add the missing statements|Every account needs statements|Sort the \d+ payments?|Check the \d+ guess|not over yet/).first()).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Spent' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Close / })).toHaveCount(0)
   })
 })

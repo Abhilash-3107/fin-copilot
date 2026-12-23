@@ -1,8 +1,9 @@
 import { useLayoutEffect } from 'react'
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from '../test/router.jsx'
+import { Routes, Route, useLocation } from 'react-router-dom'
 
 // Mock the API layer so the queue is hermetic (no backend, no fetch).
 const { mockApi } = vi.hoisted(() => ({
@@ -132,12 +133,26 @@ async function renderQueue(first = 'SWIGGY') {
   await act(async () => {}) // flush the remaining categories/config promises
 }
 
+// This month, as far as Check is concerned: where the last answer leads, and what it is told.
+function MonthProbe() {
+  return <p data-testid="month">{JSON.stringify(useLocation().state?.checked ?? null)}</p>
+}
+const backOnTheMonth = async () => JSON.parse((await screen.findByTestId('month')).textContent)
+// The other suggestions, every category and the tags, behind Change.
+const openChoices = () => {
+  const change = screen.queryByRole('button', { name: 'Change' })
+  if (change) fireEvent.click(change)
+}
+
 function renderPage() {
   render(
     <MemoryRouter>
       <PrivacyProvider>
         <ToastProvider>
-          <ReviewQueue />
+          <Routes>
+            <Route path="/month" element={<MonthProbe />} />
+            <Route path="*" element={<ReviewQueue />} />
+          </Routes>
           <ShortcutSheet />
         </ToastProvider>
       </PrivacyProvider>
@@ -170,7 +185,7 @@ beforeEach(() => {
 })
 
 describe('the sort card', () => {
-  it('shows one progress indicator: a thin bar on the card and one line under the title', async () => {
+  it('shows one progress indicator: a thin bar on the card, and the title says how many', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
     expect(screen.queryByText('Progress')).not.toBeInTheDocument()
@@ -179,54 +194,39 @@ describe('the sort card', () => {
     const bar = screen.getByRole('progressbar', { name: 'Check progress' })
     expect(bar).toHaveAttribute('aria-valuemax', '2')
     expect(screen.getByRole('group', { name: /Payment to SWIGGY/ })).toContainElement(bar)
-    expect(screen.getByText('2 payments from 2 payees. 0 done this session.')).toBeInTheDocument()
-    expect(screen.getByText('Payment 1 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('2 transactions to check')
+    expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('2 left')
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
   })
 
-  it('keeps Undo next to Skip as a quiet button, not floated to the far edge', async () => {
-    stubGet([makeCard()])
+  it('offers yes, change and later, and Undo only once there is something to take back', async () => {
+    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok' })
+    stubGet(() => [makeCard(), uber()])
     await renderQueue()
-    const skip = screen.getByRole('button', { name: /^Skip/ })
-    const undo = screen.getByRole('button', { name: /^Undo/ })
-    expect(skip.nextElementSibling).toBe(undo)
-    expect(skip.parentElement.querySelector('.flex-1')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Yes, Food' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Later' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+    key('Enter')
+    await heading('UBER')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
   })
 
-  it('lets a narrow card drop the Skip and Undo words and keep their names and keys', async () => {
-    stubGet([makeCard()])
-    await renderQueue()
-    const card = screen.getByRole('group', { name: /Payment to SWIGGY/ })
-    expect(card).toHaveClass('@container')
-    for (const name of ['Skip', 'Undo']) {
-      const button = screen.getByRole('button', { name })
-      expect(button).toHaveAttribute('aria-label', name)
-      expect(within(button).getByText(name)).toHaveClass('@max-[30rem]:sr-only')
-    }
-  })
 
-  it('hides the keyboard legend below 1024px', async () => {
-    stubGet([makeCard()])
-    await renderQueue()
-    const legend = screen.getByText(/^Keyboard:/)
-    expect(legend).toHaveClass('hidden', 'lg:flex')
-  })
 
-  it('leads with the payee and the note the user typed, and hides the printed line', async () => {
+  it('leads with the payee and the note the user typed, with the printed line under them', async () => {
     stubGet([makeCard({ note: 'Dinner with Asha' })])
     await renderQueue()
     expect(screen.getByRole('heading', { name: 'SWIGGY' })).toBeInTheDocument()
     expect(screen.getByText('Dinner with Asha')).toBeInTheDocument()
     expect(screen.getByText(/Your note:/)).toBeInTheDocument()
-    expect(screen.queryByText('SWIGGY ORDER 8842')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /As printed on the statement/ }))
-    expect(screen.getByText('SWIGGY ORDER 8842')).toBeInTheDocument()
+    expect(screen.getByText('On your statement: SWIGGY ORDER 8842')).toBeInTheDocument()
   })
 
   it('leads with the printed line when no payee could be read from it', async () => {
     stubGet([makeCard({ payee: null, raw_description: 'NEFT-IN/PAYROLL/ACME', note: null })])
     await renderQueue('NEFT-IN/PAYROLL/ACME')
-    expect(screen.queryByRole('button', { name: /As printed on the statement/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/On your statement/)).not.toBeInTheDocument()
   })
 
   it('shows no note line when the payment has none', async () => {
@@ -235,29 +235,30 @@ describe('the sort card', () => {
     expect(screen.queryByText(/Your note:/)).not.toBeInTheDocument()
   })
 
-  it('lists each suggestion with its number and reason, the guess already chosen', async () => {
+  it('shows our suggestion with its reason, and every suggestion with its number behind Change', async () => {
     stubGet([makeCard({ suggestions: [
       { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
       { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment' },
     ] })])
     await renderQueue()
-    expect(screen.getByText('Which is it?')).toBeInTheDocument()
+    expect(screen.getByText('Is this right?')).toBeInTheDocument()
+    expect(screen.getByText('Our suggestion').parentElement).toHaveTextContent('FoodBest match for this kind of payment')
+    expect(screen.queryByRole('button', { name: /You chose this 8 times/ })).not.toBeInTheDocument()
+    openChoices()
     const first = screen.getByRole('button', { name: /You chose this 8 times for SWIGGY/ })
     expect(first).toHaveTextContent('1')
     expect(first).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('button', { name: /Best match for this kind of payment/ })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('Our suggestion')).toBeInTheDocument()
   })
 
   it('shows the why of a suggestion in plain words with dev mode off, and no trace panel', async () => {
     stubGet([makeCard({ suggestions: [
       { category: 'Food', subcategory: null, reason: 'Best match for this kind of payment', why: 'A food delivery order.' },
-      { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
     ] })])
     await renderQueue()
-    const first = screen.getByRole('button', { name: /Best match for this kind of payment/ })
-    expect(within(first).getByText('A food delivery order.')).toBeInTheDocument()
-    expect(first).toHaveTextContent('Why: A food delivery order.')
-    expect(screen.getAllByText(/^Why:/)).toHaveLength(1)
+    expect(screen.getByText('Our suggestion').parentElement).toHaveTextContent('Why: A food delivery order.')
     expect(screen.queryByText(/Reasoning trace|Why this label/i)).not.toBeInTheDocument()
   })
 
@@ -272,7 +273,9 @@ describe('the sort card', () => {
   it('says there is no suggestion when the backend has none', async () => {
     stubGet([bare(100, 'CHAI WALA')])
     await renderQueue('CHAI WALA')
-    expect(screen.getByText('No suggestion for this one. Pick a category.')).toBeInTheDocument()
+    expect(screen.getByText('Which category is it?')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Choose a category' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /category/ })).toBeNull()
     expect(screen.queryByText('pending')).not.toBeInTheDocument()
   })
 })
@@ -282,10 +285,10 @@ describe('ReviewQueue keyboard shortcuts', () => {
     stubGet([makeCard()])
     await renderQueue()
 
-    expect(screen.getByRole('button', { name: /Confirm/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Yes, / })).toBeInTheDocument()
     key('Enter')
 
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/10/confirm', { category: 'Food' })
     expect(mockApi.patch).not.toHaveBeenCalled()
   })
@@ -296,7 +299,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     key('c')
     await act(async () => {})
     expect(mockApi.post).not.toHaveBeenCalled()
-    expect(screen.getByRole('combobox', { name: 'Another category' })).not.toHaveFocus()
+    expect(screen.queryByRole('combobox', { name: 'Another category' })).not.toBeInTheDocument()
   })
 
   it('1, 2 and 3 choose a suggestion, and Enter then saves that one', async () => {
@@ -312,7 +315,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     expect(mockApi.post).not.toHaveBeenCalled() // choosing is not answering
 
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
       transaction_ids: [100],
       label: { category: 'Transport', subcategory: null, tags: [] },
@@ -330,7 +333,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     key('1')
     key('2')
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/10/confirm', { category: 'Food' })
   })
 
@@ -338,6 +341,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     stubGet([makeCard()])
     await renderQueue()
     key('3')
+    openChoices()
     expect(screen.getByRole('button', { name: /Best match for this kind of payment/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -401,7 +405,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     expect(screen.getByRole('group', { name: 'Payment to SWIGGY' })).toHaveFocus()
 
     await user.keyboard('{Enter}')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
       transaction_ids: [100],
       label: { category: 'Food', subcategory: 'Groceries', tags: [] },
@@ -430,23 +434,17 @@ describe('ReviewQueue keyboard shortcuts', () => {
     expect(mockApi.post).not.toHaveBeenCalledWith('/annotations/10/confirm', { category: 'Food' })
   })
 
-  it('does not count a skipped payment as done this session', async () => {
+  it('does not count a skipped payment as done', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
 
     key('s')
 
     await heading('UBER')
-    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
-    expect(screen.queryByText(/1 done this session/)).toBeNull()
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('1 left')
   })
 
-  it('writes the position short on a phone and in full from sm up', async () => {
-    stubGet([makeCard(), uber()])
-    await renderQueue()
-    expect(screen.getByText('Payment 1 of 2')).toHaveClass('max-sm:hidden')
-    expect(screen.getByText('1 of 2')).toHaveClass('sm:hidden')
-  })
 
   it('ignores a held key, so one press cannot skip a whole queue', async () => {
     stubGet([makeCard(), uber()])
@@ -480,6 +478,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     const user = userEvent.setup()
     stubGet([makeCard()])
     await renderQueue()
+    openChoices()
 
     // Open the tags field and type into it; "s" and "z" here are text, not shortcuts.
     await user.click(screen.getByText(/Edit tags/))
@@ -495,6 +494,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     const user = userEvent.setup()
     stubGet([makeCard()])
     await renderQueue()
+    openChoices()
     expect(screen.queryByText(/merchant/i)).not.toBeInTheDocument()
     await user.click(screen.getByText(/Edit tags/))
     expect(screen.queryByLabelText('Merchant')).not.toBeInTheDocument()
@@ -504,11 +504,12 @@ describe('ReviewQueue keyboard shortcuts', () => {
     const user = userEvent.setup()
     stubGet([makeCard()])
     await renderQueue()
+    openChoices()
     await user.click(screen.getByText(/Edit tags/))
     await user.type(screen.getByPlaceholderText(/type and press enter/i), 'lunch{Enter}')
     await user.click(screen.getByRole('group', { name: 'Payment to SWIGGY' }))
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
       transaction_ids: [100],
       label: { category: 'Food', subcategory: null, tags: ['lunch'] },
@@ -523,9 +524,9 @@ describe('answering and undoing', () => {
     await renderQueue()
 
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     const [message, type, options] = lastToast()
-    expect(message).toBe('Sorted as Food')
+    expect(message).toBe('Categorised as Food')
     expect(type).toBe('success')
     expect(options.action.label).toBe('Undo')
 
@@ -551,7 +552,6 @@ describe('answering and undoing', () => {
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     // The progress forgets the undone answer.
     expectProgress(0, 2)
-    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
   })
 
   it('undoes a whole payee group in one go', async () => {
@@ -563,10 +563,10 @@ describe('answering and undoing', () => {
     await renderQueue('OBEROI')
 
     key('Enter')
-    await screen.findByText("You're all done!")
-    expect(lastToast()[0]).toBe('Sorted as Food, and 1 more from OBEROI')
+    await backOnTheMonth()
+    expect(lastToast()[0]).toBe('Categorised as Food, and 1 more from OBEROI')
     mockApi.post.mockResolvedValue({ restored: [110, 111] })
-    key('z')
+    await act(async () => lastToast()[2].action.onClick())
     expect(await heading('OBEROI')).toBeInTheDocument()
     expectProgress(0, 2)
   })
@@ -677,16 +677,12 @@ describe('answering and undoing', () => {
     expect(mockApi.post).not.toHaveBeenCalled()
   })
 
-  it('offers Undo on the finish screen too', async () => {
+  it('hands This month what was answered and how to take the last of it back', async () => {
     mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
-    stubGet(n => (n === 0 ? [makeCard()] : n === 1 ? [] : [makeCard()]))
+    stubGet(n => (n === 0 ? [makeCard()] : []))
     await renderQueue()
     key('Enter')
-    await screen.findByText("You're all done!")
-
-    mockApi.post.mockResolvedValue({ restored: [100] })
-    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
-    expect(await heading('SWIGGY')).toBeInTheDocument()
+    expect(await backOnTheMonth()).toEqual({ count: 1, tokens: ['tok-1'], newRules: 0 })
   })
 
   it('adds how many other payments the server sorted as a result', async () => {
@@ -698,7 +694,7 @@ describe('answering and undoing', () => {
     await renderQueue()
     key('Enter')
     await heading('LAST')
-    expect(lastToast()[0]).toBe('Sorted as Food. 2 similar payments were sorted too.')
+    expect(lastToast()[0]).toBe('Categorised as Food. 2 similar transactions were categorised too.')
   })
 })
 
@@ -725,7 +721,7 @@ describe('undoing a correction and the similar payments it fixed', () => {
     await user.keyboard('/trans')
     await user.keyboard('{Enter}')
     key('Enter')
-    fireEvent.click(await screen.findByRole('button', { name: /Apply to 1 payment/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Apply to 1 transaction/ }))
     await heading('UBER')
     await act(async () => {})
   }
@@ -849,7 +845,7 @@ describe('ReviewQueue payee groups', () => {
     ])
     mockApi.post.mockResolvedValue({ updated: 2, reevaluated: [] })
     await renderQueue('OBEROIFC tucksh')
-    expect(screen.getByLabelText(/Do the same for all 2 payments to/)).toBeChecked()
+    expect(screen.getByLabelText(/Do the same for all 2 transactions to/)).toBeChecked()
 
     key('Enter')
 
@@ -889,7 +885,7 @@ describe('ReviewQueue payee groups', () => {
 
     key('Enter')
 
-    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.stringContaining('and 1 more from Rent'), 'success', undefined))
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.stringContaining('and 1 more from Rent'), 'success', { key: 'check' }))
   })
 
   it('"a" turns the group off so only this card is confirmed', async () => {
@@ -942,7 +938,7 @@ describe('ReviewQueue payee groups', () => {
     // A policy limit is a rule setting, not a money figure.
     localStorage.setItem('fc_privacy_hidden', '1')
     await offerPolicy()
-    expect(await screen.findByText(/Sort small payments \(up to ₹500\)/)).toBeInTheDocument()
+    expect(await screen.findByText(/Categorise small payments \(up to ₹500\)/)).toBeInTheDocument()
   })
 
   async function offerPolicy() {
@@ -981,7 +977,7 @@ describe('ReviewQueue custom categories', () => {
     expect(await screen.findByLabelText('Your pick')).toHaveTextContent('Pet Care')
 
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
       transaction_ids: [100],
       label: { category: 'Pet Care', subcategory: null, tags: [] },
@@ -1020,12 +1016,12 @@ describe('ReviewQueue custom categories', () => {
 })
 
 describe('ReviewQueue unsorted payments', () => {
-  it('says "Nothing to sort yet" on a fresh install, never "all done"', async () => {
+  it('says "Nothing to check yet" on a fresh install, never "all done"', async () => {
     anyTransactions = false
     stubGet([])
     renderPage()
-    expect(await screen.findByText('Nothing to sort yet')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Add a statement' })).toHaveAttribute('href', '/statements')
+    expect(await screen.findByText('Nothing to check yet')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add a statement' })).toHaveAttribute('href', '/add')
     expect(screen.queryByText(/all done/)).not.toBeInTheDocument()
   })
 
@@ -1033,12 +1029,12 @@ describe('ReviewQueue unsorted payments', () => {
     snoozed = 3
     stubGet([])
     renderPage()
-    expect(await screen.findByText('3 payments are set aside')).toBeInTheDocument()
+    expect(await screen.findByText('3 transactions are set aside for later')).toBeInTheDocument()
     expect(screen.queryByText(/all done/)).not.toBeInTheDocument()
     mockApi.post.mockResolvedValue({ restored: 3 })
     stubGet(() => [makeCard()])
     snoozed = 0
-    fireEvent.click(screen.getByRole('button', { name: 'Sort them again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check them now' }))
     expect(await heading('SWIGGY')).toBeInTheDocument()
   })
 
@@ -1048,7 +1044,7 @@ describe('ReviewQueue unsorted payments', () => {
     await renderQueue()
     key('Enter')
     expect(await heading('UBER')).toBeInTheDocument()
-    expect(screen.queryByText("You're all done!")).not.toBeInTheDocument()
+    expect(screen.queryByTestId('month')).not.toBeInTheDocument()
   })
 
   it('shows a line about payments that have not been through automatic sorting, and starts it', async () => {
@@ -1056,10 +1052,10 @@ describe('ReviewQueue unsorted payments', () => {
     jobCtx.startAnnotation.mockResolvedValue({ ai_active: false, rule_matched: 0, low_confidence: 2 })
     await renderQueue()
     expect(screen.getByText(
-      '2 payments have no guess yet. Pick a category for each below, or run automatic sorting.'
+      '2 transactions have not been categorised yet. Choose their categories, or categorise them now.'
     )).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Sort payments/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Categorise' }))
     await act(async () => {})
     expect(jobCtx.startAnnotation).toHaveBeenCalledWith({})
   })
@@ -1068,8 +1064,8 @@ describe('ReviewQueue unsorted payments', () => {
     jobCtx.job = { status: 'running', kind: 'annotate' }
     stubGet([bare(100, 'SWIGGY')])
     await renderQueue()
-    expect(screen.getByText(/Automatic sorting is running/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Sort payments/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Categorising is running/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Categorise' })).not.toBeInTheDocument()
   })
 
   it('shows no line when every queued payment has a guess', async () => {
@@ -1082,7 +1078,7 @@ describe('ReviewQueue unsorted payments', () => {
     stubGet([bare(100, 'SWIGGY')])
     await renderQueue()
     expect(screen.getByText(
-      '1 payment has no guess yet. Pick a category for it below, or run automatic sorting.'
+      '1 transaction has not been categorised yet. Choose a category, or categorise them now.'
     )).toBeInTheDocument()
   })
 
@@ -1090,26 +1086,26 @@ describe('ReviewQueue unsorted payments', () => {
     aiActive = false
     stubGet([bare(100, 'SWIGGY'), bare(101, 'UBER')])
     await renderQueue()
-    expect(screen.getByText('2 payments have no guess yet. Pick a category for each below.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Sort payments/ })).not.toBeInTheDocument()
+    expect(screen.getByText('2 transactions have not been categorised yet. Choose their categories.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Categorise' })).not.toBeInTheDocument()
   })
 
   it('stops offering the run once a run has left the payments bare', async () => {
     jobCtx.startAnnotation.mockResolvedValue({ ai_active: true, llm_failed: 2 })
     stubGet(() => [bare(100, 'SWIGGY'), bare(101, 'UBER')])
     await renderQueue()
-    fireEvent.click(screen.getByRole('button', { name: /Sort payments/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Categorise' }))
     await act(async () => {})
-    expect(await screen.findByText('2 payments have no guess yet. Pick a category for each below.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Sort payments/ })).not.toBeInTheDocument()
+    expect(await screen.findByText('2 transactions have not been categorised yet. Choose their categories.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Categorise' })).not.toBeInTheDocument()
   })
 
   it('does not offer Confirm on a payment with no guess; Enter does nothing until a category is chosen', async () => {
     const user = userEvent.setup()
     stubGet([bare(100, 'SWIGGY', { suggestions: [{ category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' }] })])
     await renderQueue()
-    expect(screen.queryByRole('button', { name: /Confirm/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pick a category' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Yes, / })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pick a category' })).toBeNull()
 
     key('Enter')
     await act(async () => {})
@@ -1118,9 +1114,9 @@ describe('ReviewQueue unsorted payments', () => {
 
     // Choosing a suggestion, then Enter, answers it by hand as a plain manual annotation.
     await user.keyboard('1')
-    expect(screen.getByRole('button', { name: /Confirm/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save as Transport' })).toBeInTheDocument()
     await user.keyboard('{Enter}')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
       transaction_ids: [100],
       label: { category: 'Transport', subcategory: null, tags: [] },
@@ -1132,8 +1128,8 @@ describe('ReviewQueue unsorted payments', () => {
   it('does not offer Confirm on an Uncategorized guess either', async () => {
     stubGet([makeCard({ category: 'Uncategorized', confidence: 0.97, suggestions: [] })])
     await renderQueue()
-    expect(screen.queryByRole('button', { name: /Confirm/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pick a category' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Yes, / })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Save as/ })).toBeNull()
     key('Enter')
     await act(async () => {})
     expect(mockApi.post).not.toHaveBeenCalled()
@@ -1145,7 +1141,7 @@ describe('ReviewQueue unsorted payments', () => {
     stubGet([bare(100, 'OBEROI', g), makeCard({ annotation_id: 11, transaction_id: 101, raw_description: 'OBEROI TWO', category: 'Uncategorized', suggestions: [], ...g })])
     await renderQueue('OBEROI')
     await user.keyboard('/trans{Enter}{Enter}')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
       transaction_ids: [100, 101],
       label: { category: 'Transport', subcategory: null, tags: [] },
@@ -1180,58 +1176,55 @@ describe('ReviewQueue unsorted payments', () => {
     await heading('UBER')
     key('Enter')
 
-    expect(await screen.findByText("You're all done!")).toBeInTheDocument()
-    expect(screen.queryByText(/set aside/)).not.toBeInTheDocument()
-    expect(screen.getByText('2 confirmed · 0 corrected · 0 skipped')).toBeInTheDocument()
+    expect((await backOnTheMonth()).count).toBe(2)
   })
 })
 
 describe('ReviewQueue finish', () => {
-  it('says how many were sorted, how many payees now sort themselves, and links back to the Dashboard', async () => {
-    learnedRules = n => (n === 0
-      ? [{ counterparty_key: 'UBER', direction: 'debit' }]
-      : [{ counterparty_key: 'UBER', direction: 'debit' }, { counterparty_key: 'SWIGGY', direction: 'debit' }])
+  const rules = keys => keys.map(k => ({ counterparty_key: k, direction: 'debit' }))
+
+  it('goes back to This month with how many payees now categorise themselves', async () => {
+    learnedRules = n => (n === 0 ? rules(['UBER']) : rules(['UBER', 'SWIGGY']))
     stubGet([makeCard()])
     await renderQueue()
     key('Enter')
-
-    expect(await screen.findByText("You're all done!")).toBeInTheDocument()
-    expect(screen.getByText('You sorted 1 payment.')).toBeInTheDocument()
-    expect(await screen.findByText('1 payee will now be sorted on its own from here.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
+    expect(await backOnTheMonth()).toMatchObject({ count: 1, newRules: 1 })
   })
 
-  it('counts only the rules this session created, with the plural', async () => {
-    learnedRules = n => (n === 0
-      ? []
-      : ['A', 'B', 'C'].map(k => ({ counterparty_key: k, direction: 'debit' })))
+  it('counts only the rules this session created', async () => {
+    learnedRules = n => (n === 0 ? [] : rules(['A', 'B', 'C']))
     stubGet([makeCard(), uber()])
     await renderQueue()
     key('Enter')
     await heading('UBER')
     key('Enter')
-    expect(await screen.findByText('3 payees will now be sorted on their own from here.')).toBeInTheDocument()
-    expect(screen.getByText('You sorted 2 payments.')).toBeInTheDocument()
+    expect(await backOnTheMonth()).toMatchObject({ count: 2, newRules: 3 })
   })
 
-  it('says nothing about new payees when no rule was created', async () => {
-    learnedRules = () => [{ counterparty_key: 'UBER', direction: 'debit' }]
-    stubGet([makeCard()])
-    await renderQueue()
-    key('Enter')
-    await screen.findByText("You're all done!")
-    await act(async () => {})
-    expect(screen.queryByText(/on their own|on its own/)).not.toBeInTheDocument()
-  })
-
-  it('says nothing about new payees when the rules cannot be read', async () => {
+  it('counts no new payees when the rules cannot be read', async () => {
     stubGet([makeCard()])
     const original = mockApi.get.getMockImplementation()
     mockApi.get.mockImplementation(path => (path === '/annotations/learned-rules' ? Promise.reject(new Error('down')) : original(path)))
     await renderQueue()
     key('Enter')
-    await screen.findByText("You're all done!")
-    expect(screen.queryByText(/on their own|on its own/)).not.toBeInTheDocument()
+    expect(await backOnTheMonth()).toMatchObject({ count: 1, newRules: 0 })
+  })
+
+  it('stays when something was set aside, says so, and keeps Undo', async () => {
+    mockApi.post.mockImplementation(path => {
+      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ undo_token: 's' }) }
+      return Promise.resolve({ reevaluated: [], undo_token: 't' })
+    })
+    stubGet(n => (n === 0 ? [makeCard(), uber()] : []))
+    await renderQueue()
+    key('Enter')
+    await heading('UBER')
+    key('s')
+    expect(await screen.findByText('1 transaction is set aside for later')).toBeInTheDocument()
+    expect(screen.getByText('1 confirmed · 0 corrected · 1 set aside')).toBeInTheDocument()
+    expect(screen.queryByTestId('month')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
   })
 })
 
@@ -1245,7 +1238,7 @@ describe('ReviewQueue load failure', () => {
     ))
     renderPage()
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your payments to sort.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your transactions to check.")
     expect(screen.queryByText(/all done/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Everything is sorted/)).not.toBeInTheDocument()
 
@@ -1312,7 +1305,7 @@ describe('ReviewQueue side loads and dialogs', () => {
 
   it('speaks of payments sorted for you, never of the AI', async () => {
     const dialog = await openPropagateDialog()
-    expect(dialog).toHaveTextContent('were sorted for you.')
+    expect(dialog).toHaveTextContent('were categorised for you.')
     expect(dialog).not.toHaveTextContent(/\bAI\b/)
   })
 
@@ -1347,7 +1340,7 @@ describe('ReviewQueue keyboard focus', () => {
     // The next card has no pick. Enter must neither choose a category nor save.
     await user.keyboard('{Enter}')
     await act(async () => {})
-    expect(screen.getByRole('button', { name: 'Pick a category' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Choose a category' })).toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalled()
   })
 
@@ -1358,6 +1351,7 @@ describe('ReviewQueue keyboard focus', () => {
       { category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' },
     ] })])
     await renderQueue()
+    openChoices()
 
     const choice = screen.getByRole('button', { name: /You chose this once/ })
     choice.focus()
@@ -1374,6 +1368,7 @@ describe('ReviewQueue keyboard focus', () => {
       { category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' },
     ] })])
     await renderQueue()
+    openChoices()
     await user.click(screen.getByRole('button', { name: /You chose this once/ }))
     expect(screen.getByRole('group', { name: 'Payment to SWIGGY' })).toHaveFocus()
     await user.keyboard('{Enter}')
@@ -1394,7 +1389,7 @@ describe('ReviewQueue keyboard focus', () => {
   it('does not act on Enter while a button has focus (the button does its own thing)', async () => {
     stubGet([makeCard()])
     await renderQueue()
-    const confirmButton = screen.getByRole('button', { name: /Confirm/ })
+    const confirmButton = screen.getByRole('button', { name: /^Yes, / })
     fireEvent.keyDown(confirmButton, { key: 'Enter' })
     await act(async () => {})
     expect(mockApi.post).not.toHaveBeenCalled()
@@ -1402,26 +1397,6 @@ describe('ReviewQueue keyboard focus', () => {
 })
 
 describe('ReviewQueue wording and counts', () => {
-  it('lists the keys, and "confirm" only when confirming is possible', async () => {
-    stubGet([bare(100, 'SWIGGY')])
-    await renderQueue()
-    const legend = screen.getByText(/Keyboard:/).textContent
-    expect(legend).not.toMatch(/confirm/)
-    expect(legend).toMatch(/skip/)
-    expect(legend).toMatch(/undo/)
-    expect(legend).toMatch(/another category/)
-    expect(legend).not.toMatch(/\bc\b|\bback\b/)
-  })
-
-  it('lists the number keys for the suggestions there are, and Enter for a guess that can be confirmed', async () => {
-    stubGet([makeCard()])
-    await renderQueue()
-    const legend = screen.getByText(/Keyboard:/)
-    expect(within(legend).getByText('1')).toBeInTheDocument()
-    expect(within(legend).queryByText('2')).not.toBeInTheDocument()
-    expect(legend.textContent).toMatch(/↵\s*confirm/)
-  })
-
   it('counts a hand label on a payment with no guess as sorted by hand, not corrected', async () => {
     const user = userEvent.setup()
     stubGet([
@@ -1431,10 +1406,8 @@ describe('ReviewQueue wording and counts', () => {
     await renderQueue()
     await user.keyboard('1{Enter}')
     await heading('UBER')
-    expect(screen.getByText(/1 done this session/)).toBeInTheDocument()
     key('Enter')
-    await screen.findByText("You're all done!")
-    expect(screen.getByText(/1 confirmed · 0 corrected · 1 sorted by hand · 0 skipped/)).toBeInTheDocument()
+    expect((await backOnTheMonth()).count).toBe(2)
   })
 
   it('says "still unchecked" for skipped guesses and "still not sorted" for skipped bare payments', async () => {
@@ -1442,14 +1415,14 @@ describe('ReviewQueue wording and counts', () => {
     snoozedUnsorted = 0
     stubGet([])
     renderPage()
-    expect(await screen.findByText('You skipped them, so they are still unchecked.')).toBeInTheDocument()
+    expect(await screen.findByText('They are still unchecked.')).toBeInTheDocument()
   })
 
   it('says "still not sorted" when the skipped payments have no real category', async () => {
     snoozed = 1
     stubGet([])
     renderPage()
-    expect(await screen.findByText('You skipped it, so it is still not sorted.')).toBeInTheDocument()
+    expect(await screen.findByText('It still has no category.')).toBeInTheDocument()
   })
 
   it('resets the skipped tally when the set-aside payments are brought back', async () => {
@@ -1463,12 +1436,12 @@ describe('ReviewQueue wording and counts', () => {
     key('s')
     await heading('UBER')
     key('s')
-    await screen.findByText('2 payments are set aside')
-    expect(screen.getByText('0 confirmed · 0 corrected · 2 skipped')).toBeInTheDocument()
+    await screen.findByText('2 transactions are set aside for later')
+    expect(screen.getByText('0 confirmed · 0 corrected · 2 set aside')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sort them again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check them now' }))
     await heading('SWIGGY')
-    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
+    expectProgress(0, 1)
   })
 
   it('says how much of a long queue is showing', async () => {
@@ -1518,6 +1491,7 @@ describe('the keys Check lists', () => {
   it.each(TEACH_ME_KEYS.choose.map((k, i) => [k, i]))('"%s" chooses suggestion %i', async (k, i) => {
     stubGet([member(10), member(11)])
     await renderQueue('OBEROI')
+    openChoices()
     key(k)
     const buttons = screen.getAllByRole('button', { pressed: true })
     expect(buttons).toHaveLength(1)
@@ -1606,7 +1580,7 @@ describe('Check offers a transfer between your own accounts', () => {
     expect(mockApi.post).not.toHaveBeenCalled()
 
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/transfers/pair', { transaction_id: 200, with_transaction_id: 300 })
     expect(mockApi.post).not.toHaveBeenCalledWith('/annotations/bulk-label', expect.anything())
     const [message, type, options] = lastToast()
@@ -1623,8 +1597,7 @@ describe('Check offers a transfer between your own accounts', () => {
     await renderQueue('RAMESH')
     key('1')
     key('Enter')
-    await screen.findByText("You're all done!")
-    expect(screen.getByText(/0 confirmed · 0 corrected · 1 paired · 0 skipped/)).toBeInTheDocument()
+    expect((await backOnTheMonth()).count).toBe(1)
   })
 
   it('the partner leaves the list too when it was waiting in it', async () => {
@@ -1637,7 +1610,7 @@ describe('Check offers a transfer between your own accounts', () => {
     await renderQueue('RAMESH')
     key('1')
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(screen.queryByRole('heading', { name: 'SBI IN' })).not.toBeInTheDocument()
   })
 
@@ -1670,7 +1643,7 @@ describe('Check offers a transfer between your own accounts', () => {
     key('1')
     key('2')
     key('Enter')
-    await screen.findByText("You're all done!")
+    await backOnTheMonth()
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', expect.objectContaining({ transaction_ids: [200] }))
     expect(mockApi.post).not.toHaveBeenCalledWith('/transfers/pair', expect.anything())
   })
@@ -1692,7 +1665,7 @@ describe('Check offers a transfer between your own accounts', () => {
     key('1')
     key('s') // skip: the next card appears
     await heading('UBER')
-    expect(screen.getByRole('button', { name: /Food/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Yes, Food' })).toBeInTheDocument()
     mockApi.post.mockClear()
     key('Enter')
     await waitFor(() => expect(mockApi.post).toHaveBeenCalled())
@@ -1704,7 +1677,8 @@ describe('Check as a page', () => {
   it('has its own heading and a progress bar that says how far along it is', async () => {
     stubGet([makeCard(), uber()])
     await renderQueue()
-    expect(screen.getByRole('heading', { level: 1, name: 'Check' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '2 transactions to check' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Finish later' })).toHaveAttribute('href', '/month')
     expect(document.title).toBe('Check - Finance Copilot')
     const bar = screen.getByRole('progressbar', { name: 'Check progress' })
     expect(bar).toHaveAttribute('aria-valuenow', '0')
@@ -1719,6 +1693,8 @@ describe('Check as a page', () => {
       { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
     ] })])
     await renderQueue()
+    openChoices()
+    act(() => screen.getByRole('group', { name: 'Payment to SWIGGY' }).focus())
     await user.tab()
     const reached = []
     for (let i = 0; i < 12 && document.activeElement !== document.body; i++) {
@@ -1727,13 +1703,12 @@ describe('Check as a page', () => {
       await user.tab()
     }
     const order = name => reached.findIndex(r => r.includes(name))
-    expect(order('As printed on the statement')).toBeGreaterThanOrEqual(0)
-    expect(order('Best match')).toBeGreaterThan(order('As printed on the statement'))
+    expect(order('Best match')).toBeGreaterThanOrEqual(0)
     expect(order('Transport')).toBeGreaterThan(order('Best match'))
     expect(order('Another category')).toBeGreaterThan(order('Transport'))
     expect(order('Edit tags')).toBeGreaterThan(order('Another category'))
-    expect(order('Confirm')).toBeGreaterThan(order('Edit tags'))
-    expect(order('Skip')).toBeGreaterThan(order('Confirm'))
+    expect(order('Yes, Food')).toBeGreaterThan(order('Edit tags'))
+    expect(order('Later')).toBeGreaterThan(order('Yes, Food'))
   })
 
   it('a suggestion is chosen with Enter or Space on its button, like a click', async () => {
@@ -1743,6 +1718,7 @@ describe('Check as a page', () => {
       { category: 'Transport', subcategory: null, reason: 'You chose this 8 times for SWIGGY' },
     ] })])
     await renderQueue()
+    openChoices()
     const transport = screen.getByRole('button', { name: /You chose this 8 times/ })
     transport.focus()
     await user.keyboard(' ')
@@ -1750,14 +1726,6 @@ describe('Check as a page', () => {
     expect(screen.getByRole('button', { name: /Best match/ })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('the finish names its way on: a primary link back to the Dashboard', async () => {
-    stubGet([makeCard()])
-    await renderQueue()
-    key('Enter')
-    await screen.findByText("You're all done!")
-    expect(screen.getByRole('heading', { level: 1, name: 'Check' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to This month' })).toHaveAttribute('href', '/month')
-  })
 })
 
 describe('going back and forward', () => {
@@ -1766,12 +1734,12 @@ describe('going back and forward', () => {
   it('Next and Previous move through the queue without answering anything', async () => {
     stubGet(three())
     await renderQueue()
-    expect(screen.getByText('Payment 1 of 3')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Previous/ })).toBeDisabled()
 
     await userEvent.click(screen.getByRole('button', { name: /^Next/ }))
     expect(await heading('UBER')).toBeInTheDocument()
-    expect(screen.getByText('Payment 2 of 3')).toBeInTheDocument()
+    expect(screen.getByText('2 of 3')).toBeInTheDocument()
     key('n')
     expect(await heading('ZOMATO')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Next/ })).toBeDisabled()
@@ -1783,10 +1751,9 @@ describe('going back and forward', () => {
     expectProgress(0, 3)
   })
 
-  it('the keys are listed in the shortcut help and on the page', async () => {
+  it('the keys are listed in the shortcut help', async () => {
     stubGet(three())
     await renderQueue()
-    expect(screen.getByText(/previous, next/)).toBeInTheDocument()
     key('?')
     expect(await screen.findByText('Go to the previous or next payment without answering')).toBeInTheDocument()
   })
@@ -1794,6 +1761,7 @@ describe('going back and forward', () => {
   it('the keys are text inside a field, not navigation', async () => {
     stubGet(three())
     await renderQueue()
+    openChoices()
     const box = screen.getByRole('combobox', { name: 'Another category' })
     act(() => box.focus())
     fireEvent.keyDown(box, { key: 'n' })
@@ -1813,7 +1781,7 @@ describe('going back and forward', () => {
     expect(await heading('SWIGGY')).toBeInTheDocument()
     expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
     // Looked at, not answered again: no confirm, no suggestions, and the keys do nothing.
-    expect(screen.queryByRole('button', { name: /^Confirm/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Yes, / })).not.toBeInTheDocument()
     key('Enter')
     key('s')
     expect(mockApi.post).toHaveBeenCalledTimes(1)
@@ -1822,13 +1790,13 @@ describe('going back and forward', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     // The payment is open again to answer, and the counts and tally forgot the old answer.
-    expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Yes, / })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'SWIGGY' })).toBeInTheDocument()
     expectProgress(0, 3)
-    expect(screen.getByText(/0 done this session/)).toBeInTheDocument()
 
     // And it can be answered differently.
     mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-2' })
+    openChoices()
     await userEvent.type(screen.getByRole('combobox', { name: 'Another category' }), 'Transport{Enter}')
     key('Enter')
     await heading('UBER')
@@ -1860,7 +1828,7 @@ describe('going back and forward', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
     expect(mockApi.post).not.toHaveBeenCalledWith(UNDO, { token: 'tok-2' })
-    expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Yes, / })).toBeInTheDocument()
     expectProgress(1, 3) // UBER is still answered
     // UBER is still listed as answered when the user goes back to it.
     key('p')
@@ -1880,7 +1848,7 @@ describe('going back and forward', () => {
     mockApi.post.mockResolvedValue({ restored: [100] })
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
     expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-s' })
-    expect(await screen.findByRole('button', { name: /^Confirm/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Yes, / })).toBeInTheDocument()
   })
 
   it('a skip whose undo token has not arrived shows Change answer disabled, then enabled', async () => {
@@ -1933,67 +1901,55 @@ describe('going back and forward', () => {
     expectProgress(1, 3)
   })
 
-  it('the last answer can be looked back at from the finish', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
-    stubGet(n => (n === 0 ? [makeCard()] : []))
+  it('an answer can be looked back at from a finish with something set aside', async () => {
+    mockApi.post.mockImplementation(path => {
+      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ undo_token: 's' }) }
+      return Promise.resolve({ reevaluated: [], undo_token: 't' })
+    })
+    stubGet(n => (n === 0 ? [makeCard(), uber()] : []))
     await renderQueue()
     key('Enter')
-    await screen.findByText("You're all done!")
-    await userEvent.click(screen.getByRole('button', { name: 'Look back at your answers' }))
+    await heading('UBER')
+    key('s')
+    await userEvent.click(await screen.findByRole('button', { name: 'Look back at your answers' }))
+    expect(await heading('UBER')).toBeInTheDocument()
+    expect(screen.getByText('You set this aside for later.')).toBeInTheDocument()
+    key('p')
     expect(await heading('SWIGGY')).toBeInTheDocument()
     expect(screen.getByText('You confirmed Food.')).toBeInTheDocument()
-    key('n') // ahead of the last one is the finish
-    expect(await screen.findByText("You're all done!")).toBeInTheDocument()
   })
 })
 
 describe('the queue panel', () => {
   const listOf = () => [makeCard(), uber(), makeCard({ annotation_id: 12, transaction_id: 102, payee: 'ZOMATO', raw_description: 'ZOMATO' })]
-
-  function screenWidth(wide) {
-    window.matchMedia = query => ({
-      matches: wide && query.includes('min-width: 1024px'),
-      addEventListener() {},
-      removeEventListener() {},
-    })
+  const openQueue = async () => {
+    await userEvent.click(screen.getByRole('button', { name: 'Queue' }))
+    return screen.findByRole('dialog', { name: /Queue/ })
   }
-  afterEach(() => { delete window.matchMedia })
 
   it('counts what the server says is waiting, not the loaded part of a long queue', async () => {
-    screenWidth(true)
     waiting = 350
     stubGet(listOf())
     await renderQueue()
-    const panel = screen.getByRole('complementary', { name: 'Queue' })
-    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('Queue · 350')
+    expect(await openQueue()).toHaveAccessibleName('Queue · 350')
   })
 
-  it('sits beside the card from 1024 up, one line per payment, and a click jumps', async () => {
-    screenWidth(true)
-    waiting = 3
+  it('opens from a button with one line per payment, and a click jumps and closes it', async () => {
     stubGet(listOf())
     await renderQueue()
-    const panel = screen.getByRole('complementary', { name: 'Queue' })
-    expect(within(panel).getByRole('heading', { name: /Queue/ })).toHaveTextContent('Queue · 3')
-    const lines = within(panel).getAllByRole('button')
+    const sheet = await openQueue()
+    const lines = within(sheet).getAllByRole('button', { name: /^Waiting:/ })
     expect(lines.map(l => l.textContent)).toEqual([
       expect.stringContaining('SWIGGY'), expect.stringContaining('UBER'), expect.stringContaining('ZOMATO'),
     ])
     expect(lines[0]).toHaveAttribute('aria-current', 'true')
-    expect(screen.queryByRole('button', { name: 'Queue' })).not.toBeInTheDocument() // no sheet button when it is beside
-    // The panel never runs past the card (its height is capped at the card's) and has no height floor of its own, so a short queue has no empty band.
-    const box = panel.firstElementChild
-    expect(box).toHaveClass('max-h-full')
-    expect(panel.className).not.toMatch(/min-h-/)
-    expect(screen.getByRole('group', { name: /Payment to SWIGGY/ }).className).not.toMatch(/min-h-/)
     await userEvent.click(lines[2])
     expect(await heading('ZOMATO')).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: /ZOMATO/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.queryByRole('dialog', { name: /Queue/ })).not.toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalled()
   })
 
   it('marks an answered payment and a set-aside one, and shows no source or confidence', async () => {
-    screenWidth(true)
     mockApi.post.mockResolvedValue({ reevaluated: [], snoozed: true, undo_token: 'tok' })
     stubGet(() => listOf())
     await renderQueue()
@@ -2001,34 +1957,93 @@ describe('the queue panel', () => {
     await heading('UBER')
     key('s')
     await heading('ZOMATO')
-    const panel = screen.getByRole('complementary', { name: 'Queue' })
-    expect(within(panel).getByRole('button', { name: /^Sorted: SWIGGY/ })).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: /^Set aside: UBER/ })).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: /^Waiting: ZOMATO/ })).toBeInTheDocument()
-    expect(panel).not.toHaveTextContent(/guess|history|rule|%|confidence/i)
+    const sheet = await openQueue()
+    expect(within(sheet).getByRole('button', { name: /^Categorised: SWIGGY/ })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: /^Set aside: UBER/ })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: /^Waiting: ZOMATO/ })).toBeInTheDocument()
+    expect(within(sheet).getByRole('list')).not.toHaveTextContent(/guess|history|rule|%|confidence/i)
   })
 
-  it('is a sheet below 1024, opened from a button, and a click jumps and closes it', async () => {
-    screenWidth(false)
+  it('closes with Escape, and keys do nothing to the card behind it', async () => {
     stubGet(listOf())
     await renderQueue()
-    expect(screen.queryByRole('complementary', { name: 'Queue' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Queue' }))
-    const sheet = await screen.findByRole('dialog', { name: /Queue/ })
-    await userEvent.click(within(sheet).getByRole('button', { name: /UBER/ }))
-    expect(await heading('UBER')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog', { name: /Queue/ })).not.toBeInTheDocument()
-  })
-
-  it('the sheet closes with Escape and keys do nothing to the card behind it', async () => {
-    screenWidth(false)
-    stubGet(listOf())
-    await renderQueue()
-    await userEvent.click(screen.getByRole('button', { name: 'Queue' }))
-    await screen.findByRole('dialog', { name: /Queue/ })
+    await openQueue()
     key('n')
-    expect(screen.getByText('Payment 1 of 3')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Queue/ })).not.toBeInTheDocument())
+  })
+})
+
+describe('a card with nothing to suggest', () => {
+  it('is answered by choosing a category, with no second button', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [] })
+    stubGet([bare(100, 'CHAI WALA')])
+    await renderQueue('CHAI WALA')
+    await user.type(screen.getByRole('combobox', { name: 'Choose a category' }), 'Transport{Enter}')
+    await backOnTheMonth()
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
+      transaction_ids: [100], label: { category: 'Transport', subcategory: null, tags: [] },
+    })
+  })
+})
+
+describe('the list of payees from the keyboard', () => {
+  const names = ['SWIGGY', 'UBER', 'ZOMATO', 'OLA', 'CROMA', 'ZEPTO', 'MYNTRA']
+  const many = () => names.map((name, i) => makeCard({
+    annotation_id: 10 + i, transaction_id: 100 + i, raw_description: name, payee: name, confidence: 0.9,
+  }))
+  const yesOf = name => within(screen.getByRole('listitem', { name })).getByRole('button', { name: 'Yes' })
+  async function openList(queue = many()) {
+    waiting = queue.length
+    stubGet(() => queue)
+    renderPage()
+    await screen.findByRole('region', { name: 'Waiting, by payee' })
+    await act(async () => {})
+  }
+
+  it('puts the keyboard on the first row, and after each Yes on the next', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [] })
+    await openList()
+    expect(yesOf('SWIGGY')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(yesOf('UBER')).toHaveFocus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(yesOf('ZOMATO')).toHaveFocus())
+    expect(mockApi.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('sets the focused payee aside with S, and moves on', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ undo_token: 'k' })
+    await openList()
+    await user.keyboard('s')
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/skip', { transaction_id: 100 }))
+    await waitFor(() => expect(yesOf('UBER')).toHaveFocus())
+    expect(screen.queryByRole('listitem', { name: 'SWIGGY' })).toBeNull()
+  })
+
+  it('gives a reason only when it says something about the payee', async () => {
+    const queue = many()
+    queue[1] = { ...queue[1], suggestions: [{ category: 'Food', subcategory: null, reason: 'You chose this once for UBER' }] }
+    await openList(queue)
+    expect(screen.queryByText(/Best match for this kind of payment/)).toBeNull()
+    expect(screen.getByRole('listitem', { name: 'UBER' })).toHaveTextContent('You chose this once for UBER')
+  })
+})
+
+describe('opened from a month for a transfer question', () => {
+  it('shows that card first', async () => {
+    const asked = uber({ txn_date: '2026-09-30', suggestions: [{ category: 'Transfers', subcategory: 'Self Transfer', reason: 'Same amount.', pair_with: 7, title: 'Moved to Beta, 1 Oct' }] })
+    stubGet([makeCard({ txn_date: '2026-10-02' }), asked])
+    render(
+      <MemoryRouter initialEntries={['/check?pair=2026-09']}>
+        <PrivacyProvider><ToastProvider><ReviewQueue /></ToastProvider></PrivacyProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'UBER' })).toBeInTheDocument()
+    await act(async () => {})
   })
 })

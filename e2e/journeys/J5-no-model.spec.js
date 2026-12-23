@@ -9,7 +9,7 @@ test.use({ modelMode: 'none' })
 
 async function openTeachMe(page) {
   await open(page, '/check')
-  await expect(page.getByText('Getting your payments to sort')).toBeHidden()
+  await expect(page.getByText('Getting your transactions')).toBeHidden()
 }
 
 test.describe('J5 no model connected', () => {

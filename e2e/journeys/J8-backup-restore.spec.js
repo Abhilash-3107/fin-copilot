@@ -58,7 +58,7 @@ test('a backup restores the ledger exactly after everything is deleted', async (
   expect(originalFigures.groups[0].settleUp).toBeTruthy()
   expect(original.transactions.some((t) => t.source === 'manual')).toBe(true)
   await open(page, '/month')
-  const keptBefore = await figureNear(page, 'Kept')
+  const keptBefore = await figureNear(page, 'Left')
 
   // Back up.
   await openDataSettings(page)
@@ -85,5 +85,5 @@ test('a backup restores the ledger exactly after everything is deleted', async (
   expect(await storedFacts(app.api)).toEqual(original)
   expect(await derivedFigures(app.api)).toEqual(originalFigures)
   await open(page, '/month')
-  expect(await figureNear(page, 'Kept')).toBe(keptBefore)
+  expect(await figureNear(page, 'Left')).toBe(keptBefore)
 })

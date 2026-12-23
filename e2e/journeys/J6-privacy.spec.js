@@ -2,7 +2,7 @@
 // a percentage of money: not in the text, a tooltip, a toast, the command
 // palette, a chart, a field, the accessibility tree, or a title or aria-label.
 import { test, expect } from '../fixtures.js'
-import { accessibleMoneyLeaks, moneyLeaks, open, openSettingsView, skipToPayment, withFilters, pressShellButton } from '../lib/ui.js'
+import { accessibleMoneyLeaks, fewWaiting, moneyLeaks, open, openSettingsView, skipToPayment, withFilters, pressShellButton } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
@@ -37,7 +37,7 @@ const CONTENT = {
   '/transactions': (page) => figuresLoaded(page),
   '/people': (page) => figuresLoaded(page),
   '/people/groups': (page) => figuresLoaded(page),
-  '/check': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
+  '/check': (page) => expect(page.getByRole('region', { name: 'Waiting, by payee' })).toBeVisible(),
   // A statement row, under the table's header row.
   '/statements': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
 }
@@ -141,7 +141,7 @@ test.describe('J6 privacy mode', () => {
     await expect(page.locator('[data-privacy-mask]').first()).toBeAttached()
     await expectNoLeaks(page, 'This month')
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: /\d{4}/ })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Spent' })).toBeVisible()
     await figuresLoaded(page)
     await expectNoLeaks(page, 'This month after a reload')
     await page.keyboard.press('Shift+P')
@@ -257,7 +257,8 @@ test.describe('J6 privacy mode', () => {
     })
   })
 
-  test('hiding amounts leaves Check on the card the person had reached', async ({ page }) => {
+  test('hiding amounts leaves Check on the card the person had reached', async ({ page, app }) => {
+    await fewWaiting(app)
     await open(page, '/check')
     const card = page.getByRole('group', { name: /^Payment (to|from) / })
     for (let i = 0; i < 2; i++) {
@@ -283,7 +284,7 @@ test.describe('J6 privacy mode on a card the model sorted', () => {
     await open(page, '/check')
     await hideWithButton(page)
     const card = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
-    const why = card.locator('span', { hasText: /^Why: / }).first()
+    const why = card.locator('p', { hasText: /^Why: / }).first()
     await expect(why).toHaveText(`Why: ${CLEAN_REASON}`)
     expect(await why.innerText()).not.toMatch(/\d|confidence/i)
   })

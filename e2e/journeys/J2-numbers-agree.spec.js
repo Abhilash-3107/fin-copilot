@@ -48,31 +48,20 @@ async function breakdownRows(page, app, month) {
   return rows
 }
 
-/** What This month says went out, under either name it has for it. */
-async function spentOnThisMonth(page) {
-  const block = page.getByRole('main').getByText(/^(Went out|Spent)$/).first().locator('..')
-  await expect(block).toBeVisible()
-  return firstRupees(await block.innerText())
-}
+/** What This month says was spent. */
+const spentOnThisMonth = (page) => figureNear(page, 'Spent')
 
 const monthName = (month) => new Date(`${month}-15`).toLocaleString('en-GB', { month: 'long' })
 
-/** The "Spoken for each month" card: its header total and its rows (a closing "and N more" row is part of the sum). */
-async function commitments(page) {
-  const card = sectionOf(page, /^Spoken for each month/)
-  await expect(card).toBeVisible()
-  if ((await card.getByText(/No monthly commitments spotted/).count()) > 0) return { header: 0, rows: [], card }
-  const header = firstRupees(await card.locator('header').innerText())
+/** Money Map's monthly commitments for the latest month: the total it states and its rows. */
+async function commitments(page, app) {
+  const card = await monthPart(page, app, 'Repeating payments')
+  await expect(card.locator('[data-row="commitment"]').first().or(card.getByText('Nothing repeats every month yet.'))).toBeVisible()
+  if ((await card.locator('[data-row="commitment"]').count()) === 0) return { header: 0, rows: [], card }
+  const header = firstRupees(await card.getByText(/a month, counting what you invest every month/).innerText())
   const rows = []
-  for (const item of await card.locator(':scope > ul > li').all()) rows.push({ item, ...(await readRow(item)) })
+  for (const item of await card.locator('[data-row="commitment"]').all()) rows.push({ item, ...(await readRow(item)) })
   return { header, rows, card }
-}
-
-/** What the sentence under the month's name says Kept is: a shortfall is read as negative. */
-async function keptInSentence(page) {
-  const sentence = await page.getByText(/[Yy]ou (have )?kept|You spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
-  if (/No money came in/.test(sentence)) return null
-  return /more than came in/.test(sentence) ? -firstRupees(sentence) : firstRupees(sentence)
 }
 
 /** The month This month shows when nothing was picked: the server's latest. */
@@ -84,19 +73,19 @@ test.describe('J2 numbers agree', () => {
     await app.loadDemo()
   })
 
-  test('Kept is one figure in the sentence under the month, its tile and the month summary', async ({ page, app }) => {
+  test('Left on This month is the figure of the month summary and of the server', async ({ page, app }) => {
     await open(page, '/month')
-    await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
-    const headline = await keptInSentence(page)
-    const tile = await figureNear(page, 'Kept')
+    const onMonth = await figureNear(page, 'Left')
     await open(page, `/month/${await latestMonth(app)}/summary`)
-    await expect(page.getByText('Where it landed')).toBeVisible()
-    const summary = await figureNear(page, 'Kept')
-
-    expect({ headline: headline ?? tile, tile, summary }).toEqual({ headline: tile, tile, summary: tile })
+    await expect(page.getByRole('heading', { name: 'Where it went' })).toBeVisible()
+    const summary = await figureNear(page, 'Left')
+    const { verdict } = await app.api.get('/insights')
+    // Left is what remains of the other three as shown, so the four add up on the screen.
+    const shown = Math.round(verdict.money_in) - Math.round(verdict.money_out) - Math.round(verdict.invested)
+    expect({ onMonth, summary }).toEqual({ onMonth: shown, summary: shown })
   })
 
-  test('the category breakdown on Money Map sums to the Went out of This month', async ({ page, app }) => {
+  test('the category breakdown on Money Map sums to the Spent of This month', async ({ page, app }) => {
     await open(page, '/month')
     const out = await spentOnThisMonth(page)
 
@@ -112,11 +101,11 @@ test.describe('J2 numbers agree', () => {
   })
 
   test('the summary breakdown is the same rows as Money Map', async ({ page, app }) => {
-    // The total row is "Spent" on Money Map; the printed summary may still call it "Went out".
+    // The total is the same figure under each screen's name for it.
     const named = ({ label, amount }) => ({ label: label === 'Went out' ? 'Spent' : label, amount })
     const onPage = (await breakdownRows(page, app)).map(named)
     await open(page, `/month/${await latestMonth(app)}/summary`)
-    await expect(page.getByText('Where it landed')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Where it went' })).toBeVisible()
     const card = sectionOf(page, /^Where it went/)
     await expect(card.locator('ul > li').nth(2)).toBeVisible()
     const onSummary = []
@@ -125,8 +114,7 @@ test.describe('J2 numbers agree', () => {
   })
 
   test('the commitments header equals the sum of its rows, and the summary says the same', async ({ page, app }) => {
-    await open(page, '/month')
-    const { header, rows } = await commitments(page)
+    const { header, rows } = await commitments(page, app)
     expect(rows.length, 'commitment rows found').toBeGreaterThanOrEqual(3)
     expect(sum(rows.map((r) => r.amount))).toBe(header)
 
@@ -136,11 +124,10 @@ test.describe('J2 numbers agree', () => {
     expect(total).toBe(header)
   })
 
-  test('each commitment says paid with its date or still to come', async ({ page }) => {
-    await open(page, '/month')
-    const { rows, card } = await commitments(page)
+  test('each commitment says paid with its date or still to come', async ({ page, app }) => {
+    const { rows, card } = await commitments(page, app)
     expect(rows.length).toBeGreaterThan(0)
-    for (const item of await card.locator(':scope > ul > li').filter({ has: page.locator('[data-row="commitment"]') }).all()) {
+    for (const item of await card.locator('ul > li').filter({ has: page.locator('[data-row="commitment"]') }).all()) {
       await expect(item).toContainText(/Paid \d{1,2}\s[A-Z][a-z]{2}|Still to come, around the \d+(st|nd|rd|th)|\d+ of \d+ paid/)
     }
   })
@@ -186,25 +173,28 @@ test.describe('J2 numbers agree', () => {
     expect(await visibleSpend(page)).toBe(row.amount)
   })
 
-  test("This month's five category rows are the first five of Money Map, names and amounts", async ({ page, app }) => {
-    const read = async () => {
-      const rows = []
-      for (const link of await page.locator('[data-row="category"]').all()) rows.push(await readRow(link))
-      return rows
-    }
+  test("This month's rows are Money Map's, names and amounts, and add up to Spent", async ({ page, app }) => {
     await open(page, '/month')
-    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
-    const onMonth = await read()
-    await monthPart(page, app, 'Where it went')
-    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
-    const onMap = (await read()).slice(0, 5)
-    expect(onMonth).toHaveLength(5)
-    expect(onMonth).toEqual(onMap)
+    const spent = page.getByRole('region', { name: 'Spent' })
+    await expect(spent.locator('[data-row="category"]').first()).toBeVisible()
+    const listed = []
+    for (const item of await spent.locator('[data-row="category"]').all()) listed.push(await readRow(item))
+    const rest = []
+    for (const item of await spent.locator('[data-row="rest"]').all()) rest.push(await readRow(item))
+    expect(listed.length, 'rows on This month').toBeGreaterThanOrEqual(4)
+    expect(sum([...listed, ...rest].map((r) => r.amount))).toBe(await figureNear(page, 'Spent'))
+
+    const onMap = await breakdownRows(page, app)
+    for (const row of listed) {
+      const label = row.label === 'No category' ? 'Not sorted yet' : row.label
+      const same = onMap.find((r) => r.label.replace(/\s*×.*$/, '') === label)
+      expect({ label, amount: same?.amount }).toEqual({ label, amount: row.amount })
+    }
   })
 
-  test('the Went out tile, the strip and the API say the same', async ({ page, app }) => {
+  test('Spent on This month and the API say the same', async ({ page, app }) => {
     await open(page, '/month')
-    const out = await figureNear(page, 'Went out')
+    const out = await figureNear(page, 'Spent')
     const verdict = (await app.api.get('/insights')).verdict
     expect(out).toBe(Math.round(verdict.money_out))
   })
@@ -327,9 +317,11 @@ test.describe('J2 Money Map before there is a year to show', () => {
       await page.setViewportSize({ ...viewport, width })
       const names = page.locator('[data-step-name]')
       await expect(names).toHaveCount(4)
-      for (const name of await names.all()) {
-        expect((await name.boundingBox()).height, `a step name is one line at ${width}`).toBeLessThan(30)
-      }
+      // Polled: just after a resize the card can still have the wider window's columns.
+      await expect.poll(
+        async () => Math.max(...await names.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))),
+        { message: `every step name is one line at ${width}` },
+      ).toBeLessThan(30)
     }
     await page.getByRole('link', { name: 'Add statements' }).click()
     await expect(page).toHaveURL(/#\/add$/)
@@ -424,9 +416,8 @@ test.describe('J2 renaming', () => {
     await page.getByRole('button', { name: 'Rename' }).click()
   }
 
-  test('a payee renamed to Rent reads Rent on the Transactions page and This month, and no figure moves', async ({ page, app }) => {
-    await open(page, '/month')
-    const before = await commitments(page)
+  test('a payee renamed to Rent reads Rent on the Transactions page and Money Map, and no figure moves', async ({ page, app }) => {
+    const before = await commitments(page, app)
     await expect(before.card).toContainText('Amit Kumar')
 
     await open(page, '/transactions')
@@ -459,8 +450,7 @@ test.describe('J2 renaming', () => {
       expect(t.merchant).toBe('Amit Kumar')
     }
 
-    await open(page, '/month')
-    const after = await commitments(page)
+    const after = await commitments(page, app)
     await expect(after.card).toContainText('Rent')
     await expect(after.card).not.toContainText('Amit Kumar')
     expect({ header: after.header, amounts: after.rows.map((r) => r.amount).sort() }).toEqual({
@@ -476,7 +466,7 @@ test.describe('J2 renaming', () => {
     await expect(rowsPaidTo(page, 'Rent')).toHaveCount(found - 1)
   })
 
-  test('the Rent row on This month opens exactly the landlord\'s payments, even when another payment is also called Rent', async ({ page, app }) => {
+  test('the Rent row on Money Map opens exactly the landlord\'s payments, even when another payment is also called Rent', async ({ page, app }) => {
     const month = await latestMonth(app)
     const all = await app.api.get('/transactions?include=annotation')
     const landlord = all.filter((t) => t.counterparty_key === 'AMIT.LANDLORD@OKSBI')
@@ -484,8 +474,7 @@ test.describe('J2 renaming', () => {
     await app.api.put(`/transactions/${landlord[0].id}/payee-name`, { name: 'Rent' })
     await app.api.put(`/transactions/${swiggy.id}/name`, { name: 'Rent' })
 
-    await open(page, '/month')
-    const { card } = await commitments(page)
+    const { card } = await commitments(page, app)
     await card.getByRole('link', { name: /^Rent/ }).first().click()
 
     // The row opens the landlord's payments of the month shown: by key, never by the name.
