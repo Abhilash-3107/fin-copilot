@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 import itertools
 import json
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,8 @@ from finance_copilot.db.queries.changes import is_bank_fee, month_changes
 from finance_copilot.db.queries.insights import summarize_insights
 from finance_copilot.db.queries.months import close_month, reopen_month
 from finance_copilot.db.queries.payee import set_payee_name
+from finance_copilot.db.queries.transactions import payment_months
+from finance_copilot.demo_seed import seed as seed_demo
 from finance_copilot.main import app
 from finance_copilot.parsers.description import parse_description
 from finance_copilot.parsers.upi import upi_meta_json
@@ -259,6 +262,112 @@ def test_commitments_are_the_ones_insights_counts(conn):
     assert len(of_type(month_changes(conn, "2026-10"), "not_paid")) == counted == 2
 
 
+def said(conn, month):
+    return [(c["type"], c["name"], c.get("before"), c.get("after", c.get("amount")))
+            for c in month_changes(conn, month)["commitments"]]
+
+
+@pytest.mark.parametrize("changed, day", [("2026-09", 20), ("2026-08", 5)])
+def test_a_price_change_is_said_once_and_never_comes_back_as_new(conn, changed, day):
+    account(conn)
+    before = months("2026-01", changed)[-2]
+    monthly(conn, "netflix", 499, "2026-01", before, day=day)
+    monthly(conn, "netflix", 649, changed, "2026-10", day=day)
+    assert {m: said(conn, m) for m in months("2026-07", "2026-10")} == {
+        m: [("price", "netflix", 499, 649)] if m == changed else [] for m in months("2026-07", "2026-10")
+    }
+
+
+def test_a_price_change_between_an_old_close_and_this_month_is_said_once(conn):
+    account(conn)
+    monthly(conn, "netflix", 499, "2026-01", "2026-05")
+    close_month(conn, "2026-05")
+    monthly(conn, "netflix", 649, "2026-06", "2026-10")
+    # changed in June; July closed nothing, so August still compares with May
+    assert said(conn, "2026-08") == [("price", "netflix", 499, 649)]
+
+
+def test_a_bill_that_varies_has_no_price_and_is_never_new(conn):
+    account(conn)
+    amounts = [1420, 1730, 1420, 2260, 1980, 2260, 2260, 2260, 2260, 1420]
+    for month, amount in zip(months("2026-01", "2026-10"), amounts, strict=True):
+        pay(conn, f"{month}-10", amount, "bescom")
+    for month in months("2026-02", "2026-10"):
+        assert said(conn, month) == [], month
+
+
+@pytest.mark.parametrize("paid", [["2026-08", "2026-09"], ["2026-07", "2026-08", "2026-09"]])
+def test_a_price_needs_only_the_months_the_payee_has_been_paid_in(conn, paid):
+    account(conn)
+    pay(conn, "2026-01-03", 1, "shop")
+    for month in paid:
+        pay(conn, f"{month}-05", 499, "cloud", category="Subscriptions")
+    pay(conn, "2026-10-05", 649, "cloud", category="Subscriptions")
+    assert of_type(month_changes(conn, "2026-10"), "price")
+
+
+def test_a_price_is_not_said_when_one_of_the_last_three_months_paid_was_another_amount(conn):
+    account(conn)
+    monthly(conn, "apple", 195, "2026-01", "2026-09")
+    pay(conn, "2026-08-20", 75, "apple")
+    pay(conn, "2026-10-05", 250, "apple")
+    assert said(conn, "2026-10") == [("price", "apple", 195, 250)]  # 195 was paid in all three
+    conn.execute("DELETE FROM annotations WHERE transaction_id IN (SELECT id FROM transactions WHERE date(txn_date) = '2026-08-05')")
+    conn.execute("DELETE FROM transactions WHERE date(txn_date) = '2026-08-05'")
+    assert said(conn, "2026-10") == []  # August paid only 75
+
+
+@pytest.mark.parametrize("usual, date, reported", [
+    (5, "2026-10-12", True),
+    (5, "2026-10-13", False),
+    (5, "2026-10-28", False),
+    (28, "2026-10-04", True),  # six days after 28 September
+    (28, "2026-10-06", False),
+    (2, "2026-10-27", True),  # six days before 2 November
+    (2, "2026-10-25", False),
+])
+def test_a_new_price_is_charged_near_the_usual_day(conn, usual, date, reported):
+    account(conn)
+    monthly(conn, "apple", 195, "2026-01", "2026-09", day=usual)
+    pay(conn, date, 99, "apple")
+    assert bool(of_type(month_changes(conn, "2026-10"), "price")) is reported
+
+
+def test_a_second_sip_at_the_same_platform_is_new(conn):
+    account(conn)
+    monthly(conn, "groww", 5000, "2026-01", "2026-10", category="Investments")
+    monthly(conn, "groww", 2000, "2026-09", "2026-10", day=15, category="Investments")
+    assert said(conn, "2026-10") == [("new", "groww", None, 2000)]
+
+
+@pytest.mark.parametrize("start, end, reported", [
+    ("2026-10-01", "2026-10-31", True),
+    ("2026-10-20", "2026-10-31", False),  # the charge may be in the missing days
+])
+def test_not_paid_needs_every_day_since_the_last_charge(conn, start, end, reported):
+    acct = account(conn, last="2026-09")
+    add_statement(conn, "a2026-10", acct, start, end, start, end)
+    monthly(conn, "rent", 20000, "2026-01", "2026-09")
+    assert bool(of_type(month_changes(conn, "2026-10"), "not_paid")) is reported
+
+
+def test_not_paid_is_not_said_over_a_hole_in_an_earlier_month(conn):
+    acct = account(conn, last="2026-08")
+    add_statement(conn, "a2026-09", acct, "2026-09-10", "2026-09-30", "2026-09-10", "2026-09-30")
+    add_statement(conn, "a2026-10", acct, "2026-10-01", "2026-10-31", "2026-10-01", "2026-10-31")
+    monthly(conn, "rent", 20000, "2026-01", "2026-08")
+    assert said(conn, "2026-10") == []
+
+
+@pytest.mark.parametrize("day", ["2026-03-31", "2026-07-15", "2026-10-02", "2026-12-24", "2027-02-28", "2027-05-10"])
+def test_the_demo_electricity_bill_is_never_news(day):
+    conn = make_conn()
+    seed_demo(conn, date.fromisoformat(day))
+    for month in payment_months(conn):
+        assert "BESCOM" not in [c["name"] for c in month_changes(conn, month)["commitments"]], month
+    conn.close()
+
+
 # --- possibly paid twice ------------------------------------------------------------------
 
 
@@ -418,8 +527,8 @@ def test_a_credit_used_by_last_months_pair_is_not_used_again(conn):
     account(conn)
     spent(conn)
     spent(conn, date="2026-09-15")
-    for date in ("2026-09-29", "2026-09-30", "2026-10-02", "2026-10-03"):
-        pay(conn, date, 850, "cafe")
+    for day in ("2026-09-29", "2026-09-30", "2026-10-02", "2026-10-03"):
+        pay(conn, day, 850, "cafe")
     pay(conn, "2026-10-04", 850, "cafe", dc="credit", category=None)
     assert twice(conn, "2026-09") == []
     assert [f["extra"] for f in twice(conn, "2026-10")] == [1]

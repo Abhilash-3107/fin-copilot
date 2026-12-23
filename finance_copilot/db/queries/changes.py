@@ -10,6 +10,7 @@ A closed month answers with what was kept in its summary at the close.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import sqlite3
@@ -17,7 +18,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from finance_copilot.db.queries.common import ALL_ACCOUNTS
-from finance_copilot.db.queries.coverage import month_coverage, statement_spans
+from finance_copilot.db.queries.coverage import covered_ranges, statement_spans
 from finance_copilot.db.queries.insights import (
     HABIT_PER_MONTH,
     cash_verdict,
@@ -29,6 +30,8 @@ from finance_copilot.db.queries.payee import PayeeGroups, payee_groups
 from finance_copilot.parsers.description import parse_description
 
 NOT_PAID_AFTER_DAYS = 35  # more than this since the last charge, on covered days
+STEADY_MONTHS = 3  # months paid that must have the old amount before a new one is a new price
+NEAR_USUAL_DAYS = 7  # a new price is charged this close to the day the old one usually was
 CAME_BACK_WITHIN_DAYS = 60  # a repeat or a fee given back later than this is not looked for
 SMALL_SHARE_OF_SPENT = 1000  # a repeated amount under 1/this of the month's Spent says nothing
 
@@ -49,11 +52,38 @@ def _about(charge: sqlite3.Row, amount: float) -> bool:
 # --- commitments ---------------------------------------------------------------------------
 
 
+def _days_from_usual(day: str, usual: int) -> int:
+    """How far `day` is from the nearest `usual` day of a month, so the 2nd is near the 28th."""
+    at = _day(day)
+    index = at.year * 12 + at.month - 1
+    return min(
+        abs((at - date(year, month + 1, min(usual, calendar.monthrange(year, month + 1)[1]))).days)
+        for year, month in (divmod(index + step, 12) for step in (-1, 0, 1))
+    )
+
+
+def _new_price(item: dict, history: list[sqlite3.Row], charge: sqlite3.Row, since: str) -> bool:
+    """Whether `charge` is a new price of `item`, news since the month `since`. `history` is the
+    payee's charges: the new amount was not charged up to `since` (it would have been said
+    then), the old one was charged in each of the last months paid up to then (a bill that
+    varies has no price), and this one falls near the usual day."""
+    then = [c for c in history if c["month"] <= since]
+    if any(_about(c, charge["charged"]) for c in then):
+        return False
+    paid = sorted({c["month"] for c in then})[-STEADY_MONTHS:]
+    steady = {c["month"] for c in then if _about(c, item["amount"])}
+    return steady.issuperset(paid) and _days_from_usual(charge["txn_date"], item["usual_day"]) <= NEAR_USUAL_DAYS
+
+
+def _month_before(month: str) -> str:
+    return (_day(f"{month}-01") - timedelta(days=1)).isoformat()[:7]
+
+
 def _since(conn: sqlite3.Connection, month: str) -> dict | None:
     """The month to compare with: the last closed one before `month`, else the month before;
     None when the ledger has no payment up to its end."""
     closed = conn.execute("SELECT MAX(month) FROM month_closes WHERE month < ?", (month,)).fetchone()[0]
-    previous = closed or (date(int(month[:4]), int(month[5:7]), 1) - timedelta(days=1)).isoformat()[:7]
+    previous = closed or _month_before(month)
     if _newest_payment(conn, month_bounds(previous)[1]) is None:
         return None
     return {"month": previous, "closed": closed is not None}
@@ -86,7 +116,8 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
     in_month = {key: [c for c in mine if c["month"] == month] for key, mine in payees.items()}
 
     # A price change: the old price was not charged, and the payee's one other charge of the
-    # month is at another. Each charge is the new price of one unit only, the nearest.
+    # month is at a new one (_new_price). Each charge is the new price of one unit only, the
+    # nearest.
     claims = []
     for index, (item, _charges) in enumerate(before):
         key = item["keys"][0]
@@ -95,7 +126,7 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
             continue
         others = [i["amount"] for n, (i, _) in enumerate(before) if n != index and i["keys"][0] == key]
         left = [c for c in mine if not any(_about(c, amount) for amount in others)]
-        if len(left) == 1:
+        if len(left) == 1 and _new_price(item, payees[key], left[0], since):
             claims.append((abs(_cents(left[0]["charged"]) - _cents(item["amount"])), index, left[0]))
     found, repriced = [], set()
     for _gap, index, charge in sorted(claims, key=lambda c: c[:2]):
@@ -111,7 +142,9 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         })
 
     # New: not a commitment before. One that began in its account's first month has only now
-    # been seen often enough; it is not new.
+    # been seen often enough; it is not new. Nor is one whose payee was charged the month
+    # before it began (a new price, a bill that varies), unless one of those amounts is still
+    # charged beside it (a second plan or SIP).
     spans = statement_spans(conn)
     account_of = dict(conn.execute("SELECT id, account_id FROM statements").fetchall())
     known = {c["id"] for _item, charges in before for c in charges} | repriced
@@ -122,13 +155,17 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         history = spans.get(account_of.get(first["statement_id"]))
         if not history or first["month"] <= history[0]["start"][:7]:
             continue
+        key = item["keys"][0]
+        prior = [c for c in payees[key] if c["month"] == _month_before(first["month"])]
+        if prior and not any(_about(c, p["charged"]) for p in prior for c in in_month.get(key, [])):
+            continue
         found.append({
             "type": "new", "name": item["name"], "keys": item["keys"], "category": item["category"],
             "amount": item["amount"], "first_month": first["month"], "date": charges[-1]["txn_date"][:10],
         })
 
-    # Not paid: nothing from the payee, though its account's statements reach well past the day
-    # the next charge was due.
+    # Not paid: nothing from the payee, though its account's statements run without a hole from
+    # the last charge to well past the day the next one was due.
     start, end = month_bounds(month)
     for item, charges in before:
         key = item["keys"][0]
@@ -136,11 +173,14 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
             continue
         ids = {c["id"] for c in charges}
         last = [c for c in payees[key] if c["id"] in ids or _about(c, item["amount"])][-1]
-        covered = month_coverage(spans.get(account_of.get(last["statement_id"]), []), start, end)
-        if covered and (_day(covered["ranges"][-1][1]) - _day(last["txn_date"])).days > NOT_PAID_AFTER_DAYS:
+        paid_on = last["txn_date"][:10]
+        covered = covered_ranges(spans.get(account_of.get(last["statement_id"]), []), paid_on, end)
+        if len(covered) != 1 or covered[0][0] != paid_on or covered[0][1] < start:
+            continue
+        if (_day(covered[0][1]) - _day(paid_on)).days > NOT_PAID_AFTER_DAYS:
             found.append({
                 "type": "not_paid", "name": item["name"], "keys": item["keys"], "category": item["category"],
-                "amount": item["amount"], "last_date": last["txn_date"][:10],
+                "amount": item["amount"], "last_date": paid_on,
             })
 
     order = {"price": 0, "new": 1, "not_paid": 2}
