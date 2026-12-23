@@ -22,6 +22,7 @@ function renderAt(path) {
         <Route path="/" element={<Layout />}>
           <Route path="month" element={<p>This month page</p>} />
           <Route path="upload" element={<p>Upload page</p>} />
+          <Route path="statements" element={<p>Statements page</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
