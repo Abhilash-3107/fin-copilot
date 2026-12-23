@@ -504,7 +504,7 @@ export default function ModelSettings() {
       )}
 
       <div className="flex flex-wrap gap-3 pt-1">
-        <Button variant={dirty ? 'primary' : 'default'} onClick={save} loading={saving}>
+        <Button variant={dirty ? 'primary' : 'secondary'} onClick={save} loading={saving}>
           {saving ? 'Saving…' : 'Save'}
         </Button>
         <Button icon={Plug} onClick={test} loading={testing} disabled={provider === 'none'}>
