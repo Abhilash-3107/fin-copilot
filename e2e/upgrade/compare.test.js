@@ -897,7 +897,7 @@ function ledgerOfStatements() {
     settings: { config: { confidence_threshold: 0.85 }, llm: {} },
     schema: {
       appliedMigrations: ['044_transfer_pairing', '045_import_layouts'],
-      tableRows: { payee_names: 1, review_undo: 0, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0 },
+      tableRows: { payee_names: 1, review_undo: 0, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0 },
       addedColumns: ['transactions.display_name', 'transactions.user_note'],
       jobAttempts: [],
       lockTriggers: [...LOCK_TRIGGERS],
@@ -950,6 +950,8 @@ for (const [name, damage, message] of [
   ['a person is lost', (a) => { a.facts.people = [] }, /people/],
   ['a group member is lost', (a) => { a.facts.groups[0].members = [] }, /groups\[g1\]/],
   ['a figure moves', (a) => { a.figures.months['2026-11'].kept += 1 }, /months\.2026-11\.kept/],
+  ['a month event is written by the upgrade', (a) => { a.facts.schema.tableRows.month_events = 2 }, /2 rows in month_events after the upgrade, 0 before/],
+  ['a month is closed by the upgrade', (a) => { a.facts.schema.tableRows.month_closes = 1 }, /1 rows in month_closes after the upgrade, 0 before/],
 ]) {
   test(`on a ledger of statements, ${name}: the comparison fails`, () => {
     const before = ledgerOfStatements()
@@ -1041,9 +1043,9 @@ for (const [name, damage, message] of [
   ['an account holds no statement', (l) => { l.facts.accounts.push({ ...l.facts.accounts[0], id: 'acc_2' }); l.facts.schema.tableRows.accounts = 2 }, /account acc_2 holds no statement/],
   ['a learned rule shows a payee its payments are not called', (l) => { l.facts.learnedRules[0].payee = 'Another name' }, /the learned rule for GROCER shows "Another name"/],
   ['the Kept headline is not Kept', (l) => { l.figures.months['2026-10'].keptHeadline = 1 }, /2026-10: the headline says 1 kept/],
-  ['a month is closed by the upgrade', (l) => { l.facts.schema.tableRows.month_closes = 1 }, /1 rows in month_closes after the upgrade/],
-  ['a month event is written by the upgrade', (l) => { l.facts.schema.tableRows.month_events = 2 }, /2 rows in month_events after the upgrade/],
   ['the month table is missing', (l) => { l.facts.schema.tableRows.month_closes = null }, /the month_closes table does not exist/],
+  ['a statement is in the bin after the upgrade', (l) => { l.facts.schema.tableRows.statement_bin = 1 }, /1 statements in the bin after the upgrade/],
+  ['the bin table is missing', (l) => { l.facts.schema.tableRows.statement_bin = null }, /the statement_bin table does not exist/],
   ['a lock trigger is missing', (l) => { l.facts.schema.lockTriggers = l.facts.schema.lockTriggers.filter((n) => n !== 'lock_closed_links_update') }, /the trigger lock_closed_links_update is missing/],
   ['all lock triggers are missing', (l) => { l.facts.schema.lockTriggers = [] }, /the trigger lock_closed_transactions_insert is missing/],
   ['a person balance is not the sum of its groups', (l) => { l.figures.people[0].balance = 101 }, /person p1: the balance is 101, the groups add up to 100/],
@@ -1070,3 +1072,96 @@ for (const [name, damage, message] of [
     assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
   })
 }
+
+// ---------------------------------------------------------------------------------------------
+// A ledger with a closed month ("closed" in run.js): October was closed on the old release. After the
+// upgrade it has to be closed, locked, and have the figures it was closed with.
+// ---------------------------------------------------------------------------------------------
+
+const OCT = '2026-10'
+const REFUSED = 'month_closed'
+
+function ledgerWithAClosedMonth() {
+  const ledger = ledgerOfStatements()
+  const october = ledger.figures.months[OCT]
+  const summary = {
+    version: 1, month: OCT, checklist: { month_over: { done: true, days_left: 0 } }, learned: { count: 0, names: [] },
+    figures: {
+      verdict: { money_in: october.in, money_out: october.out, invested: october.invested, kept: october.kept },
+      categories: structuredClone(october.breakdown), breakdown: { total: october.out, extras: structuredClone(october.breakdownExtras) },
+    },
+  }
+  Object.assign(ledger.facts.schema.tableRows, { month_closes: 1, month_events: 3 })
+  Object.assign(ledger.facts, {
+    closedMonths: [{ id: OCT, closed_at: '2026-11-15 10:00:00', summary }],
+    monthEvents: ['close', 'reopen', 'close'].map((event, i) => ({ id: String(i + 1), month: OCT, event, at: '2026-11-15 10:00:00' })),
+    lock: { [OCT]: { 'payment amount': REFUSED, 'label category': REFUSED, 'transaction_links delete': REFUSED, 'group member kind': REFUSED, 'allowed: payment name': 'written', 'allowed: open month': 'written' } },
+  })
+  ledger.copies.closedMonths = { [OCT]: { state: 'closed', summary: structuredClone(summary), answers: { relabel: REFUSED, 'delete statement': REFUSED } } }
+  return ledger
+}
+
+test('a closed month that comes through the upgrade whole passes every check', () => {
+  const before = ledgerWithAClosedMonth()
+  assert.deepEqual(compareStatements(before, structuredClone(before)), [])
+})
+
+/** Every difference is declared, so only what an upgrade may never do to a closed month can fail. */
+const anythingGoes = { ...none, changes: ['stored', 'derived'].map((scope) => ({ id: `any-${scope}`, scope, path: '**', optional: true, reason: 'Everything is declared.' })) }
+
+for (const [name, damage, message] of [
+  // Closed.
+  ['the month is no longer closed', (a) => { a.facts.closedMonths = []; a.facts.schema.tableRows.month_closes = 0 }, /2026-10 was closed before the upgrade and is not after it/],
+  ['the app says the month is open', (a) => { a.copies.closedMonths = {} }, /2026-10 was closed before the upgrade and the app no longer says so/],
+  ['the day it was closed moves', (a) => { a.facts.closedMonths[0].closed_at = '2026-12-01 10:00:00' }, /2026-10 was closed at 2026-11-15 10:00:00, the upgraded ledger says 2026-12-01/],
+  ['the reopening is dropped from its history', (a) => { a.facts.monthEvents.splice(1, 1) }, /2026-10: its history of closing and reopening changed/],
+  ['the upgrade closes another month', (a) => { a.facts.schema.tableRows.month_closes = 2 }, /2 rows in month_closes after the upgrade, 1 before/],
+  ['the upgrade writes a month event', (a) => { a.facts.schema.tableRows.month_events = 4 }, /4 rows in month_events after the upgrade, 3 before/],
+  // Locked.
+  ['the app accepts a new label', (a) => { a.copies.closedMonths[OCT].answers.relabel = 'accepted' }, /the app answered "accepted" to: relabel/],
+  ['a statement of the month can be deleted', (a) => { a.copies.closedMonths[OCT].answers['delete statement'] = 'accepted' }, /the app answered "accepted" to: delete statement/],
+  ['the app refuses for another reason', (a) => { a.copies.closedMonths[OCT].answers.relabel = 'conflict' }, /the app answered "conflict" to: relabel/],
+  ['a trigger is there by name and lets a payment change', (a) => { a.facts.lock[OCT]['payment amount'] = 'written' }, /the database answered "written" to: payment amount/],
+  ['the ledger has no pair to try the lock on', (a) => { a.facts.lock[OCT]['transaction_links delete'] = 'no row' }, /the database answered "no row" to: transaction_links delete/],
+  ['the lock covers the open months too', (a) => { a.facts.lock[OCT]['allowed: open month'] = REFUSED }, /the database answered "month_closed" to: allowed: open month \(expected "written"\)/],
+  ['a lock trigger is missing', (a) => { a.facts.schema.lockTriggers.pop() }, /the trigger lock_closed_transactions_update is missing/],
+  ['no write was tried in the database', (a) => { a.facts.lock = {} }, /no write to the closed month was tried in the database/],
+  ['no change was tried in the app', (a) => { a.copies.closedMonths[OCT].answers = {} }, /no change to the closed month was tried in the app/],
+  // The same figures.
+  ['Kept moves by a paisa', (a) => { a.figures.months[OCT].kept += 0.01 }, /2026-10 is closed, but kept is 500\.01 after the upgrade and 500 before the upgrade/],
+  ['Came in moves', (a) => { a.figures.months[OCT].in += 1 }, /but in is 2001 after the upgrade and 2000 before/],
+  ['Went out moves', (a) => { a.figures.months[OCT].out -= 1 }, /but out is 999 after the upgrade and 1000 before/],
+  ['Invested moves', (a) => { a.figures.months[OCT].invested = 0 }, /but invested is 0 after the upgrade and 500 before/],
+  ['a category moves', (a) => { a.figures.months[OCT].breakdown[0].net = 800 }, /but category Food & Dining is 800 after the upgrade and 900 before/],
+  ['a category appears', (a) => { a.figures.months[OCT].breakdown.push({ category: 'Travel', net: 5 }) }, /but category Travel is 5 after the upgrade and undefined before/],
+  ['a line under the categories is lost', (a) => { a.figures.months[OCT].breakdownExtras = [] }, /but line Transfers and cash is undefined after the upgrade and 100 before/],
+  ['the month has no figures any more', (a) => { delete a.figures.months[OCT] }, /2026-10 is closed and has no figures after the upgrade/],
+  ['the saved summary is rewritten', (a) => { a.facts.closedMonths[0].summary.figures.verdict.kept = 400 }, /2026-10: the summary saved when it was closed changed in the upgrade/],
+  ['the app shows another summary', (a) => { a.copies.closedMonths[OCT].summary.figures.verdict.kept = 400 }, /2026-10: the app shows another summary than the one saved/],
+]) {
+  test(`with a closed month, ${name}: the comparison fails, whatever the release declares`, () => {
+    const before = ledgerWithAClosedMonth()
+    const after = structuredClone(before)
+    damage(after)
+    const problems = compareStatements(before, after, anythingGoes)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}
+
+test('live figures that disagree with the saved summary before and after the upgrade fail the comparison', () => {
+  const before = ledgerWithAClosedMonth()
+  Object.assign(before.figures.months[OCT], { in: 2100, kept: 600, keptHeadline: 600 })
+  const problems = compareStatements(before, structuredClone(before))
+  assert.ok(problems.some((p) => /kept is 600 after the upgrade and 500 in the summary saved when it was closed/.test(p)), problems.join('\n'))
+})
+
+test('an entry may describe several ledgers, and is not looked for on another', () => {
+  const before = ledgerOfStatements()
+  const after = structuredClone(before)
+  after.facts.rules = []
+  const file = { ...none, changes: [{ id: 'rules-gone', scope: 'stored', path: 'rules[r1]', kinds: ['removed'], ledger: ['statements', 'sample'], reason: 'For the test.' }] }
+  const problems = (ledger, now) => compareSnapshots(before, now, file, { planted: planted030, ledger }).problems
+  assert.deepEqual(problems('sample', after), [])
+  assert.deepEqual(problems('closed', before), [])
+  assert.ok(problems('closed', after).some((p) => /unexpected stored change: rules\[r1\]: removed/.test(p)))
+})

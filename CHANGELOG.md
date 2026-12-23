@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### What you will notice
+
+- Searching the Ledger finds accented words however they are typed: "École" and "école" now find the same payments.
+
 ## 0.5.0rc1 - 2026-12-14
 
 A release candidate: the month close.
