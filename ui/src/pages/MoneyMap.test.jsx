@@ -116,6 +116,11 @@ beforeEach(() => {
 })
 
 describe('Money Map with trends', () => {
+  it('has one quiet link to the year page', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'Year' })).toHaveAttribute('href', '/money-map/year')
+  })
+
   it('asks for 12 months, once, and words each finding from its numbers', async () => {
     renderPage()
     const findings = await screen.findByRole('group', { name: 'What stands out' })

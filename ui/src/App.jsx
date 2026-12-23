@@ -20,6 +20,7 @@ import { Page, Skeleton } from './components/ui'
 // Chart.js bundle only loads on the pages that render a chart (This month, Money Map, Settings) instead of on every route including Check.
 const MoneyMap = lazy(() => import('./pages/MoneyMap.jsx'))
 const Month = lazy(() => import('./pages/Month.jsx'))
+const Year = lazy(() => import('./pages/Year.jsx'))
 const MonthSummary = lazy(() => import('./pages/MonthSummary.jsx'))
 const Transactions = lazy(() => import('./pages/Transactions.jsx'))
 const ReviewQueue = lazy(() => import('./pages/ReviewQueue.jsx'))
@@ -57,6 +58,7 @@ export default function App() {
             <Route path="month/:month" element={<Suspense fallback={<PageFallback />}><Month /></Suspense>} />
             <Route path="month/:month/summary" element={<Suspense fallback={<PageFallback />}><MonthSummary /></Suspense>} />
             <Route path="money-map/:month?" element={<Suspense fallback={<PageFallback />}><MoneyMap /></Suspense>} />
+            <Route path="money-map/year/:year?" element={<Suspense fallback={<PageFallback />}><Year /></Suspense>} />
             <Route path="transactions" element={<Suspense fallback={<PageFallback />}><Transactions /></Suspense>} />
             <Route path="check" element={<Suspense fallback={<PageFallback />}><ReviewQueue /></Suspense>} />
             <Route path="people" element={<Suspense fallback={<PageFallback />}><People /></Suspense>} />

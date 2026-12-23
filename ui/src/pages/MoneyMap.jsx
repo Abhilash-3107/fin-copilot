@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { CalendarDays } from 'lucide-react'
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
 import AccountFilter from '../components/AccountFilter.jsx'
@@ -229,7 +230,8 @@ export default function MoneyMap() {
         title="Money Map"
         documentTitle="Money Map"
         className="mb-2"
-        actions={data && (
+        actions={<>
+          {data && (
           <>
             <AccountFilter className="w-48 max-w-full" />
             {!first && data.history > 6 && (
@@ -248,7 +250,10 @@ export default function MoneyMap() {
               </div>
             )}
           </>
-        )}
+          )}
+          {/* On the narrowest phone it has a line to itself, in line with what is above. */}
+          <Button as={Link} to="/money-map/year" variant="ghost" icon={CalendarDays} className="max-[22rem]:basis-full max-[22rem]:justify-start max-[22rem]:px-0">Year</Button>
+        </>}
       />
       {habits.error ? (
         <InlineError what="your money map" error={habits.error} onRetry={habits.reload} />
