@@ -51,7 +51,7 @@ const HIDDEN_TITLE = 'Amounts hidden - press Shift+P to reveal'
 // instead. data-privacy-mask lets tests tell a masked figure from a leak.
 function Masked({ text, label, className, style }) {
   return (
-    <span className={className} style={style} title={HIDDEN_TITLE}>
+    <span className={className} style={style} title={HIDDEN_TITLE} data-masked>
       <span aria-hidden="true" data-privacy-mask className="blur-[max(5px,0.3em)] select-none">{text}</span>
       <span className="sr-only">{label}</span>
     </span>

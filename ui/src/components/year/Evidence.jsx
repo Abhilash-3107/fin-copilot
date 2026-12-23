@@ -55,9 +55,9 @@ function Group({ group }) {
         >
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4">
             <span className="min-w-0">
-              <span className="font-medium">{group.label}</span>
-              {group.count > 0 && <span className="ml-3 whitespace-nowrap text-sm text-muted">{count(group.count, 'transaction')}</span>}
-            </span>
+              <span className="font-medium">{group.label}</span>{' '}
+              {group.count > 0 && <span className="ml-2 whitespace-nowrap text-sm text-muted">{count(group.count, 'transaction')}</span>}
+            </span>{' '}
             <span className="ml-auto font-medium"><Amount value={group.total} /></span>
           </span>
           <ChevronRight aria-hidden="true" size={16} className={cx('shrink-0 text-muted print:hidden', open && 'rotate-90')} />
@@ -99,12 +99,14 @@ function Group({ group }) {
 }
 
 // The totals a person takes to their tax papers, each with the transactions behind it.
-export default function Evidence({ year, groups, className }) {
+export default function Evidence({ year, groups, toCheck, className }) {
   const { hidden } = usePrivacy()
   const toast = useToast()
+  const fileNote = useId()
   const [saving, setSaving] = useState(false)
   // Every marked row, money that came back included.
   const guesses = groups.flatMap(g => [...g.items, ...(g.came_back?.items ?? [])]).filter(i => i.guess).length
+  const guessWords = `${guesses} of these ${guesses === 1 ? 'is a best guess' : 'are best guesses'}`
 
   async function save() {
     setSaving(true)
@@ -124,15 +126,22 @@ export default function Evidence({ year, groups, className }) {
       </p>
       {guesses > 0 && (
         <p className="text-sm">
-          <Link to="/check" className="inline-flex items-center rounded-control text-ink underline underline-offset-4 hover:text-muted pointer-coarse:min-h-11">
-            {guesses} of these {guesses === 1 ? 'is a best guess' : 'are best guesses'}
-          </Link>
+          {/* Check asks about nothing in a closed month: a link would lead nowhere. */}
+          {toCheck > 0 ? (
+            <Link to="/check" className="inline-flex items-center rounded-control text-ink underline underline-offset-4 hover:text-muted pointer-coarse:min-h-11">
+              {guessWords}
+            </Link>
+          ) : guessWords}
         </p>
       )}
       <div className="mb-3 mt-3 flex flex-wrap items-center gap-2 print:hidden">
-        {groups.length > 0 && <Button icon={Download} onClick={save} loading={saving}>Save as CSV</Button>}
+        {groups.length > 0 && (
+          <span className="flex flex-wrap items-center gap-2">
+            <Button icon={Download} onClick={save} loading={saving} aria-describedby={hidden ? fileNote : undefined}>Save as CSV</Button>
+            {hidden && <span id={fileNote} className="text-sm text-muted">The file has the amounts.</span>}
+          </span>
+        )}
         <Button icon={Printer} onClick={() => window.print()}>Print</Button>
-        {hidden && groups.length > 0 && <span className="text-sm text-muted">The file has the amounts.</span>}
       </div>
       {groups.length === 0 ? (
         <p className="text-muted">Nothing in this year falls under these headings.</p>

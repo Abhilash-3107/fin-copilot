@@ -12,13 +12,13 @@ const HATCH = 'repeating-linear-gradient(135deg, var(--accent) 0 2px, transparen
 
 // Under the year page's chart, whose title says which months have no statement: there is no
 // average there, so nothing is left out of one.
-function YearNote({ months }) {
+function YearNote({ months, columns }) {
   const below = months.filter(m => m.status !== 'missing' && m.money_out < 0)
   return (
     <p className="mt-3 text-sm text-muted">
-      {months.some(m => m.status === 'partial') && 'A striped month is not a whole one. '}
+      {columns && months.some(m => m.status === 'partial') && 'A striped month is not a whole one. '}
       {below.length > 0 && `More came back than was spent in ${joinWords(below.map(m => monthWords(m.month)))}. `}
-      <span className="print:hidden">Choose a month to see it on Money Map.</span>
+      {columns && <span className="print:hidden">Choose a month to see it on Money Map.</span>}
     </p>
   )
 }
@@ -243,7 +243,7 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
           )}
         </div>
       </div>}
-      {year ? <YearNote months={months} /> : <Note months={months} average={line} category={category} />}
+      {year ? <YearNote months={months} columns={!empty} /> : <Note months={months} average={line} category={category} />}
       <Figures months={months} average={average} saved={year ? 'Saved' : 'Invested'} />
       <Disclosure title="Show the figures" className={cx('mt-3', year && 'print:hidden')}>
         {open => open && <Shown months={months} year={year} />}

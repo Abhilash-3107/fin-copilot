@@ -34,9 +34,12 @@ const DATA = {
   guesses: { count: 1, money_out: 0 },
   months: [
     month('2026-04', 'missing'), month('2026-05', 'complete', 1000), month('2026-06', 'missing'),
-    month('2026-07', 'partial', 2000), month('2026-08', 'complete', 3000), month('2026-09', 'missing'),
+    month('2026-07', 'partial', 2000), month('2026-08', 'complete', 3000),
+    // The month today is in.
+    month('2026-09', 'partial', 400),
   ],
   top_payees: [{ name: 'Oak Rentals', keys: ['OAK'], count: 4, total: 80000 }],
+  evidence_to_check: 1,
   evidence: [
     {
       key: 'rent', label: 'Rent', direction: 'debit', total: 40000.5, count: 2, guesses: 1,
@@ -50,11 +53,12 @@ const DATA = {
   ],
 }
 
+let accounts
 let years
 let data
 let fail
 function route(path) {
-  if (path === '/accounts') return Promise.resolve([])
+  if (path === '/accounts') return Promise.resolve(accounts)
   if (path === '/transactions/months') return Promise.resolve({ months: data.months.filter(m => m.status !== 'missing').map(m => m.month) })
   if (fail === path) return Promise.reject(Object.assign(new Error('no'), { status: 500 }))
   if (path === '/years') return Promise.resolve({ years })
@@ -95,6 +99,7 @@ const region = name => screen.getByRole('region', { name })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-09-15T12:00:00'))
+  accounts = []
   years = YEARS
   data = DATA
   fail = null
@@ -136,6 +141,17 @@ describe('Year', () => {
     expect(column).not.toHaveAttribute('aria-pressed')
     fireEvent.click(column)
     expect(location.pathname).toBe('/money-map/2026-08')
+    expect(location.state).toEqual({ focusTitle: true })
+  })
+
+  it('opens the month over all accounts, as the year counts it', async () => {
+    accounts = [{ id: 'a', account_label: 'One' }, { id: 'b', account_label: 'Two' }]
+    localStorage.setItem('fc_account_id', 'a')
+    open()
+    await title('April 2026 to March 2027')
+    expect(screen.getByText('So far, 312 transactions, all accounts')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^August, / }))
+    expect(localStorage.getItem('fc_account_id')).toBeNull()
   })
 
   it('picks another year through the address', async () => {
@@ -155,6 +171,78 @@ describe('Year', () => {
     expect(screen.getByRole('link', { name: 'Show April 2026 to March 2027' })).toHaveAttribute('href', '/money-map/year/2026-27')
   })
 
+  it('never shows one year figures under the title of another', async () => {
+    open()
+    await title('April 2026 to March 2027')
+    mockApi.get.mockImplementation(path => (path === '/years/2026' ? new Promise(() => {}) : route(path)))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } })
+    expect(await screen.findByRole('heading', { level: 1, name: '2026' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'In and out' })).toBeNull()
+    expect(screen.queryByText(/312 transactions/)).toBeNull()
+  })
+
+  it('gives Saved and Left in the figures table', async () => {
+    data = { ...DATA, months: [{ month: '2026-05', status: 'complete', money_in: 9000, money_out: 4000, invested: 1500 }] }
+    open()
+    await title('April 2026 to March 2027')
+    const shown = screen.getByText('Show the figures').closest('details')
+    shown.open = true
+    fireEvent(shown, new Event('toggle'))
+    const table = within(shown).getByRole('table')
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Month', 'Came in', 'Spent', 'Saved', 'Left'])
+    expect(within(table).getAllByRole('cell').map(c => c.textContent)).toEqual(['₹9,000', '₹4,000', '₹1,500', '₹3,500'])
+  })
+
+  it('says the faded part is a guess, and names money taken off for what it is', async () => {
+    data = {
+      ...DATA,
+      verdict: { ...DATA.verdict, money_out: 1000 },
+      categories: [{ category: 'Housing', net: 1500, guess: 700 }],
+      breakdown: { total: 1000, extras: [] },
+    }
+    open()
+    await title('April 2026 to March 2027')
+    const went = within(region('Where it went'))
+    expect(went.getByText(/The faded part/)).toHaveTextContent('The faded part, ₹700, is our best guess.')
+    expect(went.getByText('Refunds of earlier spending, taken off')).toBeInTheDocument()
+  })
+
+  it('says nothing about columns when there is nothing to draw', async () => {
+    data = { ...DATA, months: [month('2026-04', 'partial'), month('2026-05', 'complete')] }
+    open()
+    await title('April 2026 to March 2027')
+    expect(screen.queryByText(/striped month|Choose a month/)).toBeNull()
+  })
+
+  it.each([
+    [2, 3, '3 of these are best guesses', true],
+    [0, 3, '3 of these are best guesses', false],
+  ])('counts every guess, money that came back too, with %i left to check', async (left, all, words, linked) => {
+    data = {
+      ...DATA,
+      evidence_to_check: left,
+      evidence: [{
+        ...DATA.evidence[0],
+        items: [item('a', 'Oak', 1, { guess: true }), item('b', 'Oak', 1, { guess: true })],
+        came_back: { total: 1, count: 1, items: [item('c', 'Flatmate', 1, { guess: true })] },
+      }],
+    }
+    expect(all).toBe(3)
+    open()
+    await title('April 2026 to March 2027')
+    expect(screen.getByText(words)).toBeInTheDocument()
+    expect(Boolean(screen.queryByRole('link', { name: words }))).toBe(linked)
+  })
+
+  it('ties the note about the file to the button that saves it', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    open()
+    await title('April 2026 to March 2027')
+    const save = screen.getByRole('button', { name: 'Save as CSV' })
+    expect(save).toHaveAccessibleDescription('The file has the amounts.')
+    expect(save.nextElementSibling).toHaveTextContent('The file has the amounts.')
+  })
+
   it('sends a person with no statements to add one', async () => {
     years = []
     open()
@@ -167,6 +255,7 @@ describe('Year', () => {
     const retry = await screen.findByRole('button', { name: /retry|try again/i })
     fail = null
     fireEvent.click(retry)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
     await title('April 2026 to March 2027')
   })
 
@@ -185,12 +274,16 @@ describe('Year', () => {
     const tax = within(region('For your tax papers'))
     expect(tax.getByText('Totals of what your statements show. What counts for tax is for you or your accountant to decide.')).toBeInTheDocument()
     expect(tax.getByRole('link', { name: '1 of these is a best guess' })).toHaveAttribute('href', '/check')
-    const rent = tax.getByRole('button', { name: /Rent.*2 transactions.*₹40,000\.50/ })
+    const rent = tax.getByRole('button', { name: /^Rent 2 transactions ₹40,000\.50/ })
     expect(rent).toHaveAttribute('aria-expanded', 'false')
     expect(tax.getByText(/came back/)).toHaveTextContent('₹500.00 came back (1 transaction)')
     expect(tax.getByText(/went back out/)).toHaveTextContent('₹75.00 went back out (1 transaction)')
+    // Closed on screen, open on paper.
+    const rows = document.getElementById(rent.getAttribute('aria-controls'))
+    expect(rows).toHaveClass('hidden', 'print:block')
     fireEvent.click(rent)
     expect(rent).toHaveAttribute('aria-expanded', 'true')
+    expect(rows).not.toHaveClass('hidden')
     const table = within(tax.getByRole('table', { name: 'Rent' }))
     expect(table.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Date', 'Payee', 'Reference', 'Amount'])
     expect(table.getAllByText('612345678901')).toHaveLength(1)

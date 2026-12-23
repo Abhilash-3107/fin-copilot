@@ -12,6 +12,7 @@ import { Button, EmptyState, InlineError, Page, PageHeader, Section, Select, Ske
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { ALL_TIME, usePeriod } from '../contexts/PeriodContext.jsx'
 import { api } from '../lib/api.js'
+import { focusTitle } from '../lib/focusTitle.js'
 import { count } from '../lib/plural.js'
 import { shownLeft, spendRows } from '../lib/spend.js'
 import { txnFilterPath } from '../lib/txnLink.js'
@@ -96,7 +97,7 @@ function Payees({ payees }) {
 export default function Year() {
   const navigate = useNavigate()
   const { year: asked } = useParams()
-  const { accounts } = useLedger()
+  const { accounts, setAccountId } = useLedger()
   const { months: ledgerMonths } = usePeriod()
   const list = useLoad(useCallback(() => api.get('/years'), []))
   const years = list.data?.years ?? []
@@ -108,6 +109,14 @@ export default function Year() {
   const data = known && year.data?.key === key ? year.data : null
   const current = years.find(y => y.key === key)
 
+  // The year is every account, so the month it opens is too.
+  function openMonth(month) {
+    setAccountId('')
+    navigate(`/money-map/${month}`, { state: { focusTitle: true } })
+  }
+  // Retry goes with the error it was on.
+  const retry = load => () => { load.reload(); focusTitle() }
+
   const months = data ? yearMonths(data.months, ledgerMonths) : []
   const title = current ? yearTitle(current) : 'Year'
   const subtitle = data && (
@@ -118,7 +127,7 @@ export default function Year() {
   )
 
   function content() {
-    if (list.error) return <InlineError what="your years" error={list.error} onRetry={list.reload} />
+    if (list.error) return <InlineError what="your years" error={list.error} onRetry={retry(list)} />
     if (!list.data) return <Skeleton label="Pulling it together…" lines={4} />
     if (!latest) {
       return (
@@ -137,21 +146,19 @@ export default function Year() {
         />
       )
     }
-    if (year.error) return <InlineError what="that year" error={year.error} onRetry={year.reload} />
+    if (year.error) return <InlineError what="that year" error={year.error} onRetry={retry(year)} />
     if (!data) return <Skeleton label="Pulling it together…" lines={4} />
     return (
       <>
         <InAndOut verdict={data.verdict} />
-        {months.length > 0 && (
-          <Section title="Spending each month" className={WHOLE}>
-            <MonthColumns year months={months} average={null} onChoose={month => navigate(`/money-map/${month}`)} />
-          </Section>
-        )}
+        <Section title="Spending each month" className={WHOLE}>
+          <MonthColumns year months={months} average={null} onChoose={openMonth} />
+        </Section>
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-6 print:block print:space-y-4">
           <WhereItWent figures={data} />
           <Payees payees={data.top_payees} />
         </div>
-        <Evidence key={data.key} year={data.key} groups={data.evidence} className={PART} />
+        <Evidence key={data.key} year={data.key} groups={data.evidence} toCheck={data.evidence_to_check} className={PART} />
       </>
     )
   }
