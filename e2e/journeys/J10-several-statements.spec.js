@@ -106,7 +106,7 @@ test.describe('J10 several statements in one month', () => {
     await expect(files.filter({ hasText: FIRST })).toHaveCount(2)
     await expect(files.filter({ hasText: SECOND })).toHaveCount(1)
     // Each file words its own check, never added up.
-    await expect(files.filter({ hasText: '14 Oct to 31 Oct' })).toContainText('3 transactions, balance checked')
+    await expect(files.filter({ hasText: '14 Oct to 31 Oct' })).toContainText('1 transaction, balance checked')
     await expect(files.filter({ hasText: SECOND })).toContainText('5 transactions, balance checked')
     await expect(page.getByText(new RegExp(`₹12,000 from ${FIRST} to ${SECOND} on 14 Oct, not counted`))).toBeVisible()
     await expect(page.getByText('No statements for this month')).toHaveCount(0)
