@@ -43,6 +43,7 @@ export default function RemoveStatement({ id, onRemoved }) {
         confirmLabel="Delete"
         onConfirm={remove}
         onCancel={() => setStatement(null)}
+        danger
       />
     </>
   )

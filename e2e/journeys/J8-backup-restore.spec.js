@@ -1,4 +1,6 @@
 // J8 - Backup, delete, restore. The restored ledger must match the original.
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { test, expect } from '../fixtures.js'
 import { derivedFigures, storedFacts } from '../lib/snapshot.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
@@ -86,4 +88,47 @@ test('a backup restores the ledger exactly after everything is deleted', async (
   expect(await derivedFigures(app.api)).toEqual(originalFigures)
   await open(page, '/month')
   expect(await figureNear(page, 'Left')).toBe(keptBefore)
+})
+
+const API_KEY = 'sk-e2e-must-not-stay-on-disk'
+
+test('delete all data keeps one copy without the key, and none when the saved copies go too', async ({ page, app }) => {
+  const copies = path.join(app.dataDir, 'restore-points')
+  const saved = () => {
+    try {
+      return readdirSync(copies)
+    } catch (e) {
+      if (e.code === 'ENOENT') return []
+      throw e
+    }
+  }
+  const deleteAll = async (alsoCopies) => {
+    await openDataSettings(page)
+    await page.getByRole('button', { name: 'Delete all data' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Delete all data?' })
+    const box = dialog.getByRole('checkbox', { name: "Also delete the saved copies. This can't be undone." })
+    await expect(box).not.toBeChecked()
+    if (alsoCopies) await box.check()
+    await dialog.getByRole('button', { name: 'Delete everything' }).click()
+    // The app reloads and says what it did once it is back. A copy that would not go is
+    // named in a different sentence.
+    await expect(page.getByText('All data and settings deleted. Your categories are kept.')).toBeVisible()
+  }
+  const addSomething = async () => {
+    await app.api.put('/config/llm', { llm_api_key: API_KEY })
+    expect((await app.api.get('/config/llm')).llm_api_key_set, 'the key is stored').toBe(true)
+    await app.api.post('/people', { name: 'E2E Friend', upi: 'e2e.friend@upi', relationship: 'friend' })
+  }
+
+  await addSomething()
+  await deleteAll(false)
+  expect(saved(), 'one copy stays').toHaveLength(1)
+  const copy = readFileSync(path.join(copies, saved()[0]))
+  expect(copy.includes('e2e.friend@upi'), 'the copy holds the data').toBe(true)
+  expect(copy.includes(API_KEY), 'the copy holds no API key').toBe(false)
+
+  await addSomething()
+  await deleteAll(true)
+  expect(saved(), 'no copy stays').toEqual([])
+  expect(await app.api.get('/people')).toEqual([])
 })
