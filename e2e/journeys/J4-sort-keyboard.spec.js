@@ -1,10 +1,10 @@
-// J4 - Sort from the keyboard. With the demo ledger, every payment waiting in
-// Check can be sorted without the mouse: choose by number, type any
-// category with "/", skip with S, take back with Z, and reach zero. A card with
-// no real guess cannot be confirmed with Enter, and the finish says what the
-// session achieved.
+// J4 - Check from the keyboard. With the demo ledger: a few transactions are answered one card
+// at a time without the mouse (choose by number, type any category with "/", Later with S, take
+// back with Z) down to zero, and the month page says what was done. A card with no real guess
+// cannot be confirmed with Enter. Many waiting are answered by payee, or all the fairly sure
+// ones at once, each one answer that one Undo takes back.
 import { test, expect } from '../fixtures.js'
-import { open, skipToPayment, waitForRows, withFilters, pressShellButton } from '../lib/ui.js'
+import { fewWaiting, open, skipToPayment, waitForRows, withFilters, pressShellButton } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
@@ -15,7 +15,9 @@ const expectProgress = async (page, answered, total) => {
   await expect(progress(page)).toHaveAttribute('aria-valuemax', String(total))
 }
 const card = (page) => page.getByRole('group', { name: /^Payment to / })
-const done = (page) => page.getByText("You're all done!")
+// After the last answer the month page says what was done, with its Undo.
+const done = (page) => page.getByText(/transactions? checked$/)
+const confirmButton = (page) => page.getByRole('button', { name: /^(Yes,|Save as) / })
 const answers = /\/api\/annotations\/(bulk-label|[^/]+\/confirm)$/
 
 /** How many payments have been answered, as the progress line says it, 'done' on the finish screen, or null while the page is between the two. */
@@ -46,14 +48,12 @@ async function settled(page) {
 /** Answer the card on screen with the keyboard alone, and wait until the page has moved on. */
 async function sortWithKeys(page) {
   const before = await settled(page)
-  if (await page.getByText('Which is it?').isVisible()) {
-    await page.keyboard.press('1') // the best suggestion
-  } else {
+  if (await page.getByText('Which category is it?').isVisible()) {
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
     await page.keyboard.press('Enter') // picks "Food & Dining > Groceries"
   }
-  await expect(page.getByRole('button', { name: /^Confirm/ })).toBeVisible()
+  await expect(confirmButton(page)).toBeVisible()
   await page.keyboard.press('Enter')
   await movedOn(page, before)
 }
@@ -100,9 +100,10 @@ test.describe('J4 sort from the keyboard', () => {
 
     const posted = []
     page.on('request', (r) => { if (r.method() === 'POST' && answers.test(r.url())) posted.push(r.url()) })
+    const few = (await fewWaiting(app, (i) => i.payee === 'CHAI WALA CORNER')).length
     await open(page, '/check')
     await expect(card(page)).toBeFocused()
-    await expectProgress(page, 0, waiting)
+    await expectProgress(page, 0, few)
 
     // The first card has no guess: Enter does not answer it.
     await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
@@ -117,7 +118,7 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(page.getByText('Set aside for later')).toBeVisible()
     await page.keyboard.press('z')
     await expect(card(page)).toHaveAttribute('aria-label', first)
-    await expectProgress(page, 0, waiting)
+    await expectProgress(page, 0, few)
 
     // Type a category, pick it, answer; then take the answer back.
     await page.keyboard.press('/')
@@ -126,19 +127,19 @@ test.describe('J4 sort from the keyboard', () => {
     await page.keyboard.press('Enter')
     await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
     await page.keyboard.press('Enter')
-    await expect(page.getByText('Sorted as Food & Dining > Groceries')).toBeVisible()
-    await expectProgress(page, 1, waiting)
+    await expect(page.getByText('Categorised as Food & Dining > Groceries')).toBeVisible()
+    await expectProgress(page, 1, few)
     await page.keyboard.press('z')
-    await expectProgress(page, 0, waiting)
+    await expectProgress(page, 0, few)
     await expect(card(page)).toHaveAttribute('aria-label', first)
 
     // Now the whole queue, one card at a time, from the keyboard.
     let sawChaiWala = false
-    for (let i = 0; i < waiting + 5 && (await settled(page)) !== 'done'; i++) {
+    for (let i = 0; i < few + 5 && (await settled(page)) !== 'done'; i++) {
       if ((await card(page).getAttribute('aria-label')) === 'Payment to CHAI WALA CORNER') {
         sawChaiWala = true
         // The payee's own history is the first suggestion, with its reason.
-        await expect(page.getByRole('button', { name: /You chose this 2 times for CHAI WALA CORNER/ })).toBeVisible()
+        await expect(card(page).getByText(/You chose this 2 times for CHAI WALA CORNER/)).toBeVisible()
       }
       await sortWithKeys(page)
     }
@@ -149,24 +150,27 @@ test.describe('J4 sort from the keyboard', () => {
     const counts = await app.api.get('/annotations/review-queue/counts')
     expect(counts).toMatchObject({ unsorted: 0, guesses: 0, set_aside: 0 })
 
-    // The finish: how many were sorted, and the payees that now sort themselves (the server's count).
-    await expect(page.getByText(/^You sorted \d+ payments?\.$/)).toBeVisible()
+    // The month page says how many were checked, and the payees that now categorise themselves (the server's count).
+    await expect(page).toHaveURL(/#\/month/)
+    await expect(done(page)).toHaveText(/^All \d+ transactions checked$/)
     const newRules = (await app.api.get('/annotations/learned-rules')).length - rulesBefore
     expect(newRules, 'payees that became learned rules').toBeGreaterThanOrEqual(1)
-    const sentence = newRules === 1 ? '1 payee will now be sorted on its own from here.' : `${newRules} payees will now be sorted on their own from here.`
+    const sentence = newRules === 1 ? '1 payee will be categorised on its own from now on.' : `${newRules} payees will be categorised on their own from now on.`
     await expect(page.getByText(sentence)).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Back to This month' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Undo' }).first()).toBeVisible()
   })
 
   test('a payment is sorted with Tab, Space and Enter alone: reaching Check, choosing, confirming and moving on, with no pointer click at all', async ({ page, app }) => {
-    const waiting = (await app.api.get('/annotations/review-queue')).length
+    // The few that stay include one with a guess, to choose from its list.
+    const guessed = (await app.api.get('/annotations/review-queue')).find((i) => i.category && i.category !== 'Uncategorized')
+    const waiting = (await fewWaiting(app, (i) => i.transaction_id === guessed.transaction_id)).length
     await open(page, '/month')
     const pointerClicks = await watchPointerClicks(page)
 
     // Check is not in the menu: from This month, Tab to the line that says what is waiting
     // and follow its link with Enter.
     const queue = page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue'))
-    await tabTo(page, page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first())
+    await tabTo(page, page.getByRole('link', { name: /^(Check (it|them)|\d+ (has|have) no category)$/ }).first())
     await page.keyboard.press('Enter')
     await queue
     await expect(card(page)).toBeFocused()
@@ -179,30 +183,31 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
     await page.keyboard.press('Enter')
     await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
-    await tabTo(page, page.getByRole('button', { name: /^Confirm/ }))
+    await tabTo(page, confirmButton(page))
     await page.keyboard.press('Enter')
     await expectProgress(page, 1, waiting)
 
     // The next card takes the keyboard, so nothing is left to reach for.
     await expect(card(page)).toBeFocused()
 
-    // Skip until a card with a suggestion comes up, then choose it with Space and answer it with Enter.
-    for (let i = 0; i < waiting && !(await page.getByText('Which is it?').isVisible()); i++) {
+    // Later until a card with a suggestion comes up, open its choices, choose with Space and answer with Enter.
+    for (let i = 0; i < waiting && !(await page.getByText('Is this right?').isVisible()); i++) {
       const label = await card(page).getAttribute('aria-label')
-      await tabTo(page, page.getByRole('button', { name: /^Skip/ }))
+      await tabTo(page, page.getByRole('button', { name: 'Later' }))
       await page.keyboard.press('Enter')
       await expect(card(page)).not.toHaveAttribute('aria-label', label)
     }
+    await tabTo(page, card(page).getByRole('button', { name: 'Change', exact: true }))
+    await page.keyboard.press('Enter')
     const suggestion = card(page).locator('button[aria-pressed]').first()
     await tabTo(page, suggestion)
     await page.keyboard.press('Space')
     await expect(suggestion).toHaveAttribute('aria-pressed', 'true')
     await expect(card(page).locator('button[aria-pressed="true"]')).toHaveCount(1)
-    await tabTo(page, page.getByRole('button', { name: /^Confirm/ }))
+    await tabTo(page, confirmButton(page))
     const answered = page.waitForResponse((r) => answers.test(r.url()) && r.request().method() === 'POST')
     await page.keyboard.press('Enter')
     expect((await answered).ok()).toBe(true)
-    await expect(card(page)).toBeFocused()
     expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)
   })
 
@@ -219,7 +224,7 @@ test.describe('J4 sort from the keyboard', () => {
 
     await open(page, '/check')
     await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^(Yes,|Save as) / })).toHaveCount(0)
     await page.keyboard.press('Enter')
     await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
     expect(posted).toEqual([])
@@ -230,11 +235,12 @@ test.describe('J4 sort from the keyboard', () => {
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
     // The others are set aside, so Check says so instead of "all done".
-    await expect(page.getByText(/payments are set aside/)).toBeVisible()
+    await expect(page.getByText(/transactions are set aside/)).toBeVisible()
     expect(posted).toHaveLength(1)
   })
 
   test('typing a category that starts with S, Z or A sorts that card and does nothing else', async ({ page, app }) => {
+    await fewWaiting(app)
     const queue = await app.api.get('/annotations/review-queue')
     const waiting = queue.length
     const [first] = queue
@@ -261,6 +267,7 @@ test.describe('J4 sort from the keyboard', () => {
   })
 
   test('Z restores the payment exactly as it was', async ({ page, app }) => {
+    await fewWaiting(app)
     const [bare] = (await app.api.get('/annotations/review-queue')).filter((i) => !i.annotation_id)
     const rowOf = async () => (await app.api.get('/transactions?include=annotation')).find((t) => t.id === bare.transaction_id)
     const before = await rowOf()
@@ -272,7 +279,7 @@ test.describe('J4 sort from the keyboard', () => {
     await page.keyboard.type('groc')
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
-    await expect(page.getByText('Sorted as Food & Dining > Groceries')).toBeVisible()
+    await expect(page.getByText('Categorised as Food & Dining > Groceries')).toBeVisible()
     expect((await rowOf()).category).toBe('Food & Dining')
 
     await page.keyboard.press('z')
@@ -292,6 +299,7 @@ test.describe('J4 the card, the category list and the queue', () => {
   const nameOf = (item) => `Payment to ${item.payee ?? item.raw_description}`
 
   test('the category list opens by click and by key and a payment is sorted from it without typing', async ({ page, app }) => {
+    await fewWaiting(app)
     const waiting = (await app.api.get('/annotations/review-queue')).length
     await open(page, '/check')
     await expect(picker(page)).toHaveAttribute('aria-expanded', 'false')
@@ -324,6 +332,7 @@ test.describe('J4 the card, the category list and the queue', () => {
   })
 
   test('go back one payment, change its answer, and go forward again, with the counts and the ledger right', async ({ page, app }) => {
+    await fewWaiting(app)
     const queue = await app.api.get('/annotations/review-queue')
     const [first, second] = queue
     const countsBefore = await app.api.get('/annotations/review-queue/counts')
@@ -349,13 +358,13 @@ test.describe('J4 the card, the category list and the queue', () => {
     await expectProgress(page, 1, queue.length)
     await page.keyboard.press('p')
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(first))
-    await expect(page.getByText('You sorted this as Food & Dining > Groceries.')).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0)
+    await expect(page.getByText('You categorised this as Food & Dining > Groceries.')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^(Yes,|Save as) / })).toHaveCount(0)
     expect((await rowOf(first.transaction_id)).category).toBe('Food & Dining')
 
     // Change the answer: it goes through undo, so the payment is exactly as it was and open again.
     await page.getByRole('button', { name: 'Change answer' }).click()
-    await expect(page.getByRole('button', { name: 'Pick a category' }).or(page.getByRole('button', { name: /^Confirm/ }))).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Pick a category' }).or(page.getByRole('button', { name: /^(Yes,|Save as) / }))).toBeVisible()
     await expectProgress(page, 0, queue.length)
     expect(await rowOf(first.transaction_id)).toEqual(before)
     expect(await app.api.get('/annotations/review-queue/counts')).toEqual(countsBefore)
@@ -370,71 +379,47 @@ test.describe('J4 the card, the category list and the queue', () => {
     const countsAfter = await app.api.get('/annotations/review-queue/counts')
     expect(countsAfter.unsorted + countsAfter.guesses, 'payments still waiting').toBe(countsBefore.unsorted + countsBefore.guesses - 1)
     await page.keyboard.press('p')
-    await expect(page.getByText('You sorted this as Shopping.')).toBeVisible()
+    await expect(page.getByText('You categorised this as Shopping.')).toBeVisible()
     await page.keyboard.press('n')
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
   })
 
-  test('the queue panel is never taller than the scroll area, so its heading stays in view', async ({ page }) => {
-    // A window too short for the whole list: the panel must scroll inside itself.
-    await page.setViewportSize({ width: 1440, height: 640 })
+  test('the queue lists the transactions, marks answered ones, and a click jumps to one', async ({ page, app }) => {
+    const queue = await fewWaiting(app)
     await open(page, '/check')
-    const aside = page.getByRole('complementary', { name: 'Queue' })
-    test.skip(!(await aside.isVisible()), 'the panel sits beside the card from 1024 only')
-    const main = page.locator('main')
-    const bounds = async () => ({ aside: await aside.boundingBox(), main: await main.boundingBox() })
-    for (const scrollTop of [0, 100000]) {
-      await main.evaluate((el, top) => { el.scrollTop = top }, scrollTop)
-      const { aside: a, main: m } = await bounds()
-      expect(a.y, `panel top (main scrolled to ${scrollTop})`).toBeGreaterThanOrEqual(m.y)
-      // Scrolled down it is stuck near the top and must end inside the area; at the top the page's own padding sits above it.
-      if (scrollTop > 0) expect(a.y + a.height, 'panel bottom (main scrolled down)').toBeLessThanOrEqual(m.y + m.height + 1)
-    }
-    await expect(aside.getByRole('heading', { name: /^Queue/ })).toBeInViewport()
-  })
-
-  test('the queue panel lists the payments, marks answered ones, and a click jumps to one', async ({ page, app }) => {
-    const queue = await app.api.get('/annotations/review-queue')
-    await open(page, '/check')
-    const aside = page.getByRole('complementary', { name: 'Queue' })
-    const sheetButton = page.getByRole('button', { name: 'Queue', exact: true })
-    // The panel sits beside the card from 1024 up and is a sheet below: judged from the width,
-    // then waited for, never read once while the page is still arranging itself.
-    const beside = (page.viewportSize()?.width ?? 0) >= 1024
-    await expect(beside ? aside : sheetButton).toBeVisible()
     const lines = async () => {
-      if (beside) return aside.getByRole('list', { name: 'Payments in this session' }).getByRole('button')
-      await sheetButton.click()
+      await page.getByRole('button', { name: 'Queue', exact: true }).click()
       const sheet = page.getByRole('dialog', { name: /^Queue/ })
       await expect(sheet).toBeVisible()
-      return sheet.getByRole('list', { name: 'Payments in this session' }).getByRole('button')
+      return sheet.getByRole('list', { name: 'Transactions in this session' }).getByRole('button')
     }
 
-    // One line per waiting payment, the one on screen marked, and nothing about how it was labelled.
+    // One line per waiting transaction, the one on screen marked, and nothing about how it was labelled.
     let buttons = await lines()
-    await expect(buttons.filter({ hasText: /^Waiting|^Sorted|^Set aside/ })).toHaveCount(queue.length)
+    await expect(buttons.filter({ hasText: /^Waiting|^Categorised|^Set aside/ })).toHaveCount(queue.length)
     await expect(buttons.first()).toHaveAttribute('aria-current', 'true')
-    expect(await (beside ? aside : page.getByRole('dialog', { name: /^Queue/ })).innerText()).not.toMatch(/guess|from history|\d+% sure|remembered/i)
+    expect(await page.getByRole('dialog', { name: /^Queue/ }).innerText()).not.toMatch(/guess|from history|\d+% sure|remembered/i)
 
-    // Jump to the third payment.
+    // Jump to the third one.
     await buttons.nth(2).click()
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(queue[2]))
-    if (!beside) await expect(page.getByRole('dialog', { name: /^Queue/ })).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: /^Queue/ })).toHaveCount(0)
     await expectProgress(page, 0, queue.length)
 
     // Answer it; the line says so, and going back to it shows the answer.
-    await picker(page).click()
+    await page.keyboard.press('/')
     await page.getByRole('listbox').getByRole('option', { name: 'Food & Dining > Groceries' }).click()
     await page.keyboard.press('Enter')
     await expectProgress(page, 1, queue.length)
     buttons = await lines()
-    await expect(buttons.filter({ hasText: /^Sorted/ })).toHaveCount(1)
-    await buttons.filter({ hasText: /^Sorted/ }).click()
+    await expect(buttons.filter({ hasText: /^Categorised/ })).toHaveCount(1)
+    await buttons.filter({ hasText: /^Categorised/ }).click()
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(queue[2]))
-    await expect(page.getByText('You sorted this as Food & Dining > Groceries.')).toBeVisible()
+    await expect(page.getByText('You categorised this as Food & Dining > Groceries.')).toBeVisible()
   })
 
   test('the Check card gives a plain reason and no percentage or stage name', async ({ page, app }) => {
+    await fewWaiting(app)
     const queue = await app.api.get('/annotations/review-queue')
     expect(queue.some((i) => i.suggestions.some((s) => /\d+%|AI guess|RAG/i.test(s.reason))), 'a reason with an internal in it').toBe(false)
     await open(page, '/check')
@@ -443,6 +428,55 @@ test.describe('J4 the card, the category list and the queue', () => {
       expect(await card(page).innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
       await page.keyboard.press('n')
     }
+  })
+})
+
+// Many waiting are grouped by payee: guesses never block, one answer covers a payee, one button
+// covers every fairly sure one, and each is a single request that one Undo takes back.
+test.describe('J4 many waiting, by payee', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
+  })
+
+  const list = (page) => page.getByRole('region', { name: 'Waiting, by payee' })
+
+  test('one button confirms every fairly sure guess in one request, and one Undo brings them all back', async ({ page, app }) => {
+    const queue = await app.api.get('/annotations/review-queue')
+    const countsBefore = await app.api.get('/annotations/review-queue/counts')
+    // Nothing waits on the answers: the month page is whole, with the figures, before any of them.
+    await open(page, '/month')
+    await expect(page.getByRole('region', { name: 'Spent' })).toBeVisible()
+    await page.getByRole('link', { name: 'Check them' }).click()
+
+    const posted = []
+    page.on('request', (r) => { if (r.method() === 'POST' && /\/api\/annotations\//.test(r.url())) posted.push(new URL(r.url()).pathname) })
+    const all = list(page).getByRole('button', { name: /^Confirm \d+$/ })
+    const many = Number((await all.innerText()).match(/\d+/)[0])
+    expect(many, 'fairly sure guesses in the demo').toBeGreaterThan(1)
+    await all.click()
+    await expect(page.getByText(new RegExp(`^Confirmed ${many} transactions`)).first()).toBeVisible()
+    expect(posted, 'one request').toEqual(['/api/annotations/confirm-guesses'])
+    expect((await app.api.get('/annotations/review-queue')).length).toBeLessThanOrEqual(queue.length - many)
+
+    await page.getByRole('button', { name: 'Undo last' }).click()
+    await expect.poll(async () => (await app.api.get('/annotations/review-queue')).length).toBe(queue.length)
+    expect(await app.api.get('/annotations/review-queue/counts')).toEqual(countsBefore)
+    await expect(list(page).getByRole('button', { name: `Confirm ${many}` })).toBeVisible()
+  })
+
+  test('one Yes answers for a payee, and Z takes it back', async ({ page, app }) => {
+    const queue = await app.api.get('/annotations/review-queue')
+    await open(page, '/check')
+    const rows = list(page).getByRole('listitem')
+    const row = rows.filter({ has: page.getByRole('button', { name: 'Yes', exact: true }) }).first()
+    const payee = await row.getAttribute('aria-label')
+    await row.getByRole('button', { name: 'Yes', exact: true }).click()
+    await expect(list(page).getByRole('listitem', { name: payee, exact: true })).toHaveCount(0)
+    expect((await app.api.get('/annotations/review-queue')).length).toBeLessThan(queue.length)
+
+    await page.keyboard.press('z')
+    await expect(list(page).getByRole('listitem', { name: payee, exact: true })).toHaveCount(1)
+    expect((await app.api.get('/annotations/review-queue')).length).toBe(queue.length)
   })
 })
 
@@ -457,7 +491,7 @@ test.describe('J4 the Why line', () => {
     expect(item.suggestions.find((s) => s.why).why).toBe(CLEAN_REASON)
     await open(page, '/check')
     const shownCard = await skipToPayment(page, new RegExp(item.payee.replace(/[^\w ]/g, '.')))
-    const why = shownCard.locator('span', { hasText: /^Why: / }).first()
+    const why = shownCard.locator('p', { hasText: /^Why: / }).first()
     await expect(why).toHaveText(`Why: ${CLEAN_REASON}`)
     expect(await why.innerText()).not.toMatch(/\d|confidence/i)
   })
@@ -515,7 +549,8 @@ test.describe('J4 internals stay out of sight', () => {
     expect(csv.split('\n')[0].split(',')).not.toContain('confidence')
   })
 
-  test('Check names no stage and no percentage with dev mode off', async ({ page }) => {
+  test('Check names no stage and no percentage with dev mode off', async ({ page, app }) => {
+    await fewWaiting(app)
     await open(page, '/check')
     await expect(card(page)).toBeVisible()
     expect(await page.getByRole('main').innerText()).not.toMatch(/\d+% sure|AI guess|\bRAG\b|\bLLM\b|from history/i)
@@ -568,14 +603,16 @@ test.describe('J4 the keyboard outside Check', () => {
     const applied = []
     page.on('request', (r) => { if (r.method() === 'POST' && /apply-to-similar$/.test(r.url())) applied.push(r.url()) })
 
+    await fewWaiting(app, (i) => /Urban Company/i.test(i.payee ?? ''))
     await open(page, '/check')
     // A card with a guess, so the answer has an annotation to compare neighbours with.
-    await skipToPayment(page, /Urban Company/)
+    for (let i = 0; i < 6 && !/Urban Company/i.test(await card(page).getAttribute('aria-label')); i++) await page.keyboard.press('n')
+    await expect(card(page)).toHaveAttribute('aria-label', /Urban Company/i)
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
-    const ask = page.getByRole('dialog', { name: /to similar payments\?/ })
+    const ask = page.getByRole('dialog', { name: /to similar transactions\?/ })
     await expect(ask).toBeVisible()
     await expect(ask).toBeFocused()
 
@@ -696,6 +733,7 @@ test.describe('J4 the keyboard outside Check', () => {
   })
 
   test('an open dialog keeps the page keys to itself: "?" on Check, then S skips nothing, and Escape works after focus moves', async ({ page, app }) => {
+    await fewWaiting(app)
     const skipped = []
     page.on('request', (r) => { if (/review-queue\/skip$/.test(r.url())) skipped.push(r.url()) })
     await open(page, '/check')
