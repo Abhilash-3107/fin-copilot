@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import time
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +12,7 @@ from test_data_routes import CANARY, _restore, _seed_txn, _txn_ids, file_db  # n
 
 from finance_copilot.db import restore_points
 from finance_copilot.db.connection import get_connection
+from finance_copilot.db.lifecycle import reconcile_database
 
 
 def _points(client) -> list[dict]:
@@ -257,8 +260,6 @@ class TestRetention:
         assert "notes" not in {p["id"] for p in restore_points.list_restore_points()}
 
     def test_startup_cleans_up(self, file_db, monkeypatch):  # noqa: F811
-        from finance_copilot.db.lifecycle import reconcile_database
-
         _, conn, _ = file_db
         self._make(monkeypatch, conn, [20, 19, 18, 17])
         later = datetime.now(timezone.utc) + timedelta(days=60)
@@ -412,38 +413,126 @@ class TestMatchingMemory:
         assert embed.refresh_embeddings(conn)["embedded"] == 1
 
 
-class TestAWipeThatCannotCleanUp:
-    """Once the wipe has committed, the answer stays a success whatever the cleanup meets."""
+CANARY_PAYEE, CANARY_KEY = b"CANARY-PAYEE", b"sk-CANARY-KEY"
 
-    @staticmethod
-    def _delete_while_another_connection_writes(file_db):  # noqa: F811
-        """Delete everything, another connection taking the write lock as VACUUM starts."""
-        client, conn, tmp = file_db
-        other = sqlite3.connect(tmp / "finance.db", check_same_thread=False)
-        conn.execute("PRAGMA busy_timeout=50")
 
+@contextmanager
+def _another_program(conn, tmp, holding: str):
+    """A second connection that keeps the cleanup from finishing: "writer" takes the
+    write lock as VACUUM starts, "reader" holds a read from before the delete."""
+    other = sqlite3.connect(tmp / "finance.db", check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout=50")
+    if holding == "reader":
+        other.execute("BEGIN")
+        other.execute("SELECT COUNT(*) FROM transactions").fetchone()
+    else:
         def lock_at_vacuum(sql):
             if sql == "VACUUM" and not other.in_transaction:
                 other.execute("BEGIN IMMEDIATE")
 
         conn.set_trace_callback(lock_at_vacuum)
-        try:
-            return client.post("/api/data/delete-all", json={"delete_saved_copies": True})
-        finally:
-            conn.set_trace_callback(None)
-            other.close()
+    try:
+        yield other
+    finally:
+        conn.set_trace_callback(None)
+        other.close()
 
-    def test_it_still_answers_and_still_removes_the_copies(self, file_db):  # noqa: F811
-        client, conn, _ = file_db
+
+def _delete_everything(client, *, copies: bool = True):
+    done = client.post("/api/data/delete-all", json={"delete_saved_copies": copies})
+    assert done.status_code == 200, done.text
+    return done.json()
+
+
+def _marker(tmp):
+    return tmp / restore_points.CLEANUP_MARKER
+
+
+def _startup(tmp) -> None:
+    with closing(get_connection(str(tmp / "finance.db"))) as conn:
+        reconcile_database(conn)
+
+
+def _holding(tmp) -> dict[str, list[str]]:
+    return {
+        text.decode(): [p.name for p in tmp.rglob("*") if p.is_file() and text in p.read_bytes()]
+        for text in (CANARY_PAYEE, CANARY_KEY)
+    }
+
+
+NOWHERE = {CANARY_PAYEE.decode(): [], CANARY_KEY.decode(): []}
+
+
+class TestAWipeThatCannotCleanUp:
+    """Once the wipe has committed, the answer stays a success whatever the cleanup
+    meets, and what it could not clear is cleared at the next start."""
+
+    @pytest.mark.parametrize("holding", ["writer", "reader"])
+    def test_it_answers_says_so_and_leaves_a_note_for_the_next_start(self, file_db, holding):  # noqa: F811
+        client, conn, tmp = file_db
         _seed_txn(conn, "t1")
-        client.post("/api/data/delete-all")  # leaves a copy to remove
-        _seed_txn(conn, "t2")
-        done = self._delete_while_another_connection_writes(file_db)
-        assert done.status_code == 200, done.text
-        assert _txn_ids(conn) == set()
-        assert _points(client) == [] and done.json()["copies_left"] == []
-        assert conn.execute("PRAGMA secure_delete").fetchone()[0] == 0  # put back
+        _delete_everything(client, copies=False)  # leaves a copy to remove
+        _seed_txn(conn, "t2", desc="UPI/CANARY-PAYEE/1")
+        with _another_program(conn, tmp, holding):
+            done = _delete_everything(client)
+        assert done["traces_left"] is True and done["copies_left"] == []
+        assert _txn_ids(conn) == set() and _points(client) == []
+        assert _marker(tmp).read_bytes() == b""  # nothing personal in the note
 
+    def test_a_clean_delete_says_nothing_is_left_and_drops_an_old_note(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        assert _delete_everything(client)["traces_left"] is False
+        assert not _marker(tmp).exists()
+        _marker(tmp).touch()
+        assert _delete_everything(client, copies=False)["traces_left"] is False
+        assert not _marker(tmp).exists()
+
+    def test_with_the_copies_kept_there_is_nothing_to_promise(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        with _another_program(conn, tmp, "writer"):
+            done = _delete_everything(client, copies=False)
+        assert done["traces_left"] is False and not _marker(tmp).exists()
+
+    @pytest.mark.parametrize("holding", ["writer", "reader"])
+    def test_after_the_next_start_no_file_holds_the_payee_or_the_key(self, file_db, holding):  # noqa: F811
+        client, conn, tmp = file_db
+        client.put("/api/config/llm", json={"llm_api_key": CANARY_KEY.decode()})
+        for i in range(400):  # enough for the ledger's pages to have moved about
+            _seed_txn(conn, f"t{i}", desc=f"UPI/CANARY-PAYEE/{i:04d}/payment to a shop with a longish name")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        assert all(_holding(tmp).values())
+        with _another_program(conn, tmp, holding):
+            assert _delete_everything(client)["traces_left"] is True
+        conn.close()
+        _startup(tmp)
+        assert _holding(tmp) == NOWHERE
+        assert not _marker(tmp).exists()
+
+    @pytest.mark.parametrize("lock", ["BEGIN IMMEDIATE", "BEGIN"])
+    def test_while_the_other_program_is_still_there_the_note_stays_and_start_goes_on(self, file_db, lock):  # noqa: F811
+        _, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        _marker(tmp).touch()
+        with closing(sqlite3.connect(tmp / "finance.db")) as other:
+            other.execute(lock)
+            other.execute("SELECT COUNT(*) FROM transactions").fetchone()
+            if lock == "BEGIN":
+                _seed_txn(conn, "t2")  # the reader is now behind, so the log cannot be emptied
+            waited = time.monotonic()
+            restore_points.finish_pending_cleanup(conn)
+            assert time.monotonic() - waited < 3
+        assert _marker(tmp).exists()
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        restore_points.finish_pending_cleanup(conn)
+        assert not _marker(tmp).exists()
+
+    def test_a_restore_does_not_run_the_start_up_cleanup(self, file_db):  # noqa: F811
+        _, conn, tmp = file_db
+        _marker(tmp).touch()
+        reconcile_database(conn, after_restore=True)
+        assert _marker(tmp).exists()
 
 class TestARestoreAndADeleteTogether:
     LEFT_BY_A_KILLED_RESTORE = ("", "-wal", "-shm", "-journal")
@@ -488,3 +577,23 @@ class TestARestoreAndADeleteTogether:
         # And the lock is given back.
         monkeypatch.setattr(data, "_validate_backup", validate)
         assert client.post("/api/data/delete-all").status_code == 200
+
+    @pytest.mark.parametrize("route", ["delete-all", "restore", "restore point"])
+    def test_each_is_refused_while_another_runs(self, file_db, route):  # noqa: F811
+        from finance_copilot.api.routes import data
+
+        client, conn, _ = file_db
+        _seed_txn(conn, "t1")
+        backup = client.get("/api/data/backup").content
+        point = client.post("/api/data/delete-all").json()["restore_point"]
+        _seed_txn(conn, "now")
+        send = {
+            "delete-all": lambda: client.post("/api/data/delete-all"),
+            "restore": lambda: _restore(client, backup),
+            "restore point": lambda: _go_back(client, point["id"]),
+        }[route]
+        with data._one_replacement_at_a_time():
+            refused = send()
+        assert (refused.status_code, refused.json()["detail"]) == (409, data.BUSY_REPLACING)
+        assert _txn_ids(conn) == {"now"} and len(_points(client)) == 1
+        assert send().status_code == 200
