@@ -139,7 +139,7 @@ describe('Transactions', () => {
     renderPage()
     await screen.findAllByLabelText('Select transaction')
     expect(inFilter().queryByRole('combobox', { name: 'Account' })).not.toBeInTheDocument()
-    expect(inFilter().getAllByRole('combobox')).toHaveLength(1) // the period
+    expect(inFilter().queryAllByRole('combobox')).toEqual([])
     expect(screen.queryByRole('button', { name: /Sort again/ })).not.toBeInTheDocument()
   })
 
@@ -161,8 +161,7 @@ describe('Transactions', () => {
       localStorage.setItem('fc_period_month', 'all')
       const release = holdAccounts()
       renderPage()
-      await screen.findByRole('button', { name: 'Filter' })
-      const periodSelect = inFilter().getByRole('combobox')
+      const periodSelect = await screen.findByRole('combobox', { name: 'Period' })
       expect(periodSelect).toHaveValue('all')
       // The list waits for the ledger, so its first request already has its final scope.
       expect(callsTo('/transactions?')).toEqual([])
@@ -188,7 +187,7 @@ describe('Transactions', () => {
       await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
 
       expect(callsTo('/transactions?')).toHaveLength(1)
-      expect(inFilter().getByRole('combobox')).toHaveValue('2026-10')
+      expect(screen.getByRole('combobox', { name: 'Period' })).toHaveValue('2026-10')
     })
   })
 
@@ -277,7 +276,7 @@ describe('Transactions', () => {
   it('shows each payment by its payee with the note and channel beneath, not the bank line', async () => {
     renderPage()
     expect((await screen.findAllByText('Mystery')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('lunch · UPI').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('lunch').length).toBeGreaterThan(0)
     expect(screen.queryByText(/UPI\/MYSTERY/)).not.toBeInTheDocument()
   })
 
@@ -351,8 +350,8 @@ describe('Transactions', () => {
     await user.type(input, 'team lunch{Enter}')
 
     expect(mockApi.put).toHaveBeenCalledWith('/transactions/t1/note', { note: 'team lunch' })
-    await waitFor(() => expect(screen.getAllByText('team lunch · UPI').length).toBeGreaterThan(0)) // the row
-    expect(screen.queryByText('lunch · UPI')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('team lunch').length).toBeGreaterThan(0)) // the row
+    expect(screen.queryByText('lunch')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Edit note' })).toBeInTheDocument()
     expect(lists()).toBe(before)
     expect(screen.getByText('As printed on the statement')).toBeInTheDocument()
@@ -517,10 +516,10 @@ describe('A link that names an account and a month', () => {
     )
   }
 
-  it('drops account= and month= from the address once the filters have taken them', async () => {
+  it('drops month= from the address once the period has taken it, and account= follows the filter', async () => {
     accountsServed = TWO_ACCOUNTS
     renderAt('/transactions?month=2026-10&account=acc_s')
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?account=acc_s'))
     await screen.findAllByLabelText('Select transaction')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
     expect(accountSelect()).toHaveValue('acc_s')
@@ -528,7 +527,7 @@ describe('A link that names an account and a month', () => {
     // A later change of the filter is not undone by the old address.
     fireEvent.change(accountSelect(), { target: { value: 'acc_k' } })
     await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/account_id=acc_k/))
-    expect(screen.getByTestId('where').textContent).not.toMatch(/account=/)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?account=acc_k'))
   })
 
   it('says so when the account is not one of yours, rather than quietly showing every account', async () => {
@@ -954,15 +953,78 @@ describe('Transactions layout and filter sheet', () => {
     accountsServed = TWO_ACCOUNTS
     localStorage.setItem('fc_account_id', 'acc_k')
     const user = userEvent.setup()
-    renderPage()
+    renderPage(['/transactions?category=Uncategorized'])
     await rowsSettled()
     const inUse = () => within(screen.getByRole('list', { name: 'Filters in use' }))
-    expect(inUse().getByRole('button', { name: /November 2026.*remove filter/ })).toBeInTheDocument()
-    await user.click(inUse().getByRole('button', { name: /Kotak savings/ }))
-    await waitFor(() => expect(callsTo('/transactions?').at(-1)).not.toMatch(/account_id=/))
-    await user.click(inUse().getByRole('button', { name: /November 2026/ }))
-    await waitFor(() => expect(callsTo('/transactions?').at(-1)).not.toMatch(/month=/))
+    // The month has its own select: it is not a chip.
+    expect(inUse().queryByRole('button', { name: /November 2026/ })).not.toBeInTheDocument()
+    // A visible edge, so a chip reads as something to press.
+    expect(inUse().getByRole('button', { name: /Not categorised/ })).toHaveClass('border-control!')
+    await user.click(inUse().getByRole('button', { name: /Not categorised.*remove filter/ }))
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).not.toMatch(/category=/))
     expect(screen.queryByRole('list', { name: 'Filters in use' })).not.toBeInTheDocument()
+    // Its button left with it: focus must not fall to the page.
+    expect(screen.getByRole('searchbox', { name: 'Search transactions' })).toHaveFocus()
+  })
+
+  it('puts focus on the chip that takes the place of a removed one', async () => {
+    const user = userEvent.setup()
+    renderPage(['/transactions?category=Uncategorized&merchant=Cafe'])
+    await rowsSettled()
+    const inUse = () => within(screen.getByRole('list', { name: 'Filters in use' }))
+    await user.click(inUse().getByRole('button', { name: /Not categorised/ }))
+    expect(inUse().getByRole('button', { name: /Cafe/ })).toHaveFocus()
+  })
+
+  it('changes the month from a select beside the search, in one choice', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await rowsSettled()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Period' }), '2026-10')
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/month=2026-10/))
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(within(screen.getByRole('dialog', { name: 'Filter' })).queryByRole('combobox', { name: 'Period' })).not.toBeInTheDocument()
+  })
+
+  it('calls the missing category Not categorised in the sheet', async () => {
+    renderPage()
+    await rowsSettled()
+    expect(inFilter().getByRole('checkbox', { name: 'Not categorised' })).toBeInTheDocument()
+  })
+
+  it('keeps the account and the category in the address, and no amount', async () => {
+    accountsServed = TWO_ACCOUNTS
+    const user = userEvent.setup()
+    let address = ''
+    function Address() { address = useLocation().search; return null }
+    render(
+      <MemoryRouter initialEntries={['/transactions']}>
+        <PrivacyProvider><LedgerProvider><PeriodProvider><AnnotationJobProvider>
+          <Transactions /><Address />
+        </AnnotationJobProvider></PeriodProvider></LedgerProvider></PrivacyProvider>
+      </MemoryRouter>,
+    )
+    await rowsSettled()
+    await user.selectOptions(accountSelect(), 'acc_s')
+    await user.click(inFilter().getByRole('checkbox', { name: 'Not categorised' }))
+    await user.type(inFilter().getByRole('spinbutton', { name: 'Minimum amount' }), '200')
+    await waitFor(() => expect(new URLSearchParams(address).get('account')).toBe('acc_s'))
+    expect(new URLSearchParams(address).get('category')).toBe('Uncategorized')
+    expect(address).not.toMatch(/200|amount/)
+  })
+
+  it('offers an order in the filter sheet on a phone, where the headings are not there to press', async () => {
+    const real = window.matchMedia
+    window.matchMedia = query => ({ matches: /max-width: (639|1023)px/.test(query), media: query, addEventListener() {}, removeEventListener() {} })
+    try {
+      const user = userEvent.setup()
+      renderPage()
+      await rowsSettled()
+      await user.selectOptions(inFilter().getByRole('combobox', { name: 'Sort by' }), 'amount asc')
+      await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/sort=amount&order=asc/))
+    } finally {
+      window.matchMedia = real
+    }
   })
 
   it('lists the sources in the sheet as checkboxes and clears every filter from it', async () => {
@@ -1031,6 +1093,8 @@ describe('Transactions layout and filter sheet', () => {
       transaction_ids: ['t1'], category: 'Food & Dining', subcategory: 'Food Delivery',
     })
     expect(toastSpy).toHaveBeenCalledWith('Categorised 1 transaction', 'success')
+    // The count of best guesses is asked again: these may have been some of them.
+    await waitFor(() => expect(callsTo('/transactions/summary').filter(p => p.includes('guess=true')).length).toBeGreaterThan(1))
     await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument())
     expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveFocus()
   })
@@ -1097,9 +1161,37 @@ describe('Transactions best guesses', () => {
     await screen.findByText('As printed on the statement')
     const counted = () => callsTo('/transactions/summary').filter(p => p.includes('guess=true')).length
     const before = counted()
+    // Another category is the form's answer, saved as any other.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Category' }), 'Food & Dining')
     await user.click(screen.getByRole('button', { name: 'Update' }))
     await waitFor(() => expect(screen.queryByText(', best guess')).not.toBeInTheDocument())
     await waitFor(() => expect(counted()).toBeGreaterThan(before))
+  })
+
+  it('confirms a guess from its panel, with an Undo that brings it back', async () => {
+    serve()
+    let confirmed = false
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path === '/transactions/t1' ? Promise.resolve(confirmed ? { ...GUESS, source: 'manual', confidence: 1, guess: false } : GUESS) : base(path)
+    ))
+    mockApi.post.mockImplementation(path => {
+      confirmed = path.endsWith('/confirm')
+      return Promise.resolve({ undo_token: 'u1', reevaluated: [] })
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await rowsSettled()
+    await user.click(screen.getByText('Mystery'))
+    await user.click(await screen.findByRole('button', { name: "Yes, that's right" }))
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/a1/confirm', { category: 'Health' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(', best guess')).not.toBeInTheDocument())
+    const [message, , options] = toastSpy.mock.calls.at(-1)
+    expect(message).toBe('Confirmed as Health')
+    await act(async () => { await options.action.onClick() })
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/undo', { token: 'u1' })
+    expect(await screen.findByText(', best guess')).toBeInTheDocument()
   })
 })
 
@@ -1115,5 +1207,6 @@ describe('Transactions not yet categorised in a month', () => {
     renderPage(['/transactions?category=Uncategorized'])
     await user.click(await screen.findByRole('button', { name: 'See October 2026' }))
     await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/month=2026-10/))
+    expect(screen.getByRole('combobox', { name: 'Period' })).toHaveFocus()
   })
 })

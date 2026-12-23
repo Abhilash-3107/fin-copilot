@@ -704,3 +704,40 @@ describe('a payment in a closed month', () => {
     expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled()
   })
 })
+
+describe('AnnotationPanel for a best guess', () => {
+  const guessTxn = { ...TXN, guess: true }
+  const guessed = { id: 7, category: 'Food', subcategory: null, tags: [], confidence: 0.4, source: 'llm' }
+  const offered = (extra) => mockApi.get.mockImplementation(path => (
+    path === '/categories' ? Promise.resolve(CATEGORIES)
+      : path === '/annotations/review-queue' ? Promise.resolve([{ transaction_id: 100, suggestions: [{ category: 'Food', subcategory: null, ...extra }] }])
+        : Promise.resolve([])
+  ))
+
+  it('says it is a guess and why, and confirms it with one button', async () => {
+    offered({ reason: 'A weak guess', why: 'You categorised Swiggy as Food before' })
+    const onConfirm = vi.fn().mockResolvedValue()
+    renderPanel({ txn: guessTxn, annotation: guessed, onConfirm, devMode: false })
+    expect(screen.getByText('Best guess, not confirmed yet')).toBeInTheDocument()
+    expect(await screen.findByText('You categorised Swiggy as Food before')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: "Yes, that's right" }))
+    expect(onConfirm).toHaveBeenCalledWith(guessTxn, guessed)
+    expect(mockApi.patch).not.toHaveBeenCalled()
+    await act(async () => {})
+  })
+
+  it('leaves out a reason that only says it is a guess', async () => {
+    offered({ reason: 'A weak guess' })
+    renderPanel({ txn: guessTxn, annotation: guessed, onConfirm: vi.fn(), devMode: false })
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/annotations/review-queue'))
+    await act(async () => {})
+    expect(screen.queryByText('A weak guess')).not.toBeInTheDocument()
+  })
+
+  it('says nothing of a guess for a confirmed category', async () => {
+    renderPanel({ txn: TXN, annotation: { ...guessed, source: 'manual' }, onConfirm: vi.fn(), devMode: false })
+    expect(screen.queryByText(/Best guess/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument()
+    await act(async () => {})
+  })
+})

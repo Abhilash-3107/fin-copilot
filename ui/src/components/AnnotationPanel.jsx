@@ -325,6 +325,33 @@ function ConfidenceBar({ confidence }) {
   )
 }
 
+// ─── GuessNotice ──────────────────────────────────────────────────────────────
+
+// Reasons that only say it is a guess, which the line above them already says.
+const SAYS_NOTHING = new Set(['A weak guess', 'Best match for this kind of payment', 'Current label', 'Imported label'])
+
+// A guess says it is one, and why when there is something to say. The reason is the one
+// Check shows; a guess Check does not list (set aside, or beyond its first page) has none.
+function GuessNotice({ txnId, annotation }) {
+  const [reason, setReason] = useState(null)
+  useEffect(() => {
+    let current = true
+    api.get('/annotations/review-queue').then(items => {
+      const offered = items?.find(item => item.transaction_id === txnId)?.suggestions
+        ?.find(s => s.category === annotation.category && (s.subcategory ?? null) === (annotation.subcategory ?? null))
+      const words = offered?.why ?? (offered && !SAYS_NOTHING.has(offered.reason) ? offered.reason : null)
+      if (current) setReason(words)
+    }).catch(() => {})
+    return () => { current = false }
+  }, [txnId, annotation.category, annotation.subcategory])
+  return (
+    <div className="rounded-control bg-raised px-3 py-2 text-sm">
+      <p className="font-medium text-accent">Best guess, not confirmed yet</p>
+      {reason && <p className="mt-0.5 break-words text-ink">{reason}</p>}
+    </div>
+  )
+}
+
 // ─── AnnotationPanel ──────────────────────────────────────────────────────────
 
 // `loadError` means the payment's own record could not be read, so whether it
@@ -338,7 +365,7 @@ export default function AnnotationPanel(props) {
   return <PaymentPanel key={props.txn?.id} {...props} />
 }
 
-function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, onUnpair, loadError = null, onRetryLoad }) {
+function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, onUnpair, onConfirm, loadError = null, onRetryLoad }) {
   const toast = useToast()
   const devMode = useDevMode()
   // A closed month keeps its figures: the category, tags and groups wait for a reopen. The
@@ -430,7 +457,27 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
     }
   }
 
+  async function handleConfirm() {
+    setSaving(true)
+    try {
+      await onConfirm(txn, annotation)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   if (!txn) return null
+
+  const guess = Boolean(
+    onConfirm && txn.guess && annotation?.id && annotation.category && annotation.category !== 'Uncategorized'
+    && !txn.waiting_on_pair && !loadError,
+  )
+  const savedTags = annotation?.tags
+    ? (Array.isArray(annotation.tags) ? annotation.tags : annotation.tags.split(',').filter(Boolean))
+    : []
+  // Once something is changed the answer is the form's, saved as any other.
+  const unchanged = guess && form.category === annotation.category
+    && (form.subcategory || '') === (annotation.subcategory || '') && form.tags.join(',') === savedTags.join(',')
 
   // A guess held back is not an answer: no source or confidence of its own beside it.
   const src = txn?.waiting_on_pair ? 'pending' : annotation?.source
@@ -465,8 +512,8 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         <>
           <Button onClick={onClose}>{loadError ? 'Close' : 'Cancel'}</Button>
           {!loadError && (
-            <Button variant="primary" onClick={handleSave} loading={saving} disabled={locked}>
-              {saving ? 'Saving…' : annotation ? 'Update' : 'Save'}
+            <Button variant="primary" onClick={unchanged ? handleConfirm : handleSave} loading={saving} disabled={locked}>
+              {saving ? 'Saving…' : unchanged ? "Yes, that's right" : annotation ? 'Update' : 'Save'}
             </Button>
           )}
         </>
@@ -547,12 +594,18 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
             or pick a category here.
           </p>
         )}
-        {(txn.account_label || txn.running_balance != null) && (
+        {(txn.account_label || txn.channel || txn.running_balance != null) && (
           <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
             {txn.account_label && (
               <>
                 <dt className="text-muted">Account</dt>
                 <dd className="break-words text-right text-ink">{txn.account_label}</dd>
+              </>
+            )}
+            {txn.channel && (
+              <>
+                <dt className="text-muted">Paid by</dt>
+                <dd className="text-right text-ink">{txn.channel}</dd>
               </>
             )}
             {txn.running_balance != null && (
@@ -591,6 +644,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         ) : (
           <>
             {locked && <p className="text-sm text-muted" data-closed-note>{closedMessage(month)}</p>}
+            {guess && <GuessNotice txnId={txn.id} annotation={annotation} />}
             {/* A disabled fieldset disables everything inside it: the category, the tags and the groups. */}
             <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
               <CategoryPicker
