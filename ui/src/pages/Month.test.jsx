@@ -77,7 +77,10 @@ function route(path) {
   if (path.startsWith('/transactions?')) return Promise.resolve(latest)
   if (path === '/transactions/months') return Promise.resolve({ months: ['2026-09', '2026-10'] })
   if (path === '/months') return Promise.resolve({ current: '2026-12', months: [{ month: '2026-09', state: 'closed' }, { month: '2026-10', state: monthState.state }] })
-  if (path.endsWith('/changes')) return Promise.resolve(changes)
+  if (path.endsWith('/changes')) {
+    if (typeof changes === 'function') return changes()
+    return changes instanceof Error ? Promise.reject(changes) : Promise.resolve(changes)
+  }
   if (path.startsWith('/months/')) return monthState instanceof Error ? Promise.reject(monthState) : Promise.resolve(monthState)
   // A new object each time, as a real read is.
   if (path.startsWith('/insights')) return insights instanceof Error ? Promise.reject(insights) : Promise.resolve({ ...insights })
@@ -504,6 +507,43 @@ describe('what changed since the last close', () => {
     const part = await screen.findByRole('region', { name: 'Since September' })
     expect(part).toHaveTextContent('Netflix charged ₹799, was ₹649')
     expect(within(part).queryByRole('link')).toBeNull()
+  })
+
+  it('keeps the rest of the summary, the checklist too, and lets the part break between lines', async () => {
+    changes = FOUND
+    monthState = CLOSED
+    renderMonth('/month/2026-10/summary')
+    const part = await screen.findByRole('region', { name: 'Since September' })
+    expect(part.className).not.toContain('break-inside-avoid')
+    expect(part.querySelector('li .break-inside-avoid')).not.toBeNull()
+    const checklist = screen.getByRole('region', { name: 'The checklist as it closed' })
+    expect(within(checklist).getAllByRole('listitem').length).toBeGreaterThan(3)
+    expect(checklist.className).toContain('break-inside-avoid')
+  })
+
+  it('prints that the changes could not be loaded, without blocking the summary', async () => {
+    changes = new Error('down')
+    monthState = CLOSED
+    renderMonth('/month/2026-10/summary')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Couldn\'t load what changed.')
+    expect(alert.className).not.toContain('print:hidden')
+    expect(alert.className).toContain('print:[&_button]:hidden')
+    expect(screen.getByRole('region', { name: 'History' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Print or save as PDF' })).toBeEnabled()
+  })
+
+  it('waits to offer printing until the changes have answered', async () => {
+    let answer
+    changes = () => new Promise(resolve => { answer = resolve })
+    monthState = CLOSED
+    renderMonth('/month/2026-10/summary')
+    await screen.findByRole('region', { name: 'History' })
+    await waitFor(() => expect(answer).toBeTypeOf('function'))
+    const print = screen.getByRole('button', { name: 'Print or save as PDF' })
+    expect(print).toBeDisabled()
+    answer(FOUND)
+    await waitFor(() => expect(print).toBeEnabled())
   })
 
   it('is no part of the summary of a month closed before it was kept', async () => {

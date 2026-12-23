@@ -20,11 +20,12 @@ import { count } from '../lib/plural.js'
 // "Not closed yet". Amounts follow the Hide amounts setting, on screen and in print.
 
 // A panel on screen; on paper, a ruled block.
-function Part({ title, meta, children, className }) {
+// A part is kept whole on a page, unless it may be long enough to need `breaks`.
+function Part({ title, meta, children, className, breaks = false }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className={`break-inside-avoid rounded-panel bg-surface p-5 print:rounded-none print:border-t print:border-rule print:px-0 print:py-1.5 max-nav:p-4 ${className ?? ''}`}>
-      <div className="mb-2 flex items-baseline justify-between gap-3">
+    <section aria-labelledby={id} className={`${breaks ? '' : 'break-inside-avoid '}rounded-panel bg-surface p-5 print:rounded-none print:border-t print:border-rule print:px-0 print:py-1.5 max-nav:p-4 ${className ?? ''}`}>
+      <div className="mb-2 flex break-after-avoid items-baseline justify-between gap-3">
         <h2 id={id} className="font-medium text-ink">{title}</h2>
         {meta && <span className="text-sm text-muted">{meta}</span>}
       </div>
@@ -68,6 +69,8 @@ export default function MonthSummary() {
   const error = insights.error ?? state.error
   const noPayments = !loading && !error && insights.data && insights.data.month !== month
 
+  // A page printed before the changes have answered would silently lack them.
+  const printWaits = Boolean(month) && !error && !noPayments && !changes.answered
   const verdict = figures?.verdict
   const vs = comparisonLabel(figures?.comparison)
   const learned = state.data?.summary?.learned
@@ -84,7 +87,7 @@ export default function MonthSummary() {
       <PageHeader
         title={month ? `${monthTitle(month)} summary` : 'Month summary'}
         subtitle={state.data && (closed ? `Closed ${storedWhen(state.data.closed_at)}` : 'Not closed yet. These are live figures.')}
-        actions={<Button icon={Printer} onClick={() => window.print()} className="print:hidden">Print or save as PDF</Button>}
+        actions={<Button icon={Printer} onClick={() => window.print()} disabled={printWaits} className="print:hidden">Print or save as PDF</Button>}
       />
 
       {!month ? (
@@ -169,9 +172,10 @@ export default function MonthSummary() {
           </div>
 
           {changes.error ? (
-            <InlineError what="what changed" error={changes.error} onRetry={changes.reload} compact className="print:hidden" />
+            // Printed too, so the paper says what it lacks; only Retry stays on screen.
+            <InlineError what="what changed" error={changes.error} onRetry={changes.reload} retrying={changes.retrying} compact className="print:[&_button]:hidden" />
           ) : hasChanges(changes.data) && (
-            <Part title={sinceTitle(changes.data, month)}>
+            <Part title={sinceTitle(changes.data, month)} breaks>
               <ChangeList changes={changes.data} month={month} paper />
             </Part>
           )}

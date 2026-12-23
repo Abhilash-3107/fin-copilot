@@ -20,14 +20,19 @@ import { useLoad } from '../../lib/useLoad.js'
 const SHOWN = 5
 
 // `stamp` is whatever the page last read: a new one means the ledger may have moved, so this
-// is asked again. An answer for another month is never handed out.
+// is asked again. An answer for another month is never handed out. A failure is an answer too,
+// so it stays on screen until the next one: it does not blink, or announce itself, each time.
 export function useMonthChanges(month, stamp) {
   const load = useCallback(
-    () => api.get(`/months/${month}/changes`).then(changes => ({ ...changes, of: month, stamp })),
+    () => api.get(`/months/${month}/changes`).then(
+      changes => ({ of: month, stamp, changes }),
+      error => ({ of: month, stamp, error }),
+    ),
     [month, stamp],
   )
-  const { data, error, reload } = useLoad(load, { enabled: Boolean(month) })
-  return { data: data?.of === month ? data : null, error, reload }
+  const { data, loading, reload } = useLoad(load, { enabled: Boolean(month) })
+  const answer = data?.of === month ? data : null
+  return { data: answer?.changes ?? null, error: answer?.error ?? null, answered: Boolean(answer), retrying: loading, reload }
 }
 
 export function hasChanges(changes) {
@@ -85,7 +90,8 @@ function findings(changes, month) {
     link: payeeLink(item, month, item.payments.map(p => p.date)),
     // The payments are all of one day, and the date is never broken over two lines.
     words: <>Possibly paid {item.extra === 1 ? 'twice' : `${item.extra + 1} times`}: {item.name}, <Money value={item.amount} /> on {dayjs(item.payments[0].date).format('D[\u00a0]MMMM')}</>,
-    note: item.payments.some(p => p.ref) ? <TraceIt payments={item.payments} extra={item.extra} /> : null,
+    // With one paid back nothing says which of them it was, so no reference is named.
+    note: item.payments.length === item.extra + 1 && item.payments.some(p => p.ref) ? <TraceIt payments={item.payments} extra={item.extra} /> : null,
   }))
   lines.push(...changes.commitments.map(item => commitmentLine(item, month)))
   const { total, items } = changes.fees
@@ -116,7 +122,7 @@ function FeeLines({ items, paper }) {
         return (
           <li key={fee.id}>
             {paper ? (
-              <div className="flex items-baseline gap-3 py-0.5 print:py-0">{inside}</div>
+              <div className="flex break-inside-avoid items-baseline gap-3 py-0.5 print:py-0">{inside}</div>
             ) : (
               <Link to={`/transactions?txn=${encodeURIComponent(fee.id)}`} className={cx(ROW, PRESSED, 'text-sm text-ink')}>
                 {inside}<Opens />
@@ -134,8 +140,11 @@ function Line({ line, paper }) {
   if (paper) {
     return (
       <li className="py-1 print:py-0 print:text-sm">
-        <p>{line.words}</p>
-        {line.note && <p className="text-sm text-muted">{line.note}</p>}
+        {/* A long list may run onto the next page, between two lines and never inside one. */}
+        <div className="break-inside-avoid">
+          <p>{line.words}</p>
+          {line.note && <p className="text-sm text-muted">{line.note}</p>}
+        </div>
         {line.fees && <FeeLines items={line.fees} paper />}
       </li>
     )
@@ -185,11 +194,11 @@ export function ChangeList({ changes, month, paper = false }) {
 
 // The block on This month.
 export default function SinceLast({ month, stamp }) {
-  const { data, error, reload } = useMonthChanges(month, stamp)
-  if (error) return <InlineError what="what changed" error={error} onRetry={reload} compact />
+  const { data, error, retrying, reload } = useMonthChanges(month, stamp)
+  if (error) return <InlineError what="what changed" error={error} onRetry={reload} retrying={retrying} compact />
   if (!hasChanges(data)) return null
   return (
-    <Section key={month} title={sinceTitle(data, month)} className="max-nav:py-3">
+    <Section title={sinceTitle(data, month)} className="max-nav:py-3">
       <ChangeList changes={data} month={month} />
     </Section>
   )

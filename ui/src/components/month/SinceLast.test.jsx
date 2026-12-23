@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { MemoryRouter } from '../../test/router.jsx'
 
 const { mockApi } = vi.hoisted(() => ({ mockApi: { get: vi.fn() } }))
@@ -95,6 +96,32 @@ describe('SinceLast', () => {
     expect(region).toHaveTextContent('UPI references 1, 2, 3. If only one went through, your bank can trace the others with these.')
   })
 
+  it('names no reference when a payment came back, since nothing says which', async () => {
+    const day = (id, ref) => ({ id, date: '2026-11-11', ref })
+    answer = { ...NONE, paid_twice: [{ ...TWICE, extra: 1, payments: [day('a', '1'), day('b', '2'), day('c', '3')] }] }
+    show()
+    const region = await block()
+    expect(region).toHaveTextContent('Possibly paid twice: BigBasket')
+    expect(region).not.toHaveTextContent('UPI reference')
+  })
+
+  it('carries the payee\'s name to Transactions', async () => {
+    answer = { ...NONE, commitments: [PRICE] }
+    function Name() {
+      return <p>opened {useLocation().state?.payeeName}</p>
+    }
+    render(
+      <PrivacyProvider><MemoryRouter>
+        <Routes>
+          <Route path="/" element={<SinceLast month="2026-11" stamp={1} />} />
+          <Route path="/transactions" element={<Name />} />
+        </Routes>
+      </MemoryRouter></PrivacyProvider>,
+    )
+    fireEvent.click(await screen.findByRole('link', { name: /Netflix/ }))
+    expect(screen.getByText('opened Netflix')).toBeInTheDocument()
+  })
+
   it('opens the fees to their lines, each a way to the transaction', async () => {
     answer = { ...NONE, fees: FEES }
     show()
@@ -150,7 +177,7 @@ describe('SinceLast', () => {
   })
 
   it('shows nothing when there is nothing to say, or the month closed without it', async () => {
-    for (const nothing of [NONE, { ...NONE, available: false, since: null }]) {
+    for (const nothing of [NONE, { ...NONE, available: false, since: null }, { ...ALL, available: false }]) {
       answer = nothing
       const { container, unmount } = show()
       await waitFor(() => expect(mockApi.get).toHaveBeenCalled())
@@ -168,6 +195,24 @@ describe('SinceLast', () => {
     answer = ALL
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await block()).toHaveAccessibleName('Since October')
+  })
+
+  it('keeps a failure on screen, once, while it asks again', async () => {
+    answer = new Error('down')
+    const { rerender } = show()
+    const alert = await screen.findByRole('alert')
+    let reject
+    mockApi.get.mockImplementation(() => new Promise((_, r) => { reject = r }))
+    rerender(ui('2026-11', 2))
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('alert')).toBe(alert)
+    reject(new Error('down'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled())
+    expect(screen.getByRole('alert')).toBe(alert)
+    // Another month's failure is not this month's.
+    mockApi.get.mockImplementation(() => new Promise(() => {}))
+    rerender(ui('2026-10', 3))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('asks again when the page reads again, and never shows one month under another', async () => {

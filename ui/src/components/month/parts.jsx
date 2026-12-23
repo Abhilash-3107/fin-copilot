@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import dayjs from 'dayjs'
 import Amount from '../Amount.jsx'
 import { monthName, nb } from '../../lib/months.js'
@@ -24,23 +25,44 @@ function ordinal(n) {
 export function commitments(recurring) {
   const byName = new Map()
   for (const r of recurring.filter(r => r.active && r.cadence === 'monthly')) {
-    const g = byName.get(r.name) ?? { name: r.name, amount: 0, units: 0, paid: 0, keys: [], paidOn: null, usualDay: r.usual_day }
+    const g = byName.get(r.name) ?? { name: r.name, amount: 0, units: 0, paid: 0, keys: [], paidOn: null, usualDay: r.usual_day, instead: [] }
     g.amount += r.amount
     g.units += 1
     g.keys.push(...r.keys)
     if (r.paid_on) {
       g.paid += 1
       if (!g.paidOn || r.paid_on > g.paidOn) g.paidOn = r.paid_on
+    } else if (r.charged_instead) {
+      g.instead.push(r.charged_instead)
     }
     byName.set(r.name, g)
   }
   return [...byName.values()].sort((a, b) => b.amount - a.amount)
 }
 
+// "Charged ₹799 on 5 Nov". A charge that several units name is said once. It is not plain text:
+// the amount follows Hide amounts.
+function chargedWords(charges) {
+  const each = [...new Map(charges.map(c => [`${c.date} ${c.amount}`, c])).values()]
+  return (
+    <>
+      Charged{' '}
+      {each.map(({ amount, date }, i) => (
+        <Fragment key={`${date} ${amount}`}>
+          {i > 0 && (i === each.length - 1 ? ' and ' : ', ')}
+          <Amount value={amount} decimals={Number.isInteger(amount) ? 0 : 2} /> {nb(`on ${dayjs(date).format('D MMM')}`)}
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
 // `over` is true for a month that has ended: what was not paid then will not be, so it reads
 // as not paid rather than still to come.
 export function commitmentStatus(c, { over = false, month = null } = {}) {
   if (c.paid === c.units) return { paid: true, text: nb(`Paid ${dayjs(c.paidOn).format('D MMM')}`) }
+  // Another amount went to this payee for every unit not paid: that is said, with no reason claimed.
+  if (c.instead.length === c.units - c.paid) return { paid: false, text: chargedWords(c.instead) }
   if (over) {
     const name = month ? monthName(month) : 'the month'
     if (c.paid > 0) return { paid: false, text: `${c.paid} of ${c.units} paid in ${name}` }
