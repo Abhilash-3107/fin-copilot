@@ -578,7 +578,7 @@ describe('Upload', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
       expect(screen.getByRole('dialog')).toHaveTextContent(
-        '3 of its transactions are also in another statement, which did not add them again, so deleting this removes them as well. It is kept for 30 days.',
+        '3 of its transactions are also in another statement, which did not add them again, so deleting this removes them as well. The statement is kept for 30 days.',
       )
     })
 
@@ -588,7 +588,7 @@ describe('Upload', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
       expect(screen.getByRole('dialog')).toHaveTextContent(
-        '1 of its transactions is also in another statement, which did not add it again, so deleting this removes it as well. It is kept for 30 days.',
+        '1 of its transactions is also in another statement, which did not add it again, so deleting this removes it as well. The statement is kept for 30 days.',
       )
     })
 
@@ -599,7 +599,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
       const dialog = screen.getByRole('dialog')
       expect(dialog).not.toHaveTextContent('another statement')
-      expect(dialog).toHaveTextContent('This removes "Kotak savings - Jul 2026" and all its transactions. It is kept for 30 days.')
+      expect(dialog).toHaveTextContent('This removes "Kotak savings - Jul 2026" and all its transactions. The statement is kept for 30 days.')
       expect(dialog).not.toHaveTextContent(/permanently|for good|can't be undone/)
     })
 

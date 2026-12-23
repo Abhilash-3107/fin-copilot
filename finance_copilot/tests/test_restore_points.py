@@ -410,3 +410,81 @@ class TestMatchingMemory:
 
         monkeypatch.setattr(embed, "get_embeddings_batch", vectors)
         assert embed.refresh_embeddings(conn)["embedded"] == 1
+
+
+class TestAWipeThatCannotCleanUp:
+    """Once the wipe has committed, the answer stays a success whatever the cleanup meets."""
+
+    @staticmethod
+    def _delete_while_another_connection_writes(file_db):  # noqa: F811
+        """Delete everything, another connection taking the write lock as VACUUM starts."""
+        client, conn, tmp = file_db
+        other = sqlite3.connect(tmp / "finance.db", check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout=50")
+
+        def lock_at_vacuum(sql):
+            if sql == "VACUUM" and not other.in_transaction:
+                other.execute("BEGIN IMMEDIATE")
+
+        conn.set_trace_callback(lock_at_vacuum)
+        try:
+            return client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        finally:
+            conn.set_trace_callback(None)
+            other.close()
+
+    def test_it_still_answers_and_still_removes_the_copies(self, file_db):  # noqa: F811
+        client, conn, _ = file_db
+        _seed_txn(conn, "t1")
+        client.post("/api/data/delete-all")  # leaves a copy to remove
+        _seed_txn(conn, "t2")
+        done = self._delete_while_another_connection_writes(file_db)
+        assert done.status_code == 200, done.text
+        assert _txn_ids(conn) == set()
+        assert _points(client) == [] and done.json()["copies_left"] == []
+        assert conn.execute("PRAGMA secure_delete").fetchone()[0] == 0  # put back
+
+
+class TestARestoreAndADeleteTogether:
+    LEFT_BY_A_KILLED_RESTORE = ("", "-wal", "-shm", "-journal")
+
+    def test_an_upload_left_behind_goes_with_the_saved_copies(self, file_db):  # noqa: F811
+        client, _, tmp = file_db
+        left = [tmp / f"restore-upload-k3j9.db{suffix}" for suffix in self.LEFT_BY_A_KILLED_RESTORE]
+        for path in (*left, tmp / "restore-mine.db"):
+            path.write_bytes(b"x")
+        client.post("/api/data/delete-all")
+        assert all(p.exists() for p in left)
+        done = client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        assert done.json()["copies_left"] == []
+        assert not any(p.exists() for p in left)
+        assert (tmp / "restore-mine.db").exists()
+
+    @pytest.mark.parametrize("source", ["backup", "restore point"])
+    def test_delete_all_waits_its_turn(self, file_db, monkeypatch, source):  # noqa: F811
+        """A delete that removed the file a restore is reading would leave the restore
+        copying an empty database over the ledger."""
+        from finance_copilot.api.routes import data
+
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        backup = client.get("/api/data/backup").content
+        point = client.post("/api/data/delete-all").json()["restore_point"]
+        validate, seen = data._validate_backup, []
+
+        def delete_meanwhile(path):
+            validate(path)
+            refused = client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+            seen.append((refused.status_code, refused.json().get("detail"), path))
+
+        monkeypatch.setattr(data, "_validate_backup", delete_meanwhile)
+        done = _restore(client, backup) if source == "backup" else _go_back(client, point["id"])
+        assert done.status_code == 200, done.text
+        assert _txn_ids(conn) == {"t1"}
+        status, detail, path = seen[0]
+        assert (status, detail) == (409, data.BUSY_REPLACING)
+        if source == "backup":
+            assert path.rsplit("/", 1)[1].startswith("restore-upload-")
+        # And the lock is given back.
+        monkeypatch.setattr(data, "_validate_backup", validate)
+        assert client.post("/api/data/delete-all").status_code == 200

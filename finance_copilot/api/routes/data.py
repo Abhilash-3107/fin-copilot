@@ -6,11 +6,13 @@ whole-DB operations the Settings › Data tab needs.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import tempfile
-from collections.abc import Collection
-from contextlib import closing
+import threading
+from collections.abc import Collection, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
@@ -23,6 +25,7 @@ from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
     FOLDER,
+    UPLOAD_PREFIX,
     create_restore_point,
     delete_saved_copies,
     forget_marker,
@@ -32,6 +35,7 @@ from finance_copilot.db.restore_points import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # A multi-year personal ledger with vectors is tens of MB; this only stops a
 # wrong file (a disk image, a video) from filling the disk.
@@ -70,6 +74,22 @@ _WIPE_ORDER = (
 
 
 BUSY_SORTING = "Finance Copilot is busy categorising. Try again when it finishes."
+BUSY_REPLACING = "Finance Copilot is busy restoring or deleting your data. Try again when it finishes."
+
+# Restore and delete-all take turns: a delete can remove the very file a restore is
+# about to read, and SQLite would open an empty database in its place. One process
+# serves a data folder (db/folder_lock.py), so a lock in memory is enough.
+_replacing = threading.Lock()
+
+
+@contextmanager
+def _one_replacement_at_a_time() -> Iterator[None]:
+    if not _replacing.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail=BUSY_REPLACING)
+    try:
+        yield
+    finally:
+        _replacing.release()
 
 
 def _refuse_while_job_running(conn: sqlite3.Connection) -> None:
@@ -193,23 +213,24 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
 def restore_database(file: UploadFile):
     """Replace the ledger with an uploaded backup. A restore point of the current
     ledger is saved first, so a wrong restore is recoverable."""
-    data_dir = Path(settings.db_path).resolve().parent
-    fd, upload_path = tempfile.mkstemp(suffix=".db", prefix="restore-", dir=data_dir)
-    try:
-        with os.fdopen(fd, "wb") as out:
-            size = 0
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_RESTORE_BYTES:
-                    raise HTTPException(status_code=413, detail="That file is too large to be a backup.")
-                out.write(chunk)
-        return _replace_ledger(upload_path, label="Before restoring a backup")
-    finally:
-        for suffix in ("", "-wal", "-shm", "-journal"):
-            try:
-                os.unlink(upload_path + suffix)
-            except FileNotFoundError:
-                pass
+    with _one_replacement_at_a_time():
+        data_dir = Path(settings.db_path).resolve().parent
+        fd, upload_path = tempfile.mkstemp(suffix=".db", prefix=UPLOAD_PREFIX, dir=data_dir)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                size = 0
+                while chunk := file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_RESTORE_BYTES:
+                        raise HTTPException(status_code=413, detail="That file is too large to be a backup.")
+                    out.write(chunk)
+            return _replace_ledger(upload_path, label="Before restoring a backup")
+        finally:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                try:
+                    os.unlink(upload_path + suffix)
+                except FileNotFoundError:
+                    pass
 
 
 @router.get("/restore-points")
@@ -222,10 +243,11 @@ def get_restore_points():
 def restore_from_point(point_id: str):
     """Take the whole ledger back to a restore point. Everything done since is lost from
     the ledger, but a fresh restore point is saved first, so this can be reversed too."""
-    path = restore_point_path(point_id)
-    if path is None:
-        raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
-    return _replace_ledger(path, label="Before going back to a restore point", keep={point_id})
+    with _one_replacement_at_a_time():
+        path = restore_point_path(point_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
+        return _replace_ledger(path, label="Before going back to a restore point", keep={point_id})
 
 
 @router.get("/demo")
@@ -288,7 +310,11 @@ def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = 
 
     Refused while any job is waiting or running: a sort writing into rows that
     vanish under it dies with a foreign-key error."""
-    forget_copies = body is not None and body.delete_saved_copies
+    with _one_replacement_at_a_time():
+        return _wipe_everything(conn, forget_copies=body is not None and body.delete_saved_copies)
+
+
+def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
     point = None
     deleted: dict[str, int] = {}
     conn.commit()
@@ -296,6 +322,11 @@ def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = 
     # reference mid-batch; the set we clear is self-contained. SQLite only takes
     # this setting outside a transaction.
     conn.execute("PRAGMA foreign_keys=OFF")
+    # Without the copies there is no way back, so the deleted rows are overwritten as they
+    # go: should VACUUM not get to run, they are not left on free pages.
+    secure_delete = conn.execute("PRAGMA secure_delete").fetchone()[0]
+    if forget_copies:
+        conn.execute("PRAGMA secure_delete=ON")
     try:
         with write_transaction(conn):
             _refuse_while_job_running(conn)
@@ -310,10 +341,18 @@ def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = 
                 pass
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("VACUUM")
+        conn.execute(f"PRAGMA secure_delete={('OFF', 'ON', 'FAST')[secure_delete]}")
+    # The wipe is committed: nothing from here may turn the answer into a failure.
+    try:
+        conn.execute("VACUUM")
+    except sqlite3.Error:
+        logger.warning("the ledger could not be vacuumed after deleting all data", exc_info=True)
     copies_left: list[str] = []
     if forget_copies:
         # The write-ahead log still holds the old pages until it is emptied.
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.Error:
+            logger.warning("the write-ahead log could not be emptied after deleting all data", exc_info=True)
         copies_left = delete_saved_copies()
     return {"deleted": deleted, "restore_point": point, "copies_left": copies_left}

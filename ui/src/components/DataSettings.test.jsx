@@ -113,7 +113,7 @@ describe('DataSettings delete all', () => {
   it('says a copy stays unless the saved copies are deleted too', () => {
     render(<DataSettings />)
     expect(openDelete()).toHaveTextContent(
-      "Your category list is kept. A copy of your data, without the API key, stays in the app's restore-points folder unless you delete the saved copies too.",
+      "Your category list is kept. Copies of your data stay in the app's data folder unless you delete the saved copies too. Copies made by older versions can include your API key.",
     )
     expect(screen.queryByText(/cannot be undone|permanently/i)).not.toBeInTheDocument()
   })

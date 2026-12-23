@@ -10,8 +10,8 @@ import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
 // Data management (4.14): export (CSV/JSON), full DB backup and restore, and
-// delete-everything, which keeps a restore point unless the saved copies go too. Downloads go through the token-aware client so they work
-// under API-token auth.
+// delete-everything, which keeps a restore point unless the saved copies go too.
+// Downloads go through the token-aware client so they work under API-token auth.
 export default function DataSettings() {
   const toast = useToast()
   const { removable, mixed } = useDemoData()
@@ -177,7 +177,7 @@ export default function DataSettings() {
         open={confirmDelete}
         danger
         title="Delete all data?"
-        description="This removes every statement, transaction, category assignment, person, group, and all remembered payees, plus your settings: AI model and API key, when to ask you, developer mode, your rules, and dismissed rules. Your category list is kept. A copy of your data, without the API key, stays in the app's restore-points folder unless you delete the saved copies too."
+        description="This removes every statement, transaction, category assignment, person, group, and all remembered payees, plus your settings: AI model and API key, when to ask you, developer mode, your rules, and dismissed rules. Your category list is kept. Copies of your data stay in the app's data folder unless you delete the saved copies too. Copies made by older versions can include your API key."
         confirmLabel="Delete everything"
         onConfirm={deleteEverything}
         onCancel={() => setConfirmDelete(false)}
