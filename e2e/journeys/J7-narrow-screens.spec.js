@@ -444,6 +444,37 @@ test.describe('J7 narrow screens', () => {
   })
 })
 
+test.describe('J7 narrow screens, while categorising runs', () => {
+  test.use({ modelMode: 'none' })
+
+  for (const width of [320, 390]) {
+    test(`at ${width} the progress is one line on the bottom bar, covering neither the page nor a toast`, async ({ page, app }) => {
+      await app.loadDemo()
+      const job = { id: 'job-1', status: 'running', kind: 'annotate', processed: 12, total: 40, statement_id: null }
+      await page.route('**/api/annotations/jobs?active=1', (route) => route.fulfill({ json: [job] }))
+      await page.route('**/api/annotations/jobs/job-1', (route) => route.fulfill({ json: job }))
+      await page.setViewportSize({ width, height: 780 })
+      await open(page, '/check')
+
+      const line = page.getByRole('link', { name: /Categorising your transactions/ })
+      const box = async (locator) => {
+        const { y, height } = await locator.boundingBox()
+        return { top: y, bottom: y + height, height }
+      }
+      await expect(line).toContainText('12 of 40')
+      const [at, main, bar] = [await box(line), await box(page.getByRole('main')), await box(page.getByRole('navigation', { name: 'Main' }))]
+      expect(at.height, 'one line').toBeLessThanOrEqual(48)
+      expect(Math.abs(at.bottom - bar.top), 'directly above the bar').toBeLessThanOrEqual(1)
+      expect(main.bottom, 'the page ends where the line begins').toBeLessThanOrEqual(at.top + 1)
+
+      await page.getByRole('button', { name: 'Yes', exact: true }).first().click()
+      const toast = page.getByRole('button', { name: 'Dismiss notification' }).first().locator('..')
+      await expect(toast).toBeVisible()
+      await expect.poll(async () => (await box(toast)).bottom, 'a toast sits above the line').toBeLessThanOrEqual(at.top)
+    })
+  }
+})
+
 // A year on Money Map is the widest thing it draws: twelve columns, three findings and the lists.
 test.describe('J7 narrow screens, a year on Money Map', () => {
   test.use({ modelMode: 'none' })
