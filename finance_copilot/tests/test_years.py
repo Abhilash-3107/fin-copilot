@@ -320,6 +320,39 @@ def test_guesses(client, conn, acct):
     assert groups(result)["rent"]["guesses"] == 1
 
 
+def row_guesses(result):
+    rows = {c["category"]: c["guess"] for c in result["categories"]}
+    rows.update({e["key"]: e["guess"] for e in result["breakdown"]["extras"]})
+    return {key: value for key, value in rows.items() if value}
+
+
+def test_each_row_says_which_part_of_it_is_a_guess(client, conn, acct):
+    rent(conn, "2026-05-01", 100, source="llm", confidence=0.1)
+    rent(conn, "2026-06-01", 200)
+    pay(conn, "2026-06-02", 50, "Shopping", source="llm", confidence=0.1)
+    pay(conn, "2026-07-02", 30, "Transfers", "Peer Transfer", source="llm", confidence=0.1)
+    result = year(client)
+    assert row_guesses(result) == {"Housing": 100.0, "Shopping": 50.0, "transfers": 30.0}
+    monthly = [get(client, "/api/insights", month=m) for m in ("2026-05", "2026-06", "2026-07")]
+    assert sum(row_guesses(result).values()) == sum(sum(row_guesses(m).values()) for m in monthly)
+    assert sum(row_guesses(result).values()) == result["guesses"]["money_out"]
+
+
+def test_closing_a_month_does_not_make_a_guess_look_checked(client, conn, acct):
+    rent(conn, "2026-05-01", 100, source="llm", confidence=0.1)
+    rent(conn, "2026-06-01", 200, source="llm", confidence=0.1)
+    pay(conn, "2026-05-02", 40, "Housing", "Rent", dc="credit", source="llm", confidence=0.1)
+    assert year(client)["evidence_to_check"] == 3
+    conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-05', '{}')")
+    conn.commit()
+    result = year(client)
+    group = groups(result)["rent"]
+    assert [i["guess"] for i in group["items"] + group["came_back"]["items"]] == [True, True, True]
+    assert group["guesses"] == 2
+    assert result["evidence_to_check"] == 1
+    assert [r[-1] for r in rows_of(client)[1:]] == ["yes", "yes", "yes"]
+
+
 def came_back(result, key):
     """(ids, total) of a group's came_back, checked against itself."""
     back = groups(result)[key]["came_back"]
