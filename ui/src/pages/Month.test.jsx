@@ -354,8 +354,8 @@ describe('The month summary', () => {
   it('shows how each line moved against the comparison, or that there is none', async () => {
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('change against September')).toBeInTheDocument()
-    const landed = screen.getByText('Where it landed').closest('section')
-    // Kept 50,000 against 30,000; Came in 100,000 against 90,000; Went out 40,000 against 50,000.
+    const landed = screen.getByText('In and out').closest('section')
+    // Left 50,000 against 30,000; Came in 100,000 against 90,000; Spent 40,000 against 50,000.
     expect(landed).toHaveTextContent('up ₹20,000')
     expect(landed).toHaveTextContent('up ₹10,000')
     expect(landed).toHaveTextContent('down ₹10,000')
@@ -363,7 +363,7 @@ describe('The month summary', () => {
     insights = { ...INSIGHTS, comparison: null, verdict: { ...VERDICT, prev: null } }
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('no comparison')).toBeInTheDocument()
-    expect(screen.getByText('Where it landed').closest('section')).not.toHaveTextContent(/\b(up|down) ₹/)
+    expect(screen.getByText('In and out').closest('section')).not.toHaveTextContent(/\b(up|down) ₹/)
   })
 
   it('puts the refunds note on its own line, outside the Came in figure and its move', async () => {
@@ -383,7 +383,7 @@ describe('The month summary', () => {
     localStorage.setItem('fc_privacy_hidden', '1')
     monthState = CLOSED
     renderMonth('/month/2026-10/summary')
-    await screen.findByText('Where it landed')
+    await screen.findByText('In and out')
     const clone = document.body.cloneNode(true)
     clone.querySelectorAll('[data-privacy-mask]').forEach(n => n.remove())
     expect(clone.textContent).not.toMatch(/₹\d/)

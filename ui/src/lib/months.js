@@ -51,8 +51,3 @@ export function closeBlocker(checklist, month) {
   }
   return null
 }
-
-export function stepsDone(checklist) {
-  if (!checklist) return 0
-  return [checklist.statements, checklist.uncategorised, checklist.to_confirm, checklist.month_over].filter(s => s.done).length
-}
