@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import Amount from './Amount.jsx'
-import PaymentLabel from './PaymentLabel.jsx'
+import PaymentLabel, { PaymentDetail } from './PaymentLabel.jsx'
 import CategoryPill from './CategoryPill.jsx'
 import { sourceLabel } from '../lib/sources.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
@@ -27,16 +27,21 @@ function SourceLine({ source, confidence }) {
   )
 }
 
-// The category of a transaction, and in developer mode where that came from.
-function CategoryCell({ txn, ann }) {
-  const devMode = useDevMode()
+// Where a category came from, in developer mode.
+function DevSource({ txn, ann }) {
   // A guess held back is not an answer: no source or confidence of its own.
   const src = txn.waiting_on_pair ? 'pending' : (ann?.source ?? 'pending')
   const quiet = ann?.confidence == null || txn.waiting_on_pair || src === 'manual' || src === 'pair'
+  // A transaction still to categorise says so already, once.
+  return src !== 'pending' && <SourceLine source={src} confidence={quiet ? null : ann.confidence} />
+}
+
+function CategoryCell({ txn, ann }) {
+  const devMode = useDevMode()
   return (
     <span className="flex flex-col items-start gap-0.5">
       <CategoryPill txn={txn} ann={ann} />
-      {devMode && <SourceLine source={src} confidence={quiet ? null : ann.confidence} />}
+      {devMode && <DevSource txn={txn} ann={ann} />}
     </span>
   )
 }
@@ -44,8 +49,9 @@ function CategoryCell({ txn, ann }) {
 // The list of transactions as a table that sorts, selects and opens from the keyboard:
 // date, payee, category, amount. Under 1024px there is no room for them all beside the
 // menu, so the category moves under the payee and the amount stays in view. Under 640px
-// each row also folds into a card (the kit's stacked mode). The account is named under
-// the payee when several are shown; the balance is on the transaction's own panel.
+// each row also folds into a card (the kit's stacked mode). The account is named beside
+// the note when several are shown; the balance, the way it was paid and the subcategory
+// are on the transaction's own panel.
 export default function TransactionTable({
   transactions, annotationMap = {}, activeId, onSelect,
   selectable = false, selected, onToggle, onToggleAll, selectAllRef, sort, order, onSort,
@@ -53,6 +59,7 @@ export default function TransactionTable({
 }) {
   const compact = useMediaQuery('(max-width: 1023px)')
   const stacked = useMediaQuery('(max-width: 639px)')
+  const devMode = useDevMode()
   if (!transactions.length) return null
 
   const selectedCount = selectable ? transactions.filter(t => selected?.has(t.id)).length : 0
@@ -65,6 +72,26 @@ export default function TransactionTable({
   const selectBox = txn => (
     <Checkbox aria-label="Select transaction" checked={!!selected?.has(txn.id)} onChange={() => onToggle(txn.id)} />
   )
+
+  // Under the payee: the date and the category where they have no column, then the note and
+  // the account.
+  function secondLine(txn) {
+    const ann = annotationMap[txn.id]
+    // The words that hold a guess back are too long to share a line.
+    const inLine = compact && !txn.waiting_on_pair
+    return (
+      <div className="min-w-0 flex-1 text-left">
+        <PaymentDetail
+          txn={txn}
+          date={stacked ? dateOf(txn) : undefined}
+          lead={inLine ? <CategoryPill txn={txn} ann={ann} /> : undefined}
+          account={showAccount ? txn.account_label : undefined}
+        />
+        {compact && !inLine && <div className="mt-1"><CategoryCell txn={txn} ann={ann} /></div>}
+        {inLine && devMode && <DevSource txn={txn} ann={ann} />}
+      </div>
+    )
+  }
 
   const columns = [
     selectable && {
@@ -110,11 +137,18 @@ export default function TransactionTable({
       className: 'font-normal! sm:w-full sm:max-w-0',
       cell: txn => (
         <>
-          <PaymentLabel txn={txn} data-txn-id={txn.id} date={stacked ? dateOf(txn) : undefined} />
-          {showAccount && <div className="truncate text-sm text-muted">{txn.account_label}</div>}
-          {compact && <div className="mt-1"><CategoryCell txn={txn} ann={annotationMap[txn.id]} /></div>}
+          <PaymentLabel txn={txn} data-txn-id={txn.id} second={false} />
+          {!stacked && secondLine(txn)}
         </>
       ),
+    },
+    // On a phone the line beneath is a cell of its own, so that it runs under the amount too.
+    stacked && {
+      key: 'detail',
+      header: 'Category',
+      cell: secondLine,
+      // Clear of the checkbox, like the payee above it, and with no label printed before it.
+      className: 'max-sm:pl-8 max-sm:before:hidden',
     },
     !compact && {
       key: 'category',
@@ -144,8 +178,9 @@ export default function TransactionTable({
       onRowClick={onSelect}
       selectedKey={activeId}
       stackBelow
-      // From 1024 to 1279 the menu leaves less room: tighter cells keep the category in view.
-      className="lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2"
+      // Tight rows, so a screen holds ten or more. From 1024 to 1279 the menu leaves less
+      // room: narrower cells keep the category in view.
+      className="sm:[&_td]:py-1.5 sm:[&_tbody_th]:py-1.5 lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2"
     />
   )
 }

@@ -27,22 +27,29 @@ describe('TransactionTable rows', () => {
   const Component = TransactionTable
   const row = text => screen.getByText(text).closest('tr, li')
 
-  it('leads with the payee and puts the note and channel beneath', () => {
-    renderTable({}, Component)
+  it('leads with the payee and puts the note beneath, on one line with the account', () => {
+    renderTable({ showAccount: true, transactions: ROWS.map(t => ({ ...t, account_label: 'Everyday' })) }, Component)
     const first = row('Chai Wala Corner')
-    expect(within(first).getByText('chai and samosa · UPI')).toBeInTheDocument()
+    const second = within(first).getByText('chai and samosa · Everyday')
+    expect(second).toHaveClass('truncate')
+    // How it was paid is on the transaction's own panel.
+    expect(screen.queryByText(/UPI|NEFT/)).not.toBeInTheDocument()
+  })
+
+  it('shows the main name of a category only, and in developer mode says Not categorised once', () => {
+    renderTable({
+      transactions: [ROWS[0], ROWS[1]],
+      annotationMap: { t1: { category: 'Food', subcategory: 'Cafe', source: 'manual', confidence: 1 } },
+    }, ({ ...p }) => <DevModeOn><TransactionTable {...p} /></DevModeOn>)
+    expect(within(row('Chai Wala Corner')).getByText('Food')).toBeInTheDocument()
+    expect(screen.queryByText(/Cafe/)).not.toBeInTheDocument()
+    expect(within(row('Rent')).getAllByText('Not categorised')).toHaveLength(1)
   })
 
   it('does not print the bank line on the row', () => {
     renderTable({}, Component)
     expect(screen.queryByText(/501571919522/)).not.toBeInTheDocument()
     expect(screen.queryByText(/HDFC CREDIT CARD/)).not.toBeInTheDocument()
-  })
-
-  it('shows only the channel when there is no note', () => {
-    renderTable({}, Component)
-    const second = row('Rent')
-    expect(within(second).getByText('NEFT')).toBeInTheDocument()
   })
 
   it('falls back to the printed line as the lead when nothing was parsed, with no second line', () => {
@@ -83,8 +90,8 @@ describe('TransactionTable paired rows', () => {
 
   it('says where the money went before the note and channel', () => {
     render(<PrivacyProvider><Component transactions={PAIRED} onSelect={() => {}} /></PrivacyProvider>)
-    expect(screen.getByText('Moved to SBI savings').parentElement).toHaveTextContent('Moved to SBI savings · IMPS')
-    expect(screen.getByText('Moved from Kotak savings').parentElement).toHaveTextContent('Moved from Kotak savings · monthly · IMPS')
+    expect(screen.getByText('Moved to SBI savings').parentElement).toHaveTextContent('Moved to SBI savings')
+    expect(screen.getByText('Moved from Kotak savings').parentElement).toHaveTextContent('Moved from Kotak savings · monthly')
   })
 
   it('says nothing extra on a payment that is not paired', () => {
@@ -118,7 +125,7 @@ describe('TransactionTable rows waiting on a pair', () => {
     renderWaiting()
     const row = screen.getByText('Abhi B').closest('tr, li')
     expect(within(row).getByText('Not categorised - maybe a move between your accounts')).toBeInTheDocument()
-    expect(within(row).getByText('Guess was Investments › Mutual Funds')).toBeInTheDocument()
+    expect(within(row).queryByText(/Guess was/)).not.toBeInTheDocument() // the panel says it
     expect(within(row).queryByText('Investments › Mutual Funds')).not.toBeInTheDocument()
   })
 
@@ -133,7 +140,7 @@ describe('TransactionTable rows waiting on a pair', () => {
   it('shows the category of a payment that is not waiting as before', () => {
     renderWaiting()
     const row = screen.getByText('Swiggy').closest('tr, li')
-    expect(within(row).getByText('Food & Dining › Restaurants')).toBeInTheDocument()
+    expect(within(row).getByText('Food & Dining')).toBeInTheDocument()
     expect(within(row).queryByText(/Not categorised/)).not.toBeInTheDocument()
   })
 })
@@ -248,7 +255,7 @@ describe('TransactionTable on a phone', () => {
 
   it('prints the date in the line under the payee, not as a labelled line of its own', () => {
     const first = renderPhone()
-    expect(within(first).getByText('15 Jan · chai and samosa · UPI')).toBeInTheDocument()
+    expect(within(first).getByText(/^15 Jan · +· chai and samosa · Kotak savings$/)).toBeInTheDocument()
     // The date's own cell is empty and left out of the stack.
     const cell = within(first).getAllByRole('cell').find(c => c.getAttribute('data-label') === 'Date')
     expect(cell).toHaveClass('max-sm:hidden')
@@ -285,11 +292,12 @@ describe('TransactionTable on a phone', () => {
 
   it('reads category and account on one line under the payee, and keeps the amount first', () => {
     const first = renderPhone()
-    const title = within(first).getByRole('rowheader')
-    expect(within(title).getByText('Food › Cafe')).toBeInTheDocument()
-    expect(within(title).getByText('Kotak savings')).toBeInTheDocument()
+    // One line, in a cell of its own so it runs under the amount too.
+    const line = within(first).getByText(/· Kotak savings$/)
+    expect(line).toHaveClass('truncate')
+    expect(within(line).getByText('Food')).toBeInTheDocument()
     expect(within(first).getByText('₹250.00')).toBeInTheDocument()
-    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['', 'Date', 'Payee', 'Amount'])
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['', 'Date', 'Payee', 'Category', 'Amount'])
   })
 })
 
@@ -305,8 +313,8 @@ describe('TransactionTable on a mid-width screen', () => {
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Date', 'Payee', 'Amount'])
     expect(screen.queryByText(/15 Jan.*·/)).toBeNull() // the date is its own column here
     const first = screen.getByRole('row', { name: /Chai Wala Corner/ })
-    expect(within(first).getByText('Food › Cafe')).toBeInTheDocument()
-    expect(within(first).getByText('Kotak savings')).toBeInTheDocument()
+    expect(within(first).getByText('Food')).toBeInTheDocument()
+    expect(within(first).getByText(/· Kotak savings$/)).toBeInTheDocument()
     expect(within(first).getByText('₹250.00')).toBeInTheDocument()
   })
 })
@@ -353,8 +361,8 @@ describe('TransactionTable categories', () => {
 
   it('marks a best guess with a question mark, said in words to a screen reader', () => {
     draw()
-    const category = within(row('Bakery')).getByText('Food & Dining › Cafe & Snacks')
-    expect(category).toHaveTextContent('Food & Dining › Cafe & Snacks?')
+    const category = within(row('Bakery')).getByText('Food & Dining')
+    expect(category).toHaveTextContent('Food & Dining?')
     expect(category.closest('[data-guess]')).toHaveClass('text-accent')
     expect(within(row('Bakery')).getByText(', best guess')).toHaveClass('sr-only')
     expect(within(row('Market')).queryByText(', best guess')).not.toBeInTheDocument()
@@ -362,7 +370,7 @@ describe('TransactionTable categories', () => {
 
   it('draws the icon of the category beside its name', () => {
     draw()
-    expect(within(row('Market')).getByText('Food & Dining › Groceries').parentElement.querySelector('svg')).not.toBeNull()
+    expect(within(row('Market')).getByText('Food & Dining').parentElement.querySelector('svg')).not.toBeNull()
   })
 
   it('says a transaction with no category is not categorised', () => {

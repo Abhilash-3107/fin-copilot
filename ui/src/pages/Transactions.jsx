@@ -14,6 +14,7 @@ import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import {
   Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select, Skeleton,
 } from '../components/ui'
+import { useMediaQuery } from '../lib/useMediaQuery.js'
 import { sourceFilterOptions } from '../lib/sources.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { couldnt } from '../lib/errors.js'
@@ -100,6 +101,8 @@ function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
 }
 
 const NO_SOURCES = new Set()
+
+const categoryName = c => (c === 'Uncategorized' ? 'Not categorised' : c)
 
 export default function Transactions() {
   const toast = useToast()
@@ -427,11 +430,11 @@ export default function Transactions() {
       setAccountId(account)
     } else if (isDeepLink(searchParams) && !linked) setAccountId('')
     setFiltersSeeded(true)
-    // The account and the month are in the filters now: leaving them in the address would put
-    // them back on a refresh, or after the user has chosen another account or month.
-    if (account || m) {
+    // The month is in the period now: leaving it in the address would put it back on a
+    // refresh, or after the user has chosen another month. The account stays: the address
+    // follows the account filter.
+    if (m) {
       const rest = new URLSearchParams(searchParams)
-      rest.delete('account')
       rest.delete('month')
       lastWrittenParams.current = rest.toString()
       setSearchParams(rest, { replace: true })
@@ -450,6 +453,13 @@ export default function Transactions() {
     if (known) return
     setAccountId('')
     setUnknownAccount(true)
+    // And out of the address, where a reload would ask for it again.
+    setSearchParams(prev => {
+      const rest = new URLSearchParams(prev)
+      rest.delete('account')
+      lastWrittenParams.current = rest.toString()
+      return rest
+    }, { replace: true })
     // setAccountId is stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ledgerLoading, accounts, searchParams])
@@ -472,6 +482,8 @@ export default function Transactions() {
       return
     }
     const next = new URLSearchParams()
+    // The amounts are left out: a figure is never put in an address.
+    if (accountId) next.set('account', accountId)
     if (categoryCsv) next.set('category', categoryCsv)
     if (sourceCsv) next.set('source', sourceCsv)
     if (merchantFilter) next.set('merchant', merchantFilter)
@@ -484,7 +496,7 @@ export default function Transactions() {
     lastWrittenParams.current = s
     setSearchParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, search, guessOnly])
+  }, [accountId, categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, search, guessOnly])
 
   // The payment's own record decides what the panel shows: its annotation, if any.
   function showRecord(full) {
@@ -655,6 +667,34 @@ export default function Transactions() {
     guessCountLatest.current()
   }
 
+  // "Yes, that's right" from a guess's own panel: the single confirm, which can be taken back.
+  async function confirmGuess(txn, annotation) {
+    try {
+      const res = await api.post(`/annotations/${annotation.id}/confirm`, { category: annotation.category })
+      // The answer can settle others that waited on it: they are read again with it.
+      const ids = [txn.id, ...(res.reevaluated ?? []).map(r => r.transaction_id)]
+      closePanel()
+      await refreshPayments(ids)
+      toast(`Confirmed as ${annotation.category}`, 'success', {
+        action: { label: 'Undo', onClick: () => undoConfirm(res.undo_token, ids) },
+      })
+    } catch (e) {
+      // 409: the category changed under the panel. Show what it is now.
+      if (e.status === 409) await refreshPayments([txn.id])
+      toast(couldnt('confirm it', e, monthOf(txn.txn_date)), 'error')
+    }
+  }
+
+  async function undoConfirm(token, ids) {
+    try {
+      await api.post('/annotations/review-queue/undo', { token })
+      await refreshPayments(ids)
+      toast('Back to a best guess', 'info')
+    } catch (e) {
+      toast(e.message, 'error')
+    }
+  }
+
   // Take this payment's transfer pair apart; the toast says what is waiting in
   // To sort now (a side the user had labelled keeps its label and is not) and
   // can bring the pair back.
@@ -710,7 +750,7 @@ export default function Transactions() {
   }
 
   const sourceOptions = sourceFilterOptions(facets.sources)
-  const categoryOptions = facets.categories.map(c => ({ value: c, label: c }))
+  const categoryOptions = facets.categories.map(c => ({ value: c, label: categoryName(c) }))
 
   const amountSet = minAmount !== '' || maxAmount !== ''
   const filtersActive = Boolean(
@@ -783,11 +823,10 @@ export default function Transactions() {
   // so this is where a person sees why a transaction is not here.
   const accountLabel = accounts.find(a => a.id === accountId)?.account_label
   const chips = [
-    month && { key: 'month', label: monthTitle(month), clear: () => setMonth(ALL_TIME) },
     multiple && accountLabel && { key: 'account', label: accountLabel, clear: () => setAccountId('') },
     ...[...categoryFilter].map(c => ({
       key: `category ${c}`,
-      label: c === 'Uncategorized' ? 'Not categorised' : c,
+      label: categoryName(c),
       clear: () => setCategoryFilter(prev => new Set([...prev].filter(x => x !== c))),
     })),
     sourceFilter.size > 0 && { key: 'source', label: `Source (${sourceFilter.size})`, clear: () => setSourceFilter(new Set()) },
@@ -801,6 +840,21 @@ export default function Transactions() {
     },
     personFilter && { key: 'person', label: `Person: ${personFilter.name}`, clear: () => setPersonFilter(null) },
   ].filter(Boolean)
+
+  // A removed chip takes its button with it: focus goes to the chip now in its place, or to
+  // the search box when none is left.
+  const chipList = useRef(null)
+  const removedChip = useRef(null)
+  useEffect(() => {
+    const at = removedChip.current
+    if (at === null) return
+    removedChip.current = null
+    const left = chipList.current?.querySelectorAll('button') ?? []
+    ;(left[at] ?? left[at - 1] ?? searchRef.current)?.focus()
+  })
+  const periodBox = useRef(null)
+  // Under 640px the column headings are not there to press.
+  const stacked = useMediaQuery('(max-width: 639px)')
 
   return (
     <Page>
@@ -822,6 +876,9 @@ export default function Transactions() {
             aria-label="Search transactions"
           />
         </div>
+        <div ref={periodBox} className="max-sm:min-w-32 max-sm:flex-1">
+          <PeriodPicker className="w-36 max-sm:w-full" />
+        </div>
         {(guessCount > 0 || guessOnly) && (
           <Button
             aria-pressed={guessOnly}
@@ -840,10 +897,16 @@ export default function Transactions() {
       </div>
 
       {chips.length > 0 && (
-        <ul aria-label="Filters in use" className="mb-3 flex flex-wrap items-center gap-2">
-          {chips.map(chip => (
+        <ul ref={chipList} aria-label="Filters in use" className="mb-3 flex flex-wrap items-center gap-2">
+          {chips.map((chip, at) => (
             <li key={chip.key}>
-              <Button size="sm" variant="ghost" onClick={chip.clear} title="Remove this filter" className="border-rule">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => { removedChip.current = at; chip.clear() }}
+                title="Remove this filter"
+                className="border-control!"
+              >
                 <span className="max-w-64 truncate">{chip.label}</span>
                 <X size={14} aria-hidden="true" />
                 <span className="sr-only">, remove filter</span>
@@ -857,7 +920,14 @@ export default function Transactions() {
         <p className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel bg-surface px-4 py-3 text-sm text-ink">
           <span>{monthName(month)} also waits on a question about a transfer. It is answered in another month.</span>
           {elsewhere.map(other => (
-            <Button key={other} size="sm" onClick={() => setMonth(other)}>See {monthTitle(other)}</Button>
+            <Button
+              key={other}
+              size="sm"
+              // The note goes with the month it spoke of: focus goes to where the month now shows.
+              onClick={() => { setMonth(other); periodBox.current?.querySelector('select')?.focus() }}
+            >
+              See {monthTitle(other)}
+            </Button>
           ))}
         </p>
       )}
@@ -956,6 +1026,7 @@ export default function Transactions() {
           onRenamed={applyRename}
           onNoted={updated => applyRename(updated, 'payment')}
           onUnpair={unpairPayment}
+          onConfirm={confirmGuess}
           loadError={detailError}
           onRetryLoad={() => openAnnotationPanel(activeTxn)}
         />
@@ -973,8 +1044,20 @@ export default function Transactions() {
         )}
       >
         <div className="grid gap-4">
+          {stacked && (
+            <Field label="Sort by">
+              <Select
+                value={`${sort} ${order}`}
+                onChange={e => { const [by, way] = e.target.value.split(' '); setSort(by); setOrder(way) }}
+              >
+                <option value="date desc">Newest first</option>
+                <option value="date asc">Oldest first</option>
+                <option value="amount desc">Largest first</option>
+                <option value="amount asc">Smallest first</option>
+              </Select>
+            </Field>
+          )}
           {multiple && <Field label="Account"><AccountFilter className="w-full" /></Field>}
-          <Field label="Period"><PeriodPicker className="w-full" /></Field>
           <fieldset className="grid gap-1.5">
             <legend className="mb-1.5 text-sm font-medium text-ink">Amount</legend>
             {amountRange}
