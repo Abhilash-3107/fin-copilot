@@ -3,6 +3,7 @@
 // Expected values come from the screen or the API, never from fixed rupees.
 import { test, expect } from '../fixtures.js'
 import { uploadNeftFixtures, uploadTransferFixtures } from '../lib/statement.js'
+import { loadLongLedger } from '../lib/longLedger.js'
 import {
   PERIOD_WORDS, figureNear, firstRupees, open, rupeeFigures, sectionOf, skipToPayment, visibleSpend, waitForRows,
 } from '../lib/ui.js'
@@ -27,16 +28,34 @@ async function readRow(item) {
 const rowsPaidTo = (page, name) =>
   page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
-/** The "Where it went" card of Money Map and its top-level rows, one per category or reconciling line. */
-async function breakdownRows(page) {
-  const card = sectionOf(page, /^Where it went/)
-  await expect(card).toBeVisible()
-  const items = card.locator(':scope > ul > li')
+/**
+ * Money Map's chosen month (the latest unless named), with one of its parts opened: its
+ * "Where it went" rows are one per category or reconciling line, then what was spent.
+ */
+async function monthPart(page, app, title, month) {
+  const chosen = month ?? (await latestMonth(app))
+  await open(page, `/money-map/${chosen}`)
+  const part = page.locator('details').filter({ has: page.getByText(title, { exact: true }) })
+  await part.getByText(title, { exact: true }).click()
+  return part
+}
+
+async function breakdownRows(page, app, month) {
+  const items = (await monthPart(page, app, 'Where it went', month)).locator('ul > li')
   await expect(items.first()).toBeVisible()
   const rows = []
   for (const item of await items.all()) rows.push({ item, ...(await readRow(item)) })
   return rows
 }
+
+/** What This month says went out, under either name it has for it. */
+async function spentOnThisMonth(page) {
+  const block = page.getByRole('main').getByText(/^(Went out|Spent)$/).first().locator('..')
+  await expect(block).toBeVisible()
+  return firstRupees(await block.innerText())
+}
+
+const monthName = (month) => new Date(`${month}-15`).toLocaleString('en-GB', { month: 'long' })
 
 /** The "Spoken for each month" card: its header total and its rows (a closing "and N more" row is part of the sum). */
 async function commitments(page) {
@@ -77,13 +96,12 @@ test.describe('J2 numbers agree', () => {
     expect({ headline: headline ?? tile, tile, summary }).toEqual({ headline: tile, tile, summary: tile })
   })
 
-  test('the category breakdown on Money Map sums to the Went out of This month', async ({ page }) => {
+  test('the category breakdown on Money Map sums to the Went out of This month', async ({ page, app }) => {
     await open(page, '/month')
-    const out = await figureNear(page, 'Went out')
+    const out = await spentOnThisMonth(page)
 
-    await open(page, '/money-map')
-    const rows = await breakdownRows(page)
-    const total = rows.filter((r) => /^(total( out)?|went out)$/i.test(r.label))
+    const rows = await breakdownRows(page, app)
+    const total = rows.filter((r) => /^(spent|went out)$/i.test(r.label))
     expect(total, 'a closing "Went out" row').toHaveLength(1)
     const parts = rows.filter((r) => !total.includes(r))
     expect(parts.length, 'category rows found').toBeGreaterThanOrEqual(3)
@@ -94,14 +112,15 @@ test.describe('J2 numbers agree', () => {
   })
 
   test('the summary breakdown is the same rows as Money Map', async ({ page, app }) => {
-    await open(page, '/money-map')
-    const onPage = (await breakdownRows(page)).map(({ label, amount }) => ({ label, amount }))
+    // The total row is "Spent" on Money Map; the printed summary may still call it "Went out".
+    const named = ({ label, amount }) => ({ label: label === 'Went out' ? 'Spent' : label, amount })
+    const onPage = (await breakdownRows(page, app)).map(named)
     await open(page, `/month/${await latestMonth(app)}/summary`)
     await expect(page.getByText('Where it landed')).toBeVisible()
     const card = sectionOf(page, /^Where it went/)
     await expect(card.locator('ul > li').nth(2)).toBeVisible()
     const onSummary = []
-    for (const item of await card.locator('ul > li').all()) onSummary.push(await readRow(item))
+    for (const item of await card.locator('ul > li').all()) onSummary.push(named(await readRow(item)))
     expect(onSummary).toEqual(onPage)
   })
 
@@ -128,8 +147,7 @@ test.describe('J2 numbers agree', () => {
 
   test('the Not sorted yet row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
     const unexplained = (await app.api.get('/insights')).unexplained.total
-    await open(page, '/money-map')
-    const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
+    const row = (await breakdownRows(page, app)).find((r) => /^not sorted yet$/i.test(r.label))
     if (unexplained === 0 && !row) return // everything sorted: nothing unsorted anywhere
     expect(row, 'a Not sorted yet row on This month').toBeDefined()
     await row.item.getByRole('link').click()
@@ -144,9 +162,8 @@ test.describe('J2 numbers agree', () => {
     expect({ api: unexplained, month: row.amount, summaryOut }).toEqual({ api: listed, month: listed, summaryOut: listed })
   })
 
-  test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page }) => {
-    await open(page, '/money-map')
-    const rows = await breakdownRows(page)
+  test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page, app }) => {
+    const rows = await breakdownRows(page, app)
     const row = rows.find((r) => r.label === 'Food & Dining')
     expect(row, 'Food & Dining among the rows').toBeDefined()
     await row.item.getByRole('link').click()
@@ -156,9 +173,8 @@ test.describe('J2 numbers agree', () => {
     expect(await visibleSpend(page)).toBe(row.amount)
   })
 
-  test('the first top payee of Money Map opens a Transactions page whose money out is its amount', async ({ page }) => {
-    await open(page, '/money-map')
-    const card = sectionOf(page, /^Top payees/)
+  test('the first top payee of Money Map opens a Transactions page whose money out is its amount', async ({ page, app }) => {
+    const card = await monthPart(page, app, 'Top payees')
     const first = card.locator('[data-row="payee"]').first()
     await expect(first).toBeVisible()
     const row = await readRow(first)
@@ -170,7 +186,7 @@ test.describe('J2 numbers agree', () => {
     expect(await visibleSpend(page)).toBe(row.amount)
   })
 
-  test("This month's five category rows are the first five of Money Map, names and amounts", async ({ page }) => {
+  test("This month's five category rows are the first five of Money Map, names and amounts", async ({ page, app }) => {
     const read = async () => {
       const rows = []
       for (const link of await page.locator('[data-row="category"]').all()) rows.push(await readRow(link))
@@ -179,7 +195,7 @@ test.describe('J2 numbers agree', () => {
     await open(page, '/month')
     await expect(page.locator('[data-row="category"]').first()).toBeVisible()
     const onMonth = await read()
-    await open(page, '/money-map')
+    await monthPart(page, app, 'Where it went')
     await expect(page.locator('[data-row="category"]').first()).toBeVisible()
     const onMap = (await read()).slice(0, 5)
     expect(onMonth).toHaveLength(5)
@@ -191,6 +207,132 @@ test.describe('J2 numbers agree', () => {
     const out = await figureNear(page, 'Went out')
     const verdict = (await app.api.get('/insights')).verdict
     expect(out).toBe(Math.round(verdict.money_out))
+  })
+})
+
+// Money Map over a year of statements: the same month reads the same there as on This month,
+// and everything it says can be opened.
+test.describe('J2 numbers agree over a year on Money Map', () => {
+  test.use({ modelMode: 'none' })
+
+  test.beforeEach(async ({ app }) => {
+    await loadLongLedger(app.api)
+  })
+
+  test('a month reads the same in its column, its panel, its rows and on This month', async ({ page, app }) => {
+    for (const month of ['2026-10', '2026-02']) {
+      await open(page, `/month/${month}`)
+      const spent = await spentOnThisMonth(page)
+      const rows = await breakdownRows(page, app, month)
+      const panel = page.getByRole('region', { name: monthName(month) })
+      const column = page.getByRole('button', { name: new RegExp(`^${monthName(month)}, ₹`) })
+      expect({
+        column: firstRupees(await column.getAttribute('aria-label')),
+        panel: firstRupees(await panel.innerText()),
+        total: rows.at(-1).amount,
+        parts: sum(rows.slice(0, -1).map((r) => r.amount)),
+      }).toEqual({ column: spent, panel: spent, total: spent, parts: spent })
+    }
+  })
+
+  test('each finding shows its evidence, and the address keeps what was chosen', async ({ page }) => {
+    await open(page, '/money-map')
+    const findings = page.getByRole('group', { name: 'What stands out' }).getByRole('button')
+    await expect(findings).toHaveCount(3)
+
+    await findings.filter({ hasText: 'Food & Dining has gone up' }).click()
+    await expect(page).toHaveURL(/#\/money-map\?category=Food\+%26\+Dining$/)
+    await expect(page.getByRole('region', { name: 'Food & Dining', exact: true })).toContainText('Going back would free up about')
+
+    await findings.filter({ hasText: 'above average' }).click()
+    await expect(page).toHaveURL(/#\/money-map\/2026-10$/)
+    await expect(page.getByRole('region', { name: 'October' })).toContainText('What was different')
+
+    await page.goBack()
+    await expect(page.getByRole('region', { name: 'Food & Dining', exact: true })).toBeVisible()
+    await page.goBack()
+    await expect(page.getByRole('region', { name: 'An average month' })).toBeVisible()
+
+    await findings.filter({ hasText: 'repeats every month' }).click()
+    await expect(page.getByRole('region', { name: 'Repeats every month' })).toBeInViewport()
+  })
+
+  test('a finding takes the focus to its evidence', async ({ page }) => {
+    await open(page, '/money-map')
+    const findings = page.getByRole('group', { name: 'What stands out' }).getByRole('button')
+    const focused = page.locator(':focus')
+    for (const [finding, evidence] of [
+      ['has gone up', 'Food & Dining'],
+      ['above average', 'October'],
+      ['repeats every month', 'Repeats every month'],
+    ]) {
+      await findings.filter({ hasText: finding }).focus()
+      await page.keyboard.press('Enter')
+      await expect(focused).toContainText(evidence)
+      await expect(focused.getByRole('heading', { name: evidence, exact: true }).first()).toBeInViewport()
+      await expect(findings.filter({ hasText: finding })).toHaveAttribute('aria-current', 'true')
+    }
+  })
+
+  test('with one account chosen, the month reads as the server has it for that account', async ({ page, app }) => {
+    const [account] = await app.api.get('/accounts')
+    await uploadTransferFixtures(app.api)
+    await page.addInitScript((id) => localStorage.setItem('fc_account_id', id), account.id)
+    const { verdict } = await app.api.get(`/insights?month=2026-10&account_id=${account.id}`)
+    const rows = await breakdownRows(page, app, '2026-10')
+    const panel = page.getByRole('region', { name: 'October' })
+    await expect(panel).toContainText(`${account.account_label} only`)
+    await expect(panel.getByRole('link', { name: 'See October, all accounts' })).toBeVisible()
+    expect({ panel: firstRupees(await panel.locator('p').filter({ hasText: '₹' }).first().innerText()), total: rows.at(-1).amount })
+      .toEqual({ panel: Math.round(verdict.money_out), total: Math.round(verdict.money_out) })
+  })
+
+  test('a category linked by its key opens, and its transactions add up to what they were listed as', async ({ page, app }) => {
+    await open(page, `/money-map?category=${encodeURIComponent('Food & Dining')}`)
+    const panel = page.getByRole('region', { name: 'Food & Dining', exact: true })
+    const payee = panel.getByRole('link', { name: /^Noodle House/ })
+    // A payee opens every month added, and the panel says so when some are older than what it counts.
+    await expect(panel.getByText('Opening one shows every month you have added.')).toBeVisible()
+    const older = (await app.api.get('/transactions?limit=1000'))
+      .filter((r) => r.raw_description.startsWith('UPI/NOODLE HOUSE/') && r.txn_date < '2025-12')
+    const listed = sum([rupeeFigures(await payee.innerText()).at(-1), ...older.map((r) => r.amount)])
+    await payee.click()
+    await expect(page).toHaveURL(/#\/transactions/)
+    await waitForRows(page)
+    await expect(page.getByText(/payments? · ₹[\d,]+ out/).first()).toContainText(listed.toLocaleString('en-IN'))
+
+    await open(page, '/money-map?category=Nothing')
+    await expect(page.getByRole('region', { name: 'An average month' })).toBeVisible()
+  })
+})
+
+test.describe('J2 Money Map before there is a year to show', () => {
+  test.use({ modelMode: 'none' })
+
+  test('two whole months are compared, without trends', async ({ page, app }) => {
+    await loadLongLedger(app.api, { months: 3 })
+    await open(page, '/money-map')
+    const categories = page.getByRole('region', { name: 'Categories' })
+    await expect(categories).toContainText('September and October side by side')
+    await expect(categories.locator('polyline')).toHaveCount(0)
+  })
+
+  test('one whole month says what is coming and offers to add statements', async ({ page, app }) => {
+    await loadLongLedger(app.api, { months: 2 })
+    await open(page, '/money-map')
+    await expect(page.getByRole('heading', { name: 'Your habits show up after four months' })).toBeVisible()
+    // The four steps read as one row or two, each name on one line, also beside the side card.
+    const viewport = page.viewportSize()
+    for (const width of [1024, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width })
+      const names = page.locator('[data-step-name]')
+      await expect(names).toHaveCount(4)
+      for (const name of await names.all()) {
+        expect((await name.boundingBox()).height, `a step name is one line at ${width}`).toBeLessThan(30)
+      }
+    }
+    await page.getByRole('link', { name: 'Add statements' }).click()
+    await expect(page).toHaveURL(/#\/add$/)
   })
 })
 
@@ -443,11 +585,11 @@ for (const [title, side] of WHICH) {
     test.use({ modelMode: 'none' })
 
     /** The unsorted money as the API, the Not sorted yet row of This month and the Transactions page list behind it state it. */
-    async function unsortedEverywhere(page, app) {
-      // The screens round to the rupee.
-      const api = Math.round((await app.api.get('/insights?month=2026-10')).unexplained.total)
-      await open(page, '/money-map')
-      const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
+    async function unsortedEverywhere(page, app, view) {
+      // The screens round to the rupee. Money Map follows the account filter, so the API is asked for the same account.
+      const account = view.accountId ? `&account_id=${view.accountId}` : ''
+      const api = Math.round((await app.api.get(`/insights?month=2026-10${account}`)).unexplained.total)
+      const row = (await breakdownRows(page, app, '2026-10')).find((r) => /^not sorted yet$/i.test(r.label))
       let month = 0
       let behind = 0
       if (row) {
@@ -487,10 +629,10 @@ for (const [title, side] of WHICH) {
     }
 
     async function answer(page, app, amount, payee, held, view) {
-      const before = await unsortedEverywhere(page, app)
+      const before = await unsortedEverywhere(page, app, view)
       expect(before, 'the three screens agree before the answer').toEqual({ api: before.api, month: before.api, behind: before.api })
       const drop = drops(amount)
-      expect(before.api, `the ${amount} waits for an answer, so it is unsorted`).toBeGreaterThanOrEqual(amount)
+      expect(before.api, `the ${amount} waits for an answer, so it is unsorted where it was paid from`).toBeGreaterThanOrEqual(drop.unsorted)
 
       await open(page, '/check')
       await skipToPayment(page, payee)
@@ -498,10 +640,10 @@ for (const [title, side] of WHICH) {
       await page.keyboard.press('Enter')
       await expect(page.getByRole('status').filter({ hasText: 'Paired, so neither counts as spending or income.' })).toBeVisible()
 
-      const after = await unsortedEverywhere(page, app)
+      const after = await unsortedEverywhere(page, app, view)
       expect(after, 'the three screens agree after it').toEqual({ api: after.api, month: after.api, behind: after.api })
-      // This month counts every account, so the pair leaves its debit out of the unsorted money whichever account is looked at below.
-      expect(after.api, 'the pair takes its amount out of the unsorted figure').toBe(Math.round(before.api - amount))
+      // Money Map counts the account looked at, so only a view that holds the debit loses it from the unsorted money.
+      expect(after.api, 'the pair takes its amount out of the unsorted figure').toBe(Math.round(before.api - drop.unsorted))
       // And out of In and Out, which add up to what they did before around it.
       const verdict = await view.insights()
       expect(verdict.money_out).toBeCloseTo(held.money_out - drop.out, 2)

@@ -5,6 +5,7 @@
 // The checks hold at every width, so they run in every project.
 import { test, expect } from '../fixtures.js'
 import { goTo, open, openMore, sectionOf } from '../lib/ui.js'
+import { loadLongLedger } from '../lib/longLedger.js'
 
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
@@ -102,11 +103,18 @@ test.describe('J7 narrow screens', () => {
     await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
   })
 
-  test('Money Map shows an amount on every row of its lists', async ({ page }) => {
-    await open(page, '/money-map')
-    await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
-    await expectAmounts(sectionOf(page, /^Top payees/).locator(':scope > ul > li'), 'Top payees')
-    await expectAmounts(sectionOf(page, /^Kept each month/).locator(':scope > ul > li'), 'Kept each month')
+  test('Money Map shows an amount on every row of its lists', async ({ page, app }) => {
+    const { month } = await app.api.get('/insights')
+    await open(page, `/money-map/${month}`)
+    for (const part of ['Where it went', 'Top payees', 'Repeating payments']) {
+      const details = page.locator('details').filter({ has: page.getByText(part, { exact: true }) })
+      await details.getByText(part, { exact: true }).click()
+      await expectAmounts(details.locator('ul > li'), part)
+    }
+    for (const list of ['Categories', 'Repeats every month', 'Where you go most']) {
+      await expectAmounts(page.getByRole('region', { name: list }).locator('ul > li'), list)
+    }
+    await noSidewaysScroll(page)
   })
 
   test('the month summary shows an amount on every row of its lists', async ({ page, app }) => {
@@ -466,5 +474,142 @@ test.describe('J7 narrow screens', () => {
     }
     await open(page, '/check')
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'This month' })).toHaveAttribute('aria-current', 'true')
+  })
+})
+
+// A year on Money Map is the widest thing it draws: twelve columns, three findings and the lists.
+test.describe('J7 narrow screens, a year on Money Map', () => {
+  test.use({ modelMode: 'none' })
+
+  test('the columns fit, can each be chosen, and nothing scrolls sideways', async ({ page, app }) => {
+    await loadLongLedger(app.api)
+    await open(page, '/money-map')
+    const chart = page.getByRole('region', { name: 'Spending each month' })
+    const columns = chart.getByRole('button', { name: /, ₹/ })
+    await expect(columns).toHaveCount(11)
+    for (const column of await columns.all()) {
+      const box = await column.boundingBox()
+      expect(box.width, 'a column is wide enough to press').toBeGreaterThanOrEqual(20)
+    }
+    const sideways = () => page.getByRole('main').evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(await sideways(), 'main scrolls sideways by').toBe(0)
+
+    const october = chart.getByRole('button', { name: /^October, / })
+    // A finger on a phone, a pointer elsewhere.
+    if (test.info().project.use.hasTouch) await october.tap()
+    else await october.click()
+    await expect(page.getByRole('region', { name: 'October' })).toContainText('What was different')
+    await expect(october).toHaveAttribute('aria-pressed', 'true')
+    expect(await sideways(), 'with a month chosen, main scrolls sideways by').toBe(0)
+
+    // The figure over the last column ends with it, and does not run past the edge of the chart.
+    const last = chart.getByRole('button', { name: /^November so far, / })
+    await last.click()
+    const column = await last.boundingBox()
+    const figure = await last.getByText(/^₹[\d,]+$/).first().boundingBox()
+    expect(figure.x + figure.width).toBeLessThanOrEqual(column.x + column.width + 1)
+
+    // Every category row keeps its figures inside the window.
+    for (const row of await page.getByRole('region', { name: 'Categories' }).locator('ul > li').all()) {
+      const box = await row.boundingBox()
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width)
+    }
+  })
+
+  test('a column says its figure to a pointer, a finger and the keyboard', async ({ page, app }) => {
+    await loadLongLedger(app.api)
+    await open(page, '/money-map')
+    const column = page.getByRole('button', { name: /^December 2025, / })
+    const tip = column.locator('[data-tip]')
+    await expect(tip).toBeHidden()
+    if (test.info().project.use.hasTouch) {
+      // A finger has no hover: a tap chooses the month, and its figure is written over the column.
+      await column.tap()
+      await expect(column).toHaveAttribute('aria-pressed', 'true')
+      await expect(column.getByText(/^₹[\d,]+$/).first()).toBeVisible()
+      await column.tap()
+      await expect(column).toHaveAttribute('aria-pressed', 'false')
+    } else {
+      await column.hover()
+      await expect(tip).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(tip).toBeHidden()
+    }
+    // Focus by the keyboard, which is what draws the tooltip.
+    await column.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(column).toBeFocused()
+    await expect(tip).toBeVisible()
+  })
+
+  test('no category name is cut and no amount leaves the window, at any width', async ({ page, app }) => {
+    test.skip(test.info().project.name !== 'desktop-1440', 'sets its own widths')
+    await loadLongLedger(app.api)
+    // A payee with a very long name, which must not widen the column it is listed in.
+    const rows = await app.api.get('/transactions?limit=1000')
+    const long = 'Venkatanarasimharajuvaripeta International Residential Properties Private Limited'
+    // And a rent and an income in crores, the widest figures a row can carry.
+    const crores = 'Date,Narration,Withdrawal Amt.,Deposit Amt.\n' + ['08', '09', '10']
+      .map((m) => `05/${m}/2026,UPI/LANDMARK TOWERS/9900${m},"4,56,78,912.00",\n06/${m}/2026,NEFT/LANDMARK HOLDINGS/88${m},,"15,00,00,000.00"`).join('\n')
+    await app.api.upload('/statements/upload', 'towers.csv', Buffer.from(
+      `Example Bank - fictional test data\nAccount Number,XXXX7788\nStatement Period,01/08/2026 - 31/10/2026\n\n${crores}\n`,
+    ), 'text/csv', { new_account_name: 'Towers account', date_order: 'dmy' })
+    await app.api.post('/annotations/bulk-label', {
+      transaction_ids: rows.filter((r) => r.raw_description.startsWith('UPI/OAK RENTALS/')).map((r) => r.id),
+      label: { category: 'Housing', merchant: long },
+    })
+    for (const width of [320, 390, 1024, 1180, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      for (const route of ['/money-map', '/money-map/2026-10']) {
+        await open(page, route)
+        const categories = page.getByRole('region', { name: 'Categories' })
+        await expect(categories.getByRole('button', { name: /^Food & Dining/ })).toBeVisible()
+        for (const name of ['Housing', 'Food & Dining', 'Bills & Utilities', 'Entertainment', 'Transport', 'Shopping']) {
+          const text = categories.getByText(name, { exact: true })
+          const box = await text.evaluate((el) => ({ shown: el.clientWidth, needed: el.scrollWidth }))
+          expect(box.shown, `${name} has room at ${width}`).toBeGreaterThan(40)
+          expect(box.needed, `${name} is whole at ${width}`).toBeLessThanOrEqual(box.shown)
+        }
+        // The name sits beside its icon, whatever the columns after it.
+        for (const row of await categories.locator('ul > li > button').all()) {
+          const [icon, name] = [await row.locator('svg').first().boundingBox(), await row.locator('span').first().boundingBox()]
+          expect(name.x - (icon.x + icon.width), `a category name follows its icon at ${width}`).toBeLessThan(20)
+        }
+        // A large amount moves under the name; it is never written over the words beside it.
+        for (const row of await page.locator('[data-row="repeat"]').all()) {
+          const spilling = await row.evaluate((el) => [...el.querySelectorAll('span.block')].filter((s) => !s.matches('.truncate') && s.scrollWidth > s.clientWidth).length)
+          expect(spilling, `words spill out of a row at ${width}`).toBe(0)
+        }
+        // An ordinary amount stays on its name's line.
+        const fibre = page.locator('[data-row="repeat"]').filter({ hasText: 'Fibre Net' })
+        const [called, figure] = [await fibre.getByText('Fibre Net').boundingBox(), await fibre.locator('.num').last().boundingBox()]
+        expect(figure.y, `an ordinary amount sits beside its name at ${width}`).toBeLessThan(called.y + called.height)
+        const over = await page.getByRole('main').evaluate((el) => el.scrollWidth - el.clientWidth)
+        expect(over, `main scrolls sideways at ${width} on ${route}`).toBe(0)
+        const amounts = page.locator('main [data-row="repeat"] .num, main [data-row="frequent"] .num')
+        for (const amount of await amounts.all()) {
+          const box = await amount.boundingBox()
+          expect(box.x + box.width, `an amount at ${width}`).toBeLessThanOrEqual(width)
+        }
+      }
+      await open(page, '/money-map')
+      // Twelve months named under their columns, none running into the next.
+      const gap = await page.locator('[data-month-label]').evaluateAll((labels) => {
+        const boxes = labels.map((label) => label.getBoundingClientRect())
+        return Math.min(...boxes.slice(1).map((box, i) => box.left - boxes[i].right))
+      })
+      expect(gap, `room between month names at ${width}`).toBeGreaterThanOrEqual(4)
+      const table = page.getByRole('table', { name: 'What came in and what was spent' })
+      if (!(await table.isVisible())) await page.getByText('Show the figures').click()
+      const out = await table.evaluate((el) => {
+        const card = el.closest('section').getBoundingClientRect()
+        return Math.max(...[...el.querySelectorAll('tbody th, tbody td')].map((cell) => cell.getBoundingClientRect().right)) - card.right
+      })
+      expect(out, `the figures stay inside their card at ${width}`).toBeLessThanOrEqual(0)
+      await open(page, '/money-map?category=Food%20%26%20Dining')
+      const all = page.getByRole('link', { name: 'See all Food & Dining transactions' })
+      expect(await all.evaluate((el) => el.scrollWidth - el.clientWidth), `the button holds its words at ${width}`).toBeLessThanOrEqual(0)
+    }
   })
 })
