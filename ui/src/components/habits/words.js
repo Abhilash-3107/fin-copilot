@@ -20,16 +20,36 @@ export function spanWords(months) {
   return first === last ? monthWords(first) : `${monthWords(first)} to ${monthWords(last)}`
 }
 
-const asSpan = list => spanWords(list.map(month => ({ month })))
+// Whether months follow on from one another, with none left out between them.
+const inARow = keys => keys.every((key, i) => i === 0 || dayjs(`${keys[i - 1]}-01`).add(1, 'month').format('YYYY-MM') === key)
+
+// "July to October", or each of them named when some between are left out.
+const asSpan = keys => (inARow(keys) ? spanWords(keys.map(month => ({ month }))) : joinWords(keys.map(monthWords)))
 
 // What a change is measured over and against: `compared` is {recent, earlier} month keys.
 export const recentWords = compared => asSpan(compared.recent)
 export const earlierWords = compared => joinWords(compared.earlier.map(monthWords))
 
-export function comparedWords(compared) {
-  return compared.recent.length === 1
-    ? `${recentWords(compared)} against the average of ${earlierWords(compared)}`
-    : `${recentWords(compared)} against the months before`
+export function comparedWords({ recent, earlier }) {
+  const these = asSpan(recent)
+  if (recent.length === 1) {
+    return `${these} against ${earlier.length === 1 ? '' : 'the average of '}${earlierWords({ earlier })}`
+  }
+  return `${these} against ${inARow([...earlier, ...recent]) ? 'the months before' : asSpan(earlier)}`
+}
+
+// What "before" means: nothing to add when the months follow on, their names when they do not.
+export const beforeWords = ({ recent, earlier }) => (inARow([...earlier, ...recent]) ? 'before' : `in ${asSpan(earlier)}`)
+
+// Why a finished month is left out, account by account.
+export function shortWords(month) {
+  const reasons = (month.short ?? []).map(({ name, from, through }) => {
+    const day = date => `${dayjs(date).date()} ${monthWords(month.month)}`
+    if (from > `${month.month}-01`) return `${name} starts only ${day(from)}`
+    if (through < dayjs(`${month.month}-01`).endOf('month').format('YYYY-MM-DD')) return `${name} reaches only ${day(through)}`
+    return `${name} has days missing in ${monthWords(month.month)}`
+  })
+  return reasons.length ? joinWords(reasons) : 'statements cover only part of it'
 }
 
 // What may be said of a category's change: nothing, that it is about the same, that it

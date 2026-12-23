@@ -549,9 +549,9 @@ test.describe('J7 narrow screens, a year on Money Map', () => {
     // A payee with a very long name, which must not widen the column it is listed in.
     const rows = await app.api.get('/transactions?limit=1000')
     const long = 'Venkatanarasimharajuvaripeta International Residential Properties Private Limited'
-    // And a rent in crores, the widest figure a row can carry.
+    // And a rent and an income in crores, the widest figures a row can carry.
     const crores = 'Date,Narration,Withdrawal Amt.,Deposit Amt.\n' + ['08', '09', '10']
-      .map((m) => `05/${m}/2026,UPI/LANDMARK TOWERS/9900${m},"4,56,78,912.00",`).join('\n')
+      .map((m) => `05/${m}/2026,UPI/LANDMARK TOWERS/9900${m},"4,56,78,912.00",\n06/${m}/2026,NEFT/LANDMARK HOLDINGS/88${m},,"15,00,00,000.00"`).join('\n')
     await app.api.upload('/statements/upload', 'towers.csv', Buffer.from(
       `Example Bank - fictional test data\nAccount Number,XXXX7788\nStatement Period,01/08/2026 - 31/10/2026\n\n${crores}\n`,
     ), 'text/csv', { new_account_name: 'Towers account', date_order: 'dmy' })
@@ -593,6 +593,14 @@ test.describe('J7 narrow screens, a year on Money Map', () => {
           expect(box.x + box.width, `an amount at ${width}`).toBeLessThanOrEqual(width)
         }
       }
+      await open(page, '/money-map')
+      const table = page.getByRole('table', { name: 'What came in and what was spent' })
+      if (!(await table.isVisible())) await page.getByText('Show the figures').click()
+      const out = await table.evaluate((el) => {
+        const card = el.closest('section').getBoundingClientRect()
+        return Math.max(...[...el.querySelectorAll('tbody th, tbody td')].map((cell) => cell.getBoundingClientRect().right)) - card.right
+      })
+      expect(out, `the figures stay inside their card at ${width}`).toBeLessThanOrEqual(0)
       await open(page, '/money-map?category=Food%20%26%20Dining')
       const all = page.getByRole('link', { name: 'See all Food & Dining transactions' })
       expect(await all.evaluate((el) => el.scrollWidth - el.clientWidth), `the button holds its words at ${width}`).toBeLessThanOrEqual(0)

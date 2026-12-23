@@ -5,7 +5,7 @@ import { cx } from '../ui/cx.js'
 import { joinWords } from '../../lib/plural.js'
 import { monthTitle } from '../../lib/months.js'
 import Disclosure from './Disclosure.jsx'
-import { axisTicks, categoryLabel, monthValue, monthWords, rowLabel, stillRunning } from './words.js'
+import { axisTicks, categoryLabel, monthValue, monthWords, rowLabel, shortWords, stillRunning } from './words.js'
 
 const HATCH = 'repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 6px)'
 
@@ -20,7 +20,8 @@ function Note({ months, average, category }) {
     <p className="mt-3 text-sm text-muted">
       {average > 0 && <>Dashed line: average, <Amount value={average} decimals={0} /> a month. </>}
       {running.length > 0 && `${names(running)} is not over yet, so it is left out. `}
-      {part.length > 0 && `Statements cover only part of ${names(part)}, so ${part.length === 1 ? 'it is' : 'they are'} left out. `}
+      {(part.length > 2 ? part.slice(-1) : part).map(m => `${monthWords(m.month)} is left out: ${shortWords(m)}. `)}
+      {part.length > 2 && `So are ${part.length - 1} other months. `}
       {missing.length > 0 && `No statement for ${names(missing)}, so ${missing.length === 1 ? 'it is a gap' : 'they are gaps'}. `}
       {below.length > 0 && `More came back than was spent ${category ? `on ${categoryLabel(category.label)} ` : ''}in ${names(below)}.`}
     </p>
@@ -102,22 +103,23 @@ function Figures({ months, average }) {
 function Shown({ months }) {
   const heads = ['Month', 'Came in', 'Spent', 'Not spent', 'Invested']
   const money = value => <Amount value={value} decimals={0} />
-  // On a narrow screen each month is a block, each figure with its name beside it.
-  const cell = 'max-sm:flex max-sm:justify-between max-sm:gap-3 sm:py-1.5 sm:pl-3 sm:text-right max-sm:before:text-muted max-sm:before:content-[attr(data-label)]'
+  // In a narrow card each month is a block, each figure with its name beside it.
+  const cell = '@max-[36rem]:flex @max-[36rem]:justify-between @max-[36rem]:gap-3 @min-[36rem]:py-1.5 @min-[36rem]:pl-3 @min-[36rem]:text-right @max-[36rem]:before:text-muted @max-[36rem]:before:content-[attr(data-label)]'
   return (
-    <table aria-label="What came in and what was spent" className="w-full text-sm max-sm:block">
-      <thead className="max-sm:sr-only">
+    <div className="@container">
+    <table aria-label="What came in and what was spent" className="w-full text-sm @max-[36rem]:block">
+      <thead className="@max-[36rem]:sr-only">
         <tr>{heads.map((h, i) => <th key={h} scope="col" className={cx('py-1.5 font-medium text-muted', i ? 'pl-3 text-right' : 'text-left')}>{h}</th>)}</tr>
       </thead>
-      <tbody className="max-sm:block">
+      <tbody className="@max-[36rem]:block">
         {months.map(m => {
           const left = m.money_in - m.money_out
           return (
-            <tr key={m.month} className="border-t border-rule max-sm:block max-sm:py-2">
-              <th scope="row" className="py-1.5 text-left font-normal text-ink max-sm:block max-sm:font-medium">
+            <tr key={m.month} className="border-t border-rule @max-[36rem]:block @max-[36rem]:py-2">
+              <th scope="row" className="py-1.5 text-left font-normal text-ink @max-[36rem]:block @max-[36rem]:font-medium">
                 {monthWords(m.month)}{m.status === 'partial' && <span className="text-muted">{stillRunning(m.month) ? ' so far' : ', part'}</span>}
               </th>
-              {m.status === 'missing' ? <td colSpan={4} className="py-1.5 text-muted max-sm:block sm:text-right">No statement</td> : (
+              {m.status === 'missing' ? <td colSpan={4} className="py-1.5 text-muted @max-[36rem]:block @min-[36rem]:text-right">No statement</td> : (
                 <>
                   <td data-label="Came in" className={cell}>{money(m.money_in)}</td>
                   <td data-label="Spent" className={cell}>{money(m.money_out)}</td>
@@ -130,6 +132,7 @@ function Shown({ months }) {
         })}
       </tbody>
     </table>
+    </div>
   )
 }
 

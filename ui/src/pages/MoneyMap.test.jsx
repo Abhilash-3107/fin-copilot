@@ -120,7 +120,7 @@ describe('Money Map with trends', () => {
     renderPage()
     const findings = await screen.findByRole('group', { name: 'What stands out' })
     expect(within(findings).getAllByRole('button').map(b => b.textContent)).toEqual([
-      'Food & Dining has gone up₹6,667 a month in July to October, up from ₹4,000',
+      'Food & Dining has gone up₹6,667 a month in July, September and October, up from ₹4,000',
       'October was ₹3,000 above averageMostly Food & Dining',
       '₹20,000 repeats every month₹2,40,000 a year, not counting investments',
     ])
@@ -220,7 +220,7 @@ describe('Money Map with trends', () => {
     expect(at()).toBe('/money-map?category=Food & Dining')
     const panel = await screen.findByRole('region', { name: FOOD })
     expect(panel).toHaveTextContent('₹6,000in an average month')
-    expect(panel).toHaveTextContent('₹2,667 more a month in July to October than before. Going back would free up about ₹32,000 a year.')
+    expect(panel).toHaveTextContent('₹2,667 more a month in July, September and October than in June. Going back would free up about ₹32,000 a year.')
     expect(panel).toHaveTextContent('12 times, about ₹2,000 each')
     expect(within(panel).getByRole('link', { name: /See all Food & Dining transactions/ }))
       .toHaveAttribute('href', '/transactions?category=Food+%26+Dining&month=all')
@@ -334,7 +334,7 @@ describe('Money Map with too little data', () => {
 
   it('says what is coming and offers to add statements', async () => {
     renderPage()
-    expect(await screen.findByRole('heading', { level: 2, name: 'Your habits show up after three months' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Your habits show up after four months' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/add')
     expect(screen.getByRole('link', { name: 'See October' })).toHaveAttribute('href', '/money-map/2026-10')
     expect(region('What you will see here')).toHaveTextContent('What repeats')
@@ -373,7 +373,7 @@ describe('Money Map says only what holds', () => {
     habits = food({ change: -2000, recent: 2000, sustained: true })
     renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
     const panel = await panelOf(FOOD)
-    expect(panel).toHaveTextContent('₹2,000 less a month in July to October than before.')
+    expect(panel).toHaveTextContent('₹2,000 less a month in July, September and October than in June.')
     expect(panel).not.toHaveTextContent('free up')
   })
 
@@ -381,7 +381,7 @@ describe('Money Map says only what holds', () => {
     habits = food({ sustained: false, stood_out: { month: '2026-10', total: 9000 } })
     renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
     const panel = await panelOf(FOOD)
-    expect(panel).toHaveTextContent('This varies from month to month. Highest in October, ₹9,000.')
+    expect(panel).toHaveTextContent('This varies from month to month. Highest whole month: October, ₹9,000.')
     expect(panel).not.toHaveTextContent('free up')
     expect(panel).not.toHaveTextContent('more a month')
     expect(within(region('Categories')).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent('Varies')
@@ -397,7 +397,7 @@ describe('Money Map says only what holds', () => {
   })
 
   it('says why nothing is compared when the accounts differ', async () => {
-    habits = { ...HABITS, compared: null, findings: [], accounts_changed: { month: '2026-10', added: ['Account 9021'], without: ['Savings'] } }
+    habits = { ...HABITS, compared: null, findings: [], accounts_changed: changed('2026-10', { added: [{ name: 'Account 9021', month: '2026-10' }], without: ['Savings'] }) }
     renderPage()
     expect(await screen.findByText('Changes are not shown yet. Account 9021 was added in October. There is no statement from Savings since October.')).toBeInTheDocument()
     expect(region('Categories')).not.toHaveTextContent(/more|About the same/)
@@ -482,7 +482,7 @@ describe('Money Map says which months it means', () => {
   it('names the span, with the year of a month that is not of this one', async () => {
     vi.setSystemTime(new Date('2027-01-15T12:00:00'))
     renderPage()
-    expect(await panelOf('Where you go most')).toHaveTextContent('In June 2026 to November 2026')
+    expect(await panelOf('Where you go most')).toHaveTextContent('June 2026 to November 2026')
     expect(screen.getByRole('button', { name: /^June 2026, ₹/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^November 2026, part of the month, ₹/ }))
     expect(await panelOf('November 2026')).toBeInTheDocument()
@@ -490,7 +490,9 @@ describe('Money Map says which months it means', () => {
 
   it('names the span in short within one year', async () => {
     renderPage()
-    expect(await panelOf('Where you go most')).toHaveTextContent('In June to November')
+    const places = await panelOf('Where you go most')
+    expect(places).toHaveTextContent('June to November')
+    expect(places).not.toHaveTextContent('In June')
     expect(region('An average month')).toHaveTextContent('Over 4 whole months, June to October')
   })
 
@@ -562,5 +564,95 @@ describe('Money Map choices', () => {
     await panelOf('October')
     expect(region('Spending each month')).not.toHaveTextContent('Dashed line')
     expect(document.querySelector('[data-average]')).toBeNull()
+  })
+})
+
+const changed = (month, over) => ({ month, added: [], returned: [], without: [], missed: [], ...over })
+const short = (name, from, through) => ({ name, from, through })
+const partly = (name, ...accounts) => ({ ...month(name, 4000, 20000, 'partial'), short: accounts })
+const withMonths = (...changes) => ({ ...HABITS, months: HABITS.months.map(m => changes.find(c => c.month === m.month) ?? m) })
+
+describe('Money Map says why a month is left out', () => {
+  const chart = async () => panelOf('Spending each month')
+
+  it('names the account that does not reach the end, or the start, of a month', async () => {
+    habits = withMonths(
+      partly('2026-06', short('Account 9021', '2026-06-05', '2026-06-30')),
+      partly('2026-10', short('Account 9021', '2026-10-01', '2026-10-04')),
+    )
+    renderPage()
+    const panel = await chart()
+    expect(panel).toHaveTextContent('June is left out: Account 9021 starts only 5 June.')
+    expect(panel).toHaveTextContent('October is left out: Account 9021 reaches only 4 October.')
+    expect(panel).toHaveTextContent('November is not over yet, so it is left out.')
+  })
+
+  it('names the latest of more than two such months and counts the others', async () => {
+    const card = m => partly(m, short('Card', `${m}-01`, `${m}-20`))
+    habits = withMonths(card('2026-06'), card('2026-07'), card('2026-09'), card('2026-10'))
+    renderPage()
+    const panel = await chart()
+    expect(panel).toHaveTextContent('October is left out: Card reaches only 20 October. So are 3 other months.')
+    expect(panel).not.toHaveTextContent('reaches only 20 June')
+  })
+
+  it('names every account that is short, and a hole in the middle', async () => {
+    habits = withMonths(partly('2026-10', short('Card', '2026-10-01', '2026-10-04'), short('Savings', '2026-10-01', '2026-10-31')))
+    renderPage()
+    expect(await chart()).toHaveTextContent('October is left out: Card reaches only 4 October and Savings has days missing in October.')
+  })
+})
+
+describe('Money Map with accounts that differ', () => {
+  it('says months are left out while the others are still compared', async () => {
+    habits = { ...HABITS, accounts_changed: changed('2026-09', { added: [{ name: 'Account 9021', month: '2026-07' }] }) }
+    renderPage()
+    expect(await screen.findByText('Some months have other accounts, so they are left out of the comparison. Account 9021 was added in July.')).toBeInTheDocument()
+  })
+
+  it('tells an account that is back, or missed months, from one added', async () => {
+    habits = { ...HABITS, accounts_changed: changed('2026-09', { returned: ['Card'], missed: ['Savings'] }) }
+    renderPage()
+    expect(await screen.findByText(/Card has statements again from September\. Savings has no whole month since September\./)).toBeInTheDocument()
+  })
+
+  it('names the months really compared when they do not follow on', async () => {
+    habits = { ...HABITS, compared: { recent: ['2026-06', '2026-09', '2026-10'], earlier: ['2026-02', '2026-04'] } }
+    renderPage()
+    expect(await panelOf('Categories')).toHaveTextContent('June, September and October against February and April')
+  })
+
+  it('keeps the average and the trend lines when two months are compared out of a longer history', async () => {
+    habits = {
+      ...HABITS, compared: { recent: ['2026-10'], earlier: ['2026-09'] }, findings: [],
+      categories: HABITS.categories.map(c => ({ ...c, recent: null, earlier: null, change: null, moved: null, sustained: null })),
+    }
+    renderPage()
+    const categories = await panelOf('Categories')
+    expect(categories).toHaveTextContent('Average month, and October against September')
+    const food = within(categories).getByRole('button', { name: /^Food & Dining/ })
+    expect(food).toHaveTextContent(/₹6,000.*₹2,000 more/)
+    expect(categories.querySelector('polyline')).not.toBeNull()
+  })
+
+  it.each([
+    ['the repeating charges are more than an average month spends', { average: { ...HABITS.average, money_out: 19000 } }],
+    ['the accounts changed', { accounts_changed: changed('2026-09', { returned: ['Card'] }) }],
+  ])('gives no share of an average month when %s', async (_, over) => {
+    habits = { ...HABITS, ...over }
+    renderPage()
+    const repeats = await panelOf('Repeats every month')
+    expect(repeats).toHaveTextContent('Spending only')
+    expect(repeats).not.toHaveTextContent('of an average month')
+  })
+})
+
+describe('Money Map first months', () => {
+  it('promises what changed in the third month and habits in the fourth', async () => {
+    habits = { ...HABITS, months: [month('2026-10', 9000)], enough: { complete: 1, compare: false, trends: false }, compared: null, history: 1, findings: [] }
+    renderPage()
+    await screen.findByRole('heading', { level: 2, name: 'Your habits show up after four months' })
+    const steps = screen.getAllByRole('listitem').map(li => li.textContent)
+    expect(steps).toEqual(expect.arrayContaining(['Second monthCompare the two', 'Third monthWhat changed', 'Fourth monthHabits']))
   })
 })

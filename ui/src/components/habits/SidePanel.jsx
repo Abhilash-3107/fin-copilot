@@ -12,7 +12,7 @@ import { nb } from '../../lib/months.js'
 import { ALL_TIME } from '../../contexts/PeriodContext.jsx'
 import Disclosure from './Disclosure.jsx'
 import Opens, { Named } from './Opens.jsx'
-import { categoryLabel, changeKind, earlierWords, monthWords, recentWords, rowLabel, spanWords, stillRunning } from './words.js'
+import { categoryLabel, changeKind, beforeWords, earlierWords, monthWords, recentWords, rowLabel, spanWords, stillRunning } from './words.js'
 
 const LINK = 'flex min-h-11 items-center justify-between gap-4 border-t border-rule py-2 transition-colors duration-base hover:bg-hover'
 const Money = ({ value, className }) => <Amount value={value} decimals={0} className={className} />
@@ -297,7 +297,7 @@ function Lately({ category, compared }) {
     const { month, total } = category.stood_out
     return (
       <p className="mt-4 text-ink">
-        This varies from month to month. {category.change > 0 ? 'Highest' : 'Lowest'} in {monthWords(month)}, <Money value={total} />.
+        This varies from month to month. {category.change > 0 ? 'Highest' : 'Lowest'} whole month: {monthWords(month)}, <Money value={total} />.
       </p>
     )
   }
@@ -314,7 +314,7 @@ function Lately({ category, compared }) {
   const yearly = category.sustained && category.change > 0 ? Math.round((category.change * 12) / 10) * 10 : 0
   return (
     <p className="mt-4 text-ink">
-      <Money value={Math.abs(category.change)} /> {more} a month in {recentWords(compared)} than before.
+      <Money value={Math.abs(category.change)} /> {more} a month in {recentWords(compared)} than {beforeWords(compared)}.
       {yearly > 0 && <> Going back would free up about <Money value={yearly} /> a year.</>}
     </p>
   )

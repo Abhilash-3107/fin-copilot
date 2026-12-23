@@ -45,9 +45,13 @@ const UNDER = 'col-span-2 col-start-2 row-start-2'
 // what changed. With two: the two months side by side.
 export function Categories({ categories, months, compared, average, only, chosen, onChoose }) {
   const at = key => months.find(m => m.month === key)
-  const two = compared?.recent.length === 1 && compared.earlier.length === 1 ? [at(compared.earlier[0]), at(compared.recent[0])] : null
-  const pair = two?.every(Boolean) ? two : null
-  const lined = !pair && compared ? [...compared.earlier, ...compared.recent].map(at).filter(Boolean) : []
+  const named = compared?.recent.length === 1 && compared.earlier.length === 1 ? [at(compared.earlier[0]), at(compared.recent[0])] : null
+  const two = named?.every(Boolean) ? named : null
+  // The two side by side only when they are all there is: a longer history keeps its
+  // average and its trend lines.
+  const whole = months.filter(m => m.status === 'complete')
+  const pair = whole.length <= 2 ? two : null
+  const lined = !pair && compared ? whole : []
   const about = pair
     ? `${spanWords([pair[0]])} and ${spanWords([pair[1]])} side by side`
     : only
@@ -65,8 +69,9 @@ export function Categories({ categories, months, compared, average, only, chosen
       <ul>
         {categories.map(c => {
           const values = (pair ?? []).map(m => monthValue(m, c.key))
-          const difference = pair ? values[1] - values[0] : c.change
-          const kind = pair ? (difference ? 'changed' : 'same') : compared ? changeKind(c) : null
+          // Two months compared have no change from the server: it is one less the other.
+          const difference = two ? monthValue(two[1], c.key) - monthValue(two[0], c.key) : c.change
+          const kind = two ? (difference ? 'changed' : 'same') : compared ? changeKind(c) : null
           return (
             <li key={c.key}>
               <button
@@ -111,10 +116,12 @@ export function Categories({ categories, months, compared, average, only, chosen
 
 // What goes out every month, with what that is in a year. Money invested every month is not
 // spending, so it is listed apart and no total here takes it.
-function Repeats({ recurring, average, account }) {
+function Repeats({ recurring, average, changed, account }) {
   const spending = commitments(recurring.filter(r => r.spending))
   const invested = commitments(recurring.filter(r => !r.spending))
   const monthly = spending.reduce((sum, r) => sum + r.amount, 0)
+  // No share of an average month that the charges exceed, or that is of other accounts.
+  const share = !changed && average?.money_out > 0 && monthly <= average.money_out ? monthly / average.money_out : null
   const row = r => (
     <li key={r.name}>
       <Link to={txnFilterPath({ payeeKeys: r.keys, month: ALL_TIME, account })} state={{ payeeName: r.name }} className={cx(ROW, 'hover:bg-hover')} data-row="repeat">
@@ -135,7 +142,7 @@ function Repeats({ recurring, average, account }) {
           {spending.length > 0 && (
             <>
               <p className="-mt-2 mb-3 text-sm text-muted">
-                Spending only{average?.money_out > 0 && <>, <Percent value={monthly / average.money_out} /> of an average month</>}
+                Spending only{share != null && <>, <Percent value={share} /> of an average month</>}
               </p>
               <ul>{spending.map(row)}</ul>
             </>
@@ -155,7 +162,7 @@ function Repeats({ recurring, average, account }) {
 function Frequent({ payees, windowWords, older, account }) {
   return (
     <>
-      <p className="mb-3 text-sm text-muted">In {windowWords}</p>
+      <p className="mb-3 text-sm text-muted">{windowWords}</p>
       <ul>
         {payees.slice(0, 5).map(p => (
           <li key={p.keys.join('|') || p.label}>
@@ -175,12 +182,12 @@ function Frequent({ payees, windowWords, older, account }) {
 }
 
 // What goes out again and again, in one card: the charges that repeat, then the places gone to.
-export function Habits({ recurring, average, payees, windowWords, older, account, repeatsRef }) {
+export function Habits({ recurring, average, changed, payees, windowWords, older, account, repeatsRef }) {
   return (
     <Card>
       <section ref={repeatsRef} tabIndex={-1} aria-labelledby="repeats" className="rounded-control">
         <h2 id="repeats" className="mb-3 font-medium text-ink">Repeats every month</h2>
-        <Repeats recurring={recurring} average={average} account={account} />
+        <Repeats recurring={recurring} average={average} changed={changed} account={account} />
       </section>
       {payees.length > 0 && (
         <section aria-labelledby="places" className="mt-6">
