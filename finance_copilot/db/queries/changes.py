@@ -6,6 +6,30 @@ What a commitment is comes from insights (recurring_charges: monthly and still a
 the end of a month), who was paid from payee.payee_groups, and the month's Spent from
 insights.cash_verdict. All accounts together.
 
+Commitment findings, comparing the month with `since` (the last closed month before it, else
+the month before). "Charged" is a payment to the same payee; amounts within 1% are the same.
+
+price, a commitment of `since` whose amount was not charged in the month, when all hold:
+  - the payee has exactly one charge in the month that is not another commitment's amount;
+  - in the last three months the payee was paid in up to `since` (fewer if there are not
+    three), the old amount was charged in each and the new amount in none;
+  - a new amount that was charged before those months was once charged in three paid months
+    running (a price returning, as after a discount);
+  - the charge is within 7 days of the usual day, counted round the month's end. A new price
+    billed on a day further off is not said (accepted).
+
+new, a commitment of the month that was none in `since` and is no price change, when all hold:
+  - its first charge is after the first month its account has statements for;
+  - no charge of the payee in the month before its first charge counts against it, or one of
+    those amounts is also charged in the month (a second plan or SIP). Such an earlier charge
+    counts when it is at least half the new amount, or its amount was charged in two months
+    or more.
+
+not_paid, a commitment of `since` with no charge from the payee in the month, when both hold:
+  - the statements of the account it was last paid from cover every day from that charge to
+    the last covered day of the month;
+  - that day is more than 35 days after the charge.
+
 A closed month answers with what was kept in its summary at the close.
 """
 from __future__ import annotations
@@ -63,14 +87,15 @@ def _days_from_usual(day: str, usual: int) -> int:
 
 
 def _new_price(item: dict, history: list[sqlite3.Row], charge: sqlite3.Row, since: str) -> bool:
-    """Whether `charge` is a new price of `item`, news since the month `since`. `history` is the
-    payee's charges: the new amount was not charged up to `since` (it would have been said
-    then), the old one was charged in each of the last months paid up to then (a bill that
-    varies has no price), and this one falls near the usual day."""
+    """Whether `charge` is a new price of `item`, news since the month `since`, by the price
+    rules of the module docstring. `history` is the payee's charges."""
     then = [c for c in history if c["month"] <= since]
-    if any(_about(c, charge["charged"]) for c in then):
+    months = sorted({c["month"] for c in then})
+    paid = months[-STEADY_MONTHS:]
+    had = {c["month"] for c in then if _about(c, charge["charged"])}
+    once_steady = any(had.issuperset(months[i:i + STEADY_MONTHS]) for i in range(len(months) - STEADY_MONTHS + 1))
+    if had.intersection(paid) or (had and not once_steady):
         return False
-    paid = sorted({c["month"] for c in then})[-STEADY_MONTHS:]
     steady = {c["month"] for c in then if _about(c, item["amount"])}
     return steady.issuperset(paid) and _days_from_usual(charge["txn_date"], item["usual_day"]) <= NEAR_USUAL_DAYS
 
@@ -110,14 +135,21 @@ def _committed(conn: sqlite3.Connection, groups: PayeeGroups, month: str) -> tup
     return units, payees
 
 
+def _counts_against_new(prior: sqlite3.Row, amount: float, history: list[sqlite3.Row]) -> bool:
+    """Whether a charge of the month before says the payee was already being paid: at least
+    half the new `amount`, or an amount charged in two months or more (so not a card check)."""
+    return (
+        2 * _cents(prior["charged"]) >= _cents(amount)
+        or len({c["month"] for c in history if _about(c, prior["charged"])}) >= 2
+    )
+
+
 def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, since: str) -> list[dict]:
     before, _ = _committed(conn, groups, since)
     now, payees = _committed(conn, groups, month)
     in_month = {key: [c for c in mine if c["month"] == month] for key, mine in payees.items()}
 
-    # A price change: the old price was not charged, and the payee's one other charge of the
-    # month is at a new one (_new_price). Each charge is the new price of one unit only, the
-    # nearest.
+    # price. Each charge is the new price of one commitment only, the nearest.
     claims = []
     for index, (item, _charges) in enumerate(before):
         key = item["keys"][0]
@@ -141,11 +173,7 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
             "date": charge["txn_date"][:10],
         })
 
-    # New: not a commitment before. One that began in its account's first month has only now
-    # been seen often enough; it is not new. Nor is one whose payee was charged the month
-    # before it began (a new price, a bill that varies), unless one of those amounts is still
-    # charged beside it (a second plan or SIP). A charge under half the new amount (a card
-    # check) is not counted.
+    # new
     spans = statement_spans(conn)
     account_of = dict(conn.execute("SELECT id, account_id FROM statements").fetchall())
     known = {c["id"] for _item, charges in before for c in charges} | repriced
@@ -159,7 +187,7 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         key = item["keys"][0]
         prior = [
             c for c in payees[key]
-            if c["month"] == _month_before(first["month"]) and 2 * _cents(c["charged"]) >= _cents(item["amount"])
+            if c["month"] == _month_before(first["month"]) and _counts_against_new(c, item["amount"], payees[key])
         ]
         if prior and not any(_about(c, p["charged"]) for p in prior for c in in_month.get(key, [])):
             continue
@@ -168,8 +196,7 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
             "amount": item["amount"], "first_month": first["month"], "date": charges[-1]["txn_date"][:10],
         })
 
-    # Not paid: nothing from the payee, though its account's statements run without a hole from
-    # the last charge to well past the day the next one was due.
+    # not_paid
     start, end = month_bounds(month)
     for item, charges in before:
         key = item["keys"][0]
