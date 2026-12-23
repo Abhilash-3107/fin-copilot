@@ -667,6 +667,14 @@ test.describe('J3 the months', () => {
   test('a file opens its own transactions, for its account and month', async ({ page }) => {
     await open(page, '/statements')
     await monthButton(page, 'October').click()
+    // Below two columns, picking a month scrolls smoothly to its files, and a menu closes when
+    // the page moves under it: wait for the page to be still, as a person does before tapping.
+    await expect.poll(async () => {
+      const at = () => page.locator('#main').evaluate((main) => main.scrollTop)
+      const before = await at()
+      await page.waitForTimeout(100)
+      return (await at()) === before
+    }).toBe(true)
     await files(page, 'October 2026').filter({ hasText: 'SBI savings' }).getByRole('button', { name: /^More for / }).click()
     await page.getByRole('menuitem', { name: 'See transactions' }).click()
     await expect(page).toHaveURL(/#\/transactions/)
