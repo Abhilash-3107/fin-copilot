@@ -234,7 +234,7 @@ def load_demo_data(conn: sqlite3.Connection = Depends(get_db)):
     if non_demo:
         raise HTTPException(
             status_code=409,
-            detail="You already have real statements - demo data won't be mixed into them.",
+            detail="You already have real statements - sample data won't be mixed into them.",
         )
     return seed(conn, today())
 
