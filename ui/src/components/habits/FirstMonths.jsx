@@ -18,23 +18,24 @@ export default function FirstMonths({ months }) {
   const steps = [
     first ? { title: monthWords(first), sub: 'Added', done: true } : { title: 'First month', sub: 'Where it went' },
     { title: 'Second month', sub: 'Compare the two' },
-    { title: 'Third month', sub: 'Trends and habits' },
+    { title: 'Third month', sub: 'What changed' },
+    { title: 'Fourth month', sub: 'Habits' },
   ]
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-6">
       <Card className="flex flex-col">
-        <h2 className="font-medium text-ink">Your habits show up after three months</h2>
-        <p className="text-muted">One month tells you where the money went. Three show what is changing.</p>
-        <ol className="mb-7 mt-7 flex gap-3">
+        <h2 className="font-medium text-ink">Your habits show up after four months</h2>
+        <p className="text-muted">One month tells you where the money went. Three show what changed, and four your habits.</p>
+        <ol className="mb-7 mt-7 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {steps.map(s => (
-            <li key={s.title} className={cx('min-w-0 flex-1 border-t-[3px] pt-2', s.done ? 'border-accent text-ink' : 'border-rule text-muted')}>
+            <li key={s.title} className={cx('min-w-0 border-t-[3px] pt-2', s.done ? 'border-accent text-ink' : 'border-rule text-muted')}>
               {s.title}
               <span className="block text-sm text-muted">{s.sub}</span>
             </li>
           ))}
         </ol>
         {added.length > 0 && whole.length === 0 && (
-          <p className="mb-2 text-muted">A month counts once it is over and your statements cover all of it.</p>
+          <p className="mb-2 text-muted">A month counts once it is over and the statements of each account in it cover all of it.</p>
         )}
         <p className="mb-6 text-ink">Older statements count too, so you can add them today.</p>
         <div className="mt-auto flex flex-wrap gap-2">

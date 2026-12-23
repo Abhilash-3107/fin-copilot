@@ -18,14 +18,18 @@ import { useMediaQuery } from '../lib/useMediaQuery.js'
 
 const SPANS = [[6, '6 months'], [12, '12 months']]
 
-// Why no change is shown, when the accounts differ from one month to the next.
-function AccountsNote({ changed }) {
+// Which accounts keep a month out of the comparison, when they differ from month to month.
+function AccountsNote({ changed, compared }) {
   const since = monthWords(changed.month)
+  const has = (list, one, more) => (list.length === 1 ? one : more)
+  const { added, returned, without, missed } = changed
   return (
     <p className="text-muted">
-      Changes are not shown yet.
-      {changed.added.length > 0 && ` ${joinWords(changed.added)} ${changed.added.length === 1 ? 'was' : 'were'} added in ${since}.`}
-      {changed.without.length > 0 && ` There is no statement from ${joinWords(changed.without)} since ${since}.`}
+      {compared ? 'Some months have other accounts, so they are left out of the comparison.' : 'Changes are not shown yet.'}
+      {added.map(a => ` ${a.name} was added in ${monthWords(a.month)}.`)}
+      {returned.length > 0 && ` ${joinWords(returned)} ${has(returned, 'has', 'have')} statements again from ${since}.`}
+      {without.length > 0 && ` There is no statement from ${joinWords(without)} since ${since}.`}
+      {missed.length > 0 && ` ${joinWords(missed)} ${has(missed, 'has', 'have')} no whole month since ${since}.`}
     </p>
   )
 }
@@ -175,6 +179,7 @@ export default function MoneyMap() {
       <Habits
         recurring={data.recurring}
         average={average}
+        changed={Boolean(data.accounts_changed)}
         payees={data.frequent}
         windowWords={windowWords}
         older={older}
@@ -184,7 +189,7 @@ export default function MoneyMap() {
     )
     return (
       <>
-        {data.accounts_changed && <AccountsNote changed={data.accounts_changed} />}
+        {data.accounts_changed && <AccountsNote changed={data.accounts_changed} compared={data.compared} />}
         <Findings
           findings={data.findings}
           compared={data.compared}

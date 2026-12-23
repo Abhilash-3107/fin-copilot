@@ -320,7 +320,7 @@ test.describe('J2 Money Map before there is a year to show', () => {
   test('one whole month says what is coming and offers to add statements', async ({ page, app }) => {
     await loadLongLedger(app.api, { months: 2 })
     await open(page, '/money-map')
-    await expect(page.getByRole('heading', { name: 'Your habits show up after three months' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Your habits show up after four months' })).toBeVisible()
     await page.getByRole('link', { name: 'Add statements' }).click()
     await expect(page).toHaveURL(/#\/add$/)
   })
