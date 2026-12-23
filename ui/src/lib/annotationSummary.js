@@ -18,7 +18,7 @@ export function annotationSummary(result, devMode = false) {
     const waiting = (result.llm_failed ?? 0) + (result.low_confidence ?? 0)
     return {
       type: 'success',
-      message: `Sorted ${count(fromRules + fromHistory, 'payment')} with your rules and remembered payees, ${waiting} waiting for you`,
+      message: `Categorised ${count(fromRules + fromHistory, 'transaction')} with your rules and remembered payees, ${waiting} waiting for you`,
     }
   }
 
@@ -30,18 +30,18 @@ export function annotationSummary(result, devMode = false) {
       type: 'error',
       message:
         "Your AI model isn't answering. " +
-        `${fromRules} sorted by rules, ${fromHistory} from history, ` +
+        `${fromRules} categorised by rules, ${fromHistory} from history, ` +
         `${result.llm_annotated ?? 0} by AI, ${result.llm_failed ?? 0} left for the next run`,
     }
   }
 
   const total = fromRules + fromHistory + (result.llm_annotated ?? 0)
-  const done = `Sorted ${count(total, 'payment')}: ${fromRules} by rules, ${fromHistory} from history, ${result.llm_annotated ?? 0} by AI`
+  const done = `Categorised ${count(total, 'transaction')}: ${fromRules} by rules, ${fromHistory} from history, ${result.llm_annotated ?? 0} by AI`
   // Retrieval or the history-guided prompt dropped out mid-run: still a
   // success, but part of the run got less help from your history (much less
   // accurate), so say so.
   if (result.embed_error) {
-    return { type: 'info', message: `${done}. Matching similar payments was unavailable for part of this run.` }
+    return { type: 'info', message: `${done}. Matching similar transactions was unavailable for part of this run.` }
   }
   if (result.rag_prompted_error) {
     return { type: 'info', message: `${done}. The AI stopped using your past answers as examples part-way through.` }
@@ -68,12 +68,12 @@ function plainSummary(result, fromRulesAndHistory) {
   if (result.ai_active !== false && result.llm_error) {
     return {
       type: 'error',
-      message: `Your AI model isn't answering. ${sorted} sorted, ${result.llm_failed ?? 0} left for the next run`,
+      message: `Your AI model isn't answering. ${sorted} categorised, ${result.llm_failed ?? 0} left for the next run`,
     }
   }
   const done = waiting > 0
-    ? `Sorted ${count(sorted, 'payment')}, ${waiting} waiting for you`
-    : `Sorted ${count(sorted, 'payment')}`
+    ? `Categorised ${count(sorted, 'transaction')}, ${waiting} waiting for you`
+    : `Categorised ${count(sorted, 'transaction')}`
   if (result.ai_active !== false && (result.embed_error || result.rag_prompted_error)) {
     return { type: 'info', message: `${done}. Part of this run had less help from your earlier answers than usual.` }
   }

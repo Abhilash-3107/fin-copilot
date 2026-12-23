@@ -9,26 +9,26 @@ const base = {
 
 describe('annotationSummary without dev mode', () => {
   it('names no stage', () => {
-    expect(annotationSummary(base)).toEqual({ type: 'success', message: 'Sorted 11 payments, 1 waiting for you' })
-    expect(annotationSummary({ ...base, low_confidence: 0 }).message).toBe('Sorted 11 payments')
+    expect(annotationSummary(base)).toEqual({ type: 'success', message: 'Categorised 11 transactions, 1 waiting for you' })
+    expect(annotationSummary({ ...base, low_confidence: 0 }).message).toBe('Categorised 11 transactions')
   })
 
   it('keeps the provider problem, with no stage counts', () => {
     const s = annotationSummary({ ...base, llm_annotated: 2, llm_failed: 6, llm_error: 'HTTP 503' })
-    expect(s).toEqual({ type: 'error', message: "Your AI model isn't answering. 9 sorted, 6 left for the next run" })
+    expect(s).toEqual({ type: 'error', message: "Your AI model isn't answering. 9 categorised, 6 left for the next run" })
   })
 
   it('says part of the run had less help without naming how', () => {
     for (const extra of [{ embed_error: 'x' }, { rag_prompted_error: 'y' }]) {
       const s = annotationSummary({ ...base, low_confidence: 0, ...extra })
       expect(s.type).toBe('info')
-      expect(s.message).toBe('Sorted 11 payments. Part of this run had less help from your earlier answers than usual.')
+      expect(s.message).toBe('Categorised 11 transactions. Part of this run had less help from your earlier answers than usual.')
     }
   })
 
   it('with no model, what waits is waiting for the user', () => {
     expect(annotationSummary({ ...base, ai_active: false, llm_annotated: 0, llm_failed: 5, low_confidence: 1 }).message)
-      .toBe('Sorted 7 payments, 6 waiting for you')
+      .toBe('Categorised 7 transactions, 6 waiting for you')
   })
 
   it.each(['rule', 'rag', 'AI', 'history', 'remembered'])('never says %s', word => {
@@ -41,20 +41,20 @@ describe('annotationSummary', () => {
   it('reports a healthy run as sorted', () => {
     const s = annotationSummary(base, true)
     expect(s.type).toBe('success')
-    expect(s.message).toBe('Sorted 11 payments: 4 by rules, 3 from history, 4 by AI')
+    expect(s.message).toBe('Categorised 11 transactions: 4 by rules, 3 from history, 4 by AI')
     expect(summaryDuration(s)).toBe(5000)
   })
 
   it('says "1 payment" for one', () => {
     const s = annotationSummary({ ...base, rule_matched: 1, learned_rule_annotated: 0, rag_direct_annotated: 0, rag_prompted_annotated: 0, llm_annotated: 0 }, true)
-    expect(s.message).toBe('Sorted 1 payment: 1 by rules, 0 from history, 0 by AI')
+    expect(s.message).toBe('Categorised 1 transaction: 1 by rules, 0 from history, 0 by AI')
   })
 
   it('surfaces a provider outage instead of a clean finish, without quoting the provider', () => {
     const s = annotationSummary({ ...base, llm_annotated: 2, llm_failed: 6, llm_error: 'HTTP 503' }, true)
     expect(s.type).toBe('error')
     expect(s.message).toBe(
-      "Your AI model isn't answering. 4 sorted by rules, 3 from history, 2 by AI, 6 left for the next run"
+      "Your AI model isn't answering. 4 categorised by rules, 3 from history, 2 by AI, 6 left for the next run"
     )
     expect(s.message).not.toContain('503')
     expect(summaryDuration(s)).toBe(9000)
@@ -64,7 +64,7 @@ describe('annotationSummary', () => {
     const s = annotationSummary({ ...base, embed_error: 'ReadTimeout: hung' }, true)
     expect(s.type).toBe('info')
     expect(s.message).toBe(
-      'Sorted 11 payments: 4 by rules, 3 from history, 4 by AI. Matching similar payments was unavailable for part of this run.'
+      'Categorised 11 transactions: 4 by rules, 3 from history, 4 by AI. Matching similar transactions was unavailable for part of this run.'
     )
     expect(s.message).not.toContain('ReadTimeout')
   })
@@ -79,7 +79,7 @@ describe('annotationSummary', () => {
   it('treats no-AI as the normal state, not an error', () => {
     const s = annotationSummary({ ...base, ai_active: false, llm_failed: 5 }, true)
     expect(s.type).toBe('success')
-    expect(s.message).toBe('Sorted 7 payments with your rules and remembered payees, 6 waiting for you')
+    expect(s.message).toBe('Categorised 7 transactions with your rules and remembered payees, 6 waiting for you')
   })
 })
 
