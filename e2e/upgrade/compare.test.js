@@ -194,7 +194,7 @@ function upgrade(before) {
   for (const month of Object.values(m)) {
     month.keptHeadline = month.kept
     month.committedEachMonth = month.recurringHeader
-    month.breakdownExtras = [{ key: 'transfers', label: 'Transfers and cash', total: 100, count: 1 }]
+    month.breakdownExtras = [{ key: 'transfers', label: 'Transfers and cash', total: 100, count: 1, guess: 0 }]
   }
   // Money in that is not sorted yet used to be counted as refunds and paybacks: the ledger has 750 of it in
   // October and 85,450 in November, and every month has the new figure.
@@ -906,7 +906,7 @@ function ledgerOfStatements() {
   }
   const figure = (over) => ({
     in: 2000, out: 1000, invested: 500, kept: 500, keptHeadline: 500, otherIn: 0, unsortedIn: 0, comparison: null, comparisonNote: [], whatChanged: [],
-    breakdown: [{ category: 'Food & Dining', net: 900 }], breakdownExtras: [{ key: 'transfers', label: 'Transfers and cash', total: 100, count: 1 }],
+    breakdown: [{ category: 'Food & Dining', net: 900 }], breakdownExtras: [{ key: 'transfers', label: 'Transfers and cash', total: 100, count: 1, guess: 0 }],
     recurringHeader: 0, committedEachMonth: 0, recurring: [], unexplained: { count: 0, total: 0 },
     topPayees: [{ name: 'Zomato', total: 900, count: 3 }, { name: 'Rent', total: 100, count: 1 }],
     pace: { days: 31, through: 3, current: [0, 400, 1000], previous: null }, keptTrend: { '2026-10': 500, '2026-11': 500 }, ...over,
@@ -999,8 +999,10 @@ const topPayeeProblems = (damage, { start = eight } = {}) => {
   return compareSnapshots(before, after, releaseFile, { planted: { ids: { person: 'p1' }, typedMerchant: null }, ledger: 'sample' }).problems.filter((p) => /topPayees|top payee/.test(p))
 }
 
-test('the ninth and tenth top payees of a full list of eight are declared, and cause no problem', () => {
-  assert.deepEqual(topPayeeProblems((rows) => rows.push({ name: 'Ninth', total: 100, count: 1 }, { name: 'Tenth', total: 100, count: 1 })), [])
+test('a ninth and tenth top payee of a full list of eight break no rule, and still have to be listed row by row', () => {
+  const problems = topPayeeProblems((rows) => rows.push({ name: 'Ninth', total: 100, count: 1 }, { name: 'Tenth', total: 100, count: 1 }))
+  assert.equal(problems.length, 2, problems.join('\n'))
+  assert.ok(problems.every((p) => /^unexpected derived change: months\.2026-10\.topPayees\[(Ninth|Tenth)\]: added/.test(p)), problems.join('\n'))
 })
 
 test('a payee added to a list that was not full fails the comparison', () => {
@@ -1083,11 +1085,38 @@ test('a row the list does not name that turns into a best guess fails the compar
   assert.ok(declared(before, after).some((p) => /unexpected stored change: transactions\[T1\]\.guess: added true/.test(p)))
 })
 
-test('a count of best guesses under the categories that is not the declared one fails the comparison', () => {
+test('a best guess part under the categories that is not the declared one fails the comparison', () => {
   const before = ledgerOfStatements()
   const after = structuredClone(before)
+  delete before.figures.months['2026-10'].breakdownExtras[0].guess
   after.figures.months['2026-10'].breakdownExtras[0].guess = 1
   assert.ok(declared(before, after).some((p) => /unexpected derived change: months\.2026-10\.breakdownExtras\[0\]\.guess: added 1/.test(p)))
+})
+
+for (const [name, damage, message] of [
+  ['a row under the categories loses its best guess part', (a) => { delete a.figures.months['2026-10'].breakdownExtras[0].guess }, /the row "Transfers and cash" of where it went has undefined/],
+  ['where it went changes its order', (a) => { a.figures.months['2026-10'].breakdown.reverse() }, /the rows of breakdown are in another order/],
+  ["a payment's tags change their order", (a) => { a.facts.transactions[0].tags.reverse() }, /payment T1's tags are in another order/],
+]) {
+  test(`on the new shape, ${name}: the comparison fails`, () => {
+    const before = ledgerOfStatements()
+    before.figures.months['2026-10'].breakdown.push({ category: 'Shopping', net: 100 })
+    before.facts.transactions[0].tags = ['gift', 'work']
+    const after = structuredClone(before)
+    damage(after)
+    const problems = compareStatements(before, after)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}
+
+test('a payee the bank line names may join a short list of top payees only as what its lines add up to', () => {
+  const before = ledgerOfStatements()
+  before.facts.transactions.push(txn('T9', { raw_description: 'POS/EXAMPLE BOOKSTORE', counterparty_key: null, amount: 250 }))
+  const after = structuredClone(before)
+  after.figures.months['2026-10'].topPayees.push({ name: 'EXAMPLE BOOKSTORE', total: 250, count: 1 })
+  assert.ok(!compareStatements(before, after).some((p) => /top payees/.test(p)))
+  after.figures.months['2026-10'].topPayees.at(-1).total = 260
+  assert.ok(compareStatements(before, after).some((p) => /EXAMPLE BOOKSTORE added to a list of 2 top payees/.test(p)))
 })
 
 for (const [name, damage, message] of [
