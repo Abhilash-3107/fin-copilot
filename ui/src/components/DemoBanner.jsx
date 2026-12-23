@@ -16,8 +16,10 @@ export default function DemoBanner() {
   if (hosted) {
     return (
       <div className={strip}>
-        <Sparkles size={14} aria-hidden="true" className="shrink-0 text-muted" />
-        <span>Sample data. You can't add your own statements to this demo.</span>
+        <span className="flex items-start gap-2">
+          <Sparkles size={14} aria-hidden="true" className="mt-[3px] shrink-0 text-muted" />
+          <span>Sample data. You can't add your own statements to this demo.</span>
+        </span>
         <Button
           as="a"
           size="sm"
@@ -33,8 +35,10 @@ export default function DemoBanner() {
   if (!removable) return null
   return (
     <div className={strip}>
-      <Sparkles size={14} aria-hidden="true" className="shrink-0 text-muted" />
-      <span>{mixed ? 'Sample data is mixed in with your statements.' : "You're looking at sample data."}</span>
+      <span className="flex items-start gap-2">
+        <Sparkles size={14} aria-hidden="true" className="mt-[3px] shrink-0 text-muted" />
+        <span>{mixed ? 'Sample data is mixed in with your statements.' : "You're looking at sample data."}</span>
+      </span>
       <RemoveSampleData className="inline-flex h-9 shrink-0 items-center rounded-control bg-raised px-3 text-sm font-medium text-ink transition-colors duration-base hover:bg-hover disabled:cursor-not-allowed disabled:text-muted pointer-coarse:min-h-11" />
     </div>
   )

@@ -879,18 +879,18 @@ export default function Transactions() {
         <div ref={periodBox} className="max-sm:min-w-32 max-sm:flex-1">
           <PeriodPicker className="w-36 max-sm:w-full" />
         </div>
+        <Button className="max-sm:flex-1" aria-haspopup="dialog" onClick={() => setSheetOpen(true)}>
+          Filter{sheetFilters > 0 ? `, ${sheetFilters}` : ''}
+        </Button>
         {(guessCount > 0 || guessOnly) && (
           <Button
             aria-pressed={guessOnly}
             onClick={() => setGuessOnly(v => !v)}
-            className="max-sm:flex-1 aria-pressed:border-accent aria-pressed:text-accent"
+            className="aria-pressed:border-accent aria-pressed:text-accent"
           >
             Best guesses, {guessCount}
           </Button>
         )}
-        <Button className="max-sm:flex-1" aria-haspopup="dialog" onClick={() => setSheetOpen(true)}>
-          Filter{sheetFilters > 0 ? `, ${sheetFilters}` : ''}
-        </Button>
         {facetsError && (
           <InlineError what="the filter options" error={facetsError} onRetry={loadFacets} compact />
         )}
