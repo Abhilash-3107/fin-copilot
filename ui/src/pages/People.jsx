@@ -28,7 +28,7 @@ const RELATIONSHIP_LABELS = { self: 'You (your other account)' }
 
 // People and its Groups view are one page: links with routes, so the view is in the address.
 function ViewSwitch() {
-  const link = ({ isActive }) => `rounded-control px-3 py-1.5 text-sm ${isActive ? 'bg-active font-medium text-ink' : 'text-muted hover:bg-hover'}`
+  const link = ({ isActive }) => `inline-flex items-center rounded-control px-3 py-1.5 text-sm pointer-coarse:min-h-11 ${isActive ? 'bg-active font-medium text-ink' : 'text-muted hover:bg-hover'}`
   return (
     <nav aria-label="People views" className="mb-4 flex gap-1">
       <NavLink to="/people" end className={link}>People</NavLink>
@@ -60,8 +60,9 @@ export default function People({ view = 'people' }) {
 }
 
 // What finds this person in statements. Saved on leaving the field or on Enter; Escape puts
-// the saved text back.
-function MatchField({ person, onSave }) {
+// the saved text back. Inside a dialog the dialog takes Escape first, so it asks through
+// `revertRef`, which answers whether there was something to put back.
+function MatchField({ person, onSave, revertRef }) {
   const [draft, setDraft] = useState(person.upi ?? '')
   useEffect(() => { setDraft(person.upi ?? '') }, [person.upi])
   const cancelled = useRef(false)
@@ -69,31 +70,40 @@ function MatchField({ person, onSave }) {
     if (cancelled.current) { cancelled.current = false; return }
     if ((draft.trim() || null) !== (person.upi ?? null)) onSave(draft.trim() || null)
   }
+  const input = useRef(null)
+  function revert(at) {
+    if (at !== input.current || draft === (person.upi ?? '')) return false
+    cancelled.current = true
+    setDraft(person.upi ?? '')
+    at.blur()
+    return true
+  }
+  if (revertRef) revertRef.current = revert
   return (
     <Field label="Statement match" hint="The text that finds them in your statements">
       <Input
+        ref={input}
         value={draft}
         onChange={e => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
-          if (e.key === 'Escape' && draft !== (person.upi ?? '')) {
+          if (e.key === 'Escape' && revert(e.currentTarget)) {
             e.preventDefault()
             e.stopPropagation()
-            cancelled.current = true
-            setDraft(person.upi ?? '')
-            e.currentTarget.blur()
           }
         }}
         aria-label={`Statement match for ${person.name}`}
-        placeholder="UPI id or name as it appears"
+        placeholder="Name or payment ID as it appears"
       />
     </Field>
   )
 }
 
-// One person: the balance, the groups it is made of, the all-time totals and their settings.
-function PersonDetail({ person, onPayments, onMatch, onRelationship, onDelete, onLeave }) {
+// One person: the balance and the groups it is made of, the all-time totals, and below them,
+// closed until asked for, how they are matched and what they are to you.
+function PersonDetail({ person, onPayments, onMatch, onRelationship, onDelete, onLeave, revertRef }) {
+  const [settings, setSettings] = useState(false)
   const stats = person.stats ?? {}
   const parts = person.balance_by_group ?? []
   const matched = stats.matched ?? 0
@@ -121,28 +131,35 @@ function PersonDetail({ person, onPayments, onMatch, onRelationship, onDelete, o
         <>
           <p className="text-sm text-muted">
             Sent <Amount value={stats.sent ?? 0} decimals={0} /> and received <Amount value={stats.received ?? 0} decimals={0} /> across{' '}
-            {count(matched, 'transaction')} in your statements, all time. Context only: the balance counts just the transactions you put in groups.
+            {count(matched, 'transaction')} in your statements, all time.
           </p>
           {matched > 0 && (
             <Button onClick={() => onPayments(person)}>View {count(matched, 'transaction')}</Button>
           )}
-          <div className="space-y-3 border-t border-rule pt-4">
-            <MatchField key={person.id} person={person} onSave={val => onMatch(person, val)} />
-            <Field label="Relationship">
-              <Select
-                value={person.relationship ?? ''}
-                onChange={e => onRelationship(person, e.target.value)}
-                aria-label={`Relationship for ${person.name}`}
-                className="capitalize"
-              >
-                <option value="">- none</option>
-                {/* The API takes any text, so a value outside the curated list still shows. */}
-                {[...(person.relationship && !RELATIONSHIPS.includes(person.relationship) ? [person.relationship] : []), ...RELATIONSHIPS].map(r => (
-                  <option key={r} value={r} className="capitalize">{RELATIONSHIP_LABELS[r] ?? r}</option>
-                ))}
-              </Select>
-            </Field>
-            <Button variant="ghost" icon={Trash2} aria-label={`Delete ${person.name}`} onClick={() => onDelete(person)}>Delete person</Button>
+          <div className="border-t border-rule pt-3">
+            <Button variant="ghost" className="-ml-3" aria-expanded={settings} onClick={() => setSettings(o => !o)}>
+              Matching and relationship
+            </Button>
+            {settings && (
+              <div className="mt-2 space-y-3">
+                <MatchField person={person} onSave={val => onMatch(person, val)} revertRef={revertRef} />
+                <Field label="Relationship">
+                  <Select
+                    value={person.relationship ?? ''}
+                    onChange={e => onRelationship(person, e.target.value)}
+                    aria-label={`Relationship for ${person.name}`}
+                    className="capitalize"
+                  >
+                    <option value="">- none</option>
+                    {/* The API takes any text, so a value outside the curated list still shows. */}
+                    {[...(person.relationship && !RELATIONSHIPS.includes(person.relationship) ? [person.relationship] : []), ...RELATIONSHIPS].map(r => (
+                      <option key={r} value={r} className="capitalize">{RELATIONSHIP_LABELS[r] ?? r}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Button variant="ghost" className="-ml-3" icon={Trash2} aria-label={`Delete ${person.name}`} onClick={() => onDelete(person)}>Delete person</Button>
+              </div>
+            )}
           </div>
         </>
       )}
@@ -215,15 +232,43 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     }
   }
 
+  // Where focus goes once a deleted person has left the list, and the field Escape may revert.
+  const focusAfterDelete = useRef(null)
+  const searchRef = useRef(null)
+  const revertMatch = useRef(null)
+
+  useEffect(() => {
+    const target = focusAfterDelete.current
+    if (!target || people.some(p => p.id === target.gone)) return
+    focusAfterDelete.current = null
+    const next = [...document.querySelectorAll('[data-person]')].find(el => el.dataset.person === target.next)
+    ;(next ?? searchRef.current)?.focus()
+  })
+
+  // Escape in a field of the person's dialog leaves the field, putting back what was typed
+  // over; the next one closes the dialog.
+  function dismissPerson() {
+    const at = document.activeElement
+    if (at instanceof HTMLElement && at.matches('input, select') && at.closest('dialog')) {
+      if (!revertMatch.current?.(at)) at.blur()
+      return
+    }
+    setChosenId(null)
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return
     try {
       await api.delete(`/people/${deleteTarget.id}`)
+      const at = shown.findIndex(p => p.id === deleteTarget.id)
+      const next = (shown[at + 1] ?? shown[at - 1])?.id
+      focusAfterDelete.current = { gone: deleteTarget.id, next }
       // Their name stays on the group payments they were tagged on, so the list is asked again.
       reload()
       toast(`Deleted "${deleteTarget.name}"`, 'info')
       setDeleteTarget(null)
-      setChosenId(null)
+      // Beside the list the neighbour is shown; over it, the dialog just closes.
+      setChosenId(wide ? next ?? null : null)
     } catch (e) {
       toast(couldnt('delete', e), 'error')
     }
@@ -262,6 +307,8 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
 
   const detail = person && (
     <PersonDetail
+      key={person.id}
+      revertRef={revertMatch}
       person={person}
       onPayments={p => { setChosenId(null); viewTransactions(p) }}
       onMatch={commitMatch}
@@ -286,6 +333,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
           </div>
           <p className="mb-3 text-sm text-muted">Balances count the transactions you put in groups, all time.</p>
           <SearchInput
+            ref={searchRef}
             value={search}
             onChange={e => setSearch(e.target.value)}
             onClear={() => setSearch('')}
@@ -298,6 +346,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
               <li key={p.id} className="border-b border-rule">
                 <button
                   type="button"
+                  data-person={p.id}
                   aria-label={`Open ${p.name}`}
                   aria-describedby={`balance-${p.id}`}
                   aria-pressed={wide ? p.id === person?.id : undefined}
@@ -320,7 +369,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
             <div className="mt-2 max-w-prose space-y-2">
               <p>Balance is what they owe you minus what you owe them, from the transactions you put in groups. It is the same figure on every group card, where each group shows its part. Settled means nothing is owed either way.</p>
               <p>Sent and received are all the money that moved between you and this person across every transaction in your statements that matches them, group or not. They are context, not a balance.</p>
-              <p>Statement match is the text that finds this person in your bank statements, such as their UPI id or their name as it appears there.</p>
+              <p>Statement match is the text that finds this person in your bank statements, such as their name or a payment ID as it appears there.</p>
               <p>Family relationships (dad, mom, sister…) file a person's transfers under Transfers › Family. You (your other account) files them as Self Transfers. Others are Peer Transfers.</p>
             </div>
           </details>
@@ -335,21 +384,27 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     )
   }
 
+  // Closed, the add dialog keeps what was typed and forgets the refusal.
+  function closeAdd() {
+    setCreateError('')
+    onCloseAdd()
+  }
+
   return (
     <>
       {body}
 
-      <Dialog open={!wide && !!person} title={person?.name ?? ''} onClose={() => setChosenId(null)} size="lg">
+      <Dialog open={!wide && !!person} title={person?.name ?? ''} onClose={dismissPerson} size="lg">
         {detail}
       </Dialog>
 
       <Dialog
         open={addOpen}
         title="Add a person"
-        onClose={onCloseAdd}
+        onClose={closeAdd}
         footer={(
           <>
-            <Button onClick={onCloseAdd}>Cancel</Button>
+            <Button onClick={closeAdd}>Cancel</Button>
             <Button type="submit" form="add-person" variant="primary" icon={Plus} loading={creating} disabled={!newName.trim()}>
               {creating ? 'Adding…' : 'Add person'}
             </Button>
@@ -362,14 +417,14 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
               data-autofocus
               value={newName}
               onChange={e => { setNewName(e.target.value); setCreateError('') }}
-              placeholder="e.g. Karabi"
+              placeholder="e.g. Sam"
             />
           </Field>
-          <Field label="Statement match" hint="To help find their payments">
+          <Field label="Statement match" hint="To help find their transactions">
             <Input
               value={newUpi}
               onChange={e => { setNewUpi(e.target.value); setCreateError('') }}
-              placeholder="UPI id or name as it appears"
+              placeholder="Name or payment ID as it appears"
             />
           </Field>
           <Field label="Relationship">

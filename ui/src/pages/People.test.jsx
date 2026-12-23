@@ -22,6 +22,7 @@ function setWide(wide) {
 }
 const open = async name => fireEvent.click(await screen.findByRole('button', { name: `Open ${name}` }))
 const detailOf = name => screen.getByRole('dialog', { name })
+const openMatching = () => fireEvent.click(screen.getByRole('button', { name: 'Matching and relationship' }))
 
 function renderPeople(path = '/people') {
   return render(
@@ -54,11 +55,13 @@ describe('People', () => {
       PEOPLE[0],
       { ...PEOPLE[1] },
       { ...PEOPLE[0], id: 'p3', name: 'Ravi', balance: -300, balance_by_group: [] },
+      { ...PEOPLE[0], id: 'p4', name: 'Sam', balance: -120, balance_by_group: [] },
     ])
     renderPeople()
     const list = await screen.findByRole('list', { name: 'People' })
     expect(screen.getByRole('heading', { name: 'You are owed' }).parentElement).toHaveTextContent('₹440')
-    expect(screen.getByRole('heading', { name: 'You owe' }).parentElement).toHaveTextContent('₹300')
+    // What you owe two people, added up and written as a figure without a sign.
+    expect(screen.getByRole('heading', { name: 'You owe' }).parentElement.textContent).toBe('You owe₹420')
     const [karabi, nomatch, ravi] = within(list).getAllByRole('listitem')
     expect(karabi).toHaveTextContent('owes you ₹440')
     expect(karabi).toHaveTextContent('Coorg stay')
@@ -99,6 +102,10 @@ describe('People', () => {
     expect(within(dialog).getByRole('link', { name: 'Coorg stay' })).toHaveAttribute('href', '/people/groups?group=g1')
     expect(within(dialog).getByText(/^owes you/)).toHaveTextContent('owes you ₹440')
     expect(dialog).toHaveTextContent('Sent ₹500 and received ₹200 across 3 transactions in your statements, all time.')
+    expect(dialog).not.toHaveTextContent(/balance counts/i)
+    // Matching and relationship wait below until asked for.
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'View 3 transactions' })).toBeInTheDocument()
   })
 
@@ -151,8 +158,11 @@ describe('People', () => {
       { id: 'p6', name: 'Zoya', upi: 'zoya', relationship: 'cousin', balance: 0, balance_by_group: [], stats: { matched: 1, sent: 100, received: 0 } },
     ])
     renderPeople()
-    expect(await screen.findByRole('combobox', { name: 'Relationship for Amit' })).toHaveValue('landlord')
+    await screen.findByRole('region', { name: 'Amit' })
+    openMatching()
+    expect(screen.getByRole('combobox', { name: 'Relationship for Amit' })).toHaveValue('landlord')
     await open('Zoya')
+    openMatching()
     expect(screen.getByRole('combobox', { name: 'Relationship for Zoya' })).toHaveValue('cousin')
   })
 
@@ -160,7 +170,9 @@ describe('People', () => {
     setWide(true)
     mockApi.patch.mockResolvedValue({ ...PEOPLE[0], upi: 'karabi.b' })
     renderPeople()
-    const box = await screen.findByRole('textbox', { name: 'Statement match for Karabi' })
+    await screen.findByRole('region', { name: 'Karabi' })
+    openMatching()
+    const box = screen.getByRole('textbox', { name: 'Statement match for Karabi' })
     box.focus()
     fireEvent.change(box, { target: { value: 'karabi.b' } })
     fireEvent.keyDown(box, { key: 'Enter' })
@@ -172,7 +184,9 @@ describe('People', () => {
   it('Escape puts the saved match back and saves nothing', async () => {
     setWide(true)
     renderPeople()
-    const box = await screen.findByRole('textbox', { name: 'Statement match for Karabi' })
+    await screen.findByRole('region', { name: 'Karabi' })
+    openMatching()
+    const box = screen.getByRole('textbox', { name: 'Statement match for Karabi' })
     box.focus()
     fireEvent.change(box, { target: { value: 'typo' } })
     fireEvent.keyDown(box, { key: 'Escape' })
@@ -184,7 +198,9 @@ describe('People', () => {
     setWide(true)
     mockApi.patch.mockResolvedValue({ ...PEOPLE[0], relationship: 'friend' })
     renderPeople()
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Relationship for Karabi' }), { target: { value: 'friend' } })
+    await screen.findByRole('region', { name: 'Karabi' })
+    openMatching()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Relationship for Karabi' }), { target: { value: 'friend' } })
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalledWith('/people/p1', { relationship: 'friend' }))
   })
 
@@ -224,10 +240,77 @@ describe('People', () => {
     mockApi.delete.mockResolvedValue(null)
     renderPeople()
     await open('Karabi')
+    openMatching()
     fireEvent.click(screen.getByRole('button', { name: 'Delete Karabi' }))
     const confirm = screen.getByRole('dialog', { name: 'Delete person?' })
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/people/p1'))
+  })
+
+  it('names no payment system where it asks how to find someone', async () => {
+    setWide(true)
+    renderPeople()
+    await screen.findByRole('region', { name: 'Karabi' })
+    openMatching()
+    fireEvent.click(screen.getByRole('button', { name: /Add person/i }))
+    expect(document.body.innerHTML).not.toMatch(/UPI|their payments/)
+  })
+
+  it.each([
+    ['Karabi', 'NoMatch'],
+    ['NoMatch', 'Karabi'],
+  ])('puts focus on the neighbouring row once %s is deleted', async (gone, next) => {
+    setWide(true)
+    let left = PEOPLE
+    mockApi.get.mockImplementation(() => Promise.resolve(left))
+    mockApi.delete.mockImplementation(() => { left = PEOPLE.filter(p => p.name !== gone); return Promise.resolve(null) })
+    renderPeople()
+    await open(gone)
+    openMatching()
+    fireEvent.click(screen.getByRole('button', { name: `Delete ${gone}` }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete person?' })).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: `Open ${next}` })).toHaveFocus())
+    expect(screen.getByRole('region', { name: next })).toBeInTheDocument()
+  })
+
+  it('puts focus on the search box when the last person is deleted from a narrow window', async () => {
+    let left = [PEOPLE[0], { ...PEOPLE[1], id: 'tag:x', name: 'Tag', tag_only: true }]
+    mockApi.get.mockImplementation(() => Promise.resolve(left))
+    mockApi.delete.mockImplementation(() => { left = [left[1]]; return Promise.resolve(null) })
+    renderPeople()
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search people' }), { target: { value: 'karabi' } })
+    await open('Karabi')
+    openMatching()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Karabi' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete person?' })).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Search people' })).toHaveFocus())
+  })
+
+  it('keeps the person open when Escape is pressed in the statement match, below 1024px', async () => {
+    renderPeople()
+    await open('Karabi')
+    openMatching()
+    const box = screen.getByRole('textbox', { name: 'Statement match for Karabi' })
+    box.focus()
+    fireEvent.change(box, { target: { value: 'typo' } })
+    fireEvent.keyDown(box, { key: 'Escape' })
+    expect(detailOf('Karabi')).toBeInTheDocument()
+    expect(box).toHaveValue('karabi')
+    expect(mockApi.patch).not.toHaveBeenCalled()
+    // An untouched field is left first, and the next press closes the person.
+    box.focus()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    expect(detailOf('Karabi')).toBeInTheDocument()
+    expect(box).not.toHaveFocus()
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Karabi' })).not.toBeInTheDocument()
+  })
+
+  it('has People and Groups links of touch height', async () => {
+    renderPeople()
+    const nav = await screen.findByRole('navigation', { name: 'People views' })
+    for (const link of within(nav).getAllByRole('link')) expect(link).toHaveClass('pointer-coarse:min-h-11')
+    await screen.findByText('Karabi')
   })
 
   it('counts people with the right plural', async () => {
@@ -274,13 +357,28 @@ describe('People duplicates', () => {
     await screen.findByText('Karabi')
     fireEvent.click(screen.getByRole('button', { name: /Add person/i }))
     const dialog = screen.getByRole('dialog', { name: 'Add a person' })
-    fireEvent.change(within(dialog).getByPlaceholderText('e.g. Karabi'), { target: { value: 'Karabi' } })
-    fireEvent.change(within(dialog).getByPlaceholderText(/UPI id or name/), { target: { value: 'karabi' } })
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g. Sam'), { target: { value: 'Karabi' } })
+    fireEvent.change(within(dialog).getByPlaceholderText(/payment ID/), { target: { value: 'karabi' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add person' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('You already have Karabi with the match "karabi".')
     expect(screen.getByRole('dialog', { name: 'Add a person' })).toBeInTheDocument()
     // Typing again clears the message.
-    fireEvent.change(within(dialog).getByPlaceholderText('e.g. Karabi'), { target: { value: 'Karabi B' } })
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g. Sam'), { target: { value: 'Karabi B' } })
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not show the old refusal when the dialog is opened again', async () => {
+    mockApi.get.mockResolvedValue(PEOPLE)
+    mockApi.post.mockRejectedValue(Object.assign(new Error('You already have Karabi.'), { status: 409 }))
+    renderPeople()
+    await screen.findByText('Karabi')
+    fireEvent.click(screen.getByRole('button', { name: /Add person/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Add a person' })
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g. Sam'), { target: { value: 'Karabi' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add person' }))
+    await within(dialog).findByRole('alert')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: /Add person/i }))
+    expect(within(screen.getByRole('dialog', { name: 'Add a person' })).queryByRole('alert')).not.toBeInTheDocument()
   })
 })
