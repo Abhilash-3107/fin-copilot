@@ -170,7 +170,7 @@ function Payees({ payees, month, account }) {
         <li key={p.keys.join('|') || p.name}>
           <Link to={txnFilterPath({ payeeKeys: p.keys, month, account })} state={{ payeeName: p.name }} className={LINK} data-row="payee">
             <Named figure={<Money value={p.total} className="text-ink" />}>
-              <span className="block w-0 min-w-full truncate text-ink">{p.name}</span>
+              <span className="block w-0 min-w-full truncate text-ink" title={p.name}>{p.name}</span>
               <span className="block text-sm text-muted">{count(p.count, 'payment')}</span>
             </Named>
             <Opens />
@@ -213,7 +213,7 @@ function Repeating({ figures, month, account }) {
           <li key={r.name}>
             <Link to={txnFilterPath({ payeeKeys: r.keys, month, account })} state={{ payeeName: r.name }} className={LINK} data-row="commitment">
               <Named figure={<Money value={r.amount} className="text-ink" />}>
-                <span className="block w-0 min-w-full truncate text-ink">{r.name}</span>
+                <span className="block w-0 min-w-full truncate text-ink" title={r.name}>{r.name}</span>
                 <span className="block text-sm text-muted">{commitmentStatus(r, { over, month }).text}</span>
               </Named>
               <Opens />

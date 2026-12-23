@@ -291,6 +291,12 @@ describe('Money Map with trends', () => {
     expect(region('Where you go most')).toHaveTextContent('Noodle House12 times')
   })
 
+  it('keeps a name that may be cut whole in its title', async () => {
+    renderPage()
+    const repeats = await screen.findByRole('region', { name: 'Repeats every month' })
+    expect(within(repeats).getByTitle(HABITS.recurring[0].name)).toHaveTextContent(HABITS.recurring[0].name)
+  })
+
   it('keeps every number to itself with amounts hidden', async () => {
     localStorage.setItem('fc_privacy_hidden', '1')
     renderPage()
