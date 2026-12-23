@@ -6,7 +6,7 @@ import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { usePeriod, ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
-import PeriodPicker from '../components/PeriodPicker.jsx'
+import MonthPicker, { MonthSteps } from '../components/MonthPicker.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import Amount from '../components/Amount.jsx'
@@ -190,9 +190,12 @@ export default function Month() {
   const closedOn = state.data?.closed_at ? closedDay(state.data.closed_at) : null
   const learned = state.data?.summary?.learned
 
+  // The month chosen here is the one Transactions opens on.
+  const pickMonth = next => { setMonth(next); pick(next) }
+  const months = data?.months ?? [month]
   const title = month ? (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {name}
+      <MonthPicker month={month} months={months} onPick={pickMonth} />
       {closed && <Pill tone="accent" icon={Lock}>Closed{closedOn ? ` ${closedOn}` : ''}</Pill>}
     </span>
   ) : 'This month'
@@ -246,7 +249,7 @@ export default function Month() {
         className="max-nav:mb-3"
         actions={month && (
           <>
-            <PeriodPicker className="w-40" allowAll={false} shown={data?.month} months={data?.months} onPick={pick} />
+            <MonthSteps month={month} months={months} onPick={pickMonth} />
             {closed && <Button as={Link} to={`/month/${month}/summary`}>Summary</Button>}
             {!due && <Button as={Link} to="/add">Add statement</Button>}
             {closed && <ActionMenu label={`Actions for ${name}`} items={[{ label: `Reopen ${name}`, onSelect: () => setConfirm('reopen') }]} />}

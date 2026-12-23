@@ -13,6 +13,7 @@ Run it on a copy of your ledger for a few days before 0.6.0.
   The menu is This month, Transactions, Statements, Money Map, People and Settings, down the side on a wide window and along the bottom on a narrow one, where More opens the rest.
   Old links and bookmarks still arrive in the right place.
 - This month is a short summary: Came in, Spent, Saved and Left, then the one thing worth doing next.
+  Its title is the month: click it to choose another from a calendar of the year, or step back and on with the arrows.
 - Adding a statement has its own screen, in three steps, and you watch each transaction get its category.
   Chosen files are sent wherever you go in the meantime.
 - Check asks about one payee at a time when there is a lot, and one card at a time when there is little.
