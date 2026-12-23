@@ -6,7 +6,7 @@ import { Card, Section } from '../ui'
 import { cx } from '../ui/cx.js'
 import { txnFilterPath } from '../../lib/txnLink.js'
 import { monthName } from '../../lib/months.js'
-import Opens from './Opens.jsx'
+import Opens, { Named } from './Opens.jsx'
 import { ALL_TIME } from '../../contexts/PeriodContext.jsx'
 import { categoryLabel, changeKind, comparedWords, monthValue, spanWords } from './words.js'
 
@@ -43,14 +43,16 @@ const UNDER = 'col-span-2 col-start-2 row-start-2'
 
 // Every kind of spending. With three or more months to compare: its line, its average and
 // what changed. With two: the two months side by side.
-export function Categories({ categories, months, compared, average, chosen, onChoose }) {
+export function Categories({ categories, months, compared, average, only, chosen, onChoose }) {
   const at = key => months.find(m => m.month === key)
   const two = compared?.recent.length === 1 && compared.earlier.length === 1 ? [at(compared.earlier[0]), at(compared.recent[0])] : null
   const pair = two?.every(Boolean) ? two : null
   const lined = !pair && compared ? [...compared.earlier, ...compared.recent].map(at).filter(Boolean) : []
   const about = pair
     ? `${spanWords([pair[0]])} and ${spanWords([pair[1]])} side by side`
-    : [average && 'Average month', compared && comparedWords(compared)].filter(Boolean).join(', and ')
+    : only
+      ? `In ${spanWords([only])}`
+      : [average && 'Average month', compared && comparedWords(compared)].filter(Boolean).join(', and ')
   return (
     <Section title="Categories" className="@container">
       {about && <p className="-mt-2 mb-3 text-sm text-muted">{about}</p>}
@@ -88,7 +90,7 @@ export function Categories({ categories, months, compared, average, chosen, onCh
                 ) : (
                   <>
                     <span className="hidden @min-[36rem]:block"><Spark values={lined.map(m => monthValue(m, c.key))} /></span>
-                    <span className="text-right">{c.average != null && <Money value={c.average} />}</span>
+                    <span className="text-right">{(only || c.average != null) && <Money value={only ? monthValue(only, c.key) : c.average} />}</span>
                   </>
                 )}{' '}
                 <span className={cx('text-sm', kind === 'changed' ? 'text-ink' : 'text-muted', UNDER, pair
@@ -97,7 +99,7 @@ export function Categories({ categories, months, compared, average, chosen, onCh
                 >
                   {kind && <Change kind={kind} amount={difference} />}
                 </span>
-                <span className={cx('col-start-4 row-start-1', pair ? '@min-[34rem]:col-start-auto' : '@min-[28rem]:col-start-auto')}><Opens /></span>
+                <span className="col-start-[-2] row-start-1"><Opens /></span>
               </button>
             </li>
           )
@@ -116,11 +118,10 @@ function Repeats({ recurring, average, account }) {
   const row = r => (
     <li key={r.name}>
       <Link to={txnFilterPath({ payeeKeys: r.keys, month: ALL_TIME, account })} state={{ payeeName: r.name }} className={cx(ROW, 'hover:bg-hover')} data-row="repeat">
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-ink">{r.name}</span>
-          <span className="block text-sm text-muted"><Money value={r.amount * 12} /> a year</span>
-        </span>
-        <Amount value={r.amount} className="text-ink" />
+        <Named figure={<Money value={r.amount} className="text-ink" />}>
+          <span className="block w-0 min-w-full truncate text-ink">{r.name}</span>
+          <span className="block text-sm whitespace-nowrap text-muted"><Money value={r.amount * 12} /> a year</span>
+        </Named>
         <Opens />
       </Link>
     </li>
@@ -159,11 +160,10 @@ function Frequent({ payees, windowWords, older, account }) {
         {payees.slice(0, 5).map(p => (
           <li key={p.keys.join('|') || p.label}>
             <Link to={txnFilterPath({ payeeKeys: p.keys, month: ALL_TIME, account })} state={{ payeeName: p.label }} className={cx(ROW, 'hover:bg-hover')} data-row="frequent">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-ink">{p.label}</span>
+              <Named figure={<Money value={p.total} className="text-ink" />}>
+                <span className="block w-0 min-w-full truncate text-ink">{p.label}</span>
                 <span className="block text-sm text-muted">{p.count === 1 ? 'Once' : `${p.count} times`}</span>
-              </span>
-              <Money value={p.total} className="text-ink" />
+              </Named>
               <Opens />
             </Link>
           </li>

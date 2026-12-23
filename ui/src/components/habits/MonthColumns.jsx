@@ -18,7 +18,7 @@ function Note({ months, average, category }) {
   const names = list => joinWords(list.map(m => monthWords(m.month)))
   return (
     <p className="mt-3 text-sm text-muted">
-      {average != null && <>Dashed line: average, <Amount value={average} decimals={0} /> a month. </>}
+      {average > 0 && <>Dashed line: average, <Amount value={average} decimals={0} /> a month. </>}
       {running.length > 0 && `${names(running)} is not over yet, so it is left out. `}
       {part.length > 0 && `Statements cover only part of ${names(part)}, so ${part.length === 1 ? 'it is' : 'they are'} left out. `}
       {missing.length > 0 && `No statement for ${names(missing)}, so ${missing.length === 1 ? 'it is a gap' : 'they are gaps'}. `}
@@ -43,7 +43,7 @@ function Tip({ first, last, height, children }) {
       data-tip
       className={cx(
         'pointer-events-none absolute z-tooltip hidden whitespace-nowrap rounded-control bg-ink px-2.5 py-1 text-sm text-ground group-hover:block group-focus-visible:block',
-        first ? 'left-0' : last ? 'right-0' : 'left-1/2 -translate-x-1/2',
+        first && !last ? 'left-0' : last && !first ? 'right-0' : 'left-1/2 -translate-x-1/2',
       )}
       style={{ bottom: `calc(${height}% + 8px)` }}
     >
@@ -147,11 +147,13 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
   const whole = months.filter(m => m.status === 'complete')
   const highest = whole.reduce((best, m) => (!best || monthValue(m, category?.key) > monthValue(best, category?.key) ? m : best), null)
   const dim = months.some(m => m.month === chosen)
+  // Nothing was spent in any month shown: there is no column to draw, only the words.
+  const empty = !values.some(v => v > 0)
 
   return (
     <>
       {/* Takes what height a taller panel beside it leaves, up to a point. */}
-      <div className="relative mb-9 ml-14 mt-6 h-56 shrink-0 sm:h-64 lg:max-h-[22rem] lg:grow">
+      {!empty && <div className="relative mb-9 ml-14 mt-6 h-56 shrink-0 sm:h-64 lg:max-h-[22rem] lg:grow">
         <div aria-hidden="true">
           {ticks.map(t => (
             <div key={t} className="absolute inset-x-0 border-t border-grid" style={{ bottom: `${pct(t)}%` }}>
@@ -184,9 +186,9 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
                 onClick={() => onChoose(isChosen ? null : m.month)}
                 className="group relative flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end rounded-t-control"
               >
-                {(isChosen || m === highest) && (
+                {(isChosen || (m === highest && value > 0)) && (
                   // Over the dashed line, not struck through by it; inside the chart at both ends.
-                  <span className={cx('relative z-10 mb-1 whitespace-nowrap bg-surface px-0.5 text-sm text-ink', first && 'self-start', last && 'self-end')}>
+                  <span className={cx('relative z-10 mb-1 whitespace-nowrap bg-surface px-0.5 text-sm text-ink', first && !last && 'self-start', last && !first && 'self-end')}>
                     <Amount value={value} decimals={0} />
                   </span>
                 )}
@@ -205,11 +207,11 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
               </button>
             )
           })}
-          {line != null && (
+          {line > 0 && (
             <div aria-hidden="true" data-average className="pointer-events-none absolute inset-x-0 border-t border-dashed border-muted" style={{ bottom: `${pct(line)}%` }} />
           )}
         </div>
-      </div>
+      </div>}
       <Note months={months} average={line} category={category} />
       <Figures months={months} average={average} />
       <Disclosure title="Show the figures" className="mt-3">
