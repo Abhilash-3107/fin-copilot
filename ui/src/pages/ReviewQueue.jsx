@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Check, ListChecks, Sparkles, Undo2 } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ArrowLeft, ListChecks, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { annotationSummary } from '../lib/annotationSummary.js'
@@ -10,16 +10,20 @@ import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import Amount, { formatRupees } from '../components/Amount.jsx'
 import SortCard from '../components/SortCard.jsx'
 import QueuePanel from '../components/QueuePanel.jsx'
-import { Button, Card, Checkbox, Dialog, Drawer, InlineError, Kbd, Page, PageHeader } from '../components/ui'
-import { groupName } from '../components/PayeeHeading.jsx'
+import Steps from '../components/Steps.jsx'
+import BatchList from '../components/check/BatchList.jsx'
+import CheckSide from '../components/check/CheckSide.jsx'
+import { Button, Card, Checkbox, Dialog, Drawer, InlineError, Page, PageHeader } from '../components/ui'
+import { groupName, payeeName } from '../components/PayeeHeading.jsx'
 import { resetCategoryPickerCache } from '../components/CategoryPicker.jsx'
 import { labelOf } from '../lib/categoryOptions.js'
 import { count, joinWords } from '../lib/plural.js'
 import { isDialogOpen } from '../lib/useDialog.js'
-import { TEACH_ME_KEYS, keyLabel } from '../lib/shortcuts.js'
+import { TEACH_ME_KEYS } from '../lib/shortcuts.js'
 import { couldnt } from '../lib/errors.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 import { canStillUndo } from '../lib/undoWindow.js'
+import { checkGroups, isRealCategory, sameAnswer } from '../lib/checkGroups.js'
 
 // Module-level category cache
 let _catCache = null
@@ -42,20 +46,20 @@ function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
     <Dialog
       open
       size="lg"
-      title={`Apply "${label}" to similar payments?`}
+      title={`Apply "${label}" to similar transactions?`}
       onClose={onDismiss}
       onConfirm={() => { if (canApply) onApply([...selected]) }}
       footer={(
         <>
           <Button onClick={onDismiss}>No thanks</Button>
           <Button variant="primary" onClick={() => onApply([...selected])} disabled={!canApply}>
-            {applying ? 'Applying…' : `Apply to ${count(selected.size, 'payment')}`}
+            {applying ? 'Applying…' : `Apply to ${count(selected.size, 'transaction')}`}
           </Button>
         </>
       )}
     >
       <p className="mb-3 text-sm text-muted">
-        These look like the same payee and were sorted for you. Untick any that are different.
+        These look like the same payee and were categorised for you. Untick any that are different.
       </p>
       <div className="grid gap-3">
         {items.map(it => (
@@ -89,20 +93,18 @@ const NO_COUNTS = { unsorted: 0, guesses: 0, set_aside: 0, set_aside_unsorted: 0
 
 const UNDO_URL = '/annotations/review-queue/undo'
 
+// What this visit did, under the finish when something is still set aside.
 function statsLine(stats) {
   return [
     `${stats.confirmed} confirmed`,
     `${stats.edited} corrected`,
     stats.paired > 0 && `${stats.paired} paired`,
-    stats.sorted > 0 && `${stats.sorted} sorted by hand`,
-    `${stats.skipped} skipped`,
+    stats.sorted > 0 && `${stats.sorted} categorised by hand`,
+    `${stats.skipped} set aside`,
   ].filter(Boolean).join(' · ')
 }
-
-// A guess of Uncategorized, or no guess at all, is not an answer to vouch for.
-function isRealCategory(category) {
-  return !!category && category !== 'Uncategorized'
-}
+// More than this waiting when Check opens: by payee. Fewer: one at a time.
+const ONE_AT_A_TIME_UP_TO = 5
 
 const tagsOf = item => (Array.isArray(item.tags) ? item.tags : (item.tags ? item.tags.split(',').filter(Boolean) : []))
 const sameLabel = (category, subcategory, item) => category === (item.category ?? '') && (subcategory || '') === (item.subcategory ?? '')
@@ -123,14 +125,15 @@ function isTyping(target) {
 function sortedMessage(group, category, subcategory, alsoSorted) {
   const where = labelOf({ category, subcategory })
   const base = group.length > 1
-    ? `Sorted as ${where}, and ${group.length - 1} more from ${groupName(group[0])}`
-    : `Sorted as ${where}`
+    ? `Categorised as ${where}, and ${group.length - 1} more from ${groupName(group[0])}`
+    : `Categorised as ${where}`
   if (!alsoSorted) return base
-  return `${base}. ${count(alsoSorted, 'similar payment')} ${alsoSorted === 1 ? 'was' : 'were'} sorted too.`
+  return `${base}. ${count(alsoSorted, 'similar transaction')} ${alsoSorted === 1 ? 'was' : 'were'} categorised too.`
 }
 
 export default function ReviewQueue() {
   const toast = useToast()
+  const navigate = useNavigate()
   const { job, startAnnotation } = useAnnotationJob()
   // What is still waiting, first card first. Answered and skipped cards leave it.
   const [queue, setQueue] = useState([])
@@ -177,6 +180,17 @@ export default function ReviewQueue() {
   // The payment on screen when it is not the first one waiting (the user went back or ahead).
   const [viewId, setViewId] = useState(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  // By payee or one at a time: chosen when Check opens, and it stays.
+  const [mode, setMode] = useState(null)
+  // Which grouped answer is being saved: a group's key, or 'sure' for all the fairly sure ones.
+  const [batchKey, setBatchKey] = useState(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  // Who each answered transaction was to, for saying which changed when an undo is refused.
+  const namesRef = useRef(new Map())
   const sideBySide = useMediaQuery('(min-width: 1024px)')
   // The answers that can still be taken back, latest last. A ref, because the
   // toast's Undo button and the Z key must see the current stack, not the one
@@ -190,10 +204,9 @@ export default function ReviewQueue() {
   const [applying, setApplying] = useState(false)
   const [counts, setCounts] = useState(NO_COUNTS)
   const snoozedCount = counts.set_aside
-  // Learned rules when the page opened, so the finish line can say how many
-  // payees this session taught the app to sort on its own.
+  // Learned rules when the page opened, so This month can say how many
+  // payees this session taught the app to categorise on its own.
   const baselineRules = useRef(null)
-  const [newRules, setNewRules] = useState(null)
   // Policy suggestion: after the user labels a few small payments to people the
   // same way, offer to make it a standing policy.
   const [hasPolicy, setHasPolicy] = useState(true)
@@ -234,11 +247,12 @@ export default function ReviewQueue() {
       setHasTransactions(!Array.isArray(anyTxn) || anyTxn.length > 0)
       setVerified(data.length === 0)
       setLoadError(null)
+      if (data.length > 0) setMode(m => m ?? (data.length > ONE_AT_A_TIME_UP_TO ? 'batch' : 'one'))
       return null
     } catch (e) {
       // Never "done": the server was not asked successfully, so nothing is known.
       // With no card on screen the page itself says so, with Retry; a toast is for a failure behind a card that is still there.
-      if (queueLengthRef.current > 0) toast(couldnt('load your payments to sort', e), 'error')
+      if (queueLengthRef.current > 0) toast(couldnt('load your transactions to check', e), 'error')
       setLoadError(e)
       return e
     }
@@ -267,7 +281,7 @@ export default function ReviewQueue() {
         .then(ps => setHasPolicy(Array.isArray(ps) && ps.some(p => p.enabled)))
         .catch(e => note('your policies', e)),
 
-      // Only the "taught N payees" line reads these; a failure just drops the line.
+      // Only the "N payees" line on This month reads these; a failure just drops the line.
       api.get('/annotations/learned-rules')
         .then(rules => { if (Array.isArray(rules)) baselineRules.current = new Set(rules.map(ruleId)) })
         .catch(() => {}),
@@ -352,6 +366,19 @@ export default function ReviewQueue() {
     )
   }, [current, form])
 
+  // By payee, with no card opened from the list.
+  const listView = mode === 'batch' && viewId == null && queue.length > 0
+  // The choices are open where the card cannot be answered with a yes, and once one is made.
+  const picking = mine?.picking ?? (needsPick || isDirty || !!current?.suggestions?.some(s => s.pair_with))
+  const setPicking = open => setDraft(d => ({ ...(d?.txnId === currentId ? d : { txnId: currentId }), picking: open }))
+  // "/" asks for the category filter, which may only exist once the choices are open.
+  const focusFilter = useRef(false)
+  useEffect(() => {
+    if (!focusFilter.current || !picking) return
+    focusFilter.current = false
+    typeaheadRef.current?.focus()
+  }, [picking])
+
   // One tally per resolved card: a card re-decided after an undo moves between
   // buckets instead of being counted twice.
   const stats = useMemo(() => {
@@ -370,13 +397,18 @@ export default function ReviewQueue() {
   function record(group, outcomeOf, label = null) {
     setOutcomes(o => ({ ...o, ...Object.fromEntries(group.map(it => [it.transaction_id, outcomeOf(it)])) }))
     const ids = new Set(group.map(it => it.transaction_id))
-    setDone(d => [...d.filter(x => !ids.has(x.item.transaction_id)), ...group.map(item => ({ item, outcome: outcomeOf(item), label }))])
+    for (const it of group) namesRef.current.set(it.transaction_id, payeeName(it))
+    setDone(d => [...d.filter(x => !ids.has(x.item.transaction_id)), ...group.map(item => ({
+      item, outcome: outcomeOf(item), label: label ?? { category: item.category, subcategory: item.subcategory || null },
+    }))])
   }
 
   // After an answer given to a payment the user had gone to, the next one waiting after it is
   // shown; one answered at the front of the queue leaves the front to the next, as always.
   function moveOnFrom(answeredIds) {
     if (viewId == null) return
+    // A card opened from the list goes back to the list.
+    if (mode === 'batch') { setViewId(null); return }
     const at = queue.findIndex(it => it.transaction_id === viewId)
     const next = queue.slice(at + 1).find(it => !answeredIds.has(it.transaction_id))
     setViewId(next ? next.transaction_id : null)
@@ -413,9 +445,13 @@ export default function ReviewQueue() {
     return left
   }
 
-  // The current card plus every later queued payment to the same payee.
+  // The current card plus the others waiting from the same payee that one answer may cover.
+  // Opened from the list it is that row. One at a time, two different guesses are never
+  // merged; a transaction with no guess goes with either.
   function groupFromHere() {
-    return queue.filter(it => it.group_key === current.group_key)
+    if (mode === 'batch') return queue.filter(it => sameAnswer(it, current))
+    return queue.filter(it => it.group_key === current.group_key && (
+      !isRealCategory(it.category) || !isRealCategory(current.category) || sameAnswer(it, current)))
   }
 
   // Count the distinct people whose small payments the user labels the same
@@ -449,8 +485,8 @@ export default function ReviewQueue() {
       }
       toast(
         res.resolved
-          ? `Policy saved. It sorted ${count(res.resolved, 'waiting payment')}.`
-          : 'Policy saved. New small payments to people will be sorted automatically.',
+          ? `Policy saved. It categorised ${count(res.resolved, 'waiting transaction')}.`
+          : 'Policy saved. New small payments to people will be categorised on their own.',
         'success',
       )
     } catch (e) {
@@ -512,7 +548,9 @@ export default function ReviewQueue() {
           undone += 1
         } catch (e) {
           // Too old, or the payments changed since: this answer is final now.
-          refusal = e.message
+          const names = e.body?.code === 'undo_changed'
+            ? [...new Set((e.body.changed ?? []).map(id => namesRef.current.get(id)).filter(Boolean))] : []
+          refusal = names.length ? `Nothing was undone: ${joinWords(names)} changed since.` : e.message
           break
         }
       }
@@ -528,9 +566,12 @@ export default function ReviewQueue() {
       setViewId(show)
       setPropagate(null)
       const reloadError = await refresh({ first: entry.ids })
-      if (refusal) toast(`Only part of that was undone - ${refusal}`, 'error')
+      if (refusal) toast(`Only part of that was undone - ${refusal.replace('Nothing was undone: ', '')}`, 'error')
       else if (reloadError) toast(`Undone. ${couldnt('reload the list', reloadError)}`, 'error')
       else toast('Undone', 'info')
+      // Taken back from the toast after the last answer had led to This month: what is
+      // waiting again is here.
+      if (!mountedRef.current) navigate('/check')
     } finally {
       endSave()
     }
@@ -548,9 +589,9 @@ export default function ReviewQueue() {
       // They are back in play, so they no longer count as skipped this session.
       setOutcomes(o => Object.fromEntries(Object.entries(o).filter(([, outcome]) => outcome !== 'skipped')))
       await refresh()
-      toast(`Restored ${restored} skipped ${restored === 1 ? 'item' : 'items'}`, 'info')
+      toast(`Brought back ${count(restored, 'transaction')}`, 'info')
     } catch (e) {
-      toast(couldnt('restore skipped items', e), 'error')
+      toast(couldnt('bring them back', e), 'error')
     }
   }
 
@@ -581,6 +622,40 @@ export default function ReviewQueue() {
       }
       toast(couldnt('save that answer', e), 'error')
     } finally {
+      endSave()
+    }
+  }
+
+  // Agree with many best guesses at once, each keeping its own label: one request, all or
+  // none, and one Undo takes all of it back.
+  async function confirmMany(items, key) {
+    if (!beginSave()) return
+    setBatchKey(key)
+    try {
+      await writesRef.current
+      const res = await api.post('/annotations/confirm-guesses', {
+        items: items.map(it => ({ transaction_id: it.transaction_id, category: it.category, subcategory: it.subcategory || null })),
+      })
+      record(items, () => 'confirmed')
+      if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: items.map(it => it.transaction_id) })
+      settle(items, res.reevaluated)
+      const again = res.reevaluated?.length ?? 0
+      let message = `Confirmed ${count(items.length, 'transaction')}`
+      if (again) message += `. ${again} other ${again === 1 ? 'transaction was' : 'transactions were'} decided again.`
+      else if (res.reevaluation_failed) message += '. The others could not be looked at again.'
+      announce(message, res)
+      if (items.every(it => sameAnswer(it, items[0]))) notePersonalLabel(items, items[0].category, items[0].subcategory || null)
+      syncCounts()
+    } catch (e) {
+      if (e.status === 409) {
+        // A guess changed, or the month was closed: nothing was written.
+        toast(e.message, 'info')
+        await refresh()
+        return
+      }
+      toast(couldnt('save those answers', e), 'error')
+    } finally {
+      setBatchKey(null)
       endSave()
     }
   }
@@ -732,14 +807,18 @@ export default function ReviewQueue() {
     if (e.key === TEACH_ME_KEYS.confirm && e.target.closest?.('button, a')) return
     const key = e.key.toLowerCase()
     if (key === TEACH_ME_KEYS.undo) { undoLast(); return }
-    if (!current) return
+    if (!current || listView) return
     if (key === TEACH_ME_KEYS.previous) { go(-1); return }
     if (key === TEACH_ME_KEYS.next) { go(1); return }
     // A payment already answered is looked at, not answered again: Change answer is its button.
     if (looking) return
     if (key === TEACH_ME_KEYS.skip) skip()
     else if (key === TEACH_ME_KEYS.group) setApplyToGroup(v => !v)
-    else if (e.key === TEACH_ME_KEYS.another) { e.preventDefault(); typeaheadRef.current?.focus() }
+    else if (e.key === TEACH_ME_KEYS.another) {
+      e.preventDefault()
+      if (picking) typeaheadRef.current?.focus()
+      else { focusFilter.current = true; setPicking(true) }
+    }
     else if (TEACH_ME_KEYS.choose.includes(e.key)) {
       const suggestion = current.suggestions?.[TEACH_ME_KEYS.choose.indexOf(e.key)]
       if (suggestion && !savingRef.current) choose(suggestion)
@@ -755,18 +834,28 @@ export default function ReviewQueue() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
-  // How many payees this session taught the app to sort on its own: the
-  // learned rules there are now that there were not when the page opened.
+  // The last answer is given: back to the month, which says so and offers Undo. Something
+  // set aside, or a question still open here, keeps the finish on this page.
+  const answeredCount = handled - stats.skipped
+  const finished = verified && queue.length === 0 && !looking && !loadError && answeredCount > 0
+    && counts.set_aside === 0 && !propagate && !policySuggestion && !saving
   useEffect(() => {
-    if (!verified || handled === 0 || !baselineRules.current) return undefined
+    if (!finished) return undefined
     let stale = false
-    api.get('/annotations/learned-rules')
-      .then(rules => {
-        if (!stale && Array.isArray(rules)) setNewRules(rules.filter(r => !baselineRules.current.has(ruleId(r))).length)
-      })
-      .catch(() => {})
+    const before = baselineRules.current
+    // How many payees this session taught the app to categorise on its own: the learned
+    // rules there are now that there were not when the page opened.
+    const learned = before
+      ? api.get('/annotations/learned-rules')
+        .then(rules => (Array.isArray(rules) ? rules.filter(r => !before.has(ruleId(r))).length : 0))
+        .catch(() => 0)
+      : Promise.resolve(0)
+    learned.then(newRules => {
+      const last = undoRef.current.at(-1)
+      if (!stale) navigate('/month', { state: { checked: { count: answeredCount, tokens: last?.tokens ?? [], newRules } } })
+    })
     return () => { stale = true }
-  }, [verified, handled])
+  }, [finished, answeredCount, navigate])
 
   // Payments no sorting run has touched yet (a statement added since, or a run
   // that failed): they are in the queue and can be sorted by hand, or the
@@ -780,7 +869,7 @@ export default function ReviewQueue() {
       toast(summary.message, summary.type)
       setSortRan(true)
     } catch (e) {
-      toast(couldnt('sort', e), 'error')
+      toast(couldnt('categorise', e), 'error')
     } finally {
       setSorting(false)
     }
@@ -805,7 +894,7 @@ export default function ReviewQueue() {
         }
       }
       toast(
-        `Fixed ${count(res.applied, 'similar payment')}`,
+        `Fixed ${count(res.applied, 'similar transaction')}`,
         'success',
         res.undo_token ? { action: { label: 'Undo', onClick: undoLast } } : undefined,
       )
@@ -824,7 +913,7 @@ export default function ReviewQueue() {
     return (
       <Page>
         <PageHeader title="Check" />
-        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Getting your payments to sort…</p>
+        <p role="status" className="py-10 text-center text-muted">Getting your transactions…</p>
       </Page>
     )
   }
@@ -843,7 +932,7 @@ export default function ReviewQueue() {
       <Page>
         <PageHeader title="Check" />
         <InlineError
-          what="your payments to sort"
+          what="your transactions to check"
           error={loadError}
           className="max-w-3xl"
           retrying={retrying}
@@ -857,81 +946,75 @@ export default function ReviewQueue() {
     )
   }
 
-  if (outOfCards && !verified) {
+  const policyCard = policySuggestion && (
+    <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
+      <p className="min-w-48 flex-1 text-ink">
+        Categorise small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
+        <span className="font-medium">
+          {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
+        </span>{' '}
+        on their own?
+        {policySuggestion.matches > 0 && (
+          <span className="text-muted">
+            {' '}It would categorise {count(policySuggestion.matches, 'waiting transaction')} now.
+          </span>
+        )}
+      </p>
+      <div className="flex items-center gap-2">
+        <Button onClick={createPolicy}>Yes, always</Button>
+        <Button variant="ghost" onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}>Not now</Button>
+      </div>
+    </Card>
+  )
+
+  if (outOfCards && (!verified || finished)) {
     return (
       <Page>
         {propagateDialog}
         <PageHeader title="Check" />
-        <p role="status" className="max-w-3xl py-10 text-center text-sm text-muted">Checking for anything left…</p>
+        <p role="status" className="py-10 text-center text-muted">Checking for anything left…</p>
       </Page>
     )
   }
 
   if (outOfCards) {
-    const sortedCount = stats.confirmed + stats.edited + stats.sorted
-    const awayUnsorted = counts.set_aside_unsorted
-    const awayAll = snoozedCount
-    const setAside = (
-      snoozedCount > 0 && (
-        <Button variant="ghost" onClick={restoreSnoozed}>
-          Sort {snoozedCount === 1 ? 'it' : 'them'} again
-        </Button>
-      )
-    )
+    const many = snoozedCount !== 1
     return (
       <Page>
         {propagateDialog}
         <PageHeader title="Check" />
-        <Card className="flex max-w-3xl flex-col items-center gap-3 px-6 py-10 text-center">
+        {policyCard}
+        <Card className="flex flex-col items-center gap-3 px-6 py-10 text-center">
           {!hasTransactions ? (
             <>
-              <h2 className="text-base font-medium text-ink">Nothing to sort yet</h2>
-              <p className="max-w-sm text-sm text-muted">
-                Once you add a statement, any payment that needs a decision shows up here, one card at a time.
-              </p>
-              <Button variant="primary" as={Link} to="/statements">Add a statement</Button>
+              <h2 className="text-base font-medium text-ink">Nothing to check yet</h2>
+              <p className="max-w-sm text-muted">Once you add a statement, anything we are unsure about shows up here.</p>
+              <Button variant="primary" as={Link} to="/add">Add a statement</Button>
             </>
           ) : snoozedCount > 0 ? (
             <>
               <h2 className="text-base font-medium text-ink">
-                {snoozedCount} {snoozedCount === 1 ? 'payment is' : 'payments are'} set aside
+                {count(snoozedCount, 'transaction')} {many ? 'are' : 'is'} set aside for later
               </h2>
-              <p className="text-sm text-muted">
-                {awayUnsorted === awayAll
-                  ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still not sorted.`
-                  : awayUnsorted === 0
-                    ? `You skipped ${awayAll === 1 ? 'it' : 'them'}, so ${awayAll === 1 ? 'it is' : 'they are'} still unchecked.`
-                    : `You skipped ${awayAll === 1 ? 'it' : 'them'}: ${awayUnsorted} still not sorted, the rest unchecked.`}
+              <p className="text-muted">
+                {counts.set_aside_unsorted === snoozedCount
+                  ? `${many ? 'They still have' : 'It still has'} no category.`
+                  : counts.set_aside_unsorted === 0
+                    ? `${many ? 'They are' : 'It is'} still unchecked.`
+                    : `${counts.set_aside_unsorted} still with no category, the rest unchecked.`}
               </p>
-              {setAside}
+              <Button variant="ghost" onClick={restoreSnoozed}>Check {many ? 'them' : 'it'} now</Button>
             </>
           ) : (
-            <>
-              <Check size={28} aria-hidden="true" className="text-positive" />
-              <h2 className="text-base font-medium text-ink">You're all done!</h2>
-              <p className="text-sm text-muted">
-                {sortedCount > 0
-                  ? `You sorted ${count(sortedCount, 'payment')}.`
-                  : 'Everything is sorted. Nothing to sort right now.'}
-              </p>
-              {newRules > 0 && (
-                <p className="text-sm text-muted">
-                  {count(newRules, 'payee')} will now be sorted {newRules === 1 ? 'on its own' : 'on their own'} from here.
-                </p>
-              )}
-            </>
+            <h2 className="text-base font-medium text-ink">Nothing to check</h2>
           )}
-          {handled > 0 && <p className="text-xs text-muted">{statsLine(stats)}</p>}
+          {handled > 0 && <p className="text-sm text-muted">{statsLine(stats)}</p>}
           <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
             {hasTransactions && (
-              <Button variant={snoozedCount > 0 ? 'secondary' : 'primary'} as={Link} to="/month">
-                Back to This month
-              </Button>
+              <Button variant="primary" as={Link} to="/month">Back to This month</Button>
             )}
             {undoCount > 0 && (
-              <Button icon={Undo2} onClick={undoLast} disabled={saving}>
-                Undo <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd>
-              </Button>
+              <Button icon={Undo2} onClick={undoLast} disabled={saving}>Undo</Button>
             )}
             {done.length > 0 && (
               <Button variant="ghost" onClick={() => setViewId(done.at(-1).item.transaction_id)}>
@@ -956,31 +1039,42 @@ export default function ReviewQueue() {
       ? 'You set this aside for later.'
       : looking.outcome === 'paired'
         ? looking.label.text
-        : `You ${looking.outcome === 'confirmed' ? 'confirmed' : 'sorted this as'} ${labelOf(looking.label)}.`,
+        : `You ${looking.outcome === 'confirmed' ? 'confirmed' : 'categorised this as'} ${labelOf(looking.label)}.`,
   }
   const jumpTo = id => { setViewId(id); setPanelOpen(false) }
   const queuePanel = <QueuePanel entries={timeline} currentId={current.transaction_id} onJump={jumpTo} />
-  const payees = new Set(timeline.map(e => e.item.group_key)).size
   const unannotatedLeft = queue.filter(it => !it.annotation_id).length
   // The server's count of everything waiting; the list it sent may be shorter.
   const waiting = counts.unsorted + counts.guesses
+  const toCheck = Math.max(waiting, queue.length)
+  const bare = queue.filter(it => !isRealCategory(it.category)).length
+  const groups = listView ? checkGroups(queue) : []
   // The run can only help when a model is there to ask, and not after one has
   // already left these payments bare.
   const canSort = aiActive && !sortRan
-  const suggestionKeys = Math.min(current.suggestions?.length ?? 0, 3)
 
   return (
     <Page>
       {propagateDialog}
       <PageHeader
-        title="Check"
-        subtitle={`${count(total, 'payment')} from ${count(payees, 'payee')}. ${handled - stats.skipped} done this session.${waiting > queue.length ? ` Showing the first ${queue.length} of ${waiting} waiting.` : ''}`}
-        actions={!sideBySide && (
-          <Button size="sm" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>
+        title={queue.length > 0 ? `${count(toCheck, 'transaction')} to check` : 'Check'}
+        documentTitle="Check"
+        actions={(
+          <>
+            {!listView && <Button variant="ghost" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>}
+            <Button as={Link} to="/month">Finish later</Button>
+          </>
         )}
       />
-      {/* To sort reads one card at a time, so the working column is narrower than the page and keeps its left edge. */}
-      <div className="max-w-3xl">
+      <Steps
+        at={2}
+        notes={[
+          'Done',
+          bare > 0 ? `${bare} without a guess` : 'Done',
+          mode === 'batch' ? `${count(new Set(queue.map(it => it.group_key)).size, 'payee')} left` : `${queue.length} left`,
+        ]}
+      />
+      <div className="mt-6 max-nav:mt-3">
         {sideFailures.length > 0 && (
           <div className="mb-4">
             <InlineError
@@ -992,107 +1086,91 @@ export default function ReviewQueue() {
         )}
         {unannotatedLeft > 0 && (
           <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
-            <p className="min-w-48 flex-1 text-sm text-ink">
+            <p className="min-w-48 flex-1 text-ink">
               {job != null || sorting
-                ? 'Automatic sorting is running. Payments it settles will leave this list.'
-                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'payment has' : 'payments have'} no guess yet. Pick a category for ${unannotatedLeft === 1 ? 'it' : 'each'} below${canSort ? ', or run automatic sorting.' : '.'}`}
+                ? 'Categorising is running. What it settles leaves this list.'
+                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'transaction has' : 'transactions have'} no guess yet. Choose ${unannotatedLeft === 1 ? 'a category' : 'their categories'}${canSort ? ', or categorise them now.' : '.'}`}
             </p>
             {canSort && job == null && !sorting && (
-              <Button size="sm" icon={Sparkles} onClick={sortAutomatically}>Sort payments</Button>
+              <Button icon={Sparkles} onClick={sortAutomatically}>Categorise</Button>
             )}
           </Card>
         )}
-
-        {policySuggestion && (
-          <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
-            <p className="min-w-48 flex-1 text-sm text-ink">
-              Sort small payments (up to {formatRupees(POLICY_DEFAULT_MAX, { decimals: 0 })}) to people who aren't in your People list as{' '}
-              <span className="font-medium">
-                {policySuggestion.subcategory ? `${policySuggestion.category} › ${policySuggestion.subcategory}` : policySuggestion.category}
-              </span>{' '}
-              automatically?
-              {policySuggestion.matches > 0 && (
-                <span className="text-muted">
-                  {' '}It would sort {count(policySuggestion.matches, 'waiting payment')} now.
-                </span>
-              )}
-            </p>
-            <div className="flex items-center gap-2">
-              <Button size="sm" onClick={createPolicy}>Yes, always</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setPolicySuggestion(null); setPolicyDismissed(true) }}>Not now</Button>
-            </div>
-          </Card>
+        {policyCard}
+        {waiting > queue.length && (
+          <p className="mb-3 text-sm text-muted">Showing the first {queue.length} of {waiting} waiting.</p>
         )}
 
-      </div>
-      {/* The card, and from 1024px the queue beside it: the queue ends where the card ends. */}
-      <div className="lg:grid lg:grid-cols-[minmax(0,48rem)_20rem] lg:items-stretch lg:gap-8">
-      <div className="min-w-0">
-        <SortCard
-          item={current}
-          form={form}
-          setForm={setForm}
-          tree={tree}
-          chosen={chosen}
-          needsPick={needsPick}
-          saving={saving}
-          canUndo={undoCount > 0}
-          devMode={devMode}
-          groupSize={groupSize}
-          applyToGroup={applyToGroup}
-          onApplyToGroup={setApplyToGroup}
-          onChoose={choose}
-          onCreateCategory={handleCreateCategory}
-          onConfirm={() => (isDirty ? saveEdit() : confirm())}
-          onSkip={skip}
-          onUndo={undoLast}
-          cardRef={cardRef}
-          typeaheadRef={typeaheadRef}
-          position={{ index: position, total: timeline.length }}
-          progress={{ done: handled, total }}
-          onPrevious={canGoBack ? () => go(-1) : null}
-          onNext={canGoAhead ? () => go(1) : null}
-          answered={answered || null}
-          canChange={canStillUndo(undoRef.current, answerIndex, Date.now(), retain)}
-          changePending={changePending}
-          reopens={answerEntry && looking.outcome !== 'paired' ? answerEntry.ids.length - 1 : 0}
-          onChangeAnswer={changeAnswer}
-        />
-
-      </div>
-      {sideBySide && (
-        <aside aria-label="Queue" className="relative hidden lg:block">
-          <div className="absolute inset-x-0 top-0 flex max-h-full flex-col overflow-hidden rounded-panel bg-surface">
-            <h2 className="px-4 pb-2 pt-3 text-sm font-medium text-ink">
-              Queue <span className="font-normal text-muted">· {waiting}</span>
-            </h2>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">{queuePanel}</div>
-          </div>
-        </aside>
-      )}
-      </div>
-      <p className="mt-4 max-w-3xl hidden flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11px] text-faint lg:flex pointer-coarse:hidden">
-        Keyboard:
-        {suggestionKeys > 0 && (
-          <>
-            {TEACH_ME_KEYS.choose.slice(0, suggestionKeys).map(k => <Kbd key={k}>{keyLabel(k)}</Kbd>)}
-            choose ·
-          </>
+        {!listView && mode === 'batch' && (
+          <Button variant="ghost" icon={ArrowLeft} className="-ml-4 mb-2" onClick={() => setViewId(null)}>Back to the list</Button>
         )}
-        {!needsPick && (
-          <>
-            <Kbd>{keyLabel(TEACH_ME_KEYS.confirm)}</Kbd> confirm ·
-          </>
-        )}
-        <Kbd>{keyLabel(TEACH_ME_KEYS.skip)}</Kbd> skip ·
-        <Kbd>{keyLabel(TEACH_ME_KEYS.undo)}</Kbd> undo ·
-        <Kbd>{keyLabel(TEACH_ME_KEYS.another)}</Kbd> another category
-        {groupSize > 1 && (
-          <> · <Kbd>{keyLabel(TEACH_ME_KEYS.group)}</Kbd> all from this payee</>
-        )}
-        {' · '}<Kbd>{keyLabel(TEACH_ME_KEYS.previous)}</Kbd> <Kbd>{keyLabel(TEACH_ME_KEYS.next)}</Kbd> previous, next
-      </p>
-      <Drawer open={panelOpen && !sideBySide} title={`Queue · ${waiting}`} onClose={() => setPanelOpen(false)}>
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          {listView ? (
+            <>
+              <BatchList groups={groups} saving={batchKey} onConfirm={confirmMany} onOpen={g => setViewId(g.items[0].transaction_id)} />
+              <Card as="aside" aria-label="How far along">
+                <p className="text-muted">Checked</p>
+                <p className="text-[2rem] font-medium leading-tight tracking-[-0.02em] text-ink">{answeredCount} of {total}</p>
+                <div
+                  role="progressbar"
+                  aria-label="Check progress"
+                  aria-valuemin={0}
+                  aria-valuemax={total}
+                  aria-valuenow={answeredCount}
+                  className="mt-4 h-2 overflow-hidden rounded-full bg-active"
+                >
+                  <div className="h-full bg-accent transition-[width]" style={{ width: `${total ? (answeredCount / total) * 100 : 0}%` }} />
+                </div>
+                <p className="mt-4 text-muted">
+                  You can stop at any time. Payees you answer here are remembered, so next month there will be fewer.
+                </p>
+                {undoCount > 0 && (
+                  <Button variant="ghost" icon={Undo2} className="-ml-4 mt-2" onClick={undoLast} disabled={saving}>Undo last</Button>
+                )}
+              </Card>
+            </>
+          ) : (
+            <>
+              <SortCard
+                item={current}
+                form={form}
+                setForm={setForm}
+                tree={tree}
+                chosen={chosen}
+                needsPick={needsPick}
+                dirty={isDirty}
+                picking={picking}
+                onPicking={setPicking}
+                onReset={() => setDraft(null)}
+                saving={saving}
+                canUndo={undoCount > 0}
+                devMode={devMode}
+                groupSize={groupSize}
+                applyToGroup={applyToGroup}
+                onApplyToGroup={setApplyToGroup}
+                onChoose={choose}
+                onCreateCategory={handleCreateCategory}
+                onConfirm={() => (isDirty ? saveEdit() : confirm())}
+                onSkip={skip}
+                onUndo={undoLast}
+                cardRef={cardRef}
+                typeaheadRef={typeaheadRef}
+                position={{ index: position, total: timeline.length }}
+                progress={{ done: handled, total }}
+                onPrevious={canGoBack ? () => go(-1) : null}
+                onNext={canGoAhead ? () => go(1) : null}
+                answered={answered || null}
+                canChange={canStillUndo(undoRef.current, answerIndex, Date.now(), retain)}
+                changePending={changePending}
+                reopens={answerEntry && looking.outcome !== 'paired' ? answerEntry.ids.length - 1 : 0}
+                onChangeAnswer={changeAnswer}
+              />
+              {sideBySide && <CheckSide month={current.txn_date.slice(0, 7)} version={undoCount} />}
+            </>
+          )}
+        </div>
+      </div>
+      <Drawer open={panelOpen} title={`Queue · ${waiting}`} onClose={() => setPanelOpen(false)}>
         {queuePanel}
       </Drawer>
     </Page>
