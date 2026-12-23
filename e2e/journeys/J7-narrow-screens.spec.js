@@ -116,11 +116,11 @@ test.describe('J7 narrow screens', () => {
     await expectAmounts(sectionOf(page, /^Spoken for each month/).locator('ul > li'), 'Spoken for each month')
   })
 
-  test('Transactions shows the amount of every payment', async ({ page }) => {
+  test('Transactions shows the amount of every transaction', async ({ page }) => {
     await open(page, '/transactions')
-    const rows = page.getByRole('table', { name: 'Payments' }).locator('tbody tr')
-    await expectAmounts(rows, 'the ledger')
-    expect(await rows.count(), 'the demo ledger has a page of payments').toBeGreaterThan(20)
+    const rows = page.getByRole('table', { name: 'Transactions' }).locator('tbody tr')
+    await expectAmounts(rows, 'the list')
+    expect(await rows.count(), 'the demo has a page of transactions').toBeGreaterThan(20)
   })
 
   test('Check shows the amount of the payment in the card', async ({ page }) => {
@@ -179,21 +179,27 @@ test.describe('J7 narrow screens', () => {
     await expectAmounts(page.getByRole('main').locator('ul > li').filter({ has: page.getByRole('button', { name: /^Remove .* from group$/ }) }), 'the payments in a group')
   })
 
-  test('People shows what each person sent and received', async ({ page }) => {
+  test('People shows the totals, and what each person sent and received', async ({ page }) => {
     await open(page, '/people')
-    await expectAmounts(page.getByRole('table', { name: 'People' }).locator('tbody tr'), 'People')
+    await expect(page.getByRole('heading', { name: 'You are owed' })).toBeVisible()
+    const people = page.getByRole('list', { name: 'People' }).getByRole('listitem')
+    await expect(people.first()).toBeVisible()
+    await people.first().getByRole('button').click()
+    await expect(page.getByText(/^Sent ₹[\d,]+ and received ₹[\d,]+/)).toBeVisible()
+    await noSidewaysScroll(page)
   })
 
   test('Statements shows the balance of each account and the moves between them', async ({ page }) => {
     await open(page, '/statements')
-    await expectAmounts(page.getByRole('table', { name: 'Your books' }).locator('tbody tr'), 'the books')
+    await expect(page.getByRole('list', { name: /^Statements in / })).toContainText(/Balance ₹[\d,.]+ on /)
+    await page.getByRole('region', { name: 'Months you have added' }).getByRole('button', { name: /^October/ }).click()
     await expectAmounts(sectionOf(page, /^Moved between your accounts/).locator('ul > li'), 'the moves between accounts')
   })
 
   test('the ledger checkbox sits level with the first line of its payment', async ({ page }) => {
     await open(page, '/transactions')
-    await expect(page.getByRole('checkbox', { name: 'Select payment' }).first()).toBeVisible()
-    const gaps = await page.getByRole('table', { name: 'Payments' }).locator('tbody tr').evaluateAll((rows) =>
+    await expect(page.getByRole('checkbox', { name: 'Select transaction' }).first()).toBeVisible()
+    const gaps = await page.getByRole('table', { name: 'Transactions' }).locator('tbody tr').evaluateAll((rows) =>
       rows.slice(0, 6).map((row) => {
         const box = row.querySelector('input[type="checkbox"]').getBoundingClientRect()
         const title = row.querySelector('[data-txn-id]')
@@ -220,71 +226,23 @@ test.describe('J7 narrow screens', () => {
     await noSidewaysScroll(page)
   })
 
-  // The filters are one row from 1280px up, with nothing dropped onto a line of its own (the
-  // refresh button once did, and at 1280 the category filter did). The desktop project resizes its
-  // window to each width, so the three widths a laptop and a monitor have are all held.
-  const rowOf = async (controls) => Promise.all(controls.map(async (control) => Math.round((await control.boundingBox()).y)))
-
-  test('the ledger filters sit on one row at 1440, 1366 and 1280, with and without the source filter', async ({ page, app }) => {
-    test.skip(page.viewportSize().width < 1440, 'the filters live in a sheet below 1024 and the desktop project covers the wide widths')
-    // The source filter is dev mode only: the widest bar (dev mode on) and the usual one (off) both keep to one row.
-    for (const [width, devMode] of [1440, 1366, 1280].flatMap((w) => [[w, true], [w, false]])) {
-      await app.api.put('/config', { dev_mode: devMode })
-      await page.setViewportSize({ width, height: 900 })
-      await open(page, '/transactions')
-      const controls = [
-        page.getByRole('searchbox'),
-        page.getByRole('combobox', { name: 'Account' }),
-        page.getByRole('combobox', { name: 'Period' }),
-        page.getByLabel('Minimum amount'),
-        page.getByLabel('Maximum amount'),
-        ...(devMode ? [page.getByRole('button', { name: 'Source' })] : []),
-        page.getByRole('button', { name: 'Category' }),
-        page.getByRole('button', { name: 'Refresh' }),
-      ]
-      if (!devMode) await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
-      await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} (dev mode ${devMode ? 'on' : 'off'}) the filter controls start on one line`).toBe(1)
-      // Nothing else of the bar hangs below them: the next thing is the table.
-      const bottom = await page.getByRole('button', { name: 'Category' }).boundingBox()
-      const table = await page.getByRole('table', { name: 'Payments' }).boundingBox()
-      expect(table.y - (bottom.y + bottom.height), `at ${width}, space between the filters and the table`).toBeLessThan(24)
-      // And the bar ends inside the page's column, so nothing is pushed out.
-      const refresh = await controls.at(-1).boundingBox()
-      expect(refresh.x + refresh.width, `at ${width} the refresh button ends inside the window`).toBeLessThanOrEqual(width)
-      await noSidewaysScroll(page)
-    }
-  })
-
-  // From 1024 to 1279 the bar has room for the search, the account, the period and a button for the
-  // rest: the amount range, the sources and the categories move into the same sheet a tablet has.
-  test('between 1024 and 1279 the ledger filters keep one row and the rest are in the sheet', async ({ page, app }) => {
+  // Search, Best guesses and Filter are all there is above the list: one line from a tablet up.
+  test('the search, the best guesses and the filter button sit on one line, and the rest is in the sheet', async ({ page, app }) => {
     await app.api.put('/config', { dev_mode: true }) // so the sheet's Source filter is there to find
-    test.skip(page.viewportSize().width < 1440, 'the desktop project resizes its window to a laptop width')
-    for (const width of [1024, 1100, 1279]) {
-      await page.setViewportSize({ width, height: 900 })
-      await open(page, '/transactions')
-      const controls = [
-        page.getByRole('searchbox'),
-        page.getByRole('combobox', { name: 'Account' }),
-        page.getByRole('combobox', { name: 'Period' }),
-        page.getByRole('button', { name: /^Filters/ }),
-        page.getByRole('button', { name: 'Refresh' }),
-      ]
-      await expect.poll(async () => new Set(await rowOf(controls)).size, `at ${width} the bar is one line`).toBe(1)
-      await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
-      // The table has room for every column too: it does not scroll inside its own box (the category
-      // column was cut off at the left edge of 1024).
-      const table = page.getByRole('region', { name: 'Payments' })
-      await expect(table.getByRole('columnheader', { name: 'Category' })).toBeVisible()
-      expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth), `at ${width} the table scrolls inside by`).toBe(0)
-      await page.getByRole('button', { name: /^Filters/ }).click()
-      const sheet = page.getByRole('dialog', { name: 'Filters' })
-      for (const name of ['Minimum amount', 'Maximum amount']) await expect(sheet.getByLabel(name)).toBeVisible()
-      for (const name of ['Source', 'Category']) await expect(sheet.getByText(name, { exact: true }).first()).toBeVisible()
-      await sheet.getByRole('button', { name: 'Done' }).click()
-      await expect(sheet).toBeHidden()
-      await noSidewaysScroll(page)
+    await open(page, '/transactions')
+    const filter = page.getByRole('button', { name: /^Filter(,|$)/ })
+    if (page.viewportSize().width >= 640) {
+      const tops = await Promise.all([page.getByRole('searchbox'), filter].map(async (c) => Math.round((await c.boundingBox()).y)))
+      expect(new Set(tops).size, 'the bar is one line').toBe(1)
     }
+    await filter.click()
+    const sheet = page.getByRole('dialog', { name: 'Filter' })
+    for (const name of ['Minimum amount', 'Maximum amount']) await expect(sheet.getByLabel(name)).toBeVisible()
+    for (const name of ['Account', 'Period']) await expect(sheet.getByRole('combobox', { name })).toBeVisible()
+    for (const name of ['Source', 'Category']) await expect(sheet.getByText(name, { exact: true }).first()).toBeVisible()
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    await expect(sheet).toBeHidden()
+    await noSidewaysScroll(page)
   })
 
   // There is no bar above a page: every title starts at the top, on the same left edge, and the
@@ -424,17 +382,21 @@ test.describe('J7 narrow screens', () => {
   })
 
   // Selected, hovered and the small labels on a selected row must each be told apart.
-  test('a hovered menu item, the selected one and a pill on a selected row all look different', async ({ page }) => {
+  test('a hovered menu item never looks stronger than the selected one, and a pill shows on a selected row', async ({ page }) => {
     test.skip(page.viewportSize().width < 800, 'the side menu, and a pointer')
     const fill = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor)
     await open(page, '/transactions')
     const nav = page.getByRole('navigation', { name: 'Main' })
-    await nav.getByRole('link', { name: 'People' }).hover()
-    const selected = await fill(nav.getByRole('link', { name: 'Transactions' }))
-    await expect.poll(() => fill(nav.getByRole('link', { name: 'People' }))).not.toBe(selected)
-    expect(await fill(nav.getByRole('link', { name: 'People' }))).not.toBe('rgba(0, 0, 0, 0)')
+    const colour = (locator) => locator.evaluate((el) => getComputedStyle(el).color)
+    const people = nav.getByRole('link', { name: 'People' })
+    const selectedLink = nav.getByRole('link', { name: 'Transactions' })
+    await people.hover()
+    // Only the words turn to ink: the fill belongs to the selected item.
+    await expect.poll(async () => (await colour(people)) === (await colour(selectedLink))).toBe(true)
+    expect(await fill(people), 'a hovered item has no fill').toBe('rgba(0, 0, 0, 0)')
+    expect(await fill(selectedLink)).not.toBe('rgba(0, 0, 0, 0)')
 
-    const rows = page.getByRole('table', { name: 'Payments' }).locator('tbody tr')
+    const rows = page.getByRole('table', { name: 'Transactions' }).locator('tbody tr')
     await rows.first().locator('[data-txn-id]').click()
     const current = rows.and(page.locator('[aria-current="true"]'))
     await expect(current).toHaveCount(1)
@@ -447,7 +409,7 @@ test.describe('J7 narrow screens', () => {
     test.skip(page.viewportSize().width < 1440, 'the stacked list has no headings')
     await open(page, '/transactions')
     await expect(page.getByRole('row').nth(1)).toBeVisible()
-    const tops = await page.getByRole('table', { name: 'Payments' }).locator('thead th').evaluateAll((cells) => cells.flatMap((th) => {
+    const tops = await page.getByRole('table', { name: 'Transactions' }).locator('thead th').evaluateAll((cells) => cells.flatMap((th) => {
       const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT)
       const node = walker.nextNode()
       if (!node) return []
