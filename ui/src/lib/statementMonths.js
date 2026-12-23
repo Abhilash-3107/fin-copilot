@@ -15,22 +15,33 @@ function between(first, last) {
 export function statementMonthsOf(statement) {
   const starts = [statement.printed_start ?? statement.period_start, statement.first_payment].filter(Boolean).sort()
   const ends = [statement.printed_end ?? statement.period_end, statement.last_payment].filter(Boolean).sort()
-  if (!starts.length || !ends.length) return statement.statement_month ? [statement.statement_month] : []
+  if (!starts.length || !ends.length) return /^\d{4}-\d{2}$/.test(statement.statement_month) ? [statement.statement_month] : []
   const first = String(starts[0]).slice(0, 7)
   const last = String(ends.at(-1)).slice(0, 7)
   return first <= last ? between(first, last) : [first]
 }
 
-/** [{month, statements}] newest first; a month without any has an empty list. */
+// The row for the statements that have no date to go under.
+export const UNDATED = 'undated'
+
+/**
+ * [{month, statements}] newest first; a month without any has an empty list. Statements
+ * without a date come last, under UNDATED, so that none is left out.
+ */
 export function monthsWithStatements(statements) {
   const byMonth = new Map()
+  const undated = []
   for (const statement of statements) {
-    for (const month of statementMonthsOf(statement)) {
+    const covered = statementMonthsOf(statement)
+    if (!covered.length) undated.push(statement)
+    for (const month of covered) {
       if (!byMonth.has(month)) byMonth.set(month, [])
       byMonth.get(month).push(statement)
     }
   }
   const held = [...byMonth.keys()].sort()
-  if (!held.length) return []
-  return between(held[0], held.at(-1)).reverse().map(month => ({ month, statements: byMonth.get(month) ?? [] }))
+  const months = held.length
+    ? between(held[0], held.at(-1)).reverse().map(month => ({ month, statements: byMonth.get(month) ?? [] }))
+    : []
+  return undated.length ? [...months, { month: UNDATED, statements: undated }] : months
 }

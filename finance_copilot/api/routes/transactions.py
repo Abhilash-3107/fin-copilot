@@ -25,6 +25,7 @@ from finance_copilot.db.queries.payee import (
 from finance_copilot.db.queries.transactions import (
     list_transaction_facets,
     list_transactions,
+    month_transaction_counts,
     payment_months,
     summarize_transactions,
 )
@@ -123,6 +124,12 @@ def get_payment_months(conn: sqlite3.Connection = Depends(get_db)):
     A statement can cover several months or part of one, so these come from the
     payments themselves."""
     return {"months": payment_months(conn)}
+
+
+@router.get("/month-counts")
+def get_month_counts(conn: sqlite3.Connection = Depends(get_db)):
+    """Transactions per month, for the Statements list: one answer for every month."""
+    return {"counts": month_transaction_counts(conn)}
 
 
 @router.get("/facets")

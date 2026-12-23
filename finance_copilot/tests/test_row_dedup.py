@@ -620,6 +620,20 @@ class TestMonthsWithPayments:
         _upload(client, "sample_statement_overlap.pdf")
         assert client.get("/api/insights").json()["months"] == client.get("/api/transactions/months").json()["months"]
 
+    def test_one_answer_counts_every_month_as_its_own_summary_does(self, api):
+        client, _ = api
+        _upload(client, "sample_statement.pdf")
+        _upload(client, "sample_statement_overlap.pdf")
+        counts = client.get("/api/transactions/month-counts").json()["counts"]
+        months = client.get("/api/transactions/months").json()["months"]
+        assert list(counts) == months
+        for month in months:
+            assert counts[month] == client.get(f"/api/transactions/summary?month={month}").json()["count"]
+
+    def test_no_payments_nothing_counted(self, api):
+        client, _ = api
+        assert client.get("/api/transactions/month-counts").json() == {"counts": {}}
+
 
 # --- moving a statement into an account that holds its rows ---------------------
 
