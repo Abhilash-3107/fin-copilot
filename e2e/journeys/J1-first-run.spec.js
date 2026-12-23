@@ -15,13 +15,13 @@ test.describe('J1 first run', () => {
     await expect(page).toHaveURL(/#\/add$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Add your bank statement' })).toBeVisible()
     await expect(page.getByText('Drop your statement here')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Try it with demo data' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Try it with sample data' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Cancel' })).toHaveCount(0)
   })
 
   test('loading demo data fills the home screen', async ({ page, app }) => {
     await open(page, '/add')
-    await page.getByRole('button', { name: 'Try it with demo data' }).click()
+    await page.getByRole('button', { name: 'Try it with sample data' }).click()
     await expect(page).toHaveURL(/#\/month$/)
 
     const figures = page.getByRole('region', { name: 'In and out' })
@@ -91,7 +91,7 @@ test.describe('J1 first run', () => {
     await page.getByRole('main').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     // The app returns to This month by itself once the data is gone.
-    await expect(page.getByRole('button', { name: 'Try it with demo data' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Try it with sample data' })).toBeVisible()
 
     expect(await app.api.get('/statements')).toEqual([])
     expect((await app.api.get('/people')).map((p) => p.id)).toEqual([person.id])

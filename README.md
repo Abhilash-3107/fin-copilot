@@ -8,7 +8,7 @@ uvx finance-copilot
 
 That's it.
 The app installs, starts on localhost, and opens in your browser.
-Drop in a bank statement PDF (or click "Load demo data") and watch every transaction get parsed, balance-checked, and categorized.
+Drop in a bank statement PDF (or click "Try it with sample data") and watch every transaction get parsed, balance-checked, and categorized.
 No account, no cloud, no data leaving your computer.
 
 > Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) (one installer command, no Python needed). Prefer pipx? `pipx run finance-copilot` works too. First run takes a minute while dependencies download.
@@ -180,17 +180,17 @@ Restore from the same tab: the app checks the file, saves your current data as `
 To restore by hand instead, quit the app, replace `finance.db` in the data folder with the backup file, and start it again.
 Delete any `finance.db-wal` and `finance.db-shm` files next to it first, or SQLite may replay them over the restored file.
 
-## Demo Data
+## Sample data
 
-Click "Load demo data" on an empty This month page to explore with thirteen months of fictional transactions, people, and an expense group.
-To build a separate demo database instead (it never touches your real ledger):
+Click "Try it with sample data" on the empty first screen to explore with thirteen months of fictional transactions, people, and an expense group.
+To build a separate database of sample data instead (it never touches your real ledger):
 
 ```bash
 uv run python scripts/seed_demo_data.py          # writes data/demo.db
-uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
+uv run python scripts/seed_demo_data.py --wipe    # remove the sample rows
 ```
 
-The demo data includes:
+The sample data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
 - Low-confidence annotations that appear in Check
 - Transactions with no category yet, ready for Categorise again (until then they wait in Check too)

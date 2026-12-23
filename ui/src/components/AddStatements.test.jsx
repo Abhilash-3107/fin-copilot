@@ -403,7 +403,7 @@ describe('AddStatements', () => {
       mockApi.post.mockResolvedValue({ transactions: 40, months: 4 })
       renderUpload()
       expect(screen.queryByRole('link', { name: 'Cancel' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'Try it with demo data' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Try it with sample data' }))
       await waitFor(() => expect(window.location.hash).toBe('#/month'))
       expect(mockApi.post).toHaveBeenCalledWith('/data/demo')
       expect(demoCtx.refresh).toHaveBeenCalled()
