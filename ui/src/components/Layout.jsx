@@ -56,7 +56,8 @@ export default function Layout() {
         </main>
         {!sideMenu && <BottomBar />}
       </div>
-      <AnnotationProgress job={job} />
+      {/* The adding screen shows its own progress. */}
+      {pathname !== '/add' && <AnnotationProgress job={job} />}
       <CommandPalette />
       <ShortcutSheet />
     </div>
