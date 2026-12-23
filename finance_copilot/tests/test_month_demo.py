@@ -37,7 +37,9 @@ def test_the_oldest_full_month_closes_once_it_is_sorted_and_reopens(demo):
     listing = client.get("/api/months").json()
     assert listing["current"] == "2026-11"
     states = {m["month"]: m["state"] for m in listing["months"]}
-    oldest = min(m for m, s in states.items() if s == "ready")
+    # The books hold the last twelve months, so the oldest of those.
+    shown = client.get("/api/accounts/books").json()["months"]
+    oldest = min(m for m, s in states.items() if s == "ready" and m in shown)
     assert states["2026-11"] == "open"
 
     # One payment of the month loses its label: the month is open again until it is sorted.
@@ -60,7 +62,7 @@ def test_the_oldest_full_month_closes_once_it_is_sorted_and_reopens(demo):
     assert closed.status_code == 200, closed.text
     body = closed.json()
     assert body["state"] == "closed" and body["summary"]["version"] == 1
-    assert client.get("/api/months").json()["months"][0]["state"] == "closed"
+    assert {m["month"]: m["state"] for m in client.get("/api/months").json()["months"]}[oldest] == "closed"
 
     # The figures the page will read are the snapshot's, and a refused write leaves them so.
     frozen = body["summary"]["figures"]

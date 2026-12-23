@@ -58,7 +58,7 @@ def test_demo_route_anchors_to_the_pinned_date(monkeypatch):
         app.dependency_overrides.pop(api_get_db, None)
         conn.close()
     assert newest == "2026-11-15"
-    assert months == {"2026-08", "2026-09", "2026-10", "2026-11"}
+    assert months == {"2025-11", "2025-12"} | {f"2026-{m:02d}" for m in range(1, 12)}
 
 
 def test_seed_cli_today_flag(tmp_path, monkeypatch):
