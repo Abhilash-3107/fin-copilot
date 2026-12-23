@@ -193,18 +193,17 @@ describe('Year', () => {
     expect(within(table).getAllByRole('cell').map(c => c.textContent)).toEqual(['₹9,000', '₹4,000', '₹1,500', '₹3,500'])
   })
 
-  it('says the faded part is a guess, and names money taken off for what it is', async () => {
+  it('says the faded part is a guess', async () => {
     data = {
       ...DATA,
-      verdict: { ...DATA.verdict, money_out: 1000 },
+      verdict: { ...DATA.verdict, money_out: 1500 },
       categories: [{ category: 'Housing', net: 1500, guess: 700 }],
-      breakdown: { total: 1000, extras: [] },
+      breakdown: { total: 1500, extras: [] },
     }
     open()
     await title('April 2026 to March 2027')
     const went = within(region('Where it went'))
     expect(went.getByText(/The faded part/)).toHaveTextContent('The faded part, ₹700, is our best guess.')
-    expect(went.getByText('Refunds of earlier spending, taken off')).toBeInTheDocument()
   })
 
   it('says nothing about columns when there is nothing to draw', async () => {

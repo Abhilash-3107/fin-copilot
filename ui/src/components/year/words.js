@@ -14,7 +14,7 @@ export function yearMonths(months, ledger) {
   const known = [...ledger, ...months.filter(m => m.status !== 'missing').map(m => m.month)].sort()
   const shown = m => m.status !== 'missing' || (m.month > known[0] && m.month < known.at(-1))
   const first = months.findIndex(shown)
-  return months.slice(first, months.findLastIndex(shown) + 1).map(m => ({ ...m, rows: [] }))
+  return first < 0 ? [] : months.slice(first, months.findLastIndex(shown) + 1).map(m => ({ ...m, rows: [] }))
 }
 
 // What the statements do not cover, one sentence each. A month still running is partial

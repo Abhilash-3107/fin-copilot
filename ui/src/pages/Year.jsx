@@ -48,9 +48,7 @@ function InAndOut({ verdict }) {
 
 function WhereItWent({ figures }) {
   // A year has no list of its own to open from a row: Transactions is filtered by month.
-  const rows = spendRows(figures, Infinity).map(({ to: _to, ...row }) => (
-    row.key === 'refunds' && row.total < 0 ? { ...row, label: 'Refunds of earlier spending, taken off' } : row
-  ))
+  const rows = spendRows(figures, Infinity).map(({ to: _to, ...row }) => row)
   const guessed = rows.reduce((sum, r) => sum + r.guess, 0)
   return (
     <Section title="Where it went" className={WHOLE}>
