@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "from": "0.3.0",
   "changes": [
     {
@@ -223,6 +223,48 @@
         "added"
       ],
       "reason": "Money Map lists ten top payees where 0.3.0 listed eight. The first eight are unchanged (any change to them fails the journey); the ninth and tenth of a month are new. An added payee is accepted only when the 0.3.0 list had exactly eight rows, the new list has at most ten, and the added payee paid no more than the eighth (the invariant topPayeesOnlyGrowAtTheTail)."
+    },
+    {
+      "id": "stored-row-guess-false",
+      "scope": "stored",
+      "path": "transactions[*].guess",
+      "kinds": [
+        "added"
+      ],
+      "to": false,
+      "reason": "Each transaction now says whether its category is a best guess still waiting to be checked. It is worked out from the label when it is read, and nothing is written. The journey checks it against every row's label."
+    },
+    {
+      "id": "stored-row-guess-true-sample",
+      "scope": "stored",
+      "ledger": "sample",
+      "path": [
+        "transactions[demo_202611_011].guess",
+        "transactions[demo_202611_027].guess",
+        "transactions[demo_202611_029].guess",
+        "transactions[demo_202611_033].guess",
+        "transactions[demo_202611_034].guess",
+        "transactions[demo_202611_035].guess",
+        "transactions[demo_202611_036].guess",
+        "transactions[demo_202611_037].guess",
+        "transactions[demo_202611_038].guess"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": true,
+      "reason": "The same field, true for the sample transactions whose category a machine chose below the confidence bar and nobody has checked. These and no others."
+    },
+    {
+      "id": "derived-extras-guess",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.*.breakdownExtras[*].guess",
+      "kinds": [
+        "added"
+      ],
+      "to": 0,
+      "reason": "The rows under the categories in where it went now say how many of their transactions are best guesses. None of the sample's is."
     }
   ]
 }

@@ -190,6 +190,19 @@ function isSorted(t, bar) {
 }
 
 /**
+ * A row says it is a best guess exactly when it has a real category, a machine chose it below
+ * the confidence bar, and nobody has checked it.
+ */
+function guessFollowsTheLabel(before, after) {
+  const bar = after.facts.settings.config.confidence_threshold
+  return after.facts.transactions.flatMap((t) => {
+    const real = t.annotation_id !== null && t.category !== null && t.category !== UNSORTED_CATEGORY
+    const want = real && !isSorted(t, bar)
+    return t.guess === want ? [] : [`payment ${t.id} says guess ${JSON.stringify(t.guess)}, its label says ${want}`]
+  })
+}
+
+/**
  * A statement's sorted count is what Teach Me is not waiting on, counted from the
  * payments themselves. The count it replaces was every labelled payment, and sorted
  * can only be fewer.
@@ -732,6 +745,7 @@ export function checkLedgerInvariants(before, after) {
     ...personBalanceIsTheSumOfItsGroups(before, after),
     ...paceAgreesWithTheVerdict(before, after),
     ...keptTrendAgreesWithTheVerdict(before, after),
+    ...guessFollowsTheLabel(before, after),
   ]
 }
 
@@ -761,5 +775,6 @@ export function checkInvariants(before, after) {
     ...figuresAgreeWithEachOther(before, after),
     ...comparisonsAreHonest(before, after),
     ...queueOnlyGainsUnsortedPayments(before, after),
+    ...guessFollowsTheLabel(before, after),
   ]
 }

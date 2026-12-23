@@ -31,7 +31,7 @@ const meta = (m) => JSON.stringify(m)
 const payment = (id, over = {}) => ({
   id, statement_id: 's', txn_date: '2026-08-02', amount: 100, debit_credit: 'debit', raw_description: `UPI/${id}`, running_balance: 0,
   upi_meta: null, counterparty_key: null, annotation_id: `a_${id}`, merchant: null, category: 'Food & Dining', subcategory: 'Restaurants',
-  tags: [], confidence: 1, source: 'manual', original_source: null, ...over,
+  tags: [], confidence: 1, source: 'manual', original_source: null, guess: false, ...over,
 })
 const sortedPayments = (transactions) => transactions.filter((t) => t.annotation_id !== null).length
 const member = (t) => ({ id: t.id, transaction_id: t.id, upi_meta: t.upi_meta })
@@ -841,7 +841,7 @@ const txn = (id, over = {}) => ({
   id, statement_id: 's_oct', txn_date: '2026-10-02', amount: 400, debit_credit: 'debit', raw_description: `UPI/SHOP ${id}/1/UPI`, running_balance: 0,
   upi_meta: null, counterparty_key: `SHOP ${id}`, review_snoozed_at: null, display_name: null, user_note: null, annotation_id: `a_${id}`,
   merchant: null, category: 'Food & Dining', subcategory: 'Restaurants', tags: [], confidence: 0.95, source: 'rule', original_source: null,
-  waiting_on_pair: false, payee: `SHOP ${id}`, payee_all: `SHOP ${id}`, payee_name: null, note: null, note_is_yours: false, channel: 'UPI', transfer: null, ...over,
+  waiting_on_pair: false, guess: false, payee: `SHOP ${id}`, payee_all: `SHOP ${id}`, payee_name: null, note: null, note_is_yours: false, channel: 'UPI', transfer: null, ...over,
 })
 const labelOf = (t) => ({
   id: t.annotation_id, transaction_id: t.id, merchant: t.merchant, category: t.category, subcategory: t.subcategory, tags: '[]', confidence: t.confidence,
@@ -1067,6 +1067,38 @@ for (const [name, damage, message] of [
     damage(before)
     const after = structuredClone(before)
     const problems = compareStatements(before, after)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}
+
+// What this release adds to each row and to the rows under the categories.
+const declared = (before, after) =>
+  compareSnapshots(before, after, releaseFile, { planted: { ids: { person: 'p1' }, typedMerchant: null }, ledger: 'sample' }).problems
+
+test('a row the list does not name that turns into a best guess fails the comparison', () => {
+  const before = ledgerOfStatements()
+  const after = structuredClone(before)
+  delete before.facts.transactions[0].guess
+  Object.assign(after.facts.transactions[0], { guess: true })
+  assert.ok(declared(before, after).some((p) => /unexpected stored change: transactions\[T1\]\.guess: added true/.test(p)))
+})
+
+test('a count of best guesses under the categories that is not the declared one fails the comparison', () => {
+  const before = ledgerOfStatements()
+  const after = structuredClone(before)
+  after.figures.months['2026-10'].breakdownExtras[0].guess = 1
+  assert.ok(declared(before, after).some((p) => /unexpected derived change: months\.2026-10\.breakdownExtras\[0\]\.guess: added 1/.test(p)))
+})
+
+for (const [name, damage, message] of [
+  ['a label a person gave is called a guess', (l) => { l.facts.transactions[0].guess = true }, /payment T1 says guess true, its label says false/],
+  ['a machine label below the bar is not called a guess', (l) => { Object.assign(l.facts.transactions[0], { confidence: 0.4 }); Object.assign(l.facts.annotationRows[0], { confidence: 0.4 }) }, /payment T1 says guess false, its label says true/],
+  ['a row says nothing about being a guess', (l) => { delete l.facts.transactions[1].guess }, /payment T2 says guess undefined/],
+]) {
+  test(`${name}: the comparison fails`, () => {
+    const before = ledgerOfStatements()
+    damage(before)
+    const problems = compareStatements(before, structuredClone(before))
     assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
   })
 }
