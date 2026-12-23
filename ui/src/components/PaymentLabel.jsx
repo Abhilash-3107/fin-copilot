@@ -19,7 +19,7 @@ export default function PaymentLabel({ txn, date, className = '', ...rest }) {
     <div {...rest} className={`min-w-0 ${className}`}>
       <div className="truncate text-ink">{txn.payee || txn.raw_description}</div>
       {parts.length > 0 && (
-        <div className="truncate text-xs text-muted">
+        <div className="truncate text-sm text-muted">
           {parts.map((part, i) => <Fragment key={i}>{i > 0 && ' · '}{part}</Fragment>)}
         </div>
       )}

@@ -7,14 +7,11 @@ import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { Checkbox, DataTable } from './ui'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 
-// Where the category came from and how sure the guess was, as the quiet second line of
-// the Category cell. A hand label and a pair are facts, so a confidence beside either
-// would read as a contradiction; a guess held back is not an answer, so it has none.
-// Colour is for the rows that need a look: below 80% is warning, below 50% negative.
+// Developer mode only: where the category came from and how sure the guess was, as the
+// quiet second line of the Category cell. A hand label and a pair are facts, so a
+// confidence beside either would read as a contradiction; a guess held back is not an
+// answer, so it has none. Colour is for the rows that need a look.
 function SourceLine({ source, confidence }) {
-  const devMode = useDevMode()
-  // Which stage labelled it and how sure it was are internals (dev mode). Whether it is still to sort is not.
-  if (!devMode) return source === 'pending' ? <span className="text-xs text-muted">{sourceLabel(source)}</span> : null
   const sure = confidence != null && Math.round(confidence * 100)
   const tone = confidence >= 0.8 ? 'text-muted' : confidence >= 0.5 ? 'text-warning' : 'text-negative'
   return (
@@ -30,28 +27,29 @@ function SourceLine({ source, confidence }) {
   )
 }
 
-// The category of a payment, and under it where that came from and how sure the guess was.
-function CategoryCell({ txn, ann, inline = false }) {
-  // A guess held back is not an answer: the row reads as not sorted, with no source or confidence of its own.
+// The category of a transaction, and in developer mode where that came from.
+function CategoryCell({ txn, ann }) {
+  const devMode = useDevMode()
+  // A guess held back is not an answer: no source or confidence of its own.
   const src = txn.waiting_on_pair ? 'pending' : (ann?.source ?? 'pending')
   const quiet = ann?.confidence == null || txn.waiting_on_pair || src === 'manual' || src === 'pair'
   return (
-    <span className={inline ? 'flex flex-wrap items-center gap-x-2 gap-y-0.5' : 'flex flex-col items-start gap-0.5'}>
-      {ann && <CategoryPill txn={txn} ann={ann} />}
-      <SourceLine source={src} confidence={quiet ? null : ann.confidence} />
+    <span className="flex flex-col items-start gap-0.5">
+      <CategoryPill txn={txn} ann={ann} />
+      {devMode && <SourceLine source={src} confidence={quiet ? null : ann.confidence} />}
     </span>
   )
 }
 
-// The ledger as a table that sorts, selects and opens from the keyboard. Under 1024px there
-// is no room for every column beside the sidebar, so the category and the account move under
-// the payee and the amount stays in view. Under 640px each row also folds into a card (the
-// kit's stacked mode) of three lines: the checkbox and payee with the amount, the date and
-// note beneath, then the category.
+// The list of transactions as a table that sorts, selects and opens from the keyboard:
+// date, payee, category, amount. Under 1024px there is no room for them all beside the
+// menu, so the category moves under the payee and the amount stays in view. Under 640px
+// each row also folds into a card (the kit's stacked mode). The account is named under
+// the payee when several are shown; the balance is on the transaction's own panel.
 export default function TransactionTable({
   transactions, annotationMap = {}, activeId, onSelect,
   selectable = false, selected, onToggle, onToggleAll, selectAllRef, sort, order, onSort,
-  showAccount = false, showBalance = false,
+  showAccount = false,
 }) {
   const compact = useMediaQuery('(max-width: 1023px)')
   const stacked = useMediaQuery('(max-width: 639px)')
@@ -59,9 +57,13 @@ export default function TransactionTable({
 
   const selectedCount = selectable ? transactions.filter(t => selected?.has(t.id)).length : 0
   const allSelected = selectedCount === transactions.length
+  // A year is written only when a row is from another year than this one.
+  const thisYear = String(new Date().getFullYear())
+  const dateFormat = transactions.every(t => t.txn_date.startsWith(thisYear)) ? 'D MMM' : 'D MMM YY'
+  const dateOf = txn => dayjs(txn.txn_date).format(dateFormat)
 
   const selectBox = txn => (
-    <Checkbox aria-label="Select payment" checked={!!selected?.has(txn.id)} onChange={() => onToggle(txn.id)} />
+    <Checkbox aria-label="Select transaction" checked={!!selected?.has(txn.id)} onChange={() => onToggle(txn.id)} />
   )
 
   const columns = [
@@ -95,35 +97,29 @@ export default function TransactionTable({
       header: 'Date',
       sortable: Boolean(onSort),
       // On a phone the date leads the line under the payee instead.
-      cell: txn => (stacked ? null : <span className="whitespace-nowrap text-muted">{dayjs(txn.txn_date).format('DD MMM YY')}</span>),
+      cell: txn => (stacked ? null : <span className="whitespace-nowrap text-sm text-muted">{dateOf(txn)}</span>),
       stackHidden: true,
+      className: 'sm:w-24',
     },
     {
       key: 'payee',
       header: 'Payee',
       rowHeader: true,
       stackRole: 'title',
-      // Compact: the payee takes the room that is left and truncates, so the amount stays in view.
-      className: compact ? 'sm:w-full sm:max-w-0' : 'max-w-[28rem]',
-      cell: txn => {
-        const label = (
-          <>
-            <PaymentLabel txn={txn} data-txn-id={txn.id} date={stacked ? dayjs(txn.txn_date).format('DD MMM YY') : undefined} />
-            {compact && (
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <CategoryCell txn={txn} ann={annotationMap[txn.id]} inline />
-                {showAccount && <span className="text-xs text-muted">{txn.account_label}</span>}
-              </div>
-            )}
-          </>
-        )
-        return label
-      },
+      // The payee takes the room that is left and truncates, so the amount stays in view.
+      className: 'font-normal! sm:w-full sm:max-w-0',
+      cell: txn => (
+        <>
+          <PaymentLabel txn={txn} data-txn-id={txn.id} date={stacked ? dateOf(txn) : undefined} />
+          {showAccount && <div className="truncate text-sm text-muted">{txn.account_label}</div>}
+          {compact && <div className="mt-1"><CategoryCell txn={txn} ann={annotationMap[txn.id]} /></div>}
+        </>
+      ),
     },
-    showAccount && !compact && {
-      key: 'account',
-      header: 'Account',
-      cell: txn => <span className="whitespace-nowrap text-xs text-muted">{txn.account_label}</span>,
+    !compact && {
+      key: 'category',
+      header: 'Category',
+      cell: txn => <div className="w-56"><CategoryCell txn={txn} ann={annotationMap[txn.id]} /></div>,
     },
     {
       key: 'amount',
@@ -131,26 +127,15 @@ export default function TransactionTable({
       align: 'right',
       sortable: Boolean(onSort),
       stackRole: 'amount',
-      className: 'whitespace-nowrap font-medium',
-      cell: txn => <Amount value={txn.amount} debitCredit={txn.debit_credit} />,
-    },
-    showBalance && !compact && {
-      key: 'balance',
-      header: 'Balance',
-      align: 'right',
-      className: 'whitespace-nowrap text-xs text-muted',
-      cell: txn => (txn.running_balance != null ? <Amount value={txn.running_balance} tone="neutral" /> : '-'),
-    },
-    !compact && {
-      key: 'category',
-      header: 'Category',
-      cell: txn => <CategoryCell txn={txn} ann={annotationMap[txn.id]} />,
+      className: 'whitespace-nowrap',
+      // Money in carries a plus; money out is the figure alone.
+      cell: txn => <Amount value={txn.amount} debitCredit={txn.debit_credit === 'credit' ? 'credit' : undefined} />,
     },
   ].filter(Boolean)
 
   return (
     <DataTable
-      caption="Payments"
+      caption="Transactions"
       columns={columns}
       rows={transactions}
       rowKey={txn => txn.id}
@@ -159,7 +144,7 @@ export default function TransactionTable({
       onRowClick={onSelect}
       selectedKey={activeId}
       stackBelow
-      // From 1024 to 1279 the sidebar leaves 736 to 992px for six columns: tighter cells keep the category in view.
+      // From 1024 to 1279 the menu leaves less room: tighter cells keep the category in view.
       className="lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2"
     />
   )
