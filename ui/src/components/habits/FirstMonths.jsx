@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Button, Card } from '../ui'
 import { cx } from '../ui/cx.js'
-import { monthName } from '../../lib/months.js'
+import { monthWords } from './words.js'
 
 const COMING = [
   ['What is creeping up', 'Categories that keep growing'],
@@ -15,14 +15,13 @@ export default function FirstMonths({ months }) {
   const whole = months.filter(m => m.status === 'complete')
   const added = months.filter(m => m.status !== 'missing')
   const first = (whole.at(-1) ?? added.at(-1))?.month
-  const latest = added.at(-1)?.month
   const steps = [
-    first ? { title: monthName(first), sub: 'Added', done: true } : { title: 'First month', sub: 'Where it went' },
+    first ? { title: monthWords(first), sub: 'Added', done: true } : { title: 'First month', sub: 'Where it went' },
     { title: 'Second month', sub: 'Compare the two' },
     { title: 'Third month', sub: 'Trends and habits' },
   ]
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-6">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-6">
       <Card className="flex flex-col">
         <h2 className="font-medium text-ink">Your habits show up after three months</h2>
         <p className="text-muted">One month tells you where the money went. Three show what is changing.</p>
@@ -40,7 +39,7 @@ export default function FirstMonths({ months }) {
         <p className="mb-6 text-ink">Older statements count too, so you can add them today.</p>
         <div className="mt-auto flex flex-wrap gap-2">
           <Button as={Link} variant="primary" to="/add">Add statements</Button>
-          {latest && <Button as={Link} to={`/month/${latest}`}>See {monthName(latest)}</Button>}
+          {first && <Button as={Link} to={`/money-map/${first}`}>See {monthWords(first)}</Button>}
         </div>
       </Card>
       <Card as="section" aria-labelledby="coming">

@@ -3,23 +3,26 @@ import Amount, { formatRupees, useMoney } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { cx } from '../ui/cx.js'
 import { joinWords } from '../../lib/plural.js'
-import { monthName, monthTitle } from '../../lib/months.js'
-import { axisTicks, categoryLabel, monthValue, stillRunning } from './words.js'
+import { monthTitle } from '../../lib/months.js'
+import Disclosure from './Disclosure.jsx'
+import { axisTicks, categoryLabel, monthValue, monthWords, rowLabel, stillRunning } from './words.js'
 
 const HATCH = 'repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 6px)'
 
 // The words under the chart: what the dashed line is, and what it leaves out and why.
-function Note({ months, average }) {
+function Note({ months, average, category }) {
   const running = months.filter(m => m.status === 'partial' && stillRunning(m.month))
   const part = months.filter(m => m.status === 'partial' && !stillRunning(m.month))
   const missing = months.filter(m => m.status === 'missing')
-  const names = list => joinWords(list.map(m => monthName(m.month)))
+  const below = months.filter(m => m.status !== 'missing' && monthValue(m, category?.key) < 0)
+  const names = list => joinWords(list.map(m => monthWords(m.month)))
   return (
     <p className="mt-3 text-sm text-muted">
       {average != null && <>Dashed line: average, <Amount value={average} decimals={0} /> a month. </>}
       {running.length > 0 && `${names(running)} is not over yet, so it is left out. `}
       {part.length > 0 && `Statements cover only part of ${names(part)}, so ${part.length === 1 ? 'it is' : 'they are'} left out. `}
-      {missing.length > 0 && `No statement for ${names(missing)}, so ${missing.length === 1 ? 'it is a gap' : 'they are gaps'}.`}
+      {missing.length > 0 && `No statement for ${names(missing)}, so ${missing.length === 1 ? 'it is a gap' : 'they are gaps'}. `}
+      {below.length > 0 && `More came back than was spent ${category ? `on ${categoryLabel(category.label)} ` : ''}in ${names(below)}.`}
     </p>
   )
 }
@@ -51,7 +54,7 @@ function Tip({ first, last, height, children }) {
 
 // Every number the chart can show, for a screen reader.
 function Figures({ months, average }) {
-  const keys = new Map(months.flatMap(m => m.rows.map(r => [r.key, categoryLabel(r.label)])))
+  const keys = new Map(months.flatMap(m => m.rows.map(r => [r.key, rowLabel(r)])))
   const usual = key => average?.rows.find(r => r.key === key)?.total ?? 0
   const cell = value => <td key={value.key}><Amount value={value.amount} decimals={0} /></td>
   return (
@@ -95,6 +98,41 @@ function Figures({ months, average }) {
   )
 }
 
+// What came in and what was spent, month by month, for anyone who wants the figures.
+function Shown({ months }) {
+  const heads = ['Month', 'Came in', 'Spent', 'Not spent', 'Invested']
+  const money = value => <Amount value={value} decimals={0} />
+  // On a narrow screen each month is a block, each figure with its name beside it.
+  const cell = 'max-sm:flex max-sm:justify-between max-sm:gap-3 sm:py-1.5 sm:pl-3 sm:text-right max-sm:before:text-muted max-sm:before:content-[attr(data-label)]'
+  return (
+    <table aria-label="What came in and what was spent" className="w-full text-sm max-sm:block">
+      <thead className="max-sm:sr-only">
+        <tr>{heads.map((h, i) => <th key={h} scope="col" className={cx('py-1.5 font-medium text-muted', i ? 'pl-3 text-right' : 'text-left')}>{h}</th>)}</tr>
+      </thead>
+      <tbody className="max-sm:block">
+        {months.map(m => {
+          const left = m.money_in - m.money_out
+          return (
+            <tr key={m.month} className="border-t border-rule max-sm:block max-sm:py-2">
+              <th scope="row" className="py-1.5 text-left font-normal text-ink max-sm:block max-sm:font-medium">
+                {monthWords(m.month)}{m.status === 'partial' && <span className="text-muted">{stillRunning(m.month) ? ' so far' : ', part'}</span>}
+              </th>
+              {m.status === 'missing' ? <td colSpan={4} className="py-1.5 text-muted max-sm:block sm:text-right">No statement</td> : (
+                <>
+                  <td data-label="Came in" className={cell}>{money(m.money_in)}</td>
+                  <td data-label="Spent" className={cell}>{money(m.money_out)}</td>
+                  <td data-label="Not spent" className={cell}>{left < 0 ? <span className="text-muted">More went out</span> : money(left)}</td>
+                  <td data-label="Invested" className={cell}>{money(m.invested)}</td>
+                </>
+              )}
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
 // Spending (or one category) in each month, on one axis from zero. A month the statements do
 // not cover whole is hatched, a month without statements is a gap, and the dashed line is the
 // average of the whole months. Each column chooses its month.
@@ -128,7 +166,7 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
             if (m.status === 'missing') {
               return (
                 <div key={m.month} data-gap className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end">
-                  <Tip first={first} last={last} height={0}>{monthName(m.month)}: no statement</Tip>
+                  <Tip first={first} last={last} height={0}>{monthWords(m.month)}: no statement</Tip>
                   <MonthLabel month={m.month} />
                 </div>
               )
@@ -142,7 +180,7 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
                 key={m.month}
                 type="button"
                 aria-pressed={isChosen}
-                aria-label={`${monthName(m.month)}${soFar}, ${hidden ? 'amount hidden' : formatRupees(value, { decimals: 0 })}`}
+                aria-label={`${monthWords(m.month)}${soFar}, ${hidden ? 'amount hidden' : formatRupees(value, { decimals: 0 })}`}
                 onClick={() => onChoose(isChosen ? null : m.month)}
                 className="group relative flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end rounded-t-control"
               >
@@ -161,7 +199,7 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
                   style={{ height: `${pct(value)}%`, backgroundImage: partial ? HATCH : undefined }}
                 />
                 <Tip first={first} last={last} height={pct(value)}>
-                  <Amount value={value} decimals={0} /> {monthName(m.month)}{soFar}
+                  <Amount value={value} decimals={0} /> {monthWords(m.month)}{soFar}
                 </Tip>
                 <MonthLabel month={m.month} chosen={isChosen} />
               </button>
@@ -172,8 +210,11 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
           )}
         </div>
       </div>
-      <Note months={months} average={line} />
+      <Note months={months} average={line} category={category} />
       <Figures months={months} average={average} />
+      <Disclosure title="Show the figures" className="mt-3">
+        {open => open && <Shown months={months} />}
+      </Disclosure>
     </>
   )
 }

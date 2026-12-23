@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, within, fireEvent, act } from '@testing-library/react'
+import { render, screen, within, fireEvent, act, waitFor } from '@testing-library/react'
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
@@ -34,11 +34,11 @@ const HABITS = {
     rows: [row('Housing', 20000), row(FOOD, 6000)],
   },
   categories: [
-    { key: 'Housing', label: 'Housing', kind: 'category', average: 20000, recent: 20000, earlier: 20000, change: 0, moved: false, payees: [{ label: 'Oak Rentals', keys: ['OAK'], count: 4, total: 80000 }] },
-    { key: FOOD, label: FOOD, kind: 'category', average: 6000, recent: 6667, earlier: 4000, change: 2667, moved: true, payees: [{ label: 'Noodle House', keys: ['NOODLE'], count: 12, total: 24000 }] },
+    { key: 'Housing', label: 'Housing', kind: 'category', average: 20000, recent: 20000, earlier: 20000, change: 0, moved: false, sustained: null, stood_out: null, payees: [{ label: 'Oak Rentals', keys: ['OAK'], count: 4, total: 80000 }] },
+    { key: FOOD, label: FOOD, kind: 'category', average: 6000, recent: 6667, earlier: 4000, change: 2667, moved: true, sustained: true, stood_out: null, payees: [{ label: 'Noodle House', keys: ['NOODLE'], count: 12, total: 24000 }] },
   ],
   unusual: [
-    { month: '2026-10', money_out: 29000, difference: 3000, rows: [{ key: FOOD, label: FOOD, kind: 'category', total: 9000, average: 6000, difference: 3000 }] },
+    { month: '2026-10', money_out: 29000, average: 26000, difference: 3000, rows: [{ key: FOOD, label: FOOD, kind: 'category', total: 9000, average: 6000, difference: 3000 }] },
   ],
   recurring: [
     { name: 'Oak Rentals', keys: ['OAK'], category: 'Housing', amount: 20000, cadence: 'monthly', active: true, yearly: 240000, spending: true, paid_on: null, usual_day: 1 },
@@ -51,6 +51,9 @@ const HABITS = {
     { type: 'recurring_total', monthly: 20000, yearly: 240000, count: 1 },
   ],
   enough: { complete: 4, compare: true, trends: true },
+  history: 8,
+  compared: { recent: ['2026-07', '2026-09', '2026-10'], earlier: ['2026-06'] },
+  accounts_changed: null,
 }
 
 const INSIGHTS = {
@@ -117,7 +120,7 @@ describe('Money Map with trends', () => {
     renderPage()
     const findings = await screen.findByRole('group', { name: 'What stands out' })
     expect(within(findings).getAllByRole('button').map(b => b.textContent)).toEqual([
-      'Food & Dining has gone up₹6,667 a month lately, up from ₹4,000',
+      'Food & Dining has gone up₹6,667 a month in July to October, up from ₹4,000',
       'October was ₹3,000 above averageMostly Food & Dining',
       '₹20,000 repeats every month₹2,40,000 a year, not counting investments',
     ])
@@ -148,7 +151,7 @@ describe('Money Map with trends', () => {
 
   it('carries every number in a table for screen readers', async () => {
     renderPage()
-    const table = await screen.findByRole('table')
+    const table = await screen.findByRole('table', { name: 'Money in each month' })
     const line = within(table).getByRole('row', { name: /October 2026/ })
     for (const figure of ['₹29,000', '₹1,00,000', '₹5,000', '₹20,000', '₹9,000']) expect(line).toHaveTextContent(figure)
     expect(within(table).getByRole('row', { name: /August 2026/ })).toHaveTextContent('No statement')
@@ -217,7 +220,7 @@ describe('Money Map with trends', () => {
     expect(at()).toBe('/money-map?category=Food & Dining')
     const panel = await screen.findByRole('region', { name: FOOD })
     expect(panel).toHaveTextContent('₹6,000in an average month')
-    expect(panel).toHaveTextContent('₹2,667 more a month lately than before. Going back would free up about ₹32,000 a year.')
+    expect(panel).toHaveTextContent('₹2,667 more a month in July to October than before. Going back would free up about ₹32,000 a year.')
     expect(panel).toHaveTextContent('12 times, about ₹2,000 each')
     expect(within(panel).getByRole('link', { name: /See all Food & Dining transactions/ }))
       .toHaveAttribute('href', '/transactions?category=Food+%26+Dining&month=all')
@@ -307,6 +310,7 @@ describe('Money Map with two complete months', () => {
       categories: HABITS.categories.map(c => ({ ...c, recent: null, earlier: null, change: null, moved: null })),
       findings: [],
       enough: { complete: 2, compare: true, trends: false },
+      compared: { recent: ['2026-10'], earlier: ['2026-09'] },
     }
   })
 
@@ -324,7 +328,7 @@ describe('Money Map with too little data', () => {
   beforeEach(() => {
     habits = {
       ...HABITS, months: [month('2026-10', 9000), month('2026-11', 1000, 20000, 'partial')], average: null,
-      categories: [], findings: [], unusual: [], enough: { complete: 1, compare: false, trends: false },
+      categories: [], findings: [], unusual: [], enough: { complete: 1, compare: false, trends: false }, history: 2, compared: null,
     }
   })
 
@@ -332,7 +336,7 @@ describe('Money Map with too little data', () => {
     renderPage()
     expect(await screen.findByRole('heading', { level: 2, name: 'Your habits show up after three months' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/add')
-    expect(screen.getByRole('link', { name: 'See November' })).toHaveAttribute('href', '/month/2026-11')
+    expect(screen.getByRole('link', { name: 'See October' })).toHaveAttribute('href', '/money-map/2026-10')
     expect(region('What you will see here')).toHaveTextContent('What repeats')
     expect(screen.queryByRole('button', { name: '6 months' })).toBeNull()
   })
@@ -347,5 +351,196 @@ describe('Money Map with too little data', () => {
     renderPage()
     expect(await screen.findByRole('link', { name: 'Add statements' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^See / })).toBeNull()
+  })
+})
+
+const table = () => screen.getByRole('table', { name: 'Money in each month' })
+const food = over => ({ ...HABITS, categories: [HABITS.categories[0], { ...HABITS.categories[1], ...over }] })
+const panelOf = async name => screen.findByRole('region', { name })
+const findingNamed = async text => within(await screen.findByRole('group', { name: 'What stands out' })).getByRole('button', { name: text })
+
+describe('Money Map says only what holds', () => {
+  it('claims nothing about going back for a category that fell', async () => {
+    habits = food({ change: -2000, recent: 2000, sustained: true })
+    renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
+    const panel = await panelOf(FOOD)
+    expect(panel).toHaveTextContent('₹2,000 less a month in July to October than before.')
+    expect(panel).not.toHaveTextContent('free up')
+  })
+
+  it('says a change that did not last varies, and names the month that stood out', async () => {
+    habits = food({ sustained: false, stood_out: { month: '2026-10', total: 9000 } })
+    renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
+    const panel = await panelOf(FOOD)
+    expect(panel).toHaveTextContent('This varies from month to month. Highest in October, ₹9,000.')
+    expect(panel).not.toHaveTextContent('free up')
+    expect(panel).not.toHaveTextContent('more a month')
+    expect(within(region('Categories')).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent('Varies')
+  })
+
+  it('with three whole months, sets the latest against the two before and says so', async () => {
+    habits = { ...food({ sustained: null }), compared: { recent: ['2026-10'], earlier: ['2026-07', '2026-09'] } }
+    renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
+    const panel = await panelOf(FOOD)
+    expect(panel).toHaveTextContent('₹2,667 more in October than in an average month of July and September.')
+    expect(panel).not.toHaveTextContent('free up')
+    expect(region('Categories')).toHaveTextContent('Average month, and October against the average of July and September')
+  })
+
+  it('says why nothing is compared when the accounts differ', async () => {
+    habits = { ...HABITS, compared: null, findings: [], accounts_changed: { month: '2026-10', added: ['Account 9021'], without: ['Savings'] } }
+    renderPage()
+    expect(await screen.findByText('Changes are not shown yet. Account 9021 was added in October. There is no statement from Savings since October.')).toBeInTheDocument()
+    expect(region('Categories')).not.toHaveTextContent(/more|About the same/)
+  })
+
+  it('names no category when there is none to put the month down to', async () => {
+    habits = { ...HABITS, findings: [{ ...HABITS.findings[1], rows: [] }] }
+    renderPage()
+    expect((await findingNamed(/above average/)).textContent).toBe('October was ₹3,000 above average')
+  })
+
+  it('does not list what was different about a normal month', async () => {
+    habits = { ...HABITS, unusual: [{ ...HABITS.unusual[0], difference: 100 }] }
+    renderPage('/money-map/2026-10')
+    const panel = await panelOf('October')
+    await within(panel).findByText('Where it went')
+    expect(panel).toHaveTextContent('A normal month for you.')
+    expect(panel).not.toHaveTextContent('What was different')
+  })
+
+  it('says which average a month is set against when the accounts changed', async () => {
+    habits = { ...HABITS, unusual: [{ ...HABITS.unusual[0], average: 25000, difference: 4000 }] }
+    renderPage('/money-map/2026-10')
+    expect(await panelOf('October')).toHaveTextContent('₹4,000 more than an average month with the same accounts.')
+  })
+
+  it('does not speak of rows above where there are none', async () => {
+    habits = { ...HABITS, unusual: [{ ...HABITS.unusual[0], rows: [row('paid_back', 3000, 'extra', 'Refunds and paybacks taken off the rows above')].map(r => ({ ...r, average: 0, difference: 3000 })) }] }
+    renderPage('/money-map/2026-10')
+    const panel = await panelOf('October')
+    await within(panel).findByText('What was different')
+    expect(panel).toHaveTextContent('Refunds and paybacks+₹3,000')
+    expect(panel).not.toHaveTextContent('rows above')
+  })
+
+  it('says more went out than came in, not a figure below zero', async () => {
+    habits = { ...HABITS, average: { ...HABITS.average, money_in: 0, not_spent: -26000, not_spent_share: null } }
+    insights = { ...INSIGHTS, verdict: { ...INSIGHTS.verdict, money_in: 0 } }
+    renderPage()
+    const average = await panelOf('An average month')
+    expect(average).not.toHaveTextContent('Not spent')
+    expect(average).toHaveTextContent('No money came in.')
+    fireEvent.click(column('October'))
+    const october = await panelOf('October')
+    await within(october).findByText('Where it went')
+    expect(october).not.toHaveTextContent('Not spent')
+    expect(october).toHaveTextContent('No money came in.')
+  })
+
+  it('writes a single visit one way', async () => {
+    habits = { ...HABITS, frequent: [{ label: 'Chai', keys: ['CHAI'], count: 1, total: 30 }] }
+    renderPage()
+    expect(await panelOf('Where you go most')).toHaveTextContent('ChaiOnce')
+  })
+
+  it('says a month with more coming back than spent has no column to show', async () => {
+    habits = { ...HABITS, months: HABITS.months.map(m => (m.month === '2026-09' ? { ...m, money_out: -500 } : m)) }
+    renderPage()
+    expect(await panelOf('Spending each month')).toHaveTextContent('More came back than was spent in September.')
+  })
+})
+
+describe('Money Map says which months it means', () => {
+  it('offers no 6 or 12 switch until there are more than six months', async () => {
+    habits = { ...HABITS, history: 6 }
+    renderPage()
+    await screen.findByRole('region', { name: 'Categories' })
+    expect(screen.queryByRole('button', { name: '6 months' })).toBeNull()
+  })
+
+  it('names the span, with the year of a month that is not of this one', async () => {
+    vi.setSystemTime(new Date('2027-01-15T12:00:00'))
+    renderPage()
+    expect(await panelOf('Where you go most')).toHaveTextContent('In June 2026 to November 2026')
+    expect(screen.getByRole('button', { name: /^June 2026, ₹/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^November 2026, part of the month, ₹/ }))
+    expect(await panelOf('November 2026')).toBeInTheDocument()
+  })
+
+  it('names the span in short within one year', async () => {
+    renderPage()
+    expect(await panelOf('Where you go most')).toHaveTextContent('In June to November')
+    expect(region('An average month')).toHaveTextContent('Over 4 whole months, June to October')
+  })
+
+  it('says a month before the period shown is outside it', async () => {
+    insights = { ...INSIGHTS, month: '2025-03' }
+    renderPage('/money-map/2025-03')
+    expect(await panelOf('March 2025')).toHaveTextContent('March 2025 is outside the period shown, June to November.')
+  })
+
+  it('names the account looked at, and that This month shows all of them', async () => {
+    accounts = [{ id: 'a1', account_label: 'First' }, { id: 'a2', account_label: 'Second' }]
+    localStorage.setItem('fc_account_id', 'a2')
+    renderPage('/money-map/2026-10')
+    const panel = await panelOf('October')
+    await within(panel).findByText('Where it went')
+    expect(panel).toHaveTextContent('Second only')
+    expect(within(panel).getByRole('link', { name: 'See October, all accounts' })).toHaveAttribute('href', '/month/2026-10')
+  })
+})
+
+describe('Money Map choices', () => {
+  it('gives each part of a month a mark that it opens, and opens "Where it went" when asked to', async () => {
+    renderPage('/money-map/2026-10?open=categories')
+    const panel = await panelOf('October')
+    await within(panel).findByText('Where it went')
+    const parts = [...panel.querySelectorAll('details')]
+    expect(parts.map(d => d.open)).toEqual([true, false, false, false])
+    for (const part of parts) expect(part.querySelector('summary svg')).not.toBeNull()
+  })
+
+  it.each([
+    [/has gone up/, FOOD],
+    [/above average/, 'October'],
+  ])('takes the focus to the evidence of %s, outlines the finding, and adds no history on a second press', async (name, evidence) => {
+    renderPage()
+    fireEvent.click(await findingNamed(name))
+    const panel = await panelOf(evidence)
+    await waitFor(() => expect(document.activeElement).toContainElement(panel))
+    expect(await findingNamed(name)).toHaveAttribute('aria-current', 'true')
+    act(() => document.activeElement.blur())
+    fireEvent.click(await findingNamed(name))
+    await waitFor(() => expect(document.activeElement).toContainElement(panel))
+    act(() => goBack())
+    expect(await panelOf('An average month')).toBeInTheDocument()
+  })
+
+  it('takes the focus to what repeats, and outlines that finding', async () => {
+    renderPage()
+    fireEvent.click(await findingNamed(/repeats every month/))
+    expect(document.activeElement).toContainElement(screen.getByRole('heading', { name: 'Repeats every month' }))
+    expect(await findingNamed(/repeats every month/)).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('keeps what was not spent in each month in view for everyone who asks', async () => {
+    renderPage()
+    await screen.findByRole('region', { name: 'Spending each month' })
+    expect(screen.queryByRole('table', { name: 'What came in and what was spent' })).toBeNull()
+    fireEvent.click(screen.getByText('Show the figures'))
+    const shown = await screen.findByRole('table', { name: 'What came in and what was spent' })
+    expect(within(shown).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Month', 'Came in', 'Spent', 'Not spent', 'Invested'])
+    expect(within(shown).getByRole('row', { name: /October/ })).toHaveTextContent('₹1,00,000₹29,000₹71,000₹5,000')
+    expect(within(shown).getByRole('row', { name: /August/ })).toHaveTextContent('No statement')
+    expect(table()).toBeInTheDocument()
+  })
+
+  it('draws no average of one month', async () => {
+    habits = { ...HABITS, months: [month('2026-10', 9000), month('2026-11', 1000, 20000, 'partial')], enough: { complete: 1, compare: false, trends: false }, compared: null, history: 2, findings: [] }
+    renderPage('/money-map/2026-10')
+    await panelOf('October')
+    expect(region('Spending each month')).not.toHaveTextContent('Dashed line')
+    expect(document.querySelector('[data-average]')).toBeNull()
   })
 })
