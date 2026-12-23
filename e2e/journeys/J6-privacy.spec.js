@@ -38,8 +38,8 @@ const CONTENT = {
   '/people': (page) => figuresLoaded(page),
   '/people/groups': (page) => figuresLoaded(page),
   '/check': (page) => expect(page.getByRole('combobox', { name: 'Another category' })).toBeVisible(),
-  // A statement row, under the table's header row.
-  '/statements': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
+  // A statement of the month on screen.
+  '/statements': (page) => expect(page.getByRole('list', { name: /^Statements in / }).getByRole('listitem').first()).toBeVisible(),
 }
 
 // Every Settings tab, and a line that shows it has loaded.
