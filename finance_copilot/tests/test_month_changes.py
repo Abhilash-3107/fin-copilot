@@ -384,6 +384,34 @@ def test_accepted_miss_a_new_price_billed_on_another_day_is_not_said(conn):
     assert [said(conn, m) for m in months("2026-08", "2026-10")] == [[], [], []]
 
 
+def test_a_price_that_returns_after_a_long_discount_is_said(conn):
+    account(conn)
+    monthly(conn, "broadband", 999, "2026-01", "2026-04")
+    monthly(conn, "broadband", 799, "2026-05", "2026-07")
+    monthly(conn, "broadband", 999, "2026-08", "2026-10")
+    assert {m: said(conn, m) for m in months("2026-05", "2026-10")} == {
+        "2026-05": [("price", "broadband", 999, 799)], "2026-06": [], "2026-07": [],
+        "2026-08": [("price", "broadband", 799, 999)], "2026-09": [], "2026-10": [],
+    }
+
+
+def test_a_price_that_more_than_doubles_does_not_come_back_as_new(conn):
+    account(conn)
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "netflix", 199, "2026-01", "2026-07")
+    monthly(conn, "netflix", 649, "2026-08", "2026-10")
+    assert {m: said(conn, m) for m in months("2026-08", "2026-10")} == {
+        "2026-08": [("price", "netflix", 199, 649)], "2026-09": [], "2026-10": [],
+    }
+
+
+def test_a_returning_amount_that_was_never_steady_is_no_price(conn):
+    account(conn)
+    for month, amount in zip(months("2026-01", "2026-07"), [799, 500, 799, 999, 999, 999, 799], strict=True):
+        pay(conn, f"{month}-05", amount, "power")
+    assert of_type(month_changes(conn, "2026-07"), "price") == []
+
+
 # --- possibly paid twice ------------------------------------------------------------------
 
 
