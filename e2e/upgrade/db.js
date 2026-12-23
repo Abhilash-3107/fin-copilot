@@ -4,7 +4,8 @@
 // the annotation to the payment), and the schema itself: which migrations have
 // run, what the tables and columns they add hold, and the start count of each
 // sorting job (migration 040). They are read straight from the SQLite file, with
-// the server stopped, through Python's own sqlite3.
+// the server stopped, through Python's own sqlite3. With them come the months the user
+// closed, as stored, and what the database does with a write into each (migration 046).
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -35,7 +36,7 @@ snoozed = [{"transaction_id": row[0], "review_snoozed_at": row[1]} for row in co
 # (a column the release does not have yet is simply not listed), and how many times
 # each sorting job has been started (migration 040; None before it exists), and the triggers that lock a closed month.
 tables = {}
-for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events"):
+for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin"):
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
     tables[name] = conn.execute("SELECT COUNT(*) FROM " + name).fetchone()[0] if exists else None
 added = [
@@ -70,7 +71,67 @@ schema = {
     "addedColumns": added,
     "jobAttempts": attempts,
 }
-print(json.dumps({"annotationRows": ids, "snoozedAt": snoozed, "schema": schema}, sort_keys=True))
+# The months the user closed and the log of closes and reopens, empty where the release has neither.
+closed, events = [], []
+if tables["month_closes"] is not None:
+    closed = [
+        {"id": month, "closed_at": at, "summary": json.loads(summary)}
+        for month, at, summary in conn.execute("SELECT month, closed_at, summary FROM month_closes ORDER BY month")
+    ]
+    events = [
+        {"id": str(row[0]), "month": row[1], "event": row[2], "at": row[3]}
+        for row in conn.execute("SELECT id, month, event, at FROM month_events ORDER BY id")
+    ]
+
+# The lock, tried on a copy in memory: one write per thing a closed month protects, and two that
+# must still go through. The answer is "written", the message it was refused with, or "no row"
+# when the ledger has nothing to try it on.
+def attempts(month):
+    copy = sqlite3.connect(":memory:", isolation_level=None)
+    conn.backup(copy)
+    inside = "IN (SELECT id FROM transactions WHERE substr(txn_date, 1, 7) = '" + month + "')"
+    outside = inside.replace(" = ", " <> ").replace("WHERE ", "WHERE substr(txn_date, 1, 7) NOT IN (SELECT month FROM month_closes) AND ")
+    rows = {
+        "transactions": "id " + inside,
+        "annotations": "transaction_id " + inside,
+        "transaction_links": "(txn_a " + inside + " OR txn_b " + inside + ")",
+        "transaction_group_members": "transaction_id " + inside,
+    }
+    def answer(table, where, sql):
+        if copy.execute("SELECT 1 FROM " + table + " WHERE " + where).fetchone() is None:
+            return "no row"
+        copy.execute("BEGIN")
+        try:
+            return "written" if copy.execute(sql).rowcount > 0 else "nothing written"
+        except sqlite3.Error as error:
+            return str(error)
+        finally:
+            if copy.in_transaction:
+                copy.execute("ROLLBACK")
+    out = {}
+    def update(name, table, change, where=None):
+        where = where or rows[table]
+        out[name] = answer(table, where, "UPDATE " + table + " SET " + change + " WHERE " + where)
+    for table, where in rows.items():
+        # The same row again: the lock answers before the table's own rule against duplicates does.
+        out[table + " insert"] = answer(table, where, "INSERT INTO " + table + " SELECT * FROM " + table + " WHERE " + where + " LIMIT 1")
+        out[table + " delete"] = answer(table, where, "DELETE FROM " + table + " WHERE " + where)
+    update("payment amount", "transactions", "amount = amount + 1")
+    update("payment direction", "transactions", "debit_credit = CASE debit_credit WHEN 'debit' THEN 'credit' ELSE 'debit' END")
+    update("payment moved out", "transactions", "txn_date = '1999-01-01'")
+    update("payment moved in", "transactions", "txn_date = '" + month + "-01'", "id " + outside)
+    update("label category", "annotations", "category_id = NULL")
+    update("label subcategory", "annotations", "subcategory_id = NULL")
+    update("label source", "annotations", "source = 'imported'")
+    update("pair kind", "transaction_links", "link_type = 'refund'")
+    update("group member kind", "transaction_group_members", "txn_type = 'event'")
+    update("allowed: payment name", "transactions", "display_name = 'Renamed'")
+    update("allowed: open month", "transactions", "amount = amount + 1", "id " + outside)
+    copy.close()
+    return out
+
+lock = {row["id"]: attempts(row["id"]) for row in closed}
+print(json.dumps({"closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema}, sort_keys=True))
 `
 
 /** @param {string} dataDir the folder that holds finance.db; the server using it must be stopped */

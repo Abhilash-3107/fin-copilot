@@ -1,9 +1,11 @@
 {
   "version": "0.5.0",
   "from": "0.3.0",
+  "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
   "changes": [
     {
       "id": "stored-migration-046",
+      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": "schema.appliedMigrations[046_month_close]",
       "kinds": [
@@ -14,6 +16,7 @@
     },
     {
       "id": "stored-month-tables-empty",
+      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": [
         "schema.tableRows.month_closes",
@@ -28,6 +31,7 @@
     },
     {
       "id": "stored-lock-triggers",
+      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": [
         "schema.lockTriggers[lock_closed_annotations_delete]",
@@ -50,6 +54,7 @@
     },
     {
       "id": "derived-people-net-removed",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "people[{person}].net",
       "kinds": [
@@ -178,6 +183,7 @@
     },
     {
       "id": "derived-pace-added",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "months.*.pace",
       "kinds": [
@@ -188,6 +194,7 @@
     },
     {
       "id": "derived-kept-trend-added",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "months.*.keptTrend.*",
       "kinds": [
@@ -207,6 +214,7 @@
     },
     {
       "id": "derived-what-changed-removed",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "months.*.whatChanged[*]",
       "kinds": [
@@ -223,6 +231,27 @@
         "added"
       ],
       "reason": "Money Map lists ten top payees where 0.3.0 listed eight. The first eight are unchanged (any change to them fails the journey); the ninth and tenth of a month are new. An added payee is accepted only when the 0.3.0 list had exactly eight rows, the new list has at most ten, and the added payee paid no more than the eighth (the invariant topPayeesOnlyGrowAtTheTail)."
+    },
+    {
+      "id": "stored-migration-047",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[047_statement_bin]",
+      "kinds": [
+        "added"
+      ],
+      "to": "047_statement_bin",
+      "reason": "Migration 047 adds the statement bin: one table that holds a deleted statement for 30 days so it can be put back. It changes no existing table."
+    },
+    {
+      "id": "stored-statement-bin-empty",
+      "scope": "stored",
+      "path": "schema.tableRows.statement_bin",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The bin is new and starts empty: a statement deleted before this release was not kept."
     }
   ]
 }

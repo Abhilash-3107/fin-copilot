@@ -46,8 +46,8 @@ export function compareSnapshots(before, after, expected, { planted, ledger }) {
   for (const scope of ['stored', 'derived']) {
     const [a, b] = scope === 'stored' ? [was.facts, now.facts] : [was.figures, now.figures]
     const changes = diff(a, b)
-    // An entry may name the one ledger it describes ("statements" or "sample"): a value pinned to a person of the sample data means nothing on the other.
-    const entries = expected.changes.filter((c) => c.scope === scope && (c.ledger === undefined || c.ledger === ledger))
+    // An entry may name the ledger or ledgers it describes ("statements", "sample", "closed"): a value pinned to a person of the sample data means nothing on another.
+    const entries = expected.changes.filter((c) => c.scope === scope && (c.ledger === undefined || [c.ledger].flat().includes(ledger)))
     const { unexplained, hits, unused } = explain(changes, entries, vars)
     report.push(`\n${scope}: ${changes.length} differences, ${changes.length - unexplained.length} expected`)
     for (const [entry, matched] of hits) {

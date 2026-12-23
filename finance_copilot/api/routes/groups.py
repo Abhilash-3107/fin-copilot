@@ -18,9 +18,9 @@ from finance_copilot.db.queries.groups import (
     get_group,
     group_of_transaction,
     list_groups_for_transaction,
+    list_groups_with_summary,
     list_members_for_group,
     remove_member,
-    search_groups,
     summarize_groups,
     update_member,
 )
@@ -77,12 +77,7 @@ def create(body: GroupCreate, conn: sqlite3.Connection = Depends(get_db)):
 def list_all(q: str = "", conn: sqlite3.Connection = Depends(get_db)):
     """List groups (optionally name-filtered), each with the header rollup:
     date range, gross legs, your share, who owes, member count."""
-    from finance_copilot.db.queries.groups import list_groups
-    groups = search_groups(conn, q) if q else list_groups(conn)
-    summaries = summarize_groups(conn, [g["id"] for g in groups])
-    for g in groups:
-        g["summary"] = summaries.get(g["id"], empty_summary())
-    return groups
+    return list_groups_with_summary(conn, q)
 
 
 @router.get("/{group_id}")
