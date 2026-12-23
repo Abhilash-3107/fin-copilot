@@ -243,6 +243,16 @@ describe('Money Map with trends', () => {
     expect(await screen.findByRole('region', { name: label })).toBeInTheDocument()
   })
 
+  it('draws the transfers row with the icon This month draws it with', async () => {
+    habits = {
+      ...HABITS,
+      categories: [...HABITS.categories, { key: 'transfers', label: 'Transfers and cash', kind: 'extra', average: 100, recent: null, earlier: null, change: null, moved: null, payees: [] }],
+    }
+    renderPage()
+    const button = await screen.findByRole('button', { name: /^Transfers and cash/ })
+    expect(button.querySelector('svg')).toHaveClass('lucide-arrow-left-right')
+  })
+
   it.each([
     ['an unknown key', 'Nonsense'],
     ['a category with nothing in these months', 'Health'],
