@@ -6,6 +6,11 @@ import { txnFilterPath } from './txnLink.js'
 const REST = 'Everything else'
 const mapPath = key => `/money-map?${new URLSearchParams({ category: key })}`
 
+// Left, as shown beside the other three: what remains of the figures on the screen. Each
+// is rounded on its own, so the server's Left, rounded, can be a rupee off them; this one
+// always adds up as read.
+export const shownLeft = verdict => Math.round(verdict.money_in) - Math.round(verdict.money_out) - Math.round(verdict.invested)
+
 export function spendRows(figures, limit, month) {
   const { categories, breakdown, verdict, guesses } = figures
   const all = [
@@ -17,10 +22,23 @@ export function spendRows(figures, limit, month) {
   ].sort((a, b) => b.amount - a.amount)
 
   const rows = all.slice(0, limit).map(r => ({ ...r, total: Math.round(r.amount) }))
-  const rest = Math.round(verdict.money_out) - rows.reduce((t, r) => t + r.total, 0)
-  if (rest !== 0) {
+  const hidden = all.slice(limit)
+  if (hidden.length) {
+    const total = Math.round(hidden.reduce((t, r) => t + r.amount, 0))
     const unlisted = (guesses?.money_out ?? 0) - rows.reduce((t, r) => t + r.guess, 0)
-    rows.push({ key: 'rest', label: REST, rest: true, category: null, total: rest, guess: Math.max(0, Math.min(rest, unlisted)), to: `/money-map/${month}?open=categories` })
+    rows.push({ key: 'rest', label: REST, rest: true, category: null, total, guess: Math.max(0, Math.min(total, unlisted)), to: `/money-map/${month}?open=categories` })
+  }
+  // Spent is what left; the rows above are what it cost after refunds and paybacks. The
+  // difference gets a line of its own, without a bar: it is not a kind of spending.
+  const back = Math.round(verdict.money_out - all.reduce((t, r) => t + r.amount, 0))
+  // What rounding leaves over goes to the largest row.
+  const left = Math.round(verdict.money_out) - back - rows.reduce((t, r) => t + r.total, 0)
+  if (left !== 0 && rows.length) rows[0] = { ...rows[0], total: rows[0].total + left }
+  if (back !== 0) {
+    rows.push({
+      key: 'refunds', plain: true, category: null, total: back, guess: 0,
+      label: back > 0 ? 'Later refunded or paid back' : 'Refunds from other months, taken off',
+    })
   }
   return rows
 }
