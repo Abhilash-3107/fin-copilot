@@ -206,7 +206,9 @@ export default function Month() {
               role="status"
               quiet={Boolean(due)}
               title={checked.count === 1 ? '1 transaction checked' : `All ${checked.count} transactions checked`}
-              sub="Your answers will be used for the same payees next month."
+              sub={checked.newRules > 0
+                ? `${checked.newRules === 1 ? '1 payee' : `${checked.newRules} payees`} will be categorised on ${checked.newRules === 1 ? 'its' : 'their'} own from now on.`
+                : 'Your answers will be used for the same payees next month.'}
               action={checked.tokens.length > 0 && <Button onClick={() => undoChecked(checked.tokens)} loading={undoing}>Undo</Button>}
             />
           ) : guesses > 0 && (
