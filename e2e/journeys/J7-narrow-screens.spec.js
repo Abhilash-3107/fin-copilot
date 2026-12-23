@@ -143,6 +143,14 @@ test.describe('J7 narrow screens', () => {
     }
     const rows = page.getByRole('region', { name: 'For your tax papers' }).locator('tbody tr').filter({ has: page.locator('td') })
     await expectAmounts(rows, 'the transactions for the tax papers')
+    // Every total has one shape: its figure is on its name's line, not some above and some below.
+    const uneven = await page.getByRole('region', { name: 'For your tax papers' }).getByRole('heading', { level: 3 }).getByRole('button')
+      .evaluateAll((buttons) => buttons.flatMap((b) => {
+        const name = b.querySelector('.font-medium').getBoundingClientRect()
+        const figure = b.querySelector('.num').getBoundingClientRect()
+        return Math.abs(figure.top - name.top) < name.height / 2 ? [] : [b.innerText.replace(/\s+/g, ' ')]
+      }))
+    expect(uneven, 'totals whose figure left its name\'s line').toEqual([])
     await page.getByText('Show the figures', { exact: true }).click()
     await noSidewaysScroll(page)
   })
