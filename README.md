@@ -27,8 +27,8 @@ Add AI when you want it: open Settings › Categorising and choose [Ollama](http
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **A month you can close** - This month shows what came in, went out and was kept, and a checklist of what is left (statements covering the month, balances that check, every transaction categorised). When it is ready you close it: the month is kept as a summary you can print, and its transactions are locked until you reopen it
-- **Money Map** - every category, the top payees, the spending pace against the month before, and Kept in each month, one page of detail behind This month
+- **This month** - What came in, what was spent, saved and left, and the one thing worth doing next. Once a month is over, has its statements and every transaction has a category, you can close it: the month is kept as a summary you can print, and its transactions are locked until you reopen it
+- **Money Map** - spending month by month over a year: what keeps rising, which month was unlike the others, what repeats every month, and the detail inside any month or category
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
 ## How the Pipeline Works
