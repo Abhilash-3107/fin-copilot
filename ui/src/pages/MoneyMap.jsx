@@ -161,7 +161,7 @@ export default function MoneyMap() {
               <div ref={repeatsRef} tabIndex={-1} className="rounded-panel">
                 <Repeats recurring={data.recurring} average={data.average} account={accountId} />
               </div>
-              {data.frequent.length > 0 && <Frequent payees={data.frequent} windowWords={windowWords} account={accountId} />}
+              {data.frequent.length > 0 && <Frequent payees={data.frequent} windowWords={windowWords} older={older} account={accountId} />}
             </div>
           </div>
         </>

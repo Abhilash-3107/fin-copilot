@@ -5,6 +5,7 @@
 // The checks hold at every width, so they run in every project.
 import { test, expect } from '../fixtures.js'
 import { goTo, open, openMore, sectionOf } from '../lib/ui.js'
+import { loadLongLedger } from '../lib/longLedger.js'
 
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
@@ -102,11 +103,18 @@ test.describe('J7 narrow screens', () => {
     await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
   })
 
-  test('Money Map shows an amount on every row of its lists', async ({ page }) => {
-    await open(page, '/money-map')
-    await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
-    await expectAmounts(sectionOf(page, /^Top payees/).locator(':scope > ul > li'), 'Top payees')
-    await expectAmounts(sectionOf(page, /^Kept each month/).locator(':scope > ul > li'), 'Kept each month')
+  test('Money Map shows an amount on every row of its lists', async ({ page, app }) => {
+    const { month } = await app.api.get('/insights')
+    await open(page, `/money-map/${month}`)
+    for (const part of ['Where it went', 'Top payees', 'Repeating payments']) {
+      const details = page.locator('details').filter({ has: page.getByText(part, { exact: true }) })
+      await details.getByText(part, { exact: true }).click()
+      await expectAmounts(details.locator('ul > li'), part)
+    }
+    for (const list of ['Categories', 'Repeats every month', 'Where you go most']) {
+      await expectAmounts(page.getByRole('region', { name: list }).locator('ul > li'), list)
+    }
+    await noSidewaysScroll(page)
   })
 
   test('the month summary shows an amount on every row of its lists', async ({ page, app }) => {
@@ -466,5 +474,65 @@ test.describe('J7 narrow screens', () => {
     }
     await open(page, '/check')
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'This month' })).toHaveAttribute('aria-current', 'true')
+  })
+})
+
+// A year on Money Map is the widest thing it draws: twelve columns, three findings and the lists.
+test.describe('J7 narrow screens, a year on Money Map', () => {
+  test.use({ modelMode: 'none' })
+
+  test('the columns fit, can each be chosen, and nothing scrolls sideways', async ({ page, app }) => {
+    await loadLongLedger(app.api)
+    await open(page, '/money-map')
+    const chart = page.getByRole('region', { name: 'Spending each month' })
+    const columns = chart.getByRole('button', { name: /, ₹/ })
+    await expect(columns).toHaveCount(11)
+    for (const column of await columns.all()) {
+      const box = await column.boundingBox()
+      expect(box.width, 'a column is wide enough to press').toBeGreaterThanOrEqual(20)
+    }
+    const sideways = () => page.getByRole('main').evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(await sideways(), 'main scrolls sideways by').toBe(0)
+
+    const october = chart.getByRole('button', { name: /^October, / })
+    // A finger on a phone, a pointer elsewhere.
+    if (test.info().project.use.hasTouch) await october.tap()
+    else await october.click()
+    await expect(page.getByRole('region', { name: 'October' })).toContainText('What was different')
+    await expect(october).toHaveAttribute('aria-pressed', 'true')
+    expect(await sideways(), 'with a month chosen, main scrolls sideways by').toBe(0)
+
+    // Every category row keeps its figures inside the window.
+    for (const row of await page.getByRole('region', { name: 'Categories' }).locator('ul > li').all()) {
+      const box = await row.boundingBox()
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width)
+    }
+  })
+
+  test('a column says its figure to a pointer, a finger and the keyboard', async ({ page, app }) => {
+    await loadLongLedger(app.api)
+    await open(page, '/money-map')
+    const column = page.getByRole('button', { name: /^December, / })
+    const tip = column.locator('[data-tip]')
+    await expect(tip).toBeHidden()
+    if (test.info().project.use.hasTouch) {
+      // A finger has no hover: a tap chooses the month, and its figure is written over the column.
+      await column.tap()
+      await expect(column).toHaveAttribute('aria-pressed', 'true')
+      await expect(column.getByText(/^₹[\d,]+$/).first()).toBeVisible()
+      await column.tap()
+      await expect(column).toHaveAttribute('aria-pressed', 'false')
+    } else {
+      await column.hover()
+      await expect(tip).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(tip).toBeHidden()
+    }
+    // Focus by the keyboard, which is what draws the tooltip.
+    await column.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(column).toBeFocused()
+    await expect(tip).toBeVisible()
   })
 })

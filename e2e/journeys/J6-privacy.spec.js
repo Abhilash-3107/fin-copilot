@@ -83,6 +83,24 @@ test.describe('J6 privacy mode', () => {
     }
   })
 
+  test('Money Map shows no amount once hidden, in a month, a category or their parts', async ({ page, app }) => {
+    const { month } = await app.api.get('/insights')
+    await open(page, `/money-map/${month}`)
+    await expect(page.getByText('Where it went', { exact: true })).toBeVisible()
+    expect((await moneyLeaks(page)).length, 'figures on a month with amounts shown').toBeGreaterThan(0)
+    await hideWithButton(page)
+    for (const part of ['Where it went', 'Top payees', 'Day by day', 'Repeating payments']) {
+      await page.getByText(part, { exact: true }).click()
+    }
+    await expectNoLeaks(page, 'a month on Money Map')
+    expect(await accessibleMoneyLeaks(page), 'money read out on a month').toEqual([])
+
+    await open(page, `/money-map?category=${encodeURIComponent('Food & Dining')}`)
+    await expect(page.getByRole('region', { name: 'Food & Dining', exact: true })).toBeVisible()
+    await expectNoLeaks(page, 'a category on Money Map')
+    expect(await accessibleMoneyLeaks(page), 'money read out on a category').toEqual([])
+  })
+
   test('every Settings tab shows no amount once hidden, bar the policy limit', async ({ page, app }) => {
     await addPolicy(app)
     await openSettingsView(page, 'Rules')
@@ -143,7 +161,7 @@ test.describe('J6 privacy mode', () => {
 
   // A chart is drawn on a canvas, so its tick labels and tooltip are not in the
   // page's text. Every string the canvas is asked to draw is recorded instead.
-  test('a chart draws no amount on its ticks or in its tooltip once hidden', async ({ page }) => {
+  test('a chart draws no amount on its ticks or in its tooltip once hidden', async ({ page, app }) => {
     await page.addInitScript(() => {
       window.__canvasText = []
       const original = CanvasRenderingContext2D.prototype.fillText
@@ -169,9 +187,10 @@ test.describe('J6 privacy mode', () => {
       return (await drawn()).length === before
     }, 'chart settled').toBe(true)
 
-    // The spending pace chart is on Money Map.
-    await open(page, '/money-map')
-    await figuresLoaded(page)
+    // The spending pace chart is in a chosen month on Money Map.
+    const { month } = await app.api.get('/insights')
+    await open(page, `/money-map/${month}`)
+    await page.getByText('Day by day', { exact: true }).click()
     await expect(page.locator('canvas').first()).toBeVisible()
     // The fixture holds Date.now still, and Chart.js times its animations with it,
     // so a tooltip would never fade in. Let it run again on this page.

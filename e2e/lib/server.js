@@ -206,10 +206,11 @@ export function makeApi(url) {
     put: (route, body) => call('PUT', route, body),
     patch: (route, body) => call('PATCH', route, body),
     delete: (route) => call('DELETE', route),
-    /** Multipart upload of one file field, as the Statements page sends it. */
-    async upload(route, fileName, bytes, type) {
+    /** Multipart upload of one file field, as the Statements page sends it, with any other `fields`. */
+    async upload(route, fileName, bytes, type, fields = {}) {
       const form = new FormData()
       form.append('file', new Blob([bytes], { type }), fileName)
+      for (const [name, value] of Object.entries(fields)) form.append(name, value)
       const res = await fetch(`${url}/api${route}`, { method: 'POST', body: form })
       const text = await res.text()
       if (!res.ok) throw new Error(`POST /api${route} -> ${res.status}: ${text}`)
