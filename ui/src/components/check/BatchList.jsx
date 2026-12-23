@@ -56,9 +56,9 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
           {group.items.length > 1
             ? <>{count(group.items.length, 'transaction')}, <Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} /></>
             : <><Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} />, {dayjs(first.txn_date).format('D MMM')}</>}
-          {/* The reason is read whole: where it does not fit after the figures it takes a line. */}
-          {group.reason && <>. <span className="inline-block">{group.reason}</span></>}
         </p>
+        {/* The reason is read whole, on its own line. */}
+        {group.reason && <p className="text-sm text-muted">{group.reason}</p>}
       </div>
       <p className="flex min-w-0 items-center font-medium text-accent max-[359px]:col-span-2 sm:max-md:order-last">
         {group.category
