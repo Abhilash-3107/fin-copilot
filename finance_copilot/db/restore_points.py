@@ -40,6 +40,15 @@ KEEP_AT_LEAST = 3
 _ID_FORMAT = "%Y%m%d-%H%M%S-%f"
 _ID_RE = re.compile(r"\d{8}-\d{6}-\d{6}")
 _PARTIAL = ".partial"
+# A backup being restored is held next to the ledger under this name. A restore that
+# is killed leaves it, with whatever SQLite put beside it: a full copy of a ledger.
+UPLOAD_PREFIX = "restore-upload-"
+# Present next to the ledger while a delete of everything still has traces to clear. Empty.
+CLEANUP_MARKER = "cleanup-pending"
+# Startup waits this long, not the usual five seconds, for a program that has the ledger open.
+_CLEANUP_WAIT_MS = 500
+# What versions before restore points saved next to the ledger, API key included.
+_OLD_COPY_RE = re.compile(r"pre-restore-\d{8}-\d{6}\.db(-wal|-shm|-journal)?")
 _lock = threading.Lock()
 
 
@@ -178,6 +187,62 @@ def prune_restore_points() -> None:
     """Drop the points past the limits and anything a crash left half written."""
     with _lock:
         _prune()
+
+
+def delete_saved_copies() -> list[str]:
+    """Remove every restore point, every pre-restore-<timestamp>.db an older version
+    left next to the ledger and every upload a killed restore left there, for good.
+    Files the app did not write stay. Returns the names of the copies that could not
+    be removed."""
+    with _lock:
+        copies = _paths()
+        if folder().is_dir():
+            copies += folder().glob(f"*{_PARTIAL}*")
+        copies += (p for p in folder().parent.iterdir() if _OLD_COPY_RE.fullmatch(p.name))
+        copies += folder().parent.glob(f"{UPLOAD_PREFIX}*")
+        for path in copies:
+            _remove(path)
+        return sorted(p.name for p in copies if p.exists())
+
+
+def clear_traces(conn: sqlite3.Connection) -> bool:
+    """Rebuild the ledger file and empty its write-ahead log, so that nothing deleted can
+    still be read from either. False when another connection is in the way."""
+    try:
+        conn.execute("VACUUM")
+        busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    except sqlite3.Error:
+        logger.warning("deleted data could not be cleared from the ledger file", exc_info=True)
+        return False
+    if busy:
+        logger.warning("the write-ahead log is in use and still holds deleted data")
+    return not busy
+
+
+def note_pending_cleanup(pending: bool) -> None:
+    """Leave, or take away, the note that makes the next start clear the traces."""
+    marker = folder().parent / CLEANUP_MARKER
+    try:
+        if pending:
+            marker.touch()
+        else:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("the note about clearing deleted data could not be updated", exc_info=True)
+
+
+def finish_pending_cleanup(conn: sqlite3.Connection) -> None:
+    """At startup, clear what a delete of everything could not. The note stays until
+    that works."""
+    if not (folder().parent / CLEANUP_MARKER).exists():
+        return
+    usual = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute(f"PRAGMA busy_timeout={_CLEANUP_WAIT_MS}")
+    try:
+        if clear_traces(conn):
+            note_pending_cleanup(False)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={usual}")
 
 
 def _prune(keep: Collection[str] = ()) -> None:

@@ -15,6 +15,22 @@ describe('ConfirmDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
+  it('puts children between the description and the error, and Tab goes to them before the buttons', () => {
+    render(
+      <ConfirmDialog open danger title="Delete?" description="What goes" error="It was refused" confirmLabel="Delete" onConfirm={() => {}} onCancel={() => {}}>
+        <input type="checkbox" aria-label="Extra" />
+      </ConfirmDialog>,
+    )
+    const box = screen.getByRole('checkbox', { name: 'Extra' })
+    const after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after(screen.getByText('What goes'), box)).toBe(true)
+    expect(after(box, screen.getByRole('alert'))).toBe(true)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(cancel).toHaveFocus()
+    expect(after(box, cancel)).toBe(true)
+    expect(after(cancel, screen.getByRole('button', { name: 'Delete' }))).toBe(true)
+  })
+
   it('renders nothing while closed', () => {
     render(<ConfirmDialog open={false} title="Hidden" onConfirm={() => {}} onCancel={() => {}} />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
