@@ -4,7 +4,7 @@ import { useMoney } from '../Amount.jsx'
 import Chart from '../ui/Chart.jsx'
 
 // Spending pace: Went out added up day by day, this month in the accent and the previous
-// month in grey, through the last day the statements cover. It ends at the same Went out
+// month in grey and dashed, through the last day the statements cover. It ends at the same Went out
 // the verdict strip shows (the server builds both from one definition).
 //
 // pace: insights.pace = { days, through, current: [..through], previous: [..] | null }
@@ -20,6 +20,8 @@ export default function PaceChart({ pace, month, previousMonth, className = 'min
     datasets.push({
       label: dayjs(`${previousMonth}-01`).format('MMMM'),
       data: days.map(d => pace.previous[d - 1] ?? null),
+      // Told apart by the dashes as well as the colour, here and in the legend.
+      borderDash: [5, 4],
     })
   }
   const last = pace.current.at(-1) ?? 0
@@ -28,9 +30,15 @@ export default function PaceChart({ pace, month, previousMonth, className = 'min
     `Spending pace: ${money(last, { decimals: 0 })} went out by day ${pace.through} of ${dayjs(`${month}-01`).format('MMMM')}` +
     (before != null ? `, against ${money(before, { decimals: 0 })} over the same days of ${dayjs(`${previousMonth}-01`).format('MMMM')}.` : '.')
 
+  // A canvas inherits no text size, so it is given the page's smallest.
+  const font = { size: 14 }
   const options = {
     plugins: {
+      // A box of no height is drawn as a line with its dataset's dashes, which a point style loses.
+      legend: { labels: { boxWidth: 24, boxHeight: 0, font } },
       tooltip: {
+        titleFont: font,
+        bodyFont: font,
         callbacks: {
           title: items => `Day ${items[0].label}`,
           label: item => money(item.raw, { decimals: 0 }),
@@ -38,8 +46,8 @@ export default function PaceChart({ pace, month, previousMonth, className = 'min
       },
     },
     scales: {
-      x: { ticks: { maxRotation: 0, minRotation: 0, callback(value) { return this.getLabelForValue(value) } } },
-      y: { beginAtZero: true, ticks: { callback: compact } },
+      x: { ticks: { maxRotation: 0, minRotation: 0, font, callback(value) { return this.getLabelForValue(value) } } },
+      y: { beginAtZero: true, ticks: { callback: compact, font } },
     },
   }
 

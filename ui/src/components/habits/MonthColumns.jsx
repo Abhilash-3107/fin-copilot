@@ -147,7 +147,10 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
                 className="group relative flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end rounded-t-control"
               >
                 {(isChosen || m === highest) && (
-                  <span className="mb-1 whitespace-nowrap text-sm text-ink"><Amount value={value} decimals={0} /></span>
+                  // Over the dashed line, not struck through by it; inside the chart at both ends.
+                  <span className={cx('relative z-10 mb-1 whitespace-nowrap bg-surface px-0.5 text-sm text-ink', first && 'self-start', last && 'self-end')}>
+                    <Amount value={value} decimals={0} />
+                  </span>
                 )}
                 <span
                   data-bar={partial ? 'partial' : 'complete'}

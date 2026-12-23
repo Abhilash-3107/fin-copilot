@@ -66,7 +66,7 @@ export function Categories({ categories, months, trends, chosen, onChoose }) {
                 type="button"
                 aria-pressed={chosen === c.key}
                 onClick={() => onChoose(chosen === c.key ? null : c.key)}
-                className={cx('grid min-h-14 w-full cursor-pointer items-center gap-x-3 border-t border-rule py-2 text-left transition-colors duration-base hover:bg-hover sm:gap-x-4', grid, chosen === c.key ? 'text-accent' : 'text-ink')}
+                className={cx('grid min-h-14 w-full cursor-pointer items-center gap-x-3 border-t border-rule py-2 text-left transition-colors duration-base hover:bg-hover sm:gap-x-4', grid, chosen === c.key ? 'font-semibold text-accent' : 'text-ink')}
               >
                 <CategoryIcon category={c.key} size={18} />
                 <span className="truncate">{categoryLabel(c.label)}</span>{' '}

@@ -502,6 +502,13 @@ test.describe('J7 narrow screens, a year on Money Map', () => {
     await expect(october).toHaveAttribute('aria-pressed', 'true')
     expect(await sideways(), 'with a month chosen, main scrolls sideways by').toBe(0)
 
+    // The figure over the last column ends with it, and does not run past the edge of the chart.
+    const last = chart.getByRole('button', { name: /^November so far, / })
+    await last.click()
+    const column = await last.boundingBox()
+    const figure = await last.getByText(/^₹[\d,]+$/).first().boundingBox()
+    expect(figure.x + figure.width).toBeLessThanOrEqual(column.x + column.width + 1)
+
     // Every category row keeps its figures inside the window.
     for (const row of await page.getByRole('region', { name: 'Categories' }).locator('ul > li').all()) {
       const box = await row.boundingBox()
