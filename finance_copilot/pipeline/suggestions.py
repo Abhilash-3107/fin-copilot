@@ -261,7 +261,7 @@ def _similar_labels(conn: sqlite3.Connection, items: list[dict]) -> dict[str, li
             if n is None or n["debit_credit"] != it["debit_credit"]:
                 continue
             label = _label(n["category"], n["subcategory"])
-            payee = parse_description(n["raw_description"]).counterparty or "a past payment"
+            payee = parse_description(n["raw_description"]).counterparty or "a past transaction"
             if label:
                 labels.append((label, f"Similar to {payee}, which you categorised this way"))
         out[it["transaction_id"]] = labels

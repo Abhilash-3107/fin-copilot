@@ -130,7 +130,7 @@ def preflight(key: str | None = None) -> dict:
         problems.append(
             f"This machine has {ram / 1024**3:.0f}GB RAM; the local model wants "
             f"{entry['min_ram_bytes'] / 1024**3:.0f}GB to run without swapping. "
-            "An API key (Settings > Model) is the better option here."
+            "An API key (Settings > Categorising) is the better option here."
         )
 
     return {"ok": not problems, "problems": problems}

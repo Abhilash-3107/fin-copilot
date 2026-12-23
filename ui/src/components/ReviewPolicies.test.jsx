@@ -74,3 +74,12 @@ describe('policy rows', () => {
     expect(await screen.findByRole('switch', { name: 'Use the Food & Dining policy' })).toHaveFocus()
   })
 })
+
+describe('policy wording', () => {
+  it('names no country\'s payment system', async () => {
+    const { container } = render(<PrivacyProvider><ToastProvider><ReviewPolicies /></ToastProvider></PrivacyProvider>)
+    await screen.findByRole('switch', { name: 'Use the Transport policy' })
+    expect(container).toHaveTextContent('Small payments to people')
+    expect(container).not.toHaveTextContent(/UPI|autos/)
+  })
+})
