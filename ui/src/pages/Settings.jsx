@@ -166,7 +166,7 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
         <span className="num w-24 text-right text-base font-medium text-ink">
           {Math.round(value * 100)}% sure
         </span>
-        <Button variant={dirty ? 'primary' : 'default'} onClick={save} disabled={!dirty || saving}>
+        <Button variant={dirty ? 'primary' : 'secondary'} onClick={save} disabled={!dirty || saving}>
           {saving ? 'Saving…' : 'Save'}
         </Button>
       </div>
