@@ -132,11 +132,11 @@ test.describe('J2 numbers agree', () => {
     }
   })
 
-  test('the Not sorted yet row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
+  test('the No category row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
     const unexplained = (await app.api.get('/insights')).unexplained.total
-    const row = (await breakdownRows(page, app)).find((r) => /^not sorted yet$/i.test(r.label))
+    const row = (await breakdownRows(page, app)).find((r) => /^no category$/i.test(r.label))
     if (unexplained === 0 && !row) return // everything sorted: nothing unsorted anywhere
-    expect(row, 'a Not sorted yet row on This month').toBeDefined()
+    expect(row, 'a No category row on This month').toBeDefined()
     await row.item.getByRole('link').click()
 
     await expect(page).toHaveURL(/#\/transactions/)
@@ -186,7 +186,7 @@ test.describe('J2 numbers agree', () => {
 
     const onMap = await breakdownRows(page, app)
     for (const row of listed) {
-      const label = row.label === 'No category' ? 'Not sorted yet' : row.label
+      const label = row.label
       const same = onMap.find((r) => r.label.replace(/\s*×.*$/, '') === label)
       expect({ label, amount: same?.amount }).toEqual({ label, amount: row.amount })
     }
@@ -575,12 +575,12 @@ for (const [title, side] of WHICH) {
   test.describe(`J2 numbers agree while a transfer waits for an answer (${title})`, () => {
     test.use({ modelMode: 'none' })
 
-    /** The unsorted money as the API, the Not sorted yet row of This month and the Transactions page list behind it state it. */
+    /** The unsorted money as the API, the No category row of This month and the Transactions page list behind it state it. */
     async function unsortedEverywhere(page, app, view) {
       // The screens round to the rupee. Money Map follows the account filter, so the API is asked for the same account.
       const account = view.accountId ? `&account_id=${view.accountId}` : ''
       const api = Math.round((await app.api.get(`/insights?month=2026-10${account}`)).unexplained.total)
-      const row = (await breakdownRows(page, app, '2026-10')).find((r) => /^not sorted yet$/i.test(r.label))
+      const row = (await breakdownRows(page, app, '2026-10')).find((r) => /^no category$/i.test(r.label))
       let month = 0
       let behind = 0
       if (row) {
@@ -668,7 +668,7 @@ for (const [title, side] of WHICH) {
       expect((await app.api.get('/transactions/facets?month=2026-10')).categories, 'a filter offers only what it can return').not.toContain('Transfers')
       await open(page, '/transactions?month=2026-10&category=Uncategorized')
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
-      const waiting = page.getByRole('row').filter({ hasText: 'Not categorised - maybe a move between your accounts' })
+      const waiting = page.getByRole('row').filter({ hasText: 'No category - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)
       // The guess that is held back is on the transaction's own panel, not on the row.
       await waiting.first().click()

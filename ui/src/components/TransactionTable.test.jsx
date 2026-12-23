@@ -36,14 +36,14 @@ describe('TransactionTable rows', () => {
     expect(screen.queryByText(/UPI|NEFT/)).not.toBeInTheDocument()
   })
 
-  it('shows the main name of a category only, and in developer mode says Not categorised once', () => {
+  it('shows the main name of a category only, and in developer mode says No category once', () => {
     renderTable({
       transactions: [ROWS[0], ROWS[1]],
       annotationMap: { t1: { category: 'Food', subcategory: 'Cafe', source: 'manual', confidence: 1 } },
     }, ({ ...p }) => <DevModeOn><TransactionTable {...p} /></DevModeOn>)
     expect(within(row('Chai Wala Corner')).getByText('Food')).toBeInTheDocument()
     expect(screen.queryByText(/Cafe/)).not.toBeInTheDocument()
-    expect(within(row('Rent')).getAllByText('Not categorised')).toHaveLength(1)
+    expect(within(row('Rent')).getAllByText('No category')).toHaveLength(1)
   })
 
   it('does not print the bank line on the row', () => {
@@ -124,7 +124,7 @@ describe('TransactionTable rows waiting on a pair', () => {
   it('says in plain words that it is not sorted and keeps the guess as small text', () => {
     renderWaiting()
     const row = screen.getByText('Abhi B').closest('tr, li')
-    expect(within(row).getByText('Not categorised - maybe a move between your accounts')).toBeInTheDocument()
+    expect(within(row).getByText('No category - maybe a move between your accounts')).toBeInTheDocument()
     expect(within(row).queryByText(/Guess was/)).not.toBeInTheDocument() // the panel says it
     expect(within(row).queryByText('Investments › Mutual Funds')).not.toBeInTheDocument()
   })
@@ -132,7 +132,7 @@ describe('TransactionTable rows waiting on a pair', () => {
   it('shows no source or confidence of its own: the guess is not an answer', () => {
     renderWaiting()
     const row = screen.getByText('Abhi B').closest('tr, li')
-    expect(within(row).queryByText('not categorised')).not.toBeInTheDocument()
+    expect(within(row).queryByText('no category')).not.toBeInTheDocument()
     expect(within(row).queryByText('llm')).not.toBeInTheDocument()
     expect(within(row).queryByText('97%')).not.toBeInTheDocument()
   })
@@ -141,7 +141,7 @@ describe('TransactionTable rows waiting on a pair', () => {
     renderWaiting()
     const row = screen.getByText('Swiggy').closest('tr, li')
     expect(within(row).getByText('Food & Dining')).toBeInTheDocument()
-    expect(within(row).queryByText(/Not categorised/)).not.toBeInTheDocument()
+    expect(within(row).queryByText(/No category/)).not.toBeInTheDocument()
   })
 })
 
@@ -328,12 +328,12 @@ describe('TransactionTable internals', () => {
   }
   const table = <PrivacyProvider><TransactionTable transactions={rows} annotationMap={annotationMap} onSelect={() => {}} /></PrivacyProvider>
 
-  it('names no source and no confidence with dev mode off, and still says what is not categorised', () => {
+  it('names no source and no confidence with dev mode off, and still says what has no category', () => {
     render(table)
     expect(screen.queryByText('guess')).not.toBeInTheDocument()
     expect(screen.queryByText('from history')).not.toBeInTheDocument()
     expect(screen.queryByText(/^\d+%$/)).not.toBeInTheDocument()
-    expect(screen.getByText(/Not categorised - maybe/)).toBeInTheDocument()
+    expect(screen.getByText(/No category - maybe/)).toBeInTheDocument()
   })
 
   it('shows the source and confidence with dev mode on', () => {
@@ -373,9 +373,9 @@ describe('TransactionTable categories', () => {
     expect(within(row('Market')).getByText('Food & Dining').parentElement.querySelector('svg')).not.toBeNull()
   })
 
-  it('says a transaction with no category is not categorised', () => {
+  it('says a transaction with no category has no category', () => {
     draw()
-    expect(within(row('Unknown')).getByText('Not categorised')).toBeInTheDocument()
+    expect(within(row('Unknown')).getByText('No category')).toBeInTheDocument()
   })
 
   it('has no balance column and names the account under the payee', () => {

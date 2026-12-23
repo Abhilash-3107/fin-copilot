@@ -658,7 +658,7 @@ def bulk_label(body: BulkLabelRequest, conn: sqlite3.Connection = Depends(get_db
     # One answer for a group applies to all of it or none: a payment in a closed month
     # refuses the whole request, before anything is written.
     with write_transaction(conn):
-        refuse_closed_payments(conn, answered, action="change these payments", with_partners=True)
+        refuse_closed_payments(conn, answered, action="change these transactions", with_partners=True)
         capture = UndoCapture(conn, answered)
         taught = []
         for transaction_id in answered:
@@ -726,7 +726,7 @@ def confirm_guesses(body: ConfirmGuessesRequest, conn: sqlite3.Connection = Depe
     ids = list(dict.fromkeys(i.transaction_id for i in body.items))
     # The write lock is held from the check to the commit, so no label can change between.
     with write_transaction(conn):
-        refuse_closed_payments(conn, ids, action="change these payments")
+        refuse_closed_payments(conn, ids, action="change these transactions")
         changed = _changed_guesses(conn, body.items)
         if changed:
             return JSONResponse(status_code=409, content={
@@ -792,7 +792,7 @@ def bulk_set_category(
     to_update = [t for t in dict.fromkeys(body.transaction_ids) if t in known]
     skipped = [t for t in body.transaction_ids if t not in known]
     # All or none: a payment in a closed month refuses the whole request.
-    refuse_closed_payments(conn, to_update, action="change these payments", with_partners=True)
+    refuse_closed_payments(conn, to_update, action="change these transactions", with_partners=True)
 
     updated = 0
     for txn_id in to_update:

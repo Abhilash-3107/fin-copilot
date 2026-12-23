@@ -86,9 +86,9 @@ class TestMachineGuess:
     @pytest.mark.parametrize(
         ("source", "reason"),
         [
-            ("llm", "Best match for this kind of payment"),
-            ("model", "Best match for this kind of payment"),
-            ("rag_prompted", "Best match for this kind of payment"),
+            ("llm", "Best match for this kind of transaction"),
+            ("model", "Best match for this kind of transaction"),
+            ("rag_prompted", "Best match for this kind of transaction"),
             ("rag_direct", "Similar to past transactions"),
             ("learned_rule", "Remembered payee"),
             ("policy", "Your rule for small payments"),
@@ -123,7 +123,7 @@ class TestMachineGuess:
     def test_a_missing_confidence_is_not_weak(self):
         from finance_copilot.pipeline.suggestions import _guess_reason
 
-        assert _guess_reason({"source": "llm", "confidence": None, "subcategory": None}) == "Best match for this kind of payment"
+        assert _guess_reason({"source": "llm", "confidence": None, "subcategory": None}) == "Best match for this kind of transaction"
 
     def test_a_guess_of_uncategorized_is_not_offered(self, client, conn):
         _pay(conn, "q", "CHAI WALA", "Uncategorized", source="llm", confidence=0.9)

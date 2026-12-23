@@ -8,9 +8,9 @@ describe('source labels', () => {
     expect(sourceLabel('rag_direct')).toBe('from history')
     expect(sourceLabel('rag_prompted')).toBe('from history')
     expect(sourceLabel('pair')).toBe('paired')
-    expect(sourceLabel('pending')).toBe('not categorised')
-    expect(sourceLabel(null)).toBe('not categorised')
-    expect(sourceLabel(undefined)).toBe('not categorised')
+    expect(sourceLabel('pending')).toBe('no category')
+    expect(sourceLabel(null)).toBe('no category')
+    expect(sourceLabel(undefined)).toBe('no category')
   })
 
   it('lists one filter option per label', () => {

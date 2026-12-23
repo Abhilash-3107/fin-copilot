@@ -96,7 +96,7 @@ def _guess_reason(item: dict) -> str:
         if _is_weak(item):
             return "A weak guess"
         # rag_prompted is a model's answer given similar payments as context: still a guess.
-        return "Best match for this kind of payment"
+        return "Best match for this kind of transaction"
     if source == "rag_direct":
         # The number of payments it copied from is only kept in the dev-mode trace.
         return "Similar to past transactions"

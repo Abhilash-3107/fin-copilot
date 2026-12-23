@@ -18,7 +18,7 @@ export default function OtherInNote({ amount, unsorted, className = 'text-xs tex
       )}
       {hasUnsorted && (
         <span className={`block ${className}`}>
-          including <Amount value={unsorted} decimals={0} /> not categorised yet
+          including <Amount value={unsorted} decimals={0} /> with no category
         </span>
       )}
     </>

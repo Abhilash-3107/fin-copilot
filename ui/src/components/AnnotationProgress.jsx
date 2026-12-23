@@ -9,8 +9,8 @@ import { Sparkles, ArrowRight } from 'lucide-react'
 // numbers are bytes. A kind this list has not met still gets a plain card.
 const KINDS = {
   annotate: { title: 'Categorising your transactions', to: '/transactions' },
-  reembed: { title: 'Updating matching', to: '/settings/model' },
-  model_download: { title: 'Downloading the AI model', to: '/settings/model', bytes: true },
+  reembed: { title: 'Updating matching', to: '/settings/categorising' },
+  model_download: { title: 'Downloading the AI model', to: '/settings/categorising', bytes: true },
 }
 const UNKNOWN_KIND = { title: 'Working in the background', to: '/settings' }
 

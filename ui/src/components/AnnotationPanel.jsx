@@ -328,7 +328,7 @@ function ConfidenceBar({ confidence }) {
 // ─── GuessNotice ──────────────────────────────────────────────────────────────
 
 // Reasons that only say it is a guess, which the line above them already says.
-const SAYS_NOTHING = new Set(['A weak guess', 'Best match for this kind of payment', 'Current label', 'Imported label'])
+const SAYS_NOTHING = new Set(['A weak guess', 'Best match for this kind of transaction', 'Current label', 'Imported label'])
 
 // A guess says it is one, and why when there is something to say. The reason is the one
 // Check shows; a guess Check does not list (set aside, or beyond its first page) has none.

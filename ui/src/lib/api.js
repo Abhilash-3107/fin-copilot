@@ -136,7 +136,7 @@ export async function pollAnnotationJob(jobId, onProgress, pollMs = 1000) {
     failures = 0
     onProgress?.(job)
     if (job.status === 'completed') return job.result
-    if (job.status === 'failed') throw new ApiError(500, job.error || 'Sorting did not finish')
+    if (job.status === 'failed') throw new ApiError(500, job.error || 'Categorising did not finish')
   }
 }
 
@@ -144,7 +144,7 @@ export async function pollAnnotationJob(jobId, onProgress, pollMs = 1000) {
 export class JobBusyError extends Error {
   constructor(kind) {
     const what = {
-      annotate: 'Another sort is already running',
+      annotate: 'Categorising is already running',
       reembed: 'Matching is being updated',
       model_download: 'A model download is in progress',
     }[kind] ?? 'Another background job is running'

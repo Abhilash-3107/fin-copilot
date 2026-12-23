@@ -1,11 +1,11 @@
-// One wording for "sorting finished", shared by every page that starts a run,
+// One wording for "categorising finished", shared by every page that starts a run,
 // so a run where the AI provider went down never reads as a clean finish.
 // Nothing from the server's error fields is quoted here: those are for the
 // logs, and "Test connection" in Settings is where a provider problem is explained.
 import { count } from './plural.js'
 
-// `devMode` is the only thing that adds which stage sorted how many: by rules, from history, by AI.
-// Without it the line says how many were sorted and how many wait for the user.
+// `devMode` is the only thing that adds which stage categorised how many: by rules, from history, by AI.
+// Without it the line says how many were categorised and how many wait for the user.
 export function annotationSummary(result, devMode = false) {
   const fromRules = (result.rule_matched ?? 0) + (result.learned_rule_annotated ?? 0)
   const fromHistory = (result.rag_direct_annotated ?? 0) + (result.rag_prompted_annotated ?? 0)
@@ -24,8 +24,8 @@ export function annotationSummary(result, devMode = false) {
 
   if (result.llm_error) {
     // The provider failed (unreachable, or refused the requests) and the
-    // server stopped calling it; what's left stays unsorted for the next run.
-    // What the AI sorted before that still counts.
+    // server stopped calling it; what's left has no category until the next run.
+    // What the AI categorised before that still counts.
     return {
       type: 'error',
       message:
@@ -47,14 +47,6 @@ export function annotationSummary(result, devMode = false) {
     return { type: 'info', message: `${done}. The AI stopped using your past answers as examples part-way through.` }
   }
   return { type: 'success', message: done }
-}
-
-// "41 sorted, 9 need you": the words the Statements page uses for a
-// statement's sorting. The numbers come from the server (a statement's
-// sorted_count), never from a run's counters, so this page, the statements
-// table and To sort always agree.
-export function sortedText(sorted, needYou) {
-  return `${sorted} sorted, ${needYou} ${needYou === 1 ? 'needs' : 'need'} you`
 }
 
 // Toast duration: errors stay up long enough to read.

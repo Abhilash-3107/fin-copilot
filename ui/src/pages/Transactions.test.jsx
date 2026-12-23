@@ -959,8 +959,8 @@ describe('Transactions layout and filter sheet', () => {
     // The month has its own select: it is not a chip.
     expect(inUse().queryByRole('button', { name: /November 2026/ })).not.toBeInTheDocument()
     // A visible edge, so a chip reads as something to press.
-    expect(inUse().getByRole('button', { name: /Not categorised/ })).toHaveClass('border-control!')
-    await user.click(inUse().getByRole('button', { name: /Not categorised.*remove filter/ }))
+    expect(inUse().getByRole('button', { name: /No category/ })).toHaveClass('border-control!')
+    await user.click(inUse().getByRole('button', { name: /No category.*remove filter/ }))
     await waitFor(() => expect(callsTo('/transactions?').at(-1)).not.toMatch(/category=/))
     expect(screen.queryByRole('list', { name: 'Filters in use' })).not.toBeInTheDocument()
     // Its button left with it: focus must not fall to the page.
@@ -972,7 +972,7 @@ describe('Transactions layout and filter sheet', () => {
     renderPage(['/transactions?category=Uncategorized&merchant=Cafe'])
     await rowsSettled()
     const inUse = () => within(screen.getByRole('list', { name: 'Filters in use' }))
-    await user.click(inUse().getByRole('button', { name: /Not categorised/ }))
+    await user.click(inUse().getByRole('button', { name: /No category/ }))
     expect(inUse().getByRole('button', { name: /Cafe/ })).toHaveFocus()
   })
 
@@ -986,10 +986,10 @@ describe('Transactions layout and filter sheet', () => {
     expect(within(screen.getByRole('dialog', { name: 'Filter' })).queryByRole('combobox', { name: 'Period' })).not.toBeInTheDocument()
   })
 
-  it('calls the missing category Not categorised in the sheet', async () => {
+  it('calls the missing category No category in the sheet', async () => {
     renderPage()
     await rowsSettled()
-    expect(inFilter().getByRole('checkbox', { name: 'Not categorised' })).toBeInTheDocument()
+    expect(inFilter().getByRole('checkbox', { name: 'No category' })).toBeInTheDocument()
   })
 
   it('keeps the account and the category in the address, and no amount', async () => {
@@ -1006,7 +1006,7 @@ describe('Transactions layout and filter sheet', () => {
     )
     await rowsSettled()
     await user.selectOptions(accountSelect(), 'acc_s')
-    await user.click(inFilter().getByRole('checkbox', { name: 'Not categorised' }))
+    await user.click(inFilter().getByRole('checkbox', { name: 'No category' }))
     await user.type(inFilter().getByRole('spinbutton', { name: 'Minimum amount' }), '200')
     await waitFor(() => expect(new URLSearchParams(address).get('account')).toBe('acc_s'))
     expect(new URLSearchParams(address).get('category')).toBe('Uncategorized')

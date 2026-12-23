@@ -193,7 +193,7 @@ uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
 The demo data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
 - Low-confidence annotations that appear in Check
-- Transactions not categorised yet, ready for Categorise again (until then they wait in Check too)
+- Transactions with no category yet, ready for Categorise again (until then they wait in Check too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
 After seeding, use Categorise again on the remaining transactions to see the whole process in action.

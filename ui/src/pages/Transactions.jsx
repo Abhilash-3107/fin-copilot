@@ -102,7 +102,7 @@ function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
 
 const NO_SOURCES = new Set()
 
-const categoryName = c => (c === 'Uncategorized' ? 'Not categorised' : c)
+const categoryName = c => (c === 'Uncategorized' ? 'No category' : c)
 
 export default function Transactions() {
   const toast = useToast()
