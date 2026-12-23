@@ -615,7 +615,8 @@ test.describe('J3 the months', () => {
   })
 
   const months = (page) => page.getByRole('region', { name: 'Months you have added' })
-  const monthButton = (page, name) => months(page).getByRole('button', { name: new RegExp(`^${name}`) })
+  // A month of this year: the sample starts in November of last year, which is named with its year.
+  const monthButton = (page, name) => months(page).getByRole('button', { name: new RegExp(`^${name}(?! \\d{4})`) })
   const files = (page, month) => page.getByRole('list', { name: `Statements in ${month}` }).getByRole('listitem')
 
   async function deleteMonth(app, month, account) {
@@ -633,6 +634,8 @@ test.describe('J3 the months', () => {
 
     await expect(months(page).getByRole('listitem')).toHaveText([
       /^November2 statements/, /^October1 statement/, /^SeptemberNo statements for this month/, /^August2 statements/,
+      ...['July', 'June', 'May', 'April', 'March', 'February', 'January', 'December 2025', 'November 2025']
+        .map((month) => new RegExp(`^${month}2 statements`)),
     ])
     await expect(months(page).getByRole('link', { name: 'Add a statement for September 2026' })).toBeVisible()
   })
