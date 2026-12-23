@@ -304,7 +304,7 @@ export default function Month() {
                   ['Saved', figures.verdict.invested],
                   ['Left', shownLeft(figures.verdict)],
                 ].map(([label, value]) => (
-                  <div key={label} className="flex flex-wrap justify-between gap-x-3 max-nav:flex-col max-nav:text-sm">
+                  <div key={label} className="flex flex-wrap justify-between gap-x-3 max-nav:flex-col max-nav:justify-start max-nav:text-sm">
                     <dt className="text-muted">{label}</dt>
                     <dd className="text-ink"><Amount value={value} decimals={0} /></dd>
                     {/* Under the figure it is about. */}
