@@ -116,7 +116,7 @@ export const PERIOD_WORDS = new RegExp(
 
 /** Settings views, by the name the list shows: the path of each. */
 export const SETTINGS_VIEW = {
-  Model: 'model', Sorting: 'sorting', Categories: 'categories', Rules: 'rules', Data: 'data', Developer: 'developer',
+  Categorising: 'categorising', Categories: 'categories', 'Payees and rules': 'rules', 'Your data': 'data',
 }
 
 /** Open Settings on one of its views, by following its link in the Settings list (a name matches whole). */

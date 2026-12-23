@@ -33,8 +33,9 @@ test.describe('J7 narrow screens', () => {
   for (const [from, to] of [
     ['/dashboard', '/month'], ['/insights?month=2026-10', '/money-map/2026-10'], ['/review', '/check'], ['/sort', '/check'],
     ['/transactions?month=2026-10', '/transactions?month=2026-10'], ['/ledger?month=2026-10&category=Uncategorized', '/transactions?month=2026-10&category=Uncategorized'],
-    ['/upload', '/statements'], ['/more', '/month'], ['/groups?x=1', '/people/groups?x=1'], ['/settings', '/settings/model'], ['/settings?tab=ai', '/settings/model'],
-    ['/settings?tab=general', '/settings/developer'], ['/settings?tab=teach', '/settings/sorting'],
+    ['/upload', '/statements'], ['/more', '/month'], ['/groups?x=1', '/people/groups?x=1'], ['/settings', '/settings/categorising'], ['/settings?tab=ai', '/settings/categorising'],
+    ['/settings?tab=general', '/settings/categorising'], ['/settings?tab=teach', '/settings/categorising'],
+    ['/settings/model', '/settings/categorising'], ['/settings/sorting', '/settings/categorising'], ['/settings/developer', '/settings/categorising'],
   ]) {
     test(`the old route ${from} opens ${to}`, async ({ page }) => {
       await page.goto(`/#${from}`)

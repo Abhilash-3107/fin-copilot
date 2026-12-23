@@ -79,7 +79,7 @@ test.describe('J1 first run', () => {
     const rule = await app.api.post('/rules', { pattern: 'bookstore', category: 'Shopping', subcategory: 'General Retail' })
     await app.api.put('/config', { confidence_threshold: 0.7 })
 
-    await openSettingsView(page, 'Data')
+    await openSettingsView(page, 'Your data')
     await page.getByRole('main').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     // The app returns to This month by itself once the data is gone.
@@ -134,7 +134,7 @@ test.describe('J1 first run', () => {
     await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('swiggy')
-    const payee = page.getByRole('option', { name: /Swiggy - all payments/i })
+    const payee = page.getByRole('option', { name: /Swiggy - all transactions/i })
     await expect(payee).toHaveCount(1)
     await payee.click()
     await expect(page.getByRole('button', { name: /Payee: Swiggy/i })).toBeVisible()
@@ -170,15 +170,15 @@ test.describe('J1 first run', () => {
     await page.getByRole('row').nth(1).click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await check('a payment panel')
-    for (const tab of ['Model', 'Sorting', 'Categories', 'Rules', 'Data', 'Developer']) {
+    for (const tab of ['Categorising', 'Categories', 'Payees and rules', 'Your data']) {
       await openSettingsView(page, tab)
-      if (tab === 'Model') await page.getByRole('button', { name: 'Advanced' }).click()
+      if (tab === 'Categorising') await page.getByRole('button', { name: 'Advanced' }).click()
       await check(`Settings > ${tab}`)
     }
 
     // A toast: turning developer mode on says so, then off again.
-    await openSettingsView(page, 'Developer')
-    const developer = page.getByRole('switch')
+    await openSettingsView(page, 'Categorising')
+    const developer = page.getByRole('switch', { name: 'Developer mode' })
     await developer.click()
     await expect(page.getByText('Developer mode on')).toBeVisible()
     await check('a toast')
@@ -208,14 +208,14 @@ test.describe('J1 first run', () => {
     expect(seen, 'lines that use a word from the machine room').toEqual({})
   })
 
-  test('Settings opens the Sorting view from an old Insights link, and keeps the machine room behind Advanced', async ({ page }) => {
+  test('Settings opens Categorising from an old Insights link, and keeps the machine room behind Advanced', async ({ page }) => {
     await page.goto('/#/settings?tab=insights')
     await expect(page.getByRole('heading', { name: 'When to ask you' })).toBeVisible()
-    await expect(page).toHaveURL(/#\/settings\/sorting$/)
+    await expect(page).toHaveURL(/#\/settings\/categorising$/)
 
-    await openSettingsView(page, 'Model')
+    await openSettingsView(page, 'Categorising')
     // Plain status first, in the app's own words.
-    await expect(page.getByRole('status').filter({ hasText: /Sorting uses/ })).toContainText(/through Ollama on your computer/)
+    await expect(page.getByRole('status').filter({ hasText: /Categorising uses/ })).toContainText(/through Ollama on your computer/)
     await expect(page.getByRole('heading', { name: 'Matching similar payments' })).toHaveCount(0)
     const advanced = page.getByRole('button', { name: 'Advanced' })
     await expect(advanced).toHaveAttribute('aria-expanded', 'false')
@@ -225,9 +225,9 @@ test.describe('J1 first run', () => {
 
   test('Advanced says how many payments are ready to match, and Update now gets the rest ready', async ({ page, app }) => {
     await app.loadDemo()
-    await openSettingsView(page, 'Model')
+    await openSettingsView(page, 'Categorising')
     await page.getByRole('button', { name: 'Advanced' }).click()
-    const line = page.getByText(/\d+ of \d+ payments? ready to match/)
+    const line = page.getByText(/\d+ of \d+ transactions? ready to match/)
     await expect(line).toBeVisible()
     await expect(page.getByRole('button', { name: /Forget/ })).toHaveCount(0)
 
@@ -237,9 +237,9 @@ test.describe('J1 first run', () => {
       await expect(update).toHaveCount(0)
       return
     }
-    await expect(line).toContainText(`${ready} of ${total} payments`)
+    await expect(line).toContainText(`${ready} of ${total} transactions`)
     await update.click()
-    await expect(line).toContainText(`${total} of ${total} payments ready to match`)
+    await expect(line).toContainText(`${total} of ${total} transactions ready to match`)
     await expect(update).toHaveCount(0)
   })
 })

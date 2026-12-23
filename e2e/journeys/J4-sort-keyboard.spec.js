@@ -609,8 +609,8 @@ test.describe('J4 the keyboard outside Check', () => {
 
     await open(page, '/month')
     await page.keyboard.press('ControlOrMeta+k')
-    await page.getByPlaceholder(/Search payments/).fill('swiggy')
-    await page.getByRole('option', { name: /Swiggy/ }).filter({ hasNotText: 'all payments' }).first().click()
+    await page.getByPlaceholder(/Search or jump/).fill('swiggy')
+    await page.getByRole('option', { name: /Swiggy/ }).filter({ hasNotText: 'all transactions' }).first().click()
     const panel = page.getByRole('dialog', { name: /(Categorise|Edit) this transaction/ })
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'Cancel' }).focus()
