@@ -52,11 +52,12 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
     >
       <div className="min-w-0 max-sm:col-span-2">
         <p className="break-words text-ink">{group.name}</p>
-        <p className="text-sm text-muted xl:truncate" title={group.reason ?? undefined}>
+        <p className="text-sm text-muted">
           {group.items.length > 1
             ? <>{count(group.items.length, 'transaction')}, <Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} /></>
             : <><Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} />, {dayjs(first.txn_date).format('D MMM')}</>}
-          {group.reason && `. ${group.reason}`}
+          {/* The reason is read whole: where it does not fit after the figures it takes a line. */}
+          {group.reason && <>. <span className="inline-block">{group.reason}</span></>}
         </p>
       </div>
       <p className="flex min-w-0 items-center font-medium text-accent max-[359px]:col-span-2 sm:max-md:order-last">

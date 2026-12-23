@@ -799,14 +799,20 @@ export default function Transactions() {
   const also = [['invested', 'invested'], ['moved', 'moved between your accounts']]
     .filter(([key]) => Math.round(notSpent?.[key] ?? 0) > 0)
 
+  // On a phone those two go under the line, quieter: in the middle of it they push "in"
+  // out of sight among the figures.
+  const stacked = useMediaQuery('(max-width: 639px)')
+  const notSpentWords = also.map(([key, words], at) => (
+    <Fragment key={key}>{at > 0 && ' and '}<Amount value={notSpent[key]} decimals={0} /> {words}</Fragment>
+  ))
+
   const summaryLine = busy ? 'Loading…' : loadError ? null : summary ? (
     <span>
       {count(summary.count, 'transaction')}
       {' · '}<Amount value={summary.money_out} decimals={0} /> out
-      {also.map(([key, words], at) => (
-        <Fragment key={key}>{at === 0 ? ', including ' : ' and '}<Amount value={notSpent[key]} decimals={0} /> {words}</Fragment>
-      ))}
+      {!stacked && also.length > 0 && <>, including {notSpentWords}</>}
       {' · '}<Amount value={summary.money_in} decimals={0} /> in
+      {stacked && also.length > 0 && <span className="block text-sm">Out includes {notSpentWords}</span>}
     </span>
   ) : (
     <span>{`${transactions.length}${hasMore ? '+' : ''} ${transactions.length === 1 ? 'transaction' : 'transactions'}`}</span>
@@ -877,7 +883,6 @@ export default function Transactions() {
   })
   const periodBox = useRef(null)
   // Under 640px the column headings are not there to press.
-  const stacked = useMediaQuery('(max-width: 639px)')
 
   return (
     <Page>

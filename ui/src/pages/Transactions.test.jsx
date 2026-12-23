@@ -132,6 +132,20 @@ describe('Transactions', () => {
     )).toBeInTheDocument()
   })
 
+  it('puts them on a line of their own on a phone', async () => {
+    window.matchMedia = query => ({ matches: query.includes('max-width'), addEventListener() {}, removeEventListener() {} })
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (path.startsWith('/insights')
+      ? Promise.resolve({ month: '2026-11', verdict: { money_out: 180, invested: 100 } })
+      : base(path)))
+    renderPage(['/transactions?month=2026-11'])
+    const second = await screen.findByText(
+      (_, el) => el.tagName === 'SPAN' && el.textContent === 'Out includes ₹100 invested and ₹20 moved between your accounts')
+    expect(second).toHaveClass('block', 'text-sm')
+    expect(second.parentElement).toHaveTextContent('2 transactions · ₹300 out · ₹250 in')
+    delete window.matchMedia
+  })
+
   it('says nothing of it for a list narrowed further, which Spent is not about', async () => {
     renderPage(['/transactions?category=Uncategorized&month=2026-11'])
     await screen.findByText(/2 transactions/)
