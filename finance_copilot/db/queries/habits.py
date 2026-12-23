@@ -48,6 +48,7 @@ from finance_copilot.db.queries.insights import (
     top_merchants,
 )
 from finance_copilot.db.queries.months import month_bounds
+from finance_copilot.db.queries.payee import payee_groups
 
 _LOOKBACK = 12  # months `earlier` reaches back, and the longest window
 _RECENT = 3
@@ -378,6 +379,7 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
         m["short"] = [{"name": called.get(x["account"], "One account"), "from": x["from"], "through": x["through"]}
                       for x in m["short"]]
 
+    groups = payee_groups(conn)
     average = _average(complete, labels)
     categories = _category_trends(window, comparable, average, labels)
     start, end = month_bounds(window[0]["month"])[0], month_bounds(latest)[1]
@@ -385,11 +387,11 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
         names = (item["key"],) if item["kind"] == "category" else EXTRA_ROWS[item["key"]]
         item["payees"] = [
             {"label": p["name"], "keys": p["keys"], "count": p["count"], "total": p["total"]}
-            for p in top_merchants(conn, start, end, account_id, categories=names, limit=_LISTED)
+            for p in top_merchants(conn, start, end, account_id, categories=names, limit=_LISTED, groups=groups)
         ]
 
     newest = conn.execute(f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params).fetchone()[0]
-    charges = recurring_charges(conn, newest, account_id, latest)
+    charges = recurring_charges(conn, newest, account_id, latest, groups)
     recurring = [
         {
             **item,
@@ -402,7 +404,7 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
     unusual = _unusual(complete, accounts, labels)
     # Places gone to: not somewhere been once or twice, and one alone makes no list.
     places = [
-        p for p in _places(top_merchants(conn, start, end, account_id, by="count", limit=50), charges)
+        p for p in _places(top_merchants(conn, start, end, account_id, by="count", limit=50, groups=groups), charges)
         if p["count"] >= _VISITS
     ][:10]
     return {

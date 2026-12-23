@@ -1,6 +1,7 @@
 """Read/write helpers for the transactions table and related listing filters."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 
@@ -12,6 +13,7 @@ from finance_copilot.db.queries.common import (
     waiting_on_pair_sql,
 )
 from finance_copilot.db.queries.embeddings import delete_embeddings
+from finance_copilot.db.queries.payee import payee_groups
 from finance_copilot.db.queries.transfers import (
     move_pair_to_survivor,
     release_transfers,
@@ -404,11 +406,10 @@ def _filter_conditions(
         params.append(merchant)
 
     if payee_keys:
-        # The key a Money Map row was grouped on (insights.py: counterparty
-        # key, else the merchant), so a drill lists exactly the payments the
-        # row adds up, whatever anyone has since called them.
-        conditions.append(f"UPPER(COALESCE(t.counterparty_key, a.merchant)) IN ({','.join('?' * len(payee_keys))})")
-        params += [k.upper() for k in payee_keys]
+        # The key a Money Map row was grouped on (payee.payee_groups), so a drill lists
+        # exactly the payments the row adds up, whatever anyone has since called them.
+        conditions.append("t.id IN (SELECT value FROM json_each(?))")
+        params.append(json.dumps(payee_groups(conn).ids(payee_keys)))
 
     if person_token:
         # Person→transaction matching is token-based (VPA-exact or name-prefix on
