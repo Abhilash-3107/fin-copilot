@@ -168,7 +168,7 @@ function SettleUp({ settleUp, hasPeople }) {
 // names; narrower, the payee and the amount lead and the date, the tags and the type follow
 // beneath. It is a list rather than a table because the people picker opens a menu below
 // its row, and a table's scroll wrapper would clip it.
-const MEMBER_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-2 lg:grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(12rem,16rem)_10rem_auto]'
+const MEMBER_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-2 lg:grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(12rem,16rem)_12rem_auto]'
 
 function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
   return (
@@ -199,7 +199,7 @@ function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
                   onCreatePerson={onCreatePerson}
                 />
               </div>
-              <div className="w-32 shrink-0 lg:col-start-5 lg:row-start-1 lg:w-auto">
+              <div className="w-44 shrink-0 lg:col-start-5 lg:row-start-1 lg:w-auto">
                 <TypeSelect member={m} onChange={patch => onUpdate(m.transaction_id, patch)} />
               </div>
             </div>
@@ -394,11 +394,10 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
             <span className="text-sm font-medium text-ink">{group.name}</span>
             {labels.map(l => <Pill key={l}>{l}</Pill>)}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-sm text-muted">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-4 text-sm text-muted">
             {dateRange && <span>{dateRange}</span>}
-            {dateRange && <span aria-hidden="true">·</span>}
             <span>{count(summary.member_count ?? 0, 'transaction')}</span>
-            {group.note && <><span aria-hidden="true">·</span><span className="max-w-60 truncate">{group.note}</span></>}
+            {group.note && <span className="max-w-60 truncate">{group.note}</span>}
           </div>
         </div>
         )}

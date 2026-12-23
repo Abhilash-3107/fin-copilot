@@ -185,21 +185,16 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
 }
 
 // The views are links, each with its own address (#/settings/rules), so a link opens one
-// and a reload keeps it. Beside the view on a wide window; on a phone a row that scrolls
-// sideways and keeps the current view in sight.
-function ViewList({ view }) {
-  const list = useRef(null)
-  useEffect(() => {
-    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
-  }, [view])
+// and a reload keeps it. Beside the view on a wide window, above it on a narrow one.
+function ViewList() {
   return (
-    <nav ref={list} aria-label="Settings" className="flex gap-1 overflow-x-auto lg:flex-col lg:self-start">
+    <nav aria-label="Settings" className="flex flex-wrap gap-1 lg:flex-col lg:flex-nowrap lg:self-start">
       {SETTINGS_VIEWS.map(v => (
         <NavLink
           key={v.id}
           to={`/settings/${v.id}`}
           className={({ isActive }) => cx(
-            'inline-flex shrink-0 items-center whitespace-nowrap rounded-control px-3 py-2 text-base transition-colors duration-base pointer-coarse:min-h-11',
+            'inline-flex items-center whitespace-nowrap rounded-control px-3 py-2 text-base transition-colors duration-base pointer-coarse:min-h-11',
             isActive ? 'bg-active text-ink' : 'text-muted hover:text-ink',
           )}
         >
@@ -276,7 +271,7 @@ export default function Settings() {
       <PageHeader title="Settings" documentTitle={`${SETTINGS_VIEWS.find(v => v.id === view).label} - Settings`} />
 
       <div className="grid gap-4 lg:grid-cols-[11.25rem_minmax(0,1fr)] lg:gap-6">
-        <ViewList view={view} />
+        <ViewList />
 
         <div className="min-w-0">
           {loading ? (

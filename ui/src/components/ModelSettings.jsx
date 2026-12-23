@@ -31,7 +31,7 @@ function ChoiceCard({ name, checked, disabled = false, onChange, title, children
   return (
     <label
       className={cx(
-        'flex items-start gap-3 rounded-control border-b border-rule py-3 pointer-coarse:min-h-11',
+        'flex items-start gap-3 border-b border-rule py-3 pointer-coarse:min-h-11',
         'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
         disabled ? 'cursor-not-allowed' : 'cursor-pointer',
       )}
@@ -106,7 +106,7 @@ function LocalAICard() {
   const pct = downloading && job.total ? Math.round((job.processed / job.total) * 100) : 0
 
   return (
-    <div className="space-y-3 rounded-panel bg-surface px-4 py-3">
+    <div className="space-y-3 rounded-control bg-raised px-4 py-3">
       {!status.extra_installed ? (
         <>
           <p className="text-sm text-ink">The local-llm add-on isn't installed.</p>
@@ -364,10 +364,10 @@ export default function ModelSettings() {
   const dirty = !!cfg.llm_api_key || Object.keys(saved ?? {}).some(key => key !== 'llm_api_key' && cfg[key] !== saved[key])
 
   return (
-    <div className="max-w-xl space-y-6">
+    <div className="space-y-6">
       <section aria-labelledby="ai-model-title">
         <h2 id="ai-model-title" className="mb-1 text-base font-medium text-ink">Which AI does the categorising</h2>
-        <p className="mb-3 text-sm text-muted">
+        <p className="mb-3 max-w-xl text-sm text-muted">
           Your rules and remembered payees categorise what they can. A model, if you connect
           one, takes the rest.
         </p>
@@ -388,7 +388,7 @@ export default function ModelSettings() {
       </section>
 
       {provider === 'ollama' && (
-        <div className="space-y-3">
+        <div className="max-w-xl space-y-3">
           <Field label="Ollama URL">
             <Input value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder="http://localhost:11434" />
           </Field>
@@ -398,10 +398,10 @@ export default function ModelSettings() {
         </div>
       )}
 
-      {provider === 'local' && <LocalAICard />}
+      {provider === 'local' && <div className="max-w-xl"><LocalAICard /></div>}
 
       {provider === 'openai' && (
-        <div className="space-y-3">
+        <div className="max-w-xl space-y-3">
           <Field label="Endpoint URL">
             <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
           </Field>
