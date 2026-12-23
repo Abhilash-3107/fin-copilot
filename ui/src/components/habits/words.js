@@ -27,7 +27,8 @@ const inARow = keys => keys.every((key, i) => i === 0 || dayjs(`${keys[i - 1]}-0
 const asSpan = keys => (inARow(keys) ? spanWords(keys.map(month => ({ month }))) : joinWords(keys.map(monthWords)))
 
 // What a change is measured over and against: `compared` is {recent, earlier} month keys.
-export const recentWords = compared => asSpan(compared.recent)
+// "from August to October", "in October", "in June, August and October".
+export const recentPhrase = ({ recent }) => `${recent.length > 1 && inARow(recent) ? 'from' : 'in'} ${asSpan(recent)}`
 export const earlierWords = compared => joinWords(compared.earlier.map(monthWords))
 
 export function comparedWords({ recent, earlier }) {

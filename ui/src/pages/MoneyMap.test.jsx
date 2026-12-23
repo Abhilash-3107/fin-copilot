@@ -399,7 +399,7 @@ describe('Money Map says only what holds', () => {
   it('says why nothing is compared when the accounts differ', async () => {
     habits = { ...HABITS, compared: null, findings: [], accounts_changed: changed('2026-10', { added: [{ name: 'Account 9021', month: '2026-10' }], without: ['Savings'] }) }
     renderPage()
-    expect(await screen.findByText('Changes are not shown yet. Account 9021 was added in October. There is no statement from Savings since October.')).toBeInTheDocument()
+    expect(await screen.findByText('Changes are not shown yet. Account 9021 was added in October. Savings has no statement from October on.')).toBeInTheDocument()
     expect(region('Categories')).not.toHaveTextContent(/more|About the same/)
   })
 
@@ -613,7 +613,7 @@ describe('Money Map with accounts that differ', () => {
   it('tells an account that is back, or missed months, from one added', async () => {
     habits = { ...HABITS, accounts_changed: changed('2026-09', { returned: ['Card'], missed: ['Savings'] }) }
     renderPage()
-    expect(await screen.findByText(/Card has statements again from September\. Savings has no whole month since September\./)).toBeInTheDocument()
+    expect(await screen.findByText(/Card has statements again from September\. Savings has no whole month from September on\./)).toBeInTheDocument()
   })
 
   it('names the months really compared when they do not follow on', async () => {
