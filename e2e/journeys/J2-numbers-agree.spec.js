@@ -321,6 +321,16 @@ test.describe('J2 Money Map before there is a year to show', () => {
     await loadLongLedger(app.api, { months: 2 })
     await open(page, '/money-map')
     await expect(page.getByRole('heading', { name: 'Your habits show up after four months' })).toBeVisible()
+    // The four steps read as one row or two, each name on one line, also beside the side card.
+    const viewport = page.viewportSize()
+    for (const width of [1024, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width })
+      const names = page.locator('[data-step-name]')
+      await expect(names).toHaveCount(4)
+      for (const name of await names.all()) {
+        expect((await name.boundingBox()).height, `a step name is one line at ${width}`).toBeLessThan(30)
+      }
+    }
     await page.getByRole('link', { name: 'Add statements' }).click()
     await expect(page).toHaveURL(/#\/add$/)
   })

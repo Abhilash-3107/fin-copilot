@@ -28,11 +28,13 @@ function Note({ months, average, category }) {
   )
 }
 
-function MonthLabel({ month, chosen }) {
+// A month is named by its initial where the chart is too narrow for the names to stand apart,
+// which more months make sooner.
+function MonthLabel({ month, chosen, many }) {
   return (
-    <span aria-hidden="true" className={cx('absolute top-full mt-2 text-sm', chosen ? 'font-semibold text-ink' : 'text-muted')}>
-      <span className="max-sm:hidden">{dayjs(`${month}-01`).format('MMM')}</span>
-      <span className="sm:hidden">{dayjs(`${month}-01`).format('MMM')[0]}</span>
+    <span aria-hidden="true" data-month-label className={cx('absolute top-full mt-2 text-sm', chosen ? 'font-semibold text-ink' : 'text-muted')}>
+      <span className={many ? '@max-[28rem]:hidden' : '@max-[15rem]:hidden'}>{dayjs(`${month}-01`).format('MMM')}</span>
+      <span className={many ? '@min-[28rem]:hidden' : '@min-[15rem]:hidden'}>{dayjs(`${month}-01`).format('MMM')[0]}</span>
     </span>
   )
 }
@@ -152,11 +154,12 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
   const dim = months.some(m => m.month === chosen)
   // Nothing was spent in any month shown: there is no column to draw, only the words.
   const empty = !values.some(v => v > 0)
+  const many = months.length > 7
 
   return (
     <>
       {/* Takes what height a taller panel beside it leaves, up to a point. */}
-      {!empty && <div className="relative mb-9 ml-14 mt-6 h-56 shrink-0 sm:h-64 lg:max-h-[22rem] lg:grow">
+      {!empty && <div className="@container relative mb-9 ml-14 mt-6 h-56 shrink-0 sm:h-64 lg:max-h-[22rem] lg:grow">
         <div aria-hidden="true">
           {ticks.map(t => (
             <div key={t} className="absolute inset-x-0 border-t border-grid" style={{ bottom: `${pct(t)}%` }}>
@@ -172,7 +175,7 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
               return (
                 <div key={m.month} data-gap className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end">
                   <Tip first={first} last={last} height={0}>{monthWords(m.month)}: no statement</Tip>
-                  <MonthLabel month={m.month} />
+                  <MonthLabel month={m.month} many={many} />
                 </div>
               )
             }
@@ -206,7 +209,7 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
                 <Tip first={first} last={last} height={pct(value)}>
                   <Amount value={value} decimals={0} /> {monthWords(m.month)}{soFar}
                 </Tip>
-                <MonthLabel month={m.month} chosen={isChosen} />
+                <MonthLabel month={m.month} chosen={isChosen} many={many} />
               </button>
             )
           })}

@@ -594,6 +594,12 @@ test.describe('J7 narrow screens, a year on Money Map', () => {
         }
       }
       await open(page, '/money-map')
+      // Twelve months named under their columns, none running into the next.
+      const gap = await page.locator('[data-month-label]').evaluateAll((labels) => {
+        const boxes = labels.map((label) => label.getBoundingClientRect())
+        return Math.min(...boxes.slice(1).map((box, i) => box.left - boxes[i].right))
+      })
+      expect(gap, `room between month names at ${width}`).toBeGreaterThanOrEqual(4)
       const table = page.getByRole('table', { name: 'What came in and what was spent' })
       if (!(await table.isVisible())) await page.getByText('Show the figures').click()
       const out = await table.evaluate((el) => {

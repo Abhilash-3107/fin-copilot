@@ -26,14 +26,16 @@ export default function FirstMonths({ months }) {
       <Card className="flex flex-col">
         <h2 className="font-medium text-ink">Your habits show up after four months</h2>
         <p className="text-muted">One month tells you where the money went. Three show what changed, and four your habits.</p>
-        <ol className="mb-7 mt-7 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="@container mb-7 mt-7">
+        <ol className="grid grid-cols-2 gap-3 @min-[28rem]:grid-cols-4">
           {steps.map(s => (
             <li key={s.title} className={cx('min-w-0 border-t-[3px] pt-2', s.done ? 'border-accent text-ink' : 'border-rule text-muted')}>
-              {s.title}
+              <span data-step-name className="block">{s.title}</span>
               <span className="block text-sm text-muted">{s.sub}</span>
             </li>
           ))}
         </ol>
+        </div>
         {added.length > 0 && whole.length === 0 && (
           <p className="mb-2 text-muted">A month counts once it is over and the statements of each account in it cover all of it.</p>
         )}
