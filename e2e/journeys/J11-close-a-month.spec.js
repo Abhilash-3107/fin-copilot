@@ -83,7 +83,15 @@ test.describe('J11 close a month', () => {
     await expect(page.getByText('Payees remembered this month')).toHaveCount(0)
     await expect(page.getByText(/(\d+ payees will be categorised on their own|1 payee will be categorised on its own) from now on\.|No new payee to remember this month\./)).toBeVisible()
     await expect(closeButtons(page)).toHaveCount(0)
-    await expect(page.getByRole('combobox', { name: 'Period' }).locator('option', { hasText: `Oct 2026 (closed)` })).toHaveCount(1)
+    // The month's name opens the year: all of it on screen, October marked closed, and another month one press away.
+    await page.getByRole('button', { name: 'October', exact: true }).click()
+    const calendar = page.getByRole('dialog', { name: 'Choose a month' })
+    await expect(calendar).toBeInViewport({ ratio: 1 })
+    await expect(calendar.getByRole('button', { name: 'October 2026, closed' })).toBeFocused()
+    await calendar.getByRole('button', { name: 'September 2026' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'September', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Go to October 2026' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: /October.*Closed/ })).toBeVisible()
     const state = await app.api.get(`/months/${MONTH}`)
     expect(state.state).toBe('closed')
     // Left as shown: what remains of the other three, each rounded.

@@ -134,7 +134,9 @@ describe('This month', () => {
     expect(screen.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '/check')
     expect(screen.getByRole('link', { name: 'Check them' }).className).toContain('bg-accent')
     expect(screen.getByRole('link', { name: 'Add statement' })).toHaveAttribute('href', '/add')
-    expect(screen.getByRole('combobox', { name: 'Period' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'October' }))
+    expect(within(screen.getByRole('dialog', { name: 'Choose a month' })).getByRole('button', { name: 'September 2026, closed' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Go to September 2026' })).toBeEnabled()
   })
 
   it('asks to categorise when there is no guess to check, with no model too', async () => {
