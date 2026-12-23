@@ -162,7 +162,7 @@ export default function UserRules() {
                 ref={patternRef}
                 value={draft.pattern}
                 onChange={e => setDraft(d => ({ ...d, pattern: e.target.value }))}
-                placeholder="e.g. zepto, landlord, cult fit"
+                placeholder="e.g. gym, landlord, pharmacy"
               />
             </Field>
             <Field label="Payee name (optional)">

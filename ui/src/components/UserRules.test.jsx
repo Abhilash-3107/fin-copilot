@@ -161,3 +161,11 @@ describe('UserRules', () => {
     expect(screen.getByLabelText(/When the transaction mentions/)).toHaveFocus()
   })
 })
+
+describe('UserRules examples', () => {
+  it('names no shop of one country', async () => {
+    mockApi.get.mockResolvedValue([])
+    renderRules()
+    expect(await screen.findByLabelText(/When the transaction mentions/)).toHaveAttribute('placeholder', 'e.g. gym, landlord, pharmacy')
+  })
+})

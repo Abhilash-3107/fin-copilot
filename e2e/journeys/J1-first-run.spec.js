@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open, openSettingsView, withFilters, pressShellButton } from '../lib/ui.js'
+import { figureNear, open, openSettingsView, pressShellButton } from '../lib/ui.js'
 
 // The words no screen may use: the list the UI and the server guards read too.
 const WORDS = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui/src/lib/bannedWords.json', import.meta.url)), 'utf8'))
@@ -65,7 +65,7 @@ test.describe('J1 first run', () => {
 
     await open(page, '/transactions')
     // The move is on the 28th, which today (the 15th) has not reached: look at every month.
-    await withFilters(page, (where) => where.getByRole('combobox', { name: 'Period' }).selectOption('all'))
+    await page.getByRole('combobox', { name: 'Period' }).selectOption('all')
     await expect(page.getByRole('row').filter({ hasText: 'Moved to SBI savings' }).first()).toBeVisible()
     await open(page, '/statements')
     await expect(page.getByText('Kotak savings').first()).toBeVisible()
@@ -108,7 +108,7 @@ test.describe('J1 first run', () => {
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await expect(page.getByText(payment.raw_description)).toBeVisible()
     // The period followed the payment, and its row is on the page behind the panel.
-    await expect(page.getByRole('button', { name: /^September 2026/ })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('2026-09')
     // The words of the row, not their order: a phone puts the date after the payee.
     await expect(
       page.getByRole('row', { name: /Amit Kumar/ }).filter({ hasText: '1 Sep' }).filter({ hasText: 'September rent' }),
@@ -126,7 +126,7 @@ test.describe('J1 first run', () => {
     await expect(page.getByRole('button', { name: /Person: Neha Gupta/ })).toBeVisible()
     await expect(page.getByRole('row').nth(1)).toBeVisible()
     await expect(page.getByText('No transactions')).toHaveCount(0)
-    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Period' })).toHaveValue('all'))
+    await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('all')
   })
 
   test('a repeated payee is one result that filters to all of its payments', async ({ page, app }) => {
