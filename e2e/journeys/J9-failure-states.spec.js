@@ -179,14 +179,15 @@ test.describe('J9 failure states', () => {
   })
 
   test('Settings does not show default values when the settings could not load', async ({ page, tolerate }) => {
+    const developer = page.getByRole('switch', { name: 'Developer mode' })
     const api = await breakApi(page, tolerate, /\/api\/config$/)
     await page.goto('/#/settings/categorising')
     await expect(alertWith(page, "Couldn't load your settings.")).toBeVisible()
-    await expect(page.getByText('Developer mode')).toHaveCount(0)
+    await expect(developer).toHaveCount(0)
 
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByText('Developer mode')).toBeVisible()
+    await expect(developer).toBeAttached()
   })
 
   test('the search says it could not search, quietly, and Retry works', async ({ page, tolerate }) => {
