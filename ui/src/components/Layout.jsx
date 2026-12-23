@@ -8,6 +8,7 @@ import ShortcutSheet from './ShortcutSheet.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import DemoBanner from './DemoBanner.jsx'
 import InlineError from './ui/InlineError.jsx'
+import { useAddQueue } from '../contexts/AddQueueContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
@@ -20,6 +21,7 @@ function sideMenuQuery() {
 
 export default function Layout() {
   const { job } = useAnnotationJob()
+  const { entries } = useAddQueue()
   const { error: ledgerError, reload: reloadLedger } = useLedger()
   const { pathname } = useLocation()
   const mainRef = useRef(null)
@@ -56,8 +58,9 @@ export default function Layout() {
         </main>
         {!sideMenu && <BottomBar />}
       </div>
-      {/* The adding screen shows its own progress. */}
-      {pathname !== '/add' && <AnnotationProgress job={job} />}
+      {/* The adding screen shows its own progress; away from it, the card speaks for the
+          files too. */}
+      {(pathname !== '/add' || (entries.length === 0 && !job?.statement_id)) && <AnnotationProgress job={job} files={entries} />}
       <CommandPalette />
       <ShortcutSheet />
     </div>

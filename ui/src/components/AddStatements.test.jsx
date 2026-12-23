@@ -78,10 +78,10 @@ const ledgerRows = (...rows) => rows.map(([id, total, sorted]) => ({ ...stmt, id
 
 import { DevModeOn } from '../test/devMode.jsx'
 import AddStatements from './AddStatements.jsx'
+import { AddQueueProvider } from '../contexts/AddQueueContext.jsx'
 
-const renderUpload = ({ devMode = false } = {}) => render(
-  devMode ? <DevModeOn><HashRouter><AddStatements /></HashRouter></DevModeOn> : <HashRouter><AddStatements /></HashRouter>,
-)
+const page = <AddQueueProvider><HashRouter><AddStatements /></HashRouter></AddQueueProvider>
+const renderUpload = ({ devMode = false } = {}) => render(devMode ? <DevModeOn>{page}</DevModeOn> : page)
 
 
 // A chosen file is sent at once, so a test that only looks at the screen lets that finish.
@@ -346,8 +346,8 @@ describe('AddStatements', () => {
       expect(within(list).getByText('Food?')).toBeInTheDocument()
       expect(within(list).queryByText('Payee t2')).not.toBeInTheDocument()
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Categorising October')
-      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('2 transactions found')
-      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('1 of 2 done')
+      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('8 transactions found')
+      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('1 of 8 done')
 
       ledger.txns = { s1: [row('t1', { category: 'Food', guess: true }), row('t2', { category: 'Fuel' })] }
       act(() => tick(2))
@@ -364,7 +364,7 @@ describe('AddStatements', () => {
       await waitFor(() => expect(window.location.hash).toBe('#/month/2026-10'))
       expect(period.setMonth).toHaveBeenCalledWith('2026-10')
       expect(monthStates.reload).toHaveBeenCalled()
-      expect(window.history.state.usr.added).toEqual({ transactions: 3, transfers: 1, account: { id: 'a1', label: 'Kotak savings' }, already: 0, unchecked: false })
+      expect(window.history.state.usr.added).toMatchObject({ transactions: 3, transfers: 1, account: { id: 'a1', label: 'Kotak savings' }, already: 0, unchecked: false, pending: 0, failed: [] })
     })
 
     it.each([
@@ -591,7 +591,7 @@ describe('AddStatements', () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       expect(await screen.findByText(/No model is connected/)).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
+      expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/model')
     })
 
     it('says when the model stopped answering partway, with the way to Settings', async () => {
@@ -600,7 +600,7 @@ describe('AddStatements', () => {
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       expect(await screen.findByText(/Your AI model stopped answering/)).toBeInTheDocument()
       expect(screen.queryByText(/connection refused/)).not.toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
+      expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/model')
     })
 
     it('reports a sorting job that failed, and keeps the statement', async () => {
@@ -856,5 +856,76 @@ describe('AddStatements with spreadsheets', () => {
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
     expect(await screen.findByText(/No running balance in this file, so it could not be checked/)).toBeInTheDocument()
   })
-})
 
+  describe('files chosen and then left behind', () => {
+    const pick = (container, ...files) => fireEvent.change(container.querySelector('input[type=file]'), { target: { files } })
+    const named = name => new File(['%PDF-1.4'], name, { type: 'application/pdf' })
+    const app = show => <AddQueueProvider><HashRouter>{show ? <AddStatements /> : <p>Elsewhere</p>}</HashRouter></AddQueueProvider>
+
+    it('are still sent, every one of them, after the page is left', async () => {
+      let first
+      mockApi.upload.mockImplementationOnce(() => new Promise(resolve => { first = resolve })).mockResolvedValue(uploaded('s2'))
+      const view = render(app(true))
+      pick(view.container, named('a.pdf'), named('b.pdf'), named('c.pdf'))
+      await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(1))
+      view.rerender(app(false))
+      await act(async () => { first(uploaded('s1')) })
+      await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(3))
+      await settle()
+    })
+
+    it('ask before the tab is closed, and not once all are sent', async () => {
+      let first
+      mockApi.upload.mockImplementationOnce(() => new Promise(resolve => { first = resolve }))
+      const { container } = render(app(true))
+      const closing = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
+      expect(closing()).toBe(false)
+      pick(container, named('a.pdf'))
+      await waitFor(() => expect(mockApi.upload).toHaveBeenCalled())
+      expect(closing()).toBe(true)
+      await act(async () => { first(uploaded('s1')) })
+      await waitFor(() => expect(closing()).toBe(false))
+      await settle()
+    })
+
+    it('are not shown again on the next visit, once their result was seen', async () => {
+      mockApi.upload.mockRejectedValue(Object.assign(new Error('Nothing new: all of it is already here.'), { status: 409 }))
+      const view = render(app(true))
+      pick(view.container, named('a.pdf'))
+      expect(await screen.findByText('Nothing new: all of it is already here.')).toBeInTheDocument()
+      // Sending it again cannot help.
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+      view.rerender(app(false))
+      view.rerender(app(true))
+      expect(screen.queryByText('a.pdf')).toBeNull()
+      await settle()
+    })
+  })
+
+  describe('after a reload while it categorises', () => {
+    it('shows the running job, not an empty drop area', async () => {
+      jobCtx.job = { id: 'j1', kind: 'annotate', status: 'running', processed: 3, total: 8, statement_id: 's1' }
+      ledger.txns = { s1: [{ id: 't1', txn_date: '2026-10-02', amount: 40, debit_credit: 'debit', payee: 'Payee t1', category: 'Food' }] }
+      renderUpload()
+      expect(await screen.findByText('Payee t1')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Categorising October')
+      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('3 of 8 done')
+      expect(screen.queryByText('Drop your statement here')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Go to the month now' })).toBeInTheDocument()
+    })
+
+    it('says it is still working when nothing has moved for twenty seconds', async () => {
+      vi.useFakeTimers()
+      try {
+        jobCtx.job = { id: 'j1', kind: 'annotate', status: 'running', processed: 3, total: 8, statement_id: 's1' }
+        renderUpload()
+        await act(() => vi.advanceTimersByTimeAsync(19_000))
+        expect(screen.queryByText(/Still working/)).toBeNull()
+        await act(() => vi.advanceTimersByTimeAsync(2_000))
+        expect(screen.getByText(/Still working/)).toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+})
