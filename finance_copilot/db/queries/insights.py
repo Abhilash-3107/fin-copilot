@@ -42,6 +42,10 @@ small summary payload instead of the whole transaction table. Definitions:
   that payee: the newest one with capacity left, but the one of exactly the
   refund's amount first. If that debit is not sorted (or has no label at all)
   the refund nets nothing until it is.
+- A best guess (annotations.guess_condition, the Check queue's own condition) counts
+  under its guessed category like any label, and is marked: `guesses` says how many of
+  the month wait to be checked and the money out they make up, and each breakdown row
+  says which part of it that is (`guess`, see _mark_guesses).
 - Everything is computed over date windows, not a month string, so a month
   still in progress is compared like for like: each account is compared over the same
   days of the previous month as it is covered to this month. A comparison is shown only
@@ -77,6 +81,8 @@ from datetime import date, timedelta
 from statistics import median
 
 from finance_copilot.db.queries.accounts import account_labels
+from finance_copilot.db.queries.annotations import guess_condition
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.common import (
     ALL_ACCOUNTS,
     UNCATEGORIZED,
@@ -96,6 +102,14 @@ NON_SPEND_CATEGORIES = ("Self Transfers", "Investments", "Transfers", "Income")
 # Debits that never count as Out (the tiles are a cash view of money that left
 # for good: moving money between own accounts or into investments is not spend).
 OUT_EXCLUDED_CATEGORIES = ("Self Transfers", "Investments")
+
+# The rows listed after the category rows, and the categories whose payments each one is.
+# The refunds line is what came off the rows above: it is no category's payments.
+EXTRA_ROWS = {
+    "transfers": ("Transfers",),
+    "other": tuple(sorted(set(NON_SPEND_CATEGORIES) - set(OUT_EXCLUDED_CATEGORIES) - {"Transfers"})),
+    "paid_back": (),
+}
 
 # Credit-side link/group types that offset spending rather than being income.
 OFFSET_TYPES = ("split", "reimbursement", "refund")
@@ -294,7 +308,7 @@ def _merge_merchant_keys(keys: list[str]) -> dict[str, str]:
     return canonical
 
 
-# Memo for _spend_offsets, keyed by database file. The computation walks the
+# Memo for spend_offsets, keyed by database file. The computation walks the
 # whole ledger (correctness needs the full set of settled credit ids for the
 # people ledger), so it can't be scoped to the requested month; instead cache it
 # and invalidate on a fingerprint of everything that can change an offset. On the 20,000-row
@@ -314,7 +328,7 @@ def _db_identity(conn: sqlite3.Connection) -> str | None:
     return None
 
 
-# Everything _spend_offsets reads, as (rowid, the columns that decide an offset). Annotations
+# Everything spend_offsets reads, as (rowid, the columns that decide an offset). Annotations
 # carry the category and source (the effective category also reads whether a payment waits on
 # a pair, which depends on the payments and on the pairs the user turned down, so those are here
 # too), statements carry the account.
@@ -326,11 +340,13 @@ _OFFSET_INPUTS = (
     "SELECT rowid, account_id FROM statements",
     # A pair the user said was not one decides whether a payment still waits on a pair.
     "SELECT rowid, txn_a, txn_b FROM transfer_unpaired",
+    # A closed month's payments are no candidate, so a close or reopen can end or start a wait.
+    "SELECT month FROM month_closes",
 )
 
 
 def _offsets_fingerprint(conn: sqlite3.Connection) -> tuple:
-    """Signature of every input to _spend_offsets, sensitive to any change visible to this
+    """Signature of every input to spend_offsets, sensitive to any change visible to this
     connection, whichever connection made it.
 
     Each request opens its own connection, and a fresh connection always reports
@@ -345,7 +361,7 @@ def _offsets_fingerprint(conn: sqlite3.Connection) -> tuple:
     return (checksum,)
 
 
-def _spend_offsets(conn: sqlite3.Connection) -> tuple[dict, set[str]]:
+def spend_offsets(conn: sqlite3.Connection) -> tuple[dict, set[str]]:
     """Compute spend offsets across the full ledger (memoized on a ledger fingerprint).
 
     Which credit nets which debit is decided over the whole ledger, whatever account is
@@ -577,7 +593,7 @@ def _offsets_in_windows(cat_offsets: dict, windows: list[tuple[str | None, str, 
     return out
 
 
-def _verdict(conn: sqlite3.Connection, windows: list[tuple[str | None, str, str]]) -> dict:
+def cash_verdict(conn: sqlite3.Connection, windows: list[tuple[str | None, str, str]]) -> dict:
     """Cash-view tiles over the payments in `windows` (common.windows_condition_sql: one
     month of one account or of all, or the per-account windows of a comparison); see the
     module docstring for the model.
@@ -633,7 +649,7 @@ def _verdict(conn: sqlite3.Connection, windows: list[tuple[str | None, str, str]
     }
 
 
-def _categories_for_range(
+def spend_by_category(
     conn: sqlite3.Connection, windows: list[tuple[str | None, str, str]], cat_offsets: dict
 ) -> dict[str, dict]:
     """Net spend per category over the payments in `windows`, with a subcategory drill-down."""
@@ -692,7 +708,7 @@ def _categories_for_range(
     return categories
 
 
-def _out_breakdown(
+def out_breakdown(
     conn: sqlite3.Connection, start: str, end: str, categories: dict[str, dict], money_out: float,
     account_id: str | None = None,
 ) -> dict:
@@ -705,11 +721,9 @@ def _out_breakdown(
     `total` is Out itself (the verdict's figure, not a sum of these rows), so
     a test and the UI can check the list closes on it.
     """
-    other_names = sorted(set(NON_SPEND_CATEGORIES) - set(OUT_EXCLUDED_CATEGORIES) - {"Transfers"})
-
     scope, scope_params = account_scope_sql(account_id)
 
-    def debits(names: list[str]) -> tuple[int, float]:
+    def debits(names: tuple[str, ...]) -> tuple[int, float]:
         marks = ",".join("?" for _ in names)
         row = conn.execute(
             f"""
@@ -724,25 +738,26 @@ def _out_breakdown(
         return row["n"], round(row["total"], 2)
 
     extras = []
-    count, total = debits(["Transfers"])
+    count, total = debits(EXTRA_ROWS["transfers"])
     if total:
         extras.append({"key": "transfers", "label": "Transfers and cash", "total": total, "count": count})
     paid_back = round(sum(c["offsets"] for c in categories.values()), 2)
     if paid_back:
         extras.append({"key": "paid_back", "label": "Refunds and paybacks taken off the rows above", "total": paid_back, "count": None})
-    count, total = debits(other_names)
+    count, total = debits(EXTRA_ROWS["other"])
     if total:
         extras.append({"key": "other", "label": "Other money out", "total": total, "count": count})
     return {"total": money_out, "extras": extras}
 
 
-def _recurring(
+def recurring_charges(
     conn: sqlite3.Connection, latest_date: str, account_id: str | None = None, month: str | None = None
 ) -> list[dict]:
     """Detect committed money: charges of the same amount from the same
     counterparty across months (SIPs, subscriptions, rent-like transfers).
 
-    A (counterparty, rounded amount) unit is recurring when it shows up in 3+
+    `amount` is the unit's last charge as it was made (the rounding only groups the
+    charges); every screen reads it from here. A (counterparty, rounded amount) unit is recurring when it shows up in 3+
     months covering at least 60% of its span, or in 2+ months for categories
     that are commitments by definition (Subscriptions, Investments). Units
     charged more than ~1.5 times per active month are habitual spending at a
@@ -756,9 +771,9 @@ def _recurring(
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
-        SELECT key, amount, txn_date, month, category
+        SELECT key, amount, charged, txn_date, month, category
         FROM (
-          SELECT t.counterparty_key AS key, CAST(ROUND(t.amount) AS INTEGER) AS amount,
+          SELECT t.counterparty_key AS key, CAST(ROUND(t.amount) AS INTEGER) AS amount, t.amount AS charged,
                  t.txn_date, strftime('%Y-%m', t.txn_date) AS month,
                  CASE WHEN {waiting_on_pair_sql("a")} THEN '{UNCATEGORIZED}' ELSE a.category END AS category
           FROM transactions t
@@ -781,7 +796,7 @@ def _recurring(
     # changes nothing here, a rename of the payee changes this label and not the row.
     labels = payee_labels(conn, sorted({key for key, _amount in units}))
     items = []
-    for (key, amount), charges in units.items():
+    for (key, _amount), charges in units.items():
         months_seen = sorted({c["month"] for c in charges})
         span = month_index(months_seen[-1]) - month_index(months_seen[0]) + 1
         coverage = len(months_seen) / span
@@ -805,7 +820,7 @@ def _recurring(
             # The grouping key, for the drill to the payments this row adds up.
             "keys": [key],
             "category": category,
-            "amount": amount,
+            "amount": charges[-1]["charged"],
             "months_seen": len(months_seen),
             "months_span": span,
             "cadence": "monthly" if gaps and 25 <= median(gaps) <= 35 else "irregular",
@@ -821,7 +836,7 @@ def _recurring(
 def _recurring_summary(items: list[dict]) -> dict:
     """The one monthly-committed figure: active items billed monthly."""
     monthly = [i for i in items if i["active"] and i["cadence"] == "monthly"]
-    return {"monthly_total": sum(i["amount"] for i in monthly), "count": len(monthly)}
+    return {"monthly_total": round(sum(i["amount"] for i in monthly), 2), "count": len(monthly)}
 
 
 def _days_between(earlier: str, later: str) -> int:
@@ -873,9 +888,15 @@ def _cumulative(by_day: dict[int, float], days: int) -> list[float]:
     return series
 
 
-def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None) -> list[dict]:
-    """Top merchants for [start, end] on canonical keys, with count and avg ticket."""
-    placeholders = ",".join("?" for _ in NON_SPEND_CATEGORIES)
+def top_merchants(
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None, *,
+    categories: tuple[str, ...] | None = None, by: str = "total", limit: int = 10,
+) -> list[dict]:
+    """Top merchants for [start, end] on canonical keys, with count and avg ticket: of all
+    spending, or of the payments in `categories`; ranked by `by` ("total" or "count")."""
+    names = categories or NON_SPEND_CATEGORIES
+    placeholders = ",".join("?" for _ in names)
+    membership = "IN" if categories else "NOT IN"
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
@@ -884,10 +905,10 @@ def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str |
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
         WHERE t.debit_credit = 'debit' AND date(t.txn_date) BETWEEN ? AND ?{scope}
-          AND {effective_category_sql("a")} NOT IN ({placeholders})
+          AND {effective_category_sql("a")} {membership} ({placeholders})
           AND COALESCE(t.counterparty_key, a.merchant) IS NOT NULL
         """,
-        (start, end, *scope_params, *NON_SPEND_CATEGORIES),
+        (start, end, *scope_params, *names),
     ).fetchall()
     canonical = _merge_merchant_keys([r["key"] for r in rows])
     labels = payee_labels(conn, sorted({r["cpk"] for r in rows if r["cpk"]}))
@@ -910,8 +931,50 @@ def _merchants(conn: sqlite3.Connection, start: str, end: str, account_id: str |
         }
         for entry in agg.values()
     ]
-    items.sort(key=lambda i: -i["total"])
-    return items[:10]
+    items.sort(key=lambda i: (-i[by], -i["total"], i["name"]))
+    return items[:limit]
+
+
+def _guesses(
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
+) -> tuple[dict, dict[str, float]]:
+    """The best guesses dated in [start, end]: {count, set_aside, money_out} and the
+    guessed debits per category. `count` is every guess of either direction, `set_aside`
+    how many of those were skipped, `money_out` the debits among them that count in Out."""
+    condition, params = guess_condition(get_confidence_threshold(conn))
+    scope, scope_params = account_scope_sql(account_id)
+    rows = conn.execute(
+        f"""
+        SELECT t.debit_credit, a.category, COUNT(*) AS n, SUM(t.amount) AS total,
+               SUM(t.review_snoozed_at IS NOT NULL) AS set_aside
+        FROM transactions t
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE date(t.txn_date) BETWEEN ? AND ?{scope} AND {condition}
+        GROUP BY 1, 2
+        """,
+        (start, end, *scope_params, *params),
+    ).fetchall()
+    by_category = {r["category"]: r["total"] for r in rows if r["debit_credit"] == "debit"}
+    money_out = sum((t for name, t in by_category.items() if name not in OUT_EXCLUDED_CATEGORIES), 0.0)
+    summary = {
+        "count": sum(r["n"] for r in rows),
+        "set_aside": sum(r["set_aside"] for r in rows),
+        "money_out": round(money_out, 2),
+    }
+    return summary, by_category
+
+
+def _mark_guesses(categories: list[dict], breakdown: dict, guessed: dict[str, float]) -> None:
+    """Say which part of each breakdown row is a guess. A category row shows its net, so
+    refunds and paybacks come off the confirmed spending first: the guessed part is the
+    guessed payments in full, but never more than the row (and nothing of a row at or
+    below zero). The rows outside the categories are gross, so theirs is exact; the
+    refunds line is never a guess. The rows' guesses therefore add up to
+    guesses.money_out, or to less when a refund ate into a guessed payment's row."""
+    for row in categories:
+        row["guess"] = round(max(min(guessed.get(row["category"], 0.0), row["net"]), 0.0), 2)
+    for extra in breakdown["extras"]:
+        extra["guess"] = round(sum((guessed.get(name, 0.0) for name in EXTRA_ROWS[extra["key"]]), 0.0), 2)
 
 
 def _pace(
@@ -950,7 +1013,7 @@ def _kept_trend(conn: sqlite3.Connection, months: list[str], account_id: str | N
     trend = []
     for month in months:
         first, last = _month_bounds(month)
-        verdict = _verdict(conn, [(scope, first.isoformat(), last.isoformat())])
+        verdict = cash_verdict(conn, [(scope, first.isoformat(), last.isoformat())])
         # `partial`: the statements stop before the month does, so this Kept is a month so far.
         partial = _period_windows(conn, month, account_id)[0]["partial"]
         trend.append({"month": month, "kept": verdict["kept"], "money_in": verdict["money_in"], "partial": partial})
@@ -976,13 +1039,13 @@ def summarize_insights(
     start, end = period["start"], period["end"]
     whole = [(account_id or ALL_ACCOUNTS, start, end)]
 
-    cat_offsets, _settled = _spend_offsets(conn)
+    cat_offsets, _settled = spend_offsets(conn)
 
-    current = _categories_for_range(conn, whole, cat_offsets)
+    current = spend_by_category(conn, whole, cat_offsets)
     # What the deltas measure: this month against the previous month's same days of the same
     # accounts. Every account in the view is compared or the view has no comparison at all, so
     # this month's own figures are the other side of every delta.
-    previous = _categories_for_range(conn, previous_windows, cat_offsets) if previous_windows else None
+    previous = spend_by_category(conn, previous_windows, cat_offsets) if previous_windows else None
 
     categories = [
         {
@@ -1006,8 +1069,11 @@ def summarize_insights(
     latest_date = conn.execute(
         f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params
     ).fetchone()[0]
-    verdict = _verdict(conn, whole)
-    recurring = _recurring(conn, latest_date, account_id, month) if latest_date else []
+    verdict = cash_verdict(conn, whole)
+    recurring = recurring_charges(conn, latest_date, account_id, month) if latest_date else []
+    breakdown = out_breakdown(conn, start, end, current, verdict["money_out"], account_id)
+    guesses, guessed = _guesses(conn, start, end, account_id)
+    _mark_guesses(categories, breakdown, guessed)
 
     return {
         "month": month,
@@ -1020,13 +1086,14 @@ def summarize_insights(
             **verdict,
             # The previous month over the accounts and days the comparison covers; a tile's
             # delta is the tile minus this.
-            "prev": _verdict(conn, previous_windows) if previous_windows else None,
+            "prev": cash_verdict(conn, previous_windows) if previous_windows else None,
         },
         "categories": categories,
-        "breakdown": _out_breakdown(conn, start, end, current, verdict["money_out"], account_id),
+        "breakdown": breakdown,
+        "guesses": guesses,
         "recurring": recurring,
         "recurring_summary": _recurring_summary(recurring),
-        "merchants": _merchants(conn, start, end, account_id),
+        "merchants": top_merchants(conn, start, end, account_id),
         "pace": _pace(conn, month, period, previous_windows, account_id),
         "kept_trend": _kept_trend(conn, months, account_id),
         "unexplained": _unexplained(conn, start, end, account_id),

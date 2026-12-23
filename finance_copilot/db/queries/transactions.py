@@ -308,6 +308,15 @@ def _parse_amount_query(q: str) -> float | None:
         return None
 
 
+def _guess_sql(conn: sqlite3.Connection) -> tuple[str, tuple]:
+    """annotations.guess_condition at the current review bar."""
+    # Imported here: annotations reaches this module through months.
+    from finance_copilot.db.queries.annotations import guess_condition
+    from finance_copilot.db.queries.app_settings import get_confidence_threshold
+
+    return guess_condition(get_confidence_threshold(conn))
+
+
 def _filter_conditions(
     conn: sqlite3.Connection,
     *,
@@ -323,6 +332,7 @@ def _filter_conditions(
     min_amount: float | None,
     max_amount: float | None,
     account_id: str | None = None,
+    guess: bool = False,
 ) -> tuple[list[str], list]:
     """WHERE conditions and params shared by the list and its summary, over
     transactions `t` LEFT JOINed to annotations `a`, so the summary can never
@@ -332,6 +342,11 @@ def _filter_conditions(
 
     if unannotated:
         conditions.append("a.id IS NULL")
+
+    if guess:
+        is_guess, guess_params = _guess_sql(conn)
+        conditions.append(is_guess)
+        params += guess_params
 
     if q:
         pattern = f"%{_escape_like(q.lower())}%"
@@ -445,6 +460,7 @@ def list_transactions(
     order: str = "desc",
     after: str | None = None,
     limit: int | None = None,
+    guess: bool = False,
 ) -> list[TxnRow]:
     """Return transactions as a list of dicts, with optional filters.
 
@@ -452,7 +468,8 @@ def list_transactions(
     endpoint: annotation_id, category, ...) so list pages need one round-trip. Each
     such row also says `waiting_on_pair`: its category is a guess held back because
     the payment could be a move between the user's accounts (common.waiting_on_pair_sql),
-    so the money figures file it under Uncategorized while `category` keeps the guess.
+    so the money figures file it under Uncategorized while `category` keeps the guess,
+    and `guess`: it is a best guess waiting to be checked (annotations.guess_condition).
     q is a case-insensitive substring match over the raw description, the
     annotated merchant, the UPI note and the names and notes the user wrote. payee_keys
     are the grouping keys insights rows carry (counterparty key, else merchant).
@@ -461,11 +478,14 @@ def list_transactions(
     after/limit give keyset pagination: pass the last row's id to get the next
     page in (txn_date, id) order.
     """
+    select_params: tuple = ()
     if include_annotation:
+        is_guess, select_params = _guess_sql(conn)
         query = f"""
             SELECT t.*, a.id AS annotation_id, a.merchant, a.category, a.subcategory,
                    a.tags, a.confidence, a.source, a.original_source, a.annotated_at,
-                   {waiting_on_pair_sql('a')} AS waiting_on_pair
+                   {waiting_on_pair_sql('a')} AS waiting_on_pair,
+                   {is_guess} AS guess
             FROM transactions t
             LEFT JOIN annotations a ON a.transaction_id = t.id
         """
@@ -476,9 +496,9 @@ def list_transactions(
         conn, statement_id=statement_id, month=month, unannotated=unannotated, q=q,
         categories=categories, sources=sources, merchant=merchant,
         payee_keys=payee_keys, person_token=person_token, min_amount=min_amount, max_amount=max_amount,
-        account_id=account_id,
+        account_id=account_id, guess=guess,
     )
-    needs_annotation_join = unannotated or q or categories or sources or merchant or payee_keys
+    needs_annotation_join = unannotated or q or categories or sources or merchant or payee_keys or guess
     if needs_annotation_join and not include_annotation:
         query += " LEFT JOIN annotations a ON a.transaction_id = t.id"
 
@@ -506,10 +526,11 @@ def list_transactions(
         query += " LIMIT ?"
         params.append(limit)
 
-    rows = [dict(row) for row in conn.execute(query, params).fetchall()]
+    rows = [dict(row) for row in conn.execute(query, [*select_params, *params]).fetchall()]
     if include_annotation:
         for row in rows:
             row["waiting_on_pair"] = bool(row["waiting_on_pair"])
+            row["guess"] = bool(row["guess"])
     return rows
 
 
@@ -527,6 +548,7 @@ def summarize_transactions(
     min_amount: float | None = None,
     max_amount: float | None = None,
     account_id: str | None = None,
+    guess: bool = False,
 ) -> dict:
     """Count and debit/credit totals of exactly the rows list_transactions
     would return for the same filters (all pages, not just the first)."""
@@ -534,7 +556,7 @@ def summarize_transactions(
         conn, statement_id=statement_id, month=month, unannotated=unannotated, q=q,
         categories=categories, sources=sources, merchant=merchant,
         payee_keys=payee_keys, person_token=person_token, min_amount=min_amount, max_amount=max_amount,
-        account_id=account_id,
+        account_id=account_id, guess=guess,
     )
     where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
     row = conn.execute(

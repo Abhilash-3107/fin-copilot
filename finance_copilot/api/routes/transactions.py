@@ -61,6 +61,7 @@ def _filters(
     person: str | None = Query(None, description="match-token of a person; filters to their matched transactions"),
     min_amount: float | None = Query(None, description="minimum transaction amount"),
     max_amount: float | None = Query(None, description="maximum transaction amount"),
+    guess: bool = Query(False, description="only the best guesses waiting to be checked"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     """The filter set shared by the list and its summary."""
@@ -77,6 +78,7 @@ def _filters(
         "person_token": person,
         "min_amount": min_amount,
         "max_amount": max_amount,
+        "guess": guess,
     }
 
 
