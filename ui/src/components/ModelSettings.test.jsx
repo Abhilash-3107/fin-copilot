@@ -106,12 +106,12 @@ describe('ModelSettings', () => {
   it('keeps the machinery behind Advanced, in plain words', async () => {
     render(<ModelSettings />)
     await screen.findByText('Which AI does the categorising')
-    expect(screen.queryByText('Matching similar payments')).not.toBeInTheDocument()
+    expect(screen.queryByText('Matching similar transactions')).not.toBeInTheDocument()
     expect(screen.queryByText(/chat\/completions|vLLM|embedding/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'false')
     await openAdvanced()
     expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('Matching similar payments')).toBeInTheDocument()
+    expect(screen.getByText('Matching similar transactions')).toBeInTheDocument()
     expect(screen.getByText(/categorise similar ones on its own/)).toBeInTheDocument()
     // Remembered payees are the rules list in Settings > Rules, a different thing.
     expect(screen.queryByText(/Remembered payees/)).not.toBeInTheDocument()
@@ -170,7 +170,7 @@ describe('ModelSettings', () => {
     })
 
     it('is disabled with the reason when matching is off', async () => {
-      await open({ coverage: { ready: 0, total: 44, unavailable: 'Matching similar payments is turned off. Turn it on under Advanced in Settings > Model.' } })
+      await open({ coverage: { ready: 0, total: 44, unavailable: 'Matching similar transactions is turned off. Turn it on under Advanced in Settings > Model.' } })
       expect(update()).toBeDisabled()
       expect(update()).toHaveAccessibleDescription(/turned off/)
     })
