@@ -65,7 +65,9 @@ test.describe('J2 numbers agree', () => {
     await expect(page.getByRole('heading', { name: 'Where it went' })).toBeVisible()
     const summary = await figureNear(page, 'Left')
     const { verdict } = await app.api.get('/insights')
-    expect({ onMonth, summary }).toEqual({ onMonth: Math.round(verdict.kept), summary: onMonth })
+    // Left is what remains of the other three as shown, so the four add up on the screen.
+    const shown = Math.round(verdict.money_in) - Math.round(verdict.money_out) - Math.round(verdict.invested)
+    expect({ onMonth, summary }).toEqual({ onMonth: shown, summary: shown })
   })
 
   test('the category breakdown on Money Map sums to the Spent of This month', async ({ page }) => {

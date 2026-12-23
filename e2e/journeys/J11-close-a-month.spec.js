@@ -58,13 +58,15 @@ test.describe('J11 close a month', () => {
     await expect(page).toHaveURL(/#\/check/)
     const who = new RegExp(unsorted.payee ?? unsorted.raw_description, 'i')
     await skipToPayment(page, who)
-    const another = page.getByRole('combobox', { name: 'Another category' })
+    const another = page.getByRole('combobox', { name: /^(Another|Choose a) category$/ })
     // A card with a suggestion keeps the list of categories behind Change.
     if (!(await another.isVisible())) await page.getByRole('group', { name: who }).getByRole('button', { name: 'Change', exact: true }).click()
     await another.click()
     await another.fill('shop')
+    // On a card with nothing to suggest, choosing is the answer.
+    const atOnce = (await another.getAttribute('aria-label')) === 'Choose a category'
     await page.getByRole('option').first().click()
-    await page.getByRole('button', { name: /^(Yes,|Save as) / }).click()
+    if (!atOnce) await page.getByRole('button', { name: /^(Yes,|Save as) / }).click()
     await expect.poll(async () => (await app.api.get(`/months/${MONTH}`)).checklist.uncategorised.count).toBe(0)
 
     // Ready to close: one quiet line, at the foot of the month.
@@ -84,11 +86,13 @@ test.describe('J11 close a month', () => {
     await expect(page.getByRole('combobox', { name: 'Period' }).locator('option', { hasText: `Oct 2026 (closed)` })).toHaveCount(1)
     const state = await app.api.get(`/months/${MONTH}`)
     expect(state.state).toBe('closed')
-    expect(Math.round(state.summary.figures.verdict.kept)).toBe(keptBefore)
+    // Left as shown: what remains of the other three, each rounded.
+    const left = (v) => Math.round(v.money_in) - Math.round(v.money_out) - Math.round(v.invested)
+    expect(left(state.summary.figures.verdict)).toBe(keptBefore)
     // The saved page and the live figures say the same: all four strip figures and the breakdown total.
     const live = await app.api.get(`/insights?month=${MONTH}`)
     for (const [label, key] of [['Left', 'kept'], ['Came in', 'money_in'], ['Spent', 'money_out'], ['Saved', 'invested']]) {
-      expect(await figureNear(page, label), `${label} on the closed page`).toBe(Math.round(live.verdict[key]))
+      expect(await figureNear(page, label), `${label} on the closed page`).toBe(key === 'kept' ? left(live.verdict) : Math.round(live.verdict[key]))
     }
     expect(Math.round(state.summary.figures.breakdown.total)).toBe(Math.round(live.verdict.money_out))
 

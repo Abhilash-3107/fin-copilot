@@ -165,7 +165,7 @@ test.describe('J10 several statements in one month', () => {
 
     for (const route of ['/month', '/month/2026-10/summary']) {
       await open(page, route)
-      await expect(page.getByText(/incl ₹7,000 not sorted yet/)).toBeVisible()
+      await expect(page.getByText(/including ₹7,000 not categorised yet/)).toBeVisible()
       await expect(page.getByText(/refunds and paybacks/), `${route} calls unsorted money a refund`).toHaveCount(0)
     }
   })
