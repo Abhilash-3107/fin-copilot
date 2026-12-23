@@ -1,9 +1,11 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Upload as UploadIcon, FileText, X, AlertTriangle, AlertCircle, ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api, pollAnnotationJob } from '../lib/api.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
+import { useLedger } from '../contexts/LedgerContext.jsx'
+import { useToast } from '../contexts/ToastContext.jsx'
 import ImportMapping from './ImportMapping.jsx'
 import NameField from './NameField.jsx'
 import { Button, Card, IconButton, Input } from './ui'
@@ -173,11 +175,31 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
   )
 }
 
-// The page hands in the accounts it has read and hears about every change. It can
-// say that a statement of this drop was moved to another account.
-const AddStatements = forwardRef(function AddStatements(
-  { accounts, onNameAccount, onChanged, loadStatements }, ref,
-) {
+export default function AddStatements() {
+  const toast = useToast()
+  // The app-wide accounts and months: told when a statement lands or an account is named.
+  const { reload: reloadLedger } = useLedger()
+  const [accounts, setAccounts] = useState([])
+  // A quiet read: the labels only say where each file went.
+  const loadAccounts = useCallback(async () => {
+    try { setAccounts(await api.get('/accounts') ?? []) } catch { /* the label from the upload stays */ }
+  }, [])
+  useEffect(() => { loadAccounts() }, [loadAccounts])
+  const loadStatements = useCallback(async () => {
+    try { return await api.get('/statements') } catch { return null }
+  }, [])
+  const onChanged = useCallback(() => { loadAccounts(); reloadLedger() }, [loadAccounts, reloadLedger])
+  async function onNameAccount(accountId, name) {
+    try {
+      await api.patch(`/accounts/${accountId}`, { name })
+      await loadAccounts()
+      reloadLedger()
+      return true
+    } catch (e) {
+      toast(couldnt('name this account', e), 'error')
+      return false
+    }
+  }
   const { removable, hosted } = useDemoData()
   const { watchJobs } = useAnnotationJob()
   // The files of this drop, one entry each, and the ones refused up front.
@@ -311,20 +333,6 @@ const AddStatements = forwardRef(function AddStatements(
     for (const entry of todo) await sendEntry(entry)
     setUploading(false)
   }
-
-  useImperativeHandle(ref, () => ({
-    // The file row of this statement says where it is now, not where it landed.
-    statementMoved(statementId, made) {
-      setEntries(list => list.map(e => (e.statement?.id === statementId
-        ? {
-            ...e,
-            statement: made.statement_deleted
-              ? { ...e.statement, account_id: null }
-              : { ...e.statement, account_id: made.account_id, account_label: made.account_label, account_moved: true },
-          }
-        : e)))
-    },
-  }), [])
 
   const accountLabels = new Map(accounts.map(a => [a.id, a.account_label]))
   const namedAccounts = new Set(accounts.filter(a => a.name).map(a => a.id))
@@ -504,6 +512,4 @@ const AddStatements = forwardRef(function AddStatements(
       )}
     </>
   )
-})
-
-export default AddStatements
+}
