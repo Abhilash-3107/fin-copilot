@@ -92,7 +92,7 @@ const PREVIEW_COLUMNS = [
 
 function ParsedPreview({ state, caption = 'How the first rows read with these choices' }) {
   if (state.loading && !state.rows.length && !state.error) {
-    return <p className="text-xs text-muted">Reading the first rows…</p>
+    return <p className="text-sm text-muted">Reading the first rows…</p>
   }
   if (state.error) {
     return <p role="alert" className="text-sm text-negative"><Message>{state.error}</Message></p>
@@ -100,7 +100,7 @@ function ParsedPreview({ state, caption = 'How the first rows read with these ch
   return (
     <div aria-busy={state.loading}>
       {/* The table's own caption is for a screen reader; this is the same words, for the eye. */}
-      <p aria-hidden="true" className="mb-1 text-xs text-muted">{caption}</p>
+      <p aria-hidden="true" className="mb-1 text-sm text-muted">{caption}</p>
       <DataTable caption={caption} columns={PREVIEW_COLUMNS} rows={state.rows.map((r, i) => ({ ...r, position: i }))} rowKey={r => r.position} stackBelow />
     </div>
   )
@@ -267,7 +267,7 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
       <div className="overflow-x-auto">
         {/* Columns share the width, so the last select is never pushed off the edge;
             past seven columns the table keeps a readable minimum and scrolls. */}
-        <table className="w-full table-fixed text-xs" style={{ minWidth: `${ask.columns.length * MIN_COLUMN_REM}rem` }}>
+        <table className="w-full table-fixed text-sm" style={{ minWidth: `${ask.columns.length * MIN_COLUMN_REM}rem` }}>
           <thead>
             <tr>
               {ask.columns.map((c, i) => (
@@ -310,7 +310,7 @@ function MappingForm({ ask, file, onSubmit, onCancel, busy, error }) {
 
       {preview.choices ? (
         <fieldset className="space-y-2">
-          <legend className="pb-1 text-xs text-muted">Dates are</legend>
+          <legend className="pb-1 text-sm text-muted">Dates are</legend>
           {[['dmy', 'Day first (01/10 is 1 October)'], ['mdy', 'Month first (01/10 is 10 January)']].map(([value, label]) => (
             <div key={value} className="space-y-1">
               <label className="flex items-center gap-2 text-sm text-ink">

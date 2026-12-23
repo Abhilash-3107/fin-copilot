@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { HashRouter } from '../test/router.jsx'
 
 const { mockApi } = vi.hoisted(() => ({
@@ -23,20 +23,33 @@ vi.mock('../contexts/DemoDataContext.jsx', () => ({
 }))
 
 // What GET /statements and GET /accounts answer, so a test sets the ledger and not the URLs.
-const { ledger } = vi.hoisted(() => ({ ledger: { statements: [], accounts: [], books: null } }))
+const { ledger } = vi.hoisted(() => ({ ledger: { statements: [], accounts: [], books: null, months: [], txns: {}, insights: null } }))
 const serve = () => {
   ledger.statements = []
   ledger.accounts = []
   ledger.books = { months: [], accounts: [], transfers: [] }
+  ledger.months = [{ month: '2026-09' }]
+  ledger.txns = {}
+  ledger.insights = { month: '2026-10', verdict: { money_out: 400 }, categories: [{ category: 'Food', net: 400 }], guesses: { money_out: 0, categories: {} }, breakdown: { extras: [] } }
   mockApi.get.mockImplementation(path => Promise.resolve(
-    path === '/accounts/books' ? ledger.books : path === '/accounts' ? ledger.accounts : ledger.statements,
+    path.startsWith('/transactions?') ? ledger.txns[new URLSearchParams(path.split('?')[1]).get('statement_id')] ?? []
+      : path.startsWith('/insights') ? ledger.insights
+        : path === '/accounts/books' ? ledger.books : path === '/accounts' ? ledger.accounts : ledger.statements,
   ))
+  window.location.hash = '#/add'
+  window.history.replaceState(null, '', '#/add')
 }
 
 const reloadAppStatements = vi.fn()
 vi.mock('../contexts/LedgerContext.jsx', () => ({
-  useLedger: () => ({ reload: reloadAppStatements }),
+  useLedger: () => ({ months: ledger.months, reload: reloadAppStatements }),
 }))
+const { period, monthStates } = vi.hoisted(() => ({
+  period: { month: null, setMonth: vi.fn() },
+  monthStates: { reload: vi.fn() },
+}))
+vi.mock('../contexts/PeriodContext.jsx', () => ({ usePeriod: () => period }))
+vi.mock('../contexts/MonthStatesContext.jsx', () => ({ useMonthStates: () => monthStates }))
 const { privacy } = vi.hoisted(() => ({ privacy: { hidden: false } }))
 vi.mock('../contexts/PrivacyContext.jsx', () => ({
   usePrivacy: () => privacy,
@@ -70,8 +83,9 @@ const renderUpload = ({ devMode = false } = {}) => render(
   devMode ? <DevModeOn><HashRouter><AddStatements /></HashRouter></DevModeOn> : <HashRouter><AddStatements /></HashRouter>,
 )
 
-// "Add statement" for one file, "Add 2 statements" for two.
-const ADD_BUTTON = /^Add (\d+ statements|statement)$/
+
+// A chosen file is sent at once, so a test that only looks at the screen lets that finish.
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 
 const pdf = () => new File(['%PDF-1.4'], 'statement.pdf', { type: 'application/pdf' })
 
@@ -106,20 +120,18 @@ describe('AddStatements', () => {
     expect(screen.getByText('statement.pdf')).toBeInTheDocument()
     expect(writes).toEqual([''])
 
-    fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
     await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(1))
-    await screen.findByText('7 sorted, 1 needs you')
+    await screen.findByText('7 categorised, 1 needs you')
 
     fireEvent.change(input, { target: { files: [pdf()] } })
     expect(writes).toEqual(['', ''])
-    expect(screen.getByRole('button', { name: ADD_BUTTON })).toBeInTheDocument()
+    await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(2))
   })
 
   it('shows a statement\'s warnings on its own row', async () => {
     mockApi.upload.mockResolvedValueOnce(uploaded('s1', { warnings: ['2 rows had no date and were skipped.'] }))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-    fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
     const row = (await screen.findByText('statement.pdf')).closest('li')
     expect(await within(row).findByText('2 rows had no date and were skipped.')).toBeInTheDocument()
   })
@@ -149,26 +161,29 @@ describe('AddStatements', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
-  it('has one primary action at a time: adding what is waiting, then the way on to Check', async () => {
-    ledger.statements = ledgerRows(['s1', 8, 7])
-    mockApi.upload.mockResolvedValue(uploaded('s1'))
-    pollJob.mockResolvedValueOnce(SORTED)
+  it('sends a file as soon as it is chosen, with no second button', async () => {
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-    const add = screen.getByRole('button', { name: 'Add statement' })
-    expect(add.className).toMatch(/bg-accent/)
-    fireEvent.click(add)
-    const summary = (await screen.findByText(/^Finished:/)).closest('[role=status]')
-    const next = await within(summary).findByRole('link', { name: /Sort the rest|See your payments/ })
-    expect(next.className).toMatch(/bg-accent/)
+    await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('button', { name: /^Add statement$/ })).not.toBeInTheDocument()
+  })
+
+  it('shows the three steps, and which one it is on', async () => {
+    pollJob.mockReturnValue(new Promise(() => {}))
+    const { container } = renderUpload()
+    const steps = () => within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(steps().map(li => li.textContent)).toEqual([
+      expect.stringContaining('Add statement'), expect.stringContaining('Categorise'), expect.stringContaining('Check'),
+    ])
+    expect(steps()[0]).toHaveAttribute('aria-current', 'step')
+    fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+    await waitFor(() => expect(steps()[1]).toHaveAttribute('aria-current', 'step'))
   })
 
   describe('overlapping statements', () => {
     const drop = async () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       return (await screen.findByText('statement.pdf')).closest('li')
     }
 
@@ -179,19 +194,19 @@ describe('AddStatements', () => {
         rows_in_file: 42, rows_added: 18, rows_already_in: 24, transaction_count: 18,
       }))
       const row = await drop()
-      await waitFor(() => expect(row).toHaveTextContent('5 Oct to 15 Nov - 18 new payments, 24 already in your ledger - Balance checks out'))
+      await waitFor(() => expect(row).toHaveTextContent('5 Oct to 15 Nov - 18 new transactions, 24 already in your ledger - Balance checks out'))
     })
 
     it('uses the singular for one new payment', async () => {
       mockApi.upload.mockResolvedValue(uploaded('s1', { rows_in_file: 9, rows_added: 1, rows_already_in: 8, transaction_count: 1 }))
       const row = await drop()
-      await waitFor(() => expect(row).toHaveTextContent('1 new payment, 8 already in your ledger'))
+      await waitFor(() => expect(row).toHaveTextContent('1 new transaction, 8 already in your ledger'))
     })
 
     it('says only what was added when nothing was already in', async () => {
       mockApi.upload.mockResolvedValue(uploaded('s1', { rows_in_file: 8, rows_added: 8, rows_already_in: 0 }))
       const row = await drop()
-      await waitFor(() => expect(row).toHaveTextContent('8 payments added'))
+      await waitFor(() => expect(row).toHaveTextContent('8 transactions added'))
       expect(row).not.toHaveTextContent('already in your ledger')
     })
 
@@ -210,7 +225,6 @@ describe('AddStatements', () => {
     const drop = async () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       return (await screen.findByText('statement.pdf')).closest('li')
     }
 
@@ -311,23 +325,96 @@ describe('AddStatements', () => {
     })
   })
 
+  describe('while it categorises', () => {
+    const row = (id, extra = {}) => ({
+      id, txn_date: '2026-10-02', payee: `Payee ${id}`, raw_description: `UPI/${id}`, amount: 100,
+      debit_credit: 'debit', category: null, guess: false, ...extra,
+    })
+
+    it('shows each transaction once it has its category, and only then, as the job moves on', async () => {
+      ledger.txns = { s1: [row('t1', { category: 'Food', guess: true }), row('t2')] }
+      let tick
+      pollJob.mockImplementation((_id, onProgress) => {
+        tick = processed => onProgress({ status: 'running', processed, total: 2 })
+        tick(1)
+        return new Promise(() => {})
+      })
+      const { container } = renderUpload()
+      fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+      const list = await screen.findByRole('region', { name: 'From your statement' })
+      expect(await within(list).findByText('Payee t1')).toBeInTheDocument()
+      expect(within(list).getByText('Food?')).toBeInTheDocument()
+      expect(within(list).queryByText('Payee t2')).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Categorising October')
+      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('2 transactions found')
+      expect(screen.getByRole('list', { name: 'Steps' })).toHaveTextContent('1 of 2 done')
+
+      ledger.txns = { s1: [row('t1', { category: 'Food', guess: true }), row('t2', { category: 'Fuel' })] }
+      act(() => tick(2))
+      expect(await within(list).findByText('Payee t2')).toBeInTheDocument()
+      // The newest is on top.
+      expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('Payee t2')
+    })
+
+    it('lands on the month that holds most of the statement, saying what was added', async () => {
+      ledger.txns = { s1: [row('t1', { txn_date: '2026-09-29' }), row('t2'), row('t3')] }
+      mockApi.upload.mockResolvedValue(uploaded('s1', { rows_added: 3, account_is_new: true, transfers_paired: 1 }))
+      const { container } = renderUpload()
+      fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+      await waitFor(() => expect(window.location.hash).toBe('#/month/2026-10'))
+      expect(period.setMonth).toHaveBeenCalledWith('2026-10')
+      expect(monthStates.reload).toHaveBeenCalled()
+      expect(window.history.state.usr.added).toEqual({ transactions: 3, transfers: 1, account: { id: 'a1', label: 'Kotak savings' } })
+    })
+
+    it.each([
+      ['a warning on the file', { warnings: ['2 rows were left out'] }, {}],
+      ['a balance that does not add up', { balance_check: { checked: 7, consistent: 5, balanced: false } }, {}],
+      ['no model and something left', {}, { ai_active: false }],
+    ])('stays on the screen for %s, with the way to the month', async (_name, statement, result) => {
+      ledger.statements = ledgerRows(['s1', 8, 7])
+      mockApi.upload.mockResolvedValue(uploaded('s1', statement))
+      pollJob.mockResolvedValue({ ...SORTED, ai_active: true, ...result })
+      const { container } = renderUpload()
+      fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+      expect(await screen.findByRole('button', { name: 'See the month' })).toBeInTheDocument()
+      expect(window.location.hash).toBe('#/add')
+      expect(screen.getByRole('link', { name: 'Check it' })).toHaveAttribute('href', '#/check')
+    })
+  })
+
   describe('before the first upload', () => {
-    it('says which banks work, what happens with a locked PDF, where the file stays and what happens next', async () => {
+    it('is one drop area, with what can be added folded away', async () => {
       renderUpload()
       await waitFor(() => expect(mockApi.get).toHaveBeenCalled())
+      expect(screen.getByText('Drop your statement here')).toBeInTheDocument()
+      expect(screen.getByText('What can be added?').closest('details')).not.toHaveAttribute('open')
       expect(screen.getByText(/Kotak statements/)).toBeInTheDocument()
       expect(screen.getByText(/running-balance column/)).toBeInTheDocument()
-      expect(screen.getByText(/password-protected PDFs work/i)).toBeInTheDocument()
+      expect(screen.getByText(/Password-protected PDFs/)).toBeInTheDocument()
       expect(screen.getByText(
-        /Your statement stays on this computer\. If you connect an online AI model in Settings, each payment.s date, amount, description and note are sent to it for sorting, along with a few similar payments you have already sorted and how you sorted them\./,
+        /Your statement stays on this computer\. If you connect an online AI model in Settings, each transaction.s date, amount, description and note are sent to it for categorising, along with a few similar ones you have already categorised\./,
       )).toBeInTheDocument()
-      expect(screen.getByText(/balance is checked, then sorting starts by itself/i)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '#/month')
+    })
+
+    it('offers the demo data on an empty ledger only, and no way back to a month there is none of', async () => {
+      ledger.months = []
+      mockApi.post.mockResolvedValue({ transactions: 40, months: 4 })
+      renderUpload()
+      expect(screen.queryByRole('link', { name: 'Cancel' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try it with demo data' }))
+      await waitFor(() => expect(window.location.hash).toBe('#/month'))
+      expect(mockApi.post).toHaveBeenCalledWith('/data/demo')
+      expect(demoCtx.refresh).toHaveBeenCalled()
+      expect(toast).toHaveBeenCalledWith('Demo loaded: 40 transactions across 4 months', 'success', 5000)
     })
 
     it('gives way to the files once some are chosen', async () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       expect(screen.queryByText(/Kotak statements/)).not.toBeInTheDocument()
+      await settle()
     })
   })
 
@@ -337,6 +424,7 @@ describe('AddStatements', () => {
     it('lets the picker take several files', async () => {
       const { container } = renderUpload()
       expect(container.querySelector('input[type=file]').multiple).toBe(true)
+      await settle()
     })
 
     it('uploads them one after another, each with its own result and a sorted summary', async () => {
@@ -352,19 +440,15 @@ describe('AddStatements', () => {
       expect(screen.getByText('a.pdf')).toBeInTheDocument()
       expect(screen.getByText('b.pdf')).toBeInTheDocument()
 
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
 
-      expect(await screen.findByText('7 sorted, 1 needs you')).toBeInTheDocument()
-      expect(await screen.findByText('8 sorted, 0 need you')).toBeInTheDocument()
+      expect(await screen.findByText('7 categorised, 1 needs you')).toBeInTheDocument()
+      expect(await screen.findByText('8 categorised, 0 need you')).toBeInTheDocument()
       expect(mockApi.upload).toHaveBeenCalledTimes(2)
       expect(mockApi.upload.mock.calls[0][1].get('file').name).toBe('a.pdf')
       expect(mockApi.upload.mock.calls[1][1].get('file').name).toBe('b.pdf')
       // Each row reports what went in and the balance check.
-      expect(screen.getAllByText(/8 payments added/)).toHaveLength(2)
+      expect(screen.getAllByText(/8 transactions added/)).toHaveLength(2)
       expect(screen.getAllByText(/Balance checks out/)).toHaveLength(2)
-      // One account of the whole drop, with the way on.
-      expect(screen.getByRole('status')).toHaveTextContent('Finished: 15 sorted, 1 needs you')
-      expect(screen.getByRole('link', { name: /Sort the rest/ }).getAttribute('href')).toBe('#/check')
     })
 
     it('keeps a drop in progress when more files are picked mid-drop', async () => {
@@ -376,7 +460,6 @@ describe('AddStatements', () => {
       const { container } = renderUpload()
       const input = container.querySelector('input[type=file]')
       fireEvent.change(input, { target: { files: [named('a.pdf'), named('b.pdf')] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText('Reading the statement…')).toBeInTheDocument()
 
       // A third file is picked while a.pdf is being read and b.pdf waits its turn.
@@ -389,7 +472,7 @@ describe('AddStatements', () => {
       await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(2))
       expect(screen.getByText('a.pdf')).toBeInTheDocument()
       expect(screen.getByText('b.pdf')).toBeInTheDocument()
-      expect(screen.getAllByText(/Waiting to sort|Getting started/).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(/Waiting to categorise|Getting started/).length).toBeGreaterThan(0)
     })
 
     it('lets only finished files make way for a new pick', async () => {
@@ -397,11 +480,11 @@ describe('AddStatements', () => {
       const { container } = renderUpload()
       const input = container.querySelector('input[type=file]')
       fireEvent.change(input, { target: { files: [named('a.pdf')] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
-      await screen.findByText('7 sorted, 1 needs you')
+      await screen.findByText('7 categorised, 1 needs you')
       fireEvent.change(input, { target: { files: [named('b.pdf')] } })
       expect(screen.queryByText('a.pdf')).not.toBeInTheDocument()
       expect(screen.getByText('b.pdf')).toBeInTheDocument()
+      await settle()
     })
 
     it('keeps going when one file fails, says why, and lets that file be retried', async () => {
@@ -411,16 +494,15 @@ describe('AddStatements', () => {
         .mockResolvedValueOnce(uploaded('s2'))
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [named('locked.pdf'), named('open.pdf')] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
 
       expect(await screen.findByText(/Couldn't read this file\. This PDF is password-protected/)).toBeInTheDocument()
-      expect(await screen.findByText('7 sorted, 1 needs you')).toBeInTheDocument()
+      expect(await screen.findByText('7 categorised, 1 needs you')).toBeInTheDocument()
       expect(mockApi.upload).toHaveBeenCalledTimes(2)
 
-      // Enter the password and upload again: only the failed file goes up.
+      // Enter the password and try again: only the failed file goes up.
       mockApi.upload.mockResolvedValueOnce(uploaded('s1'))
       fireEvent.change(screen.getByPlaceholderText(/Password/), { target: { value: 'hunter2' } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
       await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(3))
       const retry = mockApi.upload.mock.calls[2][1]
       expect(retry.get('file').name).toBe('locked.pdf')
@@ -436,7 +518,6 @@ describe('AddStatements', () => {
       expect(screen.queryByText('notes.txt', { selector: 'span' })).not.toBeInTheDocument()
       // The PDF next to it is still taken.
       expect(screen.getByText('ok.pdf')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(1))
     })
 
@@ -445,13 +526,13 @@ describe('AddStatements', () => {
       const input = container.querySelector('input[type=file]')
       const txt = new File(['hello'], 'notes.txt', { type: 'text/plain' })
       fireEvent.change(input, { target: { files: [txt, named('ok.pdf')] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       await waitFor(() => expect(mockApi.upload).toHaveBeenCalledTimes(1))
       expect(screen.getByRole('alert')).toHaveTextContent("notes.txt isn't a PDF")
 
       // The next pick replaces it: with only PDFs there is nothing to refuse.
       fireEvent.change(input, { target: { files: [named('next.pdf')] } })
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      await settle()
     })
 
     it('refuses a dropped non-PDF the same way', async () => {
@@ -461,6 +542,7 @@ describe('AddStatements', () => {
       fireEvent.drop(zone, { dataTransfer: { files: [txt] } })
       expect(screen.getByRole('alert')).toHaveTextContent("notes.txt isn't a PDF")
       expect(mockApi.upload).not.toHaveBeenCalled()
+      await settle()
     })
   })
 
@@ -471,9 +553,7 @@ describe('AddStatements', () => {
       ledger.statements = ledgerRows(['s1', 8, 5])
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
-      expect(await screen.findByText('5 sorted, 3 need you', { selector: 'p' })).toBeInTheDocument()
-      expect(screen.getByRole('status')).toHaveTextContent('Finished: 5 sorted, 3 need you')
+      expect(await screen.findByText('5 categorised, 3 need you', { selector: 'p' })).toBeInTheDocument()
     })
 
     it('shows progress and then the outcome without a click on anything else', async () => {
@@ -485,17 +565,15 @@ describe('AddStatements', () => {
       })
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
 
-      expect(await screen.findByText('Sorting 3 of 8')).toBeInTheDocument()
+      expect(await screen.findByText('Categorising 3 of 8')).toBeInTheDocument()
       // The floating progress card is pointed at the job the server started.
       expect(jobCtx.watchJobs).toHaveBeenCalled()
       expect(mockApi.post).not.toHaveBeenCalled()
       expect(jobCtx.startAnnotation).not.toHaveBeenCalled()
 
       finish(SORTED)
-      expect(await screen.findByText('7 sorted, 1 needs you')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Sort the rest/ })).toBeInTheDocument()
+      expect(await screen.findByText('7 categorised, 1 needs you')).toBeInTheDocument()
     })
 
     it('says a job waiting behind another is waiting', async () => {
@@ -505,14 +583,13 @@ describe('AddStatements', () => {
       })
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
-      expect(await screen.findByText('Waiting to sort')).toBeInTheDocument()
+      expect(await screen.findByText('Waiting to categorise')).toBeInTheDocument()
     })
 
     it('says plainly when no model is connected, with the way to Settings', async () => {
+      ledger.statements = ledgerRows(['s1', 8, 7])
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText(/No model is connected/)).toBeInTheDocument()
       expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
     })
@@ -521,7 +598,6 @@ describe('AddStatements', () => {
       pollJob.mockResolvedValue({ ...SORTED, ai_active: true, llm_error: 'connection refused' })
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
       expect(await screen.findByText(/Your AI model stopped answering/)).toBeInTheDocument()
       expect(screen.queryByText(/connection refused/)).not.toBeInTheDocument()
       expect(screen.getByRole('link', { name: /Settings › Model/ }).getAttribute('href')).toBe('#/settings/model')
@@ -531,9 +607,8 @@ describe('AddStatements', () => {
       pollJob.mockRejectedValue(new Error('Went stale without a worker'))
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      fireEvent.click(screen.getByRole('button', { name: ADD_BUTTON }))
-      expect(await screen.findByText(/Sorting stopped/)).toBeInTheDocument()
-      expect(screen.getByText(/8 payments added/)).toBeInTheDocument()
+      expect(await screen.findByText(/Categorising stopped/)).toBeInTheDocument()
+      expect(screen.getByText(/8 transactions added/)).toBeInTheDocument()
     })
   })
 })
@@ -551,7 +626,6 @@ describe('AddStatements with spreadsheets', () => {
     ...extra,
   })
   const refusal = (body, status = 422) => Object.assign(new Error(body.detail), { status, body })
-  const SEND = ADD_BUTTON
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -564,10 +638,11 @@ describe('AddStatements with spreadsheets', () => {
   })
 
   it('takes a CSV, an XLSX and an XLS, and says what else can be added', async () => {
+    pollJob.mockReturnValue(new Promise(() => {}))
+    mockApi.upload.mockReturnValue(new Promise(() => {}))
     const { container } = renderUpload()
     expect(container.querySelector('input[type=file]')).toHaveAttribute('accept', expect.stringContaining('.xlsx'))
-    expect(screen.getByText('PDF, CSV, XLSX or XLS. You can add several at once.')).toBeInTheDocument()
-    expect(await screen.findByText(/Spreadsheets \(CSV, XLSX, XLS\) from any bank work too/)).toBeInTheDocument()
+    expect(screen.getByText(/Spreadsheets \(CSV, XLSX, XLS\) from any bank/)).toBeInTheDocument()
     fireEvent.change(container.querySelector('input[type=file]'), {
       target: { files: [csv('a.csv'), new File(['x'], 'b.XLSX'), new File(['x'], 'c.xls')] },
     })
@@ -575,6 +650,7 @@ describe('AddStatements with spreadsheets', () => {
     expect(screen.getByText('a.csv')).toBeInTheDocument()
     expect(screen.getByText('b.XLSX')).toBeInTheDocument()
     expect(screen.getByText('c.xls')).toBeInTheDocument()
+    await settle()
   })
 
   it('refuses anything else in the same words', async () => {
@@ -584,6 +660,7 @@ describe('AddStatements with spreadsheets', () => {
     })
     expect(screen.getByRole('alert')).toHaveTextContent("photo.png isn't a PDF, CSV, XLSX or XLS file. Only those can be added.")
     
+    await settle()
   })
 
   it('asks on the file\'s own row, then sends the same file again with the answer', async () => {
@@ -593,16 +670,14 @@ describe('AddStatements with spreadsheets', () => {
     const { container } = renderUpload()
     const file = csv()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
 
     const form = await screen.findByRole('group', { name: 'Check what each column is' })
     expect(within(form).getByRole('combobox', { name: 'What column Moved holds' })).toHaveValue('amount')
-    expect(screen.queryByRole('button', { name: SEND })).not.toBeInTheDocument()
     expect(mockApi.upload).toHaveBeenCalledTimes(1)
 
     fireEvent.change(within(form).getByLabelText('Account'), { target: { value: 'a1' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add this statement' }))
-    await screen.findByText(/6 payments added/)
+    await screen.findByText(/6 transactions added/)
     const [path, sent] = mockApi.upload.mock.calls.at(-1)
     expect(path).toBe('/statements/upload')
     expect(sent.get('file')).toBe(file)
@@ -617,7 +692,6 @@ describe('AddStatements with spreadsheets', () => {
       .mockRejectedValueOnce(Object.assign(new Error('The running balance doesn\'t add up at row 4.'), { status: 422, body: {} }))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     const form = await screen.findByRole('group', { name: 'Check what each column is' })
     fireEvent.change(within(form).getByLabelText('Account'), { target: { value: 'a1' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add this statement' }))
@@ -629,7 +703,6 @@ describe('AddStatements with spreadsheets', () => {
     mockApi.upload.mockRejectedValueOnce(refusal(asked()))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     const form = await screen.findByRole('group', { name: 'Check what each column is' })
     fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByText('export.csv')).not.toBeInTheDocument()
@@ -645,10 +718,9 @@ describe('AddStatements with spreadsheets', () => {
       .mockResolvedValue(uploaded('s9'))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     expect(await screen.findByRole('alert')).toHaveTextContent('match nothing there')
     fireEvent.click(screen.getByRole('button', { name: 'Add it anyway' }))
-    await screen.findByText(/8 payments added/)
+    await screen.findByText(/8 transactions added/)
     expect(mockApi.upload.mock.calls.at(-1)[1].get('confirm_overlap')).toBe('true')
   })
 
@@ -665,12 +737,11 @@ describe('AddStatements with spreadsheets', () => {
       .mockResolvedValue(uploaded('s9'))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     const form = await screen.findByRole('group', { name: 'Check what each column is' })
     fireEvent.change(within(form).getByLabelText('Account'), { target: { value: 'a1' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add this statement' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Add it anyway' }))
-    await screen.findByText(/8 payments added/)
+    await screen.findByText(/8 transactions added/)
     const sent = mockApi.upload.mock.calls.at(-1)[1]
     expect(sent.get('confirm_overlap')).toBe('true')
     expect(sent.get('account_id')).toBe('a1')
@@ -684,7 +755,6 @@ describe('AddStatements with spreadsheets', () => {
       .mockResolvedValue(uploaded('s9'))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     const form = await screen.findByRole('group', { name: 'Check what each column is' })
     fireEvent.change(within(form).getByLabelText('Account'), { target: { value: '__new__' } })
     fireEvent.change(within(form).getByLabelText('Name for the new account'), { target: { value: 'Old' } })
@@ -692,7 +762,7 @@ describe('AddStatements with spreadsheets', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'This is another account' }))
     fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'a2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add to this account' }))
-    await screen.findByText(/8 payments added/)
+    await screen.findByText(/8 transactions added/)
     const sent = mockApi.upload.mock.calls.at(-1)[1]
     expect(sent.get('account_id')).toBe('a2')
     expect(sent.get('new_account_name')).toBeNull()
@@ -708,12 +778,11 @@ describe('AddStatements with spreadsheets', () => {
       .mockResolvedValue(uploaded('s9'))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     const form = await screen.findByRole('group', { name: 'Which account is this file from?' })
     fireEvent.change(within(form).getByLabelText('Account'), { target: { value: 'a1' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add this statement' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Add it anyway' }))
-    await screen.findByText(/8 payments added/)
+    await screen.findByText(/8 transactions added/)
     expect(mockApi.upload).toHaveBeenCalledTimes(3)
     expect(screen.queryByRole('group', { name: /account/ })).not.toBeInTheDocument()
   })
@@ -723,11 +792,10 @@ describe('AddStatements with spreadsheets', () => {
       mockApi.upload.mockRejectedValueOnce(refusal(held))
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-      fireEvent.click(screen.getByRole('button', { name: SEND }))
       const leave = await screen.findByRole('button', { name: 'Leave it out' })
       await waitFor(() => expect(leave).toHaveFocus())
       fireEvent.keyDown(leave, { key: 'Escape' })
-      await waitFor(() => expect(screen.getByLabelText(/Drop your bank statements here/)).toHaveFocus())
+      await waitFor(() => expect(screen.getByLabelText('Choose a file')).toHaveFocus())
       expect(document.body).not.toHaveFocus()
     })
 
@@ -735,7 +803,6 @@ describe('AddStatements with spreadsheets', () => {
       mockApi.upload.mockRejectedValue(refusal(asked()))
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv('one.csv'), csv('two.csv')] } })
-      fireEvent.click(screen.getByRole('button', { name: SEND }))
       const forms = await screen.findAllByRole('group', { name: 'Check what each column is' })
       fireEvent.click(within(forms[0]).getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.getByText('two.csv').closest('li')).toHaveFocus())
@@ -745,7 +812,6 @@ describe('AddStatements with spreadsheets', () => {
       mockApi.upload.mockRejectedValue(refusal(asked()))
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv('one.csv'), csv('two.csv')] } })
-      fireEvent.click(screen.getByRole('button', { name: SEND }))
       const forms = await screen.findAllByRole('group', { name: 'Check what each column is' })
       fireEvent.click(within(forms[0]).getByRole('button', { name: 'Cancel' }))
       const row = screen.getByText('two.csv').closest('li')
@@ -753,24 +819,26 @@ describe('AddStatements with spreadsheets', () => {
       expect(row.className).toContain('focus-visible:outline')
     })
 
-    it('Remove on a ready file moves focus to the drop zone when it was the last', async () => {
+    it('Remove on a file that did not go in moves focus to the drop zone when it was the last', async () => {
+      mockApi.upload.mockRejectedValueOnce(Object.assign(new Error('Unreadable'), { status: 422 }))
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-      fireEvent.click(screen.getByRole('button', { name: 'Remove export.csv' }))
-      await waitFor(() => expect(screen.getByLabelText(/Drop your bank statements here/)).toHaveFocus())
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove export.csv' }))
+      await waitFor(() => expect(screen.getByLabelText('Choose a file')).toHaveFocus())
     })
 
     it('the drop zone is a real file input with the zone as its label, so a keyboard reaches it and opens the picker', async () => {
       const { container } = renderUpload()
       const picker = container.querySelector('input[type=file]')
-      // Named by the zone's words, wrapped by it (a click anywhere on the zone is a click on it),
+      // Wrapped by the zone (a click anywhere on the zone is a click on it),
       // and hidden by size, not by display, so it keeps its place in the tab order.
-      expect(screen.getByLabelText(/Drop your bank statements here/)).toBe(picker)
-      expect(picker.closest('label')).toHaveTextContent('PDF, CSV, XLSX or XLS')
+      expect(screen.getByLabelText('Choose a file')).toBe(picker)
+      expect(picker.closest('label')).toHaveTextContent('Drop your statement here')
       expect(picker.className).toContain('sr-only')
       expect(picker.className).not.toMatch(/\bhidden\b/)
       picker.focus()
       expect(picker).toHaveFocus()
+      await settle()
     })
   })
 
@@ -778,7 +846,6 @@ describe('AddStatements with spreadsheets', () => {
     mockApi.upload.mockRejectedValueOnce(Object.assign(new Error('Nothing new: all 8 payments in this file are already in Kotak savings.'), { status: 409 }))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     expect(await screen.findByText(/Nothing new/)).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: /column/ })).not.toBeInTheDocument()
   })
@@ -787,7 +854,6 @@ describe('AddStatements with spreadsheets', () => {
     mockApi.upload.mockResolvedValue(uploaded('s9', { balance_check: { checked: 0, consistent: 0, balanced: true } }))
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [csv()] } })
-    fireEvent.click(screen.getByRole('button', { name: SEND }))
     expect(await screen.findByText(/No running balance in this file, so it could not be checked/)).toBeInTheDocument()
   })
 })
