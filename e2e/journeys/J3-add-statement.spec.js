@@ -67,6 +67,29 @@ test.describe('J3 add a statement', () => {
     await expect(row.getByRole('button', { name: /^More for / })).toBeFocused()
   })
 
+  test('every chosen file is sent though the person goes to the month at once, and a refused one is named there', async ({ page, app, tolerate }) => {
+    await tolerate(/\/api\/statements\/upload/, 409)
+    // The second and third file are held back, so the month is reached while they wait.
+    let held = true
+    const waiting = []
+    let sent = 0
+    await page.route('**/api/statements/upload', async (route) => {
+      sent += 1
+      if (sent > 1 && held) await new Promise((resolve) => waiting.push(resolve))
+      await route.continue()
+    })
+    await chooseStatements(page, [asUpload('oct.pdf', FIXTURE_PDF), asUpload('nov.pdf', FIXTURE_PDF_NOV), asUpload('again.pdf', FIXTURE_PDF)])
+    await page.getByRole('button', { name: 'Go to the month now' }).click()
+    await expect(page).toHaveURL(/#\/month\//)
+    await expect(page.getByText(/more files? (is|are) still being added\./)).toBeVisible()
+    await expect(page.getByText(/more files? to come/)).toBeVisible()
+    held = false
+    waiting.splice(0).forEach((resolve) => resolve())
+    await expect(page.getByText(/again\.pdf was not added\./)).toBeVisible()
+    await expect.poll(async () => (await app.api.get('/statements')).length).toBe(2)
+    await expect(page.getByRole('status').filter({ hasText: /^\d+ transactions added, across October and November/ })).toBeVisible()
+  })
+
   test('categorising starts by itself when the statement lands', async ({ page, app }) => {
     await addAndLand(page, FIXTURE_PDF)
     // No click on anything after choosing the file.
@@ -213,7 +236,8 @@ test.describe('J3 add a statement', () => {
 
     await expect(fileRow(page, 'sample_statement.pdf')).toContainText('8 transactions added')
     await expect(fileRow(page, 'blank.pdf')).toContainText("no table of payments that Finance Copilot can read")
-    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+    // Sending the same file again cannot help, so it is not offered.
+    await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
     expect(await app.api.get('/statements')).toHaveLength(1)
   })
 })
@@ -225,7 +249,7 @@ test.describe('J3 with no model connected', () => {
     await addAndStay(page, FIXTURE_PDF)
     const summary = page.getByRole('status').filter({ hasText: 'No model is connected' })
     await expect(summary).toContainText(/[1-9]\d* transactions? (is|are) left for you to categorise/)
-    await expect(summary.getByRole('link', { name: /Settings › Model/ })).toBeVisible()
+    await expect(summary.getByRole('link', { name: /Settings › Categorising/ })).toBeVisible()
     await expect(fileRow(page, 'sample_statement.pdf')).toContainText(/\d+ categorised, [1-9]\d* needs? you/)
 
     const unsorted = await app.api.get('/transactions?unannotated=true')

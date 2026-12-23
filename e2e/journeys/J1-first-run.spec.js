@@ -34,8 +34,12 @@ test.describe('J1 first run', () => {
     const { month } = await app.api.get('/insights')
     const { checklist } = await app.api.get(`/months/${month}`)
     expect(checklist.to_confirm.count, 'best guesses of the month in the demo').toBeGreaterThan(0)
-    // Checking is offered, in one line with its way in.
-    await expect(page.getByText(`${checklist.to_confirm.count} transactions are our best guess`)).toBeVisible()
+    // Checking is offered, in one line with its way in, which counts what has no category too.
+    const [guesses, bare] = [checklist.to_confirm.count, checklist.uncategorised.count]
+    const says = bare
+      ? `${guesses} are our best guess, ${bare} ${bare === 1 ? 'has' : 'have'} no category`
+      : `${guesses} transactions are our best guess`
+    await expect(page.getByText(says)).toBeVisible()
     await expect(page.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '#/check')
   })
 

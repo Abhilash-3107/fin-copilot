@@ -49,9 +49,12 @@ async function settled(page) {
 async function sortWithKeys(page) {
   const before = await settled(page)
   if (await page.getByText('Which category is it?').isVisible()) {
+    // With nothing suggested, the pick is the answer; else Enter still has to save it.
+    const atOnce = await page.getByRole('combobox', { name: 'Choose a category' }).isVisible()
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
     await page.keyboard.press('Enter') // picks "Food & Dining > Groceries"
+    if (atOnce) return movedOn(page, before)
   }
   await expect(confirmButton(page)).toBeVisible()
   await page.keyboard.press('Enter')
@@ -106,9 +109,9 @@ test.describe('J4 sort from the keyboard', () => {
     await expectProgress(page, 0, few)
 
     // The first card has no guess: Enter does not answer it.
-    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
+    await expect(page.getByText('Which category is it?')).toBeVisible()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
+    await expect(page.getByText('Which category is it?')).toBeVisible()
     expect(posted, 'answers sent after Enter on a card with no guess').toEqual([])
 
     // S sets a card aside and Z brings it back.
@@ -120,12 +123,10 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(card(page)).toHaveAttribute('aria-label', first)
     await expectProgress(page, 0, few)
 
-    // Type a category, pick it, answer; then take the answer back.
+    // Type a category and pick it: with nothing suggested, that is the answer. Then take it back.
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
     await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
-    await page.keyboard.press('Enter')
-    await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
     await page.keyboard.press('Enter')
     await expect(page.getByText('Categorised as Food & Dining > Groceries')).toBeVisible()
     await expectProgress(page, 1, few)
@@ -170,20 +171,17 @@ test.describe('J4 sort from the keyboard', () => {
     // Check is not in the menu: from This month, Tab to the line that says what is waiting
     // and follow its link with Enter.
     const queue = page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue'))
-    await tabTo(page, page.getByRole('link', { name: /^(Check (it|them)|\d+ (has|have) no category)$/ }).first())
+    await tabTo(page, page.getByRole('link', { name: /^(Check|Categorise) (it|them)$/ }).first())
     await page.keyboard.press('Enter')
     await queue
     await expect(card(page)).toBeFocused()
     await expectProgress(page, 0, waiting)
 
-    // The first card has no guess. Tab to the category field, type, pick, and Tab to Confirm.
-    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
-    await tabTo(page, page.getByRole('combobox', { name: 'Another category' }))
+    // The first card has nothing to suggest. Tab to the category field, type and pick: that answers it.
+    await expect(page.getByText('Which category is it?')).toBeVisible()
+    await tabTo(page, page.getByRole('combobox', { name: 'Choose a category' }))
     await page.keyboard.type('groc')
     await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
-    await page.keyboard.press('Enter')
-    await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
-    await tabTo(page, confirmButton(page))
     await page.keyboard.press('Enter')
     await expectProgress(page, 1, waiting)
 
@@ -208,6 +206,8 @@ test.describe('J4 sort from the keyboard', () => {
     const answered = page.waitForResponse((r) => answers.test(r.url()) && r.request().method() === 'POST')
     await page.keyboard.press('Enter')
     expect((await answered).ok()).toBe(true)
+    // The next card takes the keyboard; after the last one, the title of the finish does.
+    await expect(card(page).or(page.getByRole('heading', { level: 1, name: 'Check' }))).toBeFocused()
     expect(await pointerClicks(), 'clicks that came from a pointer').toBe(0)
   })
 
@@ -223,10 +223,10 @@ test.describe('J4 sort from the keyboard', () => {
     page.on('request', (r) => { if (r.method() === 'POST' && answers.test(r.url())) posted.push(r.url()) })
 
     await open(page, '/check')
-    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
+    await expect(page.getByText('Which category is it?')).toBeVisible()
     await expect(page.getByRole('button', { name: /^(Yes,|Save as) / })).toHaveCount(0)
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('button', { name: 'Pick a category' })).toBeVisible()
+    await expect(page.getByText('Which category is it?')).toBeVisible()
     expect(posted).toEqual([])
 
     // Choosing a category is what makes it answerable.
@@ -249,12 +249,9 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${first.payee ?? first.raw_description}`)
     await page.keyboard.press('/')
     await page.keyboard.type('shop') // S is a shortcut on the card, and plain text in the filter
-    await expect(page.getByRole('combobox', { name: 'Another category' })).toHaveValue('shop')
+    await expect(page.getByRole('combobox', { name: 'Choose a category' })).toHaveValue('shop')
     await page.getByRole('option').first().waitFor()
-    const picked = await page.getByRole('option').first().innerText()
-    expect(picked).toMatch(/^Shopping/)
-    await page.keyboard.press('Enter')
-    await expect(page.getByLabel('Your pick')).toContainText(picked)
+    expect(await page.getByRole('option').first().innerText()).toMatch(/^Shopping/)
     // Nothing was skipped by the S, and the card is still the one that was on screen.
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${first.payee ?? first.raw_description}`)
     expect((await app.api.get('/annotations/review-queue/counts')).set_aside).toBe(0)
@@ -295,7 +292,7 @@ test.describe('J4 the card, the category list and the queue', () => {
     await app.loadDemo()
   })
 
-  const picker = (page) => page.getByRole('combobox', { name: 'Another category' })
+  const picker = (page) => page.getByRole('combobox', { name: 'Choose a category' })
   const nameOf = (item) => `Payment to ${item.payee ?? item.raw_description}`
 
   test('the category list opens by click and by key and a payment is sorted from it without typing', async ({ page, app }) => {
@@ -315,18 +312,16 @@ test.describe('J4 the card, the category list and the queue', () => {
     await page.getByRole('button', { name: 'Show all categories' }).click()
     await expect(list).toBeVisible()
 
-    // Pick one with the pointer.
+    // Pick one with the pointer: the card had nothing to suggest, so that answers it.
     await list.getByRole('option', { name: 'Food & Dining > Groceries' }).click()
-    await expect(page.getByLabel('Your pick')).toContainText('Food & Dining > Groceries')
-    await expect(list).toBeHidden()
+    await expectProgress(page, 1, waiting)
+    await page.keyboard.press('z')
+    await expectProgress(page, 0, waiting)
 
     // The "/" key opens it too, and the arrows and Enter pick, still without typing.
     await page.keyboard.press('/')
     await expect(list).toBeVisible()
     await page.keyboard.press('ArrowDown')
-    await page.keyboard.press('Enter')
-    await expect(list).toBeHidden()
-    await expect(page.getByLabel('Your pick')).toBeVisible()
     await page.keyboard.press('Enter')
     await expectProgress(page, 1, waiting)
   })
@@ -353,7 +348,6 @@ test.describe('J4 the card, the category list and the queue', () => {
     // Answer the first payment, then go back to it with the key.
     await picker(page).click()
     await page.getByRole('listbox').getByRole('option', { name: 'Food & Dining > Groceries' }).click()
-    await page.keyboard.press('Enter')
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
     await expectProgress(page, 1, queue.length)
     await page.keyboard.press('p')
@@ -364,7 +358,7 @@ test.describe('J4 the card, the category list and the queue', () => {
 
     // Change the answer: it goes through undo, so the payment is exactly as it was and open again.
     await page.getByRole('button', { name: 'Change answer' }).click()
-    await expect(page.getByRole('button', { name: 'Pick a category' }).or(page.getByRole('button', { name: /^(Yes,|Save as) / }))).toBeVisible()
+    await expect(page.getByText('Which category is it?').or(page.getByRole('button', { name: /^(Yes,|Save as) / }))).toBeVisible()
     await expectProgress(page, 0, queue.length)
     expect(await rowOf(first.transaction_id)).toEqual(before)
     expect(await app.api.get('/annotations/review-queue/counts')).toEqual(countsBefore)
@@ -372,7 +366,6 @@ test.describe('J4 the card, the category list and the queue', () => {
     // Answer it differently, and go forward.
     await picker(page).click()
     await page.getByRole('listbox').getByRole('option', { name: 'Shopping' }).first().click()
-    await page.keyboard.press('Enter')
     await expectProgress(page, 1, queue.length)
     await expect(card(page)).toHaveAttribute('aria-label', nameOf(second))
     expect((await rowOf(first.transaction_id)).category).toBe('Shopping')
@@ -477,6 +470,28 @@ test.describe('J4 many waiting, by payee', () => {
     await page.keyboard.press('z')
     await expect(list(page).getByRole('listitem', { name: payee, exact: true })).toHaveCount(1)
     expect((await app.api.get('/annotations/review-queue')).length).toBe(queue.length)
+  })
+
+  test('the whole list is answered from the keyboard: Enter is Yes, S is Later, and the keyboard moves down', async ({ page, app }) => {
+    await open(page, '/check')
+    const rows = list(page).getByRole('listitem')
+    await expect(rows.nth(5)).toBeVisible()
+    const nameAt = (i) => rows.nth(i).getAttribute('aria-label')
+    const focused = () => page.evaluate(() => document.activeElement?.closest('[data-check-row]')?.getAttribute('aria-label') ?? null)
+    const [first, second, third] = [await nameAt(0), await nameAt(1), await nameAt(2)]
+    await expect.poll(focused).toBe(first)
+
+    await page.keyboard.press('Enter')
+    await expect(list(page).getByRole('listitem', { name: first, exact: true })).toHaveCount(0)
+    await expect.poll(focused).toBe(second)
+
+    await page.keyboard.press('s')
+    await expect(list(page).getByRole('listitem', { name: second, exact: true })).toHaveCount(0)
+    await expect.poll(focused).toBe(third)
+    await expect.poll(async () => (await app.api.get('/annotations/review-queue/counts')).set_aside).toBeGreaterThan(0)
+
+    await page.keyboard.press('z')
+    await expect(list(page).getByRole('listitem', { name: second, exact: true })).toHaveCount(1)
   })
 })
 

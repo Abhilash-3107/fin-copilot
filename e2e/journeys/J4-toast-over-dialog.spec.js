@@ -21,9 +21,9 @@ test.describe('J4 toast over a dialog', () => {
     await app.loadDemo()
   })
 
-  // An Undo toast from Check outlives the screen: the provider is above the router.
-  // Walk to People and open its confirm dialog (a native modal) with the toast on screen.
-  async function undoToastUnderConfirm(page, app) {
+  // Set a card aside in Check and open a sheet (a native modal) with the Undo toast on screen.
+  // A dialog that asks a question, and leaving Check, clear the toast; a sheet does not.
+  async function undoToastUnderDialog(page, app) {
     await fewWaiting(app)
     await open(page, '/check')
     // The page's keys work once the first card has focus.
@@ -31,9 +31,8 @@ test.describe('J4 toast over a dialog', () => {
     await page.keyboard.press('s')
     const undo = toasts(page).getByRole('button', { name: 'Undo' })
     await expect(undo).toBeVisible()
-    await open(page, '/people')
-    await page.getByRole('button', { name: /^Delete / }).first().click()
-    const dialog = page.getByRole('dialog', { name: 'Delete person?' })
+    await page.keyboard.press('?')
+    const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
     await expect(dialog).toBeVisible()
     return { undo, dialog }
   }
@@ -41,7 +40,7 @@ test.describe('J4 toast over a dialog', () => {
   test('Undo on a toast under a dialog can be clicked, and the dialog stays open', async ({ page, app }) => {
     const undone = []
     page.on('request', (r) => { if (r.method() === 'POST' && /review-queue\/undo$/.test(r.url())) undone.push(r.url()) })
-    const { undo, dialog } = await undoToastUnderConfirm(page, app)
+    const { undo, dialog } = await undoToastUnderDialog(page, app)
     // The toast moved into the dialog and is what answers a click on it.
     await expect(dialog.locator('[data-toast-stack]')).toHaveCount(1)
     expect((await hitAt(undo)).ownsPoint).toBe(true)
@@ -58,7 +57,7 @@ test.describe('J4 toast over a dialog', () => {
   })
 
   test('Tab reaches the buttons of a toast under a dialog', async ({ page, app }) => {
-    const { dialog } = await undoToastUnderConfirm(page, app)
+    const { dialog } = await undoToastUnderDialog(page, app)
     const seen = new Set()
     for (let i = 0; i < 6; i++) {
       await page.keyboard.press('Tab')
