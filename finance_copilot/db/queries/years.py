@@ -8,10 +8,13 @@ all over all accounts.
 
 Evidence is what was paid (or came in) under a few categories, gross: each item is a line on a
 statement, and a group's total is the plain sum of its items, which is what the Transactions
-page totals for the same days and categories. Nothing is netted. Money that came back under
-the same category (a credit in a group of payments) is said beside the total as `came_back`,
-never taken off it. A payment waiting on a transfer question counts as not sorted
-(common.effective_category_sql), so it is in no group.
+page totals for the same days and categories. Nothing is netted: money that went the other way
+is said beside the total as `came_back`, never taken off it. That is the opposite direction
+under the same category, and any credit linked to a payment of the group as a refund,
+reimbursement or split, whatever its own category and whenever the payment was made. Each
+transaction is once in a group, in the year of its own date. A payment waiting on a transfer
+question counts as not sorted (common.effective_category_sql), so its category puts it in no
+group.
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ from finance_copilot.db.queries.common import (
 from finance_copilot.db.queries.coverage import statement_spans
 from finance_copilot.db.queries.habits import month_status
 from finance_copilot.db.queries.insights import (
+    OFFSET_TYPES,
     _guesses,
     cash_verdict,
     summarize_days,
@@ -131,55 +135,89 @@ def _wanted(conn: sqlite3.Connection) -> list[tuple[str, str, str, str, set[str]
     return wanted
 
 
-def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
-    """The year's evidence groups that have anything in them, items oldest first. An item also
-    carries `line`, the statement line as printed, which the page's payload leaves out."""
-    wanted = _wanted(conn)
-    categories = sorted({category for _k, _l, _d, category, _s in wanted})
-    if not categories:
-        return []
+def _transactions(conn: sqlite3.Connection, year: dict) -> dict[str, dict]:
+    """Every transaction of the year by id, oldest first, as evidence reads one."""
     is_guess, guess_params = guess_condition(get_confidence_threshold(conn))
-    rows = [dict(r) for r in conn.execute(
+    return {r["id"]: dict(r) for r in conn.execute(
         f"""
-        SELECT * FROM (
-          SELECT t.id, date(t.txn_date) AS date, t.amount, t.debit_credit, t.raw_description,
-                 t.statement_id, t.counterparty_key, t.display_name, t.user_note, t.upi_meta, a.merchant,
-                 {effective_category_sql("a")} AS category,
-                 {effective_subcategory_sql("a")} AS subcategory,
-                 COALESCE({is_guess}, 0) AS guess
-          FROM transactions t
-          LEFT JOIN annotations a ON a.transaction_id = t.id
-          WHERE date(t.txn_date) BETWEEN ? AND ?
-          ORDER BY t.txn_date, t.rowid
-        ) WHERE category IN ({",".join("?" * len(categories))})
+        SELECT t.id, date(t.txn_date) AS date, t.amount, t.debit_credit, t.raw_description,
+               t.statement_id, t.counterparty_key, t.display_name, t.user_note, t.upi_meta, a.merchant,
+               {effective_category_sql("a")} AS category,
+               {effective_subcategory_sql("a")} AS subcategory,
+               COALESCE({is_guess}, 0) AS guess
+        FROM transactions t
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE date(t.txn_date) BETWEEN ? AND ?
+        ORDER BY t.txn_date, t.rowid
         """,
-        (*guess_params, year["start"], year["end"], *categories),
-    )]
-    matched: dict[str, list[dict]] = {}
-    for row in rows:
-        for key, _label, _direction, category, subcategory in wanted:
-            # A payment with none is filed as Other, as the breakdown and the Ledger do.
+        (*guess_params, year["start"], year["end"]),
+    )}
+
+
+def _linked_credits(conn: sqlite3.Connection, year: dict) -> list[sqlite3.Row]:
+    """(credit_id, category, subcategory) for each credit of the year linked as paying back a
+    payment, with that payment's category. The payment may be of any year."""
+    marks = ",".join("?" * len(OFFSET_TYPES))
+    return conn.execute(
+        f"""
+        SELECT c.id AS credit_id, {effective_category_sql("a")} AS category,
+               {effective_subcategory_sql("a")} AS subcategory
+        FROM transaction_links l
+        JOIN transactions c ON c.id IN (l.txn_a, l.txn_b) AND c.debit_credit = 'credit'
+        JOIN transactions t ON t.id IN (l.txn_a, l.txn_b) AND t.debit_credit = 'debit'
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE l.link_type IN ({marks}) AND date(c.txn_date) BETWEEN ? AND ?
+        """,
+        (*OFFSET_TYPES, year["start"], year["end"]),
+    ).fetchall()
+
+
+def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
+    """The year's evidence groups that have anything in them, items and `came_back` items
+    oldest first. An item also carries `line`, the statement line as printed, which the page's
+    payload leaves out."""
+    wanted = _wanted(conn)
+
+    def group_of(row) -> tuple[str, str] | None:
+        """(key, direction) of the group a transaction's category puts it in."""
+        for key, _label, direction, category, subcategory in wanted:
+            # One with no subcategory is filed as Other, as the breakdown and the Ledger do.
             if row["category"] == category and subcategory in (None, row["subcategory"] or "Other"):
-                matched.setdefault(key, []).append(row)
-                break
-    with_account(conn, with_payee(conn, [r for mine in matched.values() for r in mine]))
+                return key, direction
+        return None
+
+    rows = _transactions(conn, year)
+    members: dict[str, set[str]] = {}
+    for row in rows.values():
+        if found := group_of(row):
+            members.setdefault(found[0], set()).add(row["id"])
+    for link in _linked_credits(conn, year):
+        # A linked credit pays back a payment, so it says nothing about a group of money in.
+        if (found := group_of(link)) and found[1] == "debit":
+            members.setdefault(found[0], set()).add(link["credit_id"])
+    listed = set().union(*members.values())
+    with_account(conn, with_payee(conn, [r for i, r in rows.items() if i in listed]))
 
     groups = []
     for key, label, _ids, direction in _GROUPS:
-        if not (mine := matched.get(key)):
+        if not (ids := members.get(key)):
             continue
-        items = [_item(r) for r in mine if r["debit_credit"] == direction]
+        items, back = [], []
+        for txn_id, row in rows.items():
+            if txn_id in ids:
+                (items if row["debit_credit"] == direction else back).append(_item(row))
         group = {
-            "key": key, "label": label, "direction": direction,
-            "total": round(sum((i["amount"] for i in items), 0.0), 2),
+            "key": key, "label": label, "direction": direction, "total": _total(items),
             "count": len(items), "guesses": sum(i["guess"] for i in items), "items": items,
         }
-        back = [r["amount"] for r in mine if direction == "debit" and r["debit_credit"] == "credit"]
         if back:
-            group["came_back"] = {"total": round(sum(back), 2), "count": len(back)}
-        if items or back:
-            groups.append(group)
+            group["came_back"] = {"total": _total(back), "count": len(back), "items": back}
+        groups.append(group)
     return groups
+
+
+def _total(items: list[dict]) -> float:
+    return round(sum((i["amount"] for i in items), 0.0), 2)
 
 
 def _item(row: dict) -> dict:
@@ -191,6 +229,25 @@ def _item(row: dict) -> dict:
     }
 
 
+def _all_items(group: dict) -> list[dict]:
+    return group["items"] + group.get("came_back", {}).get("items", [])
+
+
+def evidence_rows(conn: sqlite3.Connection, year: dict) -> list[tuple[dict, dict, str]]:
+    """(group, item, "Out" or "In") for every transaction of the evidence, came_back included,
+    oldest first within its group."""
+    rows = []
+    for group in evidence(conn, year):
+        other = "credit" if group["direction"] == "debit" else "debit"
+        back = group.get("came_back", {}).get("items", [])
+        found = [(i, group["direction"]) for i in group["items"]] + [(i, other) for i in back]
+        rows += [
+            (group, item, "Out" if way == "debit" else "In")
+            for item, way in sorted(found, key=lambda pair: pair[0]["date"])
+        ]
+    return rows
+
+
 def summarize_year(conn: sqlite3.Connection, year: dict) -> dict:
     """GET /api/years/{key}: the year's figures over all accounts."""
     start, end = year["start"], year["end"]
@@ -198,7 +255,7 @@ def summarize_year(conn: sqlite3.Connection, year: dict) -> dict:
     guesses, _guessed = _guesses(conn, start, end)
     groups = evidence(conn, year)
     for group in groups:
-        for item in group["items"]:
+        for item in _all_items(group):
             del item["line"]
     return {
         **year,

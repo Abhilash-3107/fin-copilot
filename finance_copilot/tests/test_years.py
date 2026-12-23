@@ -7,7 +7,7 @@ import io
 
 import pytest
 from fastapi.testclient import TestClient
-from test_insights_accounts import add_account, add_statement, seed
+from test_insights_accounts import add_account, add_statement, link, seed
 
 from finance_copilot.clock import today
 from finance_copilot.db.connection import get_connection, init_db
@@ -251,10 +251,16 @@ def check_group(client, result, group, names=SUBCATEGORIES):
     assert group["count"] == len(group["items"])
     assert group["guesses"] == sum(i["guess"] for i in group["items"])
     assert [i["date"] for i in group["items"]] == sorted(i["date"] for i in group["items"])
-    if group["direction"] == "debit":
-        returned = group.get("came_back", {"total": 0, "count": 0})
-        assert cents(returned["total"]) == cents(summary[back])
-        assert summary["count"] == group["count"] + returned["count"]
+    returned = group.get("came_back", {"total": 0, "count": 0, "items": []})
+    assert returned["count"] == len(returned["items"])
+    assert cents(returned["total"]) == sum(cents(i["amount"]) for i in returned["items"])
+    # What came back under the category is what Transactions lists the other way; linked
+    # credits of other categories come on top.
+    same = [i for i in returned["items"]
+            if i["category"] == category and (not subcategories or i["subcategory"] in subcategories)]
+    assert cents(summary[back]) == sum(cents(i["amount"]) for i in same)
+    assert summary["count"] == group["count"] + len(same)
+    assert not {i["id"] for i in group["items"]} & {i["id"] for i in returned["items"]}
     if group["key"] == "investments":
         assert cents(group["total"]) == cents(result["verdict"]["invested"])
 
@@ -311,24 +317,88 @@ def test_guesses(client, conn, acct):
     assert groups(result)["rent"]["guesses"] == 1
 
 
+def came_back(result, key):
+    """(ids, total) of a group's came_back, checked against itself."""
+    back = groups(result)[key]["came_back"]
+    assert back["count"] == len(back["items"])
+    assert cents(back["total"]) == sum(cents(i["amount"]) for i in back["items"])
+    return [i["id"] for i in back["items"]], back["total"]
+
+
 def test_money_that_came_back_is_said_not_subtracted(client, conn, acct):
     rent(conn, "2026-05-01", 20000)
-    rent(conn, "2026-06-01", 5000, dc="credit")
-    pay(conn, "2026-07-01", 3000, "Investments", "Mutual Fund SIP", dc="credit")
+    returned = rent(conn, "2026-06-01", 5000, dc="credit")
+    redeemed = pay(conn, "2026-07-01", 3000, "Investments", "Mutual Fund SIP", dc="credit")
     result = year(client)
     found = groups(result)
     assert found["rent"]["total"] == 20000 and found["rent"]["count"] == 1
-    assert found["rent"]["came_back"] == {"total": 5000.0, "count": 1}
-    # Only money back in the year (a fee refunded after April): said, with nothing paid.
-    assert found["investments"] | {} == {
-        "key": "investments", "label": "Investments", "direction": "debit", "total": 0.0, "count": 0,
-        "guesses": 0, "items": [], "came_back": {"total": 3000.0, "count": 1},
+    assert came_back(result, "rent") == ([returned], 5000.0)
+    assert found["rent"]["came_back"]["items"][0] == {
+        "id": returned, "date": "2026-06-01", "payee": "X", "amount": 5000.0, "category": "Housing",
+        "subcategory": "Rent", "ref": None, "account": "Kotak", "guess": False,
     }
+    # Only money back in the year: said, with nothing paid.
+    investments = found["investments"]
+    assert (investments["total"], investments["count"], investments["items"]) == (0.0, 0, [])
+    assert came_back(result, "investments") == ([redeemed], 3000.0)
+    for group in result["evidence"]:
+        check_group(client, result, group)
 
 
-def test_a_debit_among_salary_is_not_money_that_came_back(client, conn, acct):
-    pay(conn, "2026-05-01", 500, "Income", "Salary", dc="debit")
-    assert year(client)["evidence"] == []
+@pytest.mark.parametrize("link_type", ["refund", "reimbursement", "split"])
+def test_a_linked_credit_of_another_category(client, conn, acct, link_type):
+    deposit = rent(conn, "2026-05-01", 60000)
+    returned = pay(conn, "2026-08-01", 55000, "Income", "Refund", dc="credit")
+    link(conn, deposit, returned, link_type)
+    conn.commit()
+    result = year(client)
+    assert groups(result)["rent"]["total"] == 60000
+    assert came_back(result, "rent") == ([returned], 55000.0)
+    assert groups(result)["rent"]["came_back"]["items"][0]["subcategory"] == "Refund"
+    check_group(client, result, groups(result)["rent"])
+
+
+def test_a_credit_counts_once_however_it_belongs(client, conn, acct):
+    first, second = rent(conn, "2026-05-01"), rent(conn, "2026-06-01")
+    returned = rent(conn, "2026-07-01", 900, dc="credit")
+    link(conn, first, returned)
+    link(conn, second, returned, "split")
+    conn.commit()
+    assert came_back(year(client), "rent") == ([returned], 900.0)
+
+
+def test_a_link_that_pays_nothing_back_is_not_money_back(client, conn, acct):
+    paid = rent(conn, "2026-05-01", 900)
+    credit = pay(conn, "2026-05-01", 900, "Income", "Refund", dc="credit")
+    link(conn, paid, credit, "transfer")
+    conn.commit()
+    assert "came_back" not in groups(year(client))["rent"]
+
+
+def test_a_salary_reversal(client, conn, acct):
+    pay(conn, "2026-05-01", 90000, "Income", "Salary", dc="credit")
+    reversal = pay(conn, "2026-05-03", 500, "Income", "Salary")
+    result = year(client)
+    assert groups(result)["salary"]["total"] == 90000
+    assert came_back(result, "salary") == ([reversal], 500.0)
+    check_group(client, result, groups(result)["salary"])
+
+
+def test_a_link_across_the_years_end(client, conn, acct):
+    paid = rent(conn, "2026-03-20", 700)
+    refund = pay(conn, "2026-04-05", 700, "Income", "Refund", dc="credit")
+    late = rent(conn, "2027-03-20", 800)
+    later = pay(conn, "2027-04-05", 800, "Income", "Refund", dc="credit")
+    link(conn, paid, refund)
+    link(conn, late, later)
+    conn.commit()
+    before = groups(year(client, "2025-26"))["rent"]
+    assert before["total"] == 700 and "came_back" not in before
+    result = year(client)
+    assert groups(result)["rent"]["total"] == 800
+    assert came_back(result, "rent") == ([refund], 700.0)
+    after = year(client, "2027-28")
+    assert groups(after)["rent"]["total"] == 0 and came_back(after, "rent") == ([later], 800.0)
 
 
 def test_a_renamed_category_stays_in_its_group(client, conn, acct):
@@ -372,8 +442,8 @@ def rows_of(client, key=FY):
     return list(csv.reader(io.StringIO(response.content.decode("utf-8"), newline="")))
 
 
-HEADER = ["Group", "Date", "Payee", "Amount", "Category", "Subcategory", "Reference", "Account",
-          "Statement line", "Checked"]
+HEADER = ["Group", "Date", "Payee", "Amount", "Direction", "Category", "Subcategory", "Reference", "Account",
+          "Statement line", "Best guess"]
 
 
 def test_the_csv_is_the_same_items(client, conn, acct):
@@ -385,8 +455,31 @@ def test_the_csv_is_the_same_items(client, conn, acct):
     assert [(r[0], r[1], float(r[3])) for r in rows] == [
         (g["label"], i["date"], i["amount"]) for g in result["evidence"] for i in g["items"]
     ]
-    assert rows[0] == ["Rent", "2026-05-01", "X", "100.0", "Housing", "Rent", "", "Kotak", "X", "no"]
-    assert rows[1][-1] == "yes"
+    assert rows[0] == ["Rent", "2026-05-01", "X", "100.0", "Out", "Housing", "Rent", "", "Kotak", "X", "yes"]
+    assert rows[1][-1] == "no"
+    assert {(r[0], r[4]) for r in rows if r[0] in ("Rent", "Salary")} == {("Rent", "Out"), ("Salary", "In")}
+
+
+def test_the_csv_has_what_came_back_with_its_direction(client, conn, acct):
+    last_year = rent(conn, "2026-03-20", 700)
+    across = pay(conn, "2026-04-05", 700, "Income", "Refund", dc="credit")
+    deposit = rent(conn, "2026-05-01", 60000)
+    linked = pay(conn, "2026-08-01", 55000, "Income", "Refund", dc="credit")
+    both = rent(conn, "2026-09-01", 900, dc="credit")
+    pay(conn, "2026-05-02", 90000, "Income", "Salary", dc="credit")
+    pay(conn, "2026-05-03", 500, "Income", "Salary")
+    link(conn, last_year, across)
+    link(conn, deposit, linked)
+    link(conn, deposit, both)
+    conn.commit()
+    assert [(r[0], r[1], r[3], r[4], r[6]) for r in rows_of(client)[1:]] == [
+        ("Rent", "2026-04-05", "700.0", "In", "Refund"),
+        ("Rent", "2026-05-01", "60000.0", "Out", "Rent"),
+        ("Rent", "2026-08-01", "55000.0", "In", "Refund"),
+        ("Rent", "2026-09-01", "900.0", "In", "Rent"),
+        ("Salary", "2026-05-02", "90000.0", "In", "Salary"),
+        ("Salary", "2026-05-03", "500.0", "Out", "Salary"),
+    ]
 
 
 def test_formula_cells_are_plain_text(client, conn, acct):
@@ -394,7 +487,7 @@ def test_formula_cells_are_plain_text(client, conn, acct):
     rent(conn, "2026-05-01", raw="=HYPERLINK(1)", merchant="+SUM(1)",
          meta='{"ref": "-1234567"}')
     row = rows_of(client)[1]
-    assert (row[2], row[6], row[7], row[8]) == ("'+SUM(1)", "'-1234567", "'@acc", "'=HYPERLINK(1)")
+    assert (row[2], row[7], row[8], row[9]) == ("'+SUM(1)", "'-1234567", "'@acc", "'=HYPERLINK(1)")
 
 
 def test_nothing_is_written(demo):
