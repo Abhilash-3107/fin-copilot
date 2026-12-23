@@ -10,9 +10,11 @@ Evidence is what was paid (or came in) under a few categories, gross: each item 
 statement, and a group's total is the plain sum of its items, which is what the Transactions
 page totals for the same days and categories. Nothing is netted: money that went the other way
 is said beside the total as `came_back`, never taken off it. That is the opposite direction
-under the same category, and any credit linked to a payment of the group as a refund,
-reimbursement or split, whatever its own category and whenever the payment was made. Each
-transaction is once in a group, in the year of its own date. A payment waiting on a transfer
+under the same category, and any credit typed refund, reimbursement or split that pays back a
+payment of the group, whatever its own category and whenever the payment was made: through a
+link to the payment, or through an expense group whose every debit is in that one evidence
+group (in a mixed one nothing says which payment the money is for). Each transaction is once
+in a group, in the year of its own date. A payment waiting on a transfer
 question counts as not sorted (common.effective_category_sql), so its category puts it in no
 group.
 """
@@ -172,6 +174,30 @@ def _linked_credits(conn: sqlite3.Connection, year: dict) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def _expense_group_members(conn: sqlite3.Connection, year: dict) -> dict[str, list[sqlite3.Row]]:
+    """By expense group, every member of those that have a credit of the year typed as paying
+    back: (id, debit_credit, txn_type, in_year, category, subcategory)."""
+    marks = ",".join("?" * len(OFFSET_TYPES))
+    found: dict[str, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        f"""
+        SELECT m.group_id, m.txn_type, t.id, t.debit_credit, date(t.txn_date) BETWEEN ? AND ? AS in_year,
+               {effective_category_sql("a")} AS category, {effective_subcategory_sql("a")} AS subcategory
+        FROM transaction_group_members m
+        JOIN transactions t ON t.id = m.transaction_id
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE m.group_id IN (
+          SELECT p.group_id FROM transaction_group_members p
+          JOIN transactions c ON c.id = p.transaction_id
+          WHERE c.debit_credit = 'credit' AND p.txn_type IN ({marks}) AND date(c.txn_date) BETWEEN ? AND ?
+        )
+        """,
+        (year["start"], year["end"], *OFFSET_TYPES, year["start"], year["end"]),
+    ):
+        found.setdefault(row["group_id"], []).append(row)
+    return found
+
+
 def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
     """The year's evidence groups that have anything in them, items and `came_back` items
     oldest first. An item also carries `line`, the statement line as printed, which the page's
@@ -195,6 +221,13 @@ def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
         # A linked credit pays back a payment, so it says nothing about a group of money in.
         if (found := group_of(link)) and found[1] == "debit":
             members.setdefault(found[0], set()).add(link["credit_id"])
+    for shared in _expense_group_members(conn, year).values():
+        paid = {group_of(m) for m in shared if m["debit_credit"] == "debit"}
+        if len(paid) == 1 and (found := paid.pop()) and found[1] == "debit":
+            members.setdefault(found[0], set()).update(
+                m["id"] for m in shared
+                if m["debit_credit"] == "credit" and m["in_year"] and m["txn_type"] in OFFSET_TYPES
+            )
     listed = set().union(*members.values())
     with_account(conn, with_payee(conn, [r for i, r in rows.items() if i in listed]))
 
