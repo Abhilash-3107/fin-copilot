@@ -28,6 +28,9 @@ export function learnedSentence(learned) {
   return `${n} ${n === 1 ? 'payee' : 'payees'} will be categorised on ${n === 1 ? 'its' : 'their'} own from now on.`
 }
 
+// Check, opened on a transfer question asked in another month when one is what is open.
+export const checkPath = elsewhere => (elsewhere ? `/check?pair=${elsewhere}` : '/check')
+
 // What stops a month that is over from being closed, in one line with the way to deal
 // with it, or null when nothing does. Open guesses never do.
 export function closeBlocker(checklist, month) {
@@ -45,8 +48,8 @@ export function closeBlocker(checklist, month) {
     const elsewhere = uncategorised.other_months?.[0]
     return {
       text: `${name} can close once ${n} ${n === 1 ? 'transaction has' : 'transactions have'} a category.`,
-      to: elsewhere ? `/month/${elsewhere}` : '/check',
-      action: elsewhere ? `Go to ${monthName(elsewhere)}` : `Categorise ${n === 1 ? 'it' : 'them'}`,
+      to: checkPath(elsewhere),
+      action: `Categorise ${n === 1 ? 'it' : 'them'}`,
     }
   }
   return null

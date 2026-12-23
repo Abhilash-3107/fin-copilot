@@ -7,7 +7,7 @@ import { MemoryRouter } from '../test/router.jsx'
 const { mockApi, toast } = vi.hoisted(() => {
   process.env.TZ = 'Asia/Kolkata'
   return {
-    mockApi: { get: vi.fn(), post: vi.fn() },
+    mockApi: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
     toast: vi.fn(),
   }
 })
@@ -67,7 +67,10 @@ let txnCount
 let latest
 let monthState
 let insights
+let reviewCounts
 function route(path) {
+  if (path === '/annotations/review-queue/counts') return Promise.resolve(reviewCounts)
+  if (path === '/statements') return Promise.resolve([{ id: 's1', account_label: 'Kotak savings', statement_month: '2026-10' }])
   if (path === '/accounts') return Promise.resolve([])
   if (path.startsWith('/transactions/summary')) return Promise.resolve({ count: txnCount })
   if (path.startsWith('/transactions?')) return Promise.resolve(latest)
@@ -104,6 +107,7 @@ beforeEach(() => {
   localStorage.clear()
   vi.clearAllMocks()
   insights = INSIGHTS
+  reviewCounts = null
   monthState = state('open')
   txnCount = 16
   latest = [
@@ -120,13 +124,36 @@ const open = (extra = {}) => state('open', { checklist: { ...CHECKLIST_OPEN, ...
 const DONE = { done: true, count: 0, amount: 0 }
 
 describe('This month', () => {
-  it('is titled by its month, with how many transactions it has and how many have no category', async () => {
+  it('is titled by its month, and says what is open in one note with one filled button', async () => {
+    insights = guesses(6)
     renderMonth()
     expect(await screen.findByRole('heading', { level: 1, name: 'October' })).toBeInTheDocument()
-    expect(await screen.findByText(/16 transactions,/)).toHaveTextContent('16 transactions, 2 have no category')
-    expect(screen.getByRole('link', { name: '2 have no category' })).toHaveAttribute('href', '/check')
+    expect(await screen.findByText('6 are our best guess, 2 have no category')).toBeInTheDocument()
+    expect(screen.getByText('16 transactions')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '2 have no category' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '/check')
+    expect(screen.getByRole('link', { name: 'Check them' }).className).toContain('bg-accent')
     expect(screen.getByRole('link', { name: 'Add statement' })).toHaveAttribute('href', '/add')
     expect(screen.getByRole('combobox', { name: 'Period' })).toBeInTheDocument()
+  })
+
+  it('asks to categorise when there is no guess to check, with no model too', async () => {
+    renderMonth()
+    expect(await screen.findByText('2 transactions have no category')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Categorise them' }).className).toContain('bg-accent')
+  })
+
+  it('says how many Check has in all when that is another number', async () => {
+    insights = guesses(6)
+    reviewCounts = { unsorted: 3, guesses: 6 }
+    renderMonth()
+    expect(await screen.findByText('Check shows every month, 9 in all.')).toBeInTheDocument()
+  })
+
+  it('says how far the statements reach while they stop short of the month\'s end', async () => {
+    insights = { ...INSIGHTS, period: { ...INSIGHTS.period, covered_through: '2026-10-08' } }
+    renderMonth()
+    expect(await screen.findByText(/16 transactions/)).toHaveTextContent('up to 8 October')
   })
 
   it('says all categorised, and one of a thing in the singular', async () => {
@@ -183,8 +210,8 @@ describe('This month', () => {
   it('says it of one transaction', async () => {
     insights = guesses(1)
     renderMonth()
-    expect(await screen.findByText('1 transaction is our best guess')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Check it' })).toBeInTheDocument()
+    expect(await screen.findByText('1 is our best guess, 2 have no category')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Check them' })).toBeInTheDocument()
   })
 
   it('asks for the next statement first once a later month is over without one', async () => {
@@ -197,6 +224,14 @@ describe('This month', () => {
     expect(add.className).toContain('bg-accent')
     expect(screen.getByText('Still open from October.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Check them' }).className).not.toContain('bg-accent')
+  })
+
+  it('offers the next statement when the latest month is closed', async () => {
+    vi.setSystemTime(new Date('2026-12-02T12:00:00'))
+    monthState = CLOSED
+    renderMonth()
+    expect(await screen.findByText('November is over')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add statement' }).className).toContain('bg-accent')
   })
 
   it('does not ask for a month that is still running', async () => {
@@ -252,18 +287,17 @@ describe('Closing a month', () => {
     expect(screen.getByRole('dialog')).not.toHaveTextContent(/best guess/)
   })
 
-  it('says what blocks it, with its action', async () => {
+  it('says what blocks it, with the way to deal with it in the note', async () => {
     renderMonth()
     expect(await screen.findByText('October can close once 2 transactions have a category.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Categorise them' })).toHaveAttribute('href', '/check')
     expect(screen.queryByRole('button', { name: 'Close October' })).toBeNull()
   })
 
-  it('goes to the month where an open transfer question is answered', async () => {
+  it('opens Check on a transfer question asked in another month, which never goes round between two', async () => {
     monthState = open({ uncategorised: { done: false, count: 1, amount: 10, other_months: ['2026-09'] } })
     renderMonth()
-    expect(await screen.findByRole('link', { name: 'Go to September' })).toHaveAttribute('href', '/month/2026-09')
-    expect(screen.getByRole('link', { name: '1 has no category' })).toHaveAttribute('href', '/month/2026-09')
+    expect(await screen.findByRole('link', { name: 'Categorise it' })).toHaveAttribute('href', '/check?pair=2026-09')
   })
 
   it('names the statement that does not add up', async () => {
@@ -290,7 +324,7 @@ describe('Closing a month', () => {
     renderMonth()
     fireEvent.click(await screen.findByRole('button', { name: 'Close October' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close October' }))
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/close October/), 'error'))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/close October/), 'error', { duration: 0 }))
   })
 
   it('a closed month is marked, reads its saved figures, and keeps Summary and Reopen', async () => {
@@ -310,12 +344,12 @@ describe('Closing a month', () => {
 describe('What This month says after an action', () => {
   const after = stateOf => renderMonth({ pathname: '/month/2026-10', state: stateOf })
 
-  it('after the last answer, with Undo that goes back to Check', async () => {
+  it('after the last answer, with Undo last that goes back to Check', async () => {
     insights = guesses(0)
     mockApi.post.mockResolvedValue({ restored: 3 })
     after({ checked: { count: 16, tokens: ['a', 'b'] } })
     expect(await screen.findByText('All 16 transactions checked')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo last' }))
     expect(await screen.findByText('Check screen')).toBeInTheDocument()
     expect(mockApi.post.mock.calls).toEqual([
       ['/annotations/review-queue/undo', { token: 'b' }],
@@ -323,12 +357,28 @@ describe('What This month says after an action', () => {
     ])
   })
 
-  it('says why when the undo is refused', async () => {
+  it('takes the button away and says why when the undo is refused', async () => {
     mockApi.post.mockRejectedValue(new Error('Some transactions changed since.'))
     after({ checked: { count: 1, tokens: ['a'] } })
     expect(await screen.findByText('1 transaction checked')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('Some transactions changed since.', 'error'))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo last' }))
+    expect(await screen.findByText('Some transactions changed since.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo last' })).toBeNull()
+  })
+
+  it('offers to remove the file just added, after asking', async () => {
+    mockApi.delete.mockResolvedValue(null)
+    after({ added: { batch: 'b', transactions: 3, transfers: 0, account: null, months: ['2026-10'], statements: [{ id: 's1', name: 'a.pdf' }], pending: 0, failed: [] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/statements/s1'))
+  })
+
+  it('names every month added and every file left out', async () => {
+    after({ added: { transactions: 24, transfers: 0, account: null, months: ['2026-10', '2026-11'], failed: ['b.pdf was not added. Nothing new in it.'] } })
+    expect(await screen.findByText('24 transactions added, across October and November')).toBeInTheDocument()
+    expect(screen.getByText(/b\.pdf was not added/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add another' })).toHaveAttribute('href', '/add')
   })
 
   it('after adding a statement, what was added', async () => {

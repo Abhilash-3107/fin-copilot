@@ -11,13 +11,16 @@ import ActionMenu from '../components/ActionMenu.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import Amount from '../components/Amount.jsx'
 import Note from '../components/Note.jsx'
+import AddedNote from '../components/AddedNote.jsx'
+import { addReport, useAddQueue } from '../contexts/AddQueueContext.jsx'
+import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
 import SpendBars from '../components/SpendBars.jsx'
 import { Button, Card, InlineError, Page, PageHeader, Pill, Skeleton } from '../components/ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { closedDay, closeBlocker, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
-import { spendRows } from '../lib/spend.js'
+import { checkPath, closedDay, closeBlocker, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
+import { shownLeft, spendRows } from '../lib/spend.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { useLoad } from '../lib/useLoad.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
@@ -75,9 +78,49 @@ export default function Month() {
     { enabled: Boolean(shown) },
   )
 
+  // Everything waiting in Check, every month: said when it differs from this month's.
+  const waiting = useLoad(useCallback(() => api.get('/annotations/review-queue/counts'), []))
+
+  // What Check said on the way here is said once: it is taken out of the history, so Back
+  // and a reload do not repeat it over a month that has moved on.
+  const [said, setSaid] = useState(null)
+  useEffect(() => {
+    const { checked, ...rest } = location.state ?? {}
+    if (!checked) return
+    setSaid({ at: location.pathname, ...checked })
+    navigate(location.pathname, { replace: true, state: Object.keys(rest).length ? rest : null })
+  }, [location.state, location.pathname, navigate])
+
+  // Files still being added, and categorising at work: the figures are read again as they
+  // move.
+  const queue = useAddQueue()
+  const job = useAnnotationJob()?.job ?? null
+  const sent = location.state?.added
+  const live = sent && queue.batch === sent.batch ? addReport(queue.entries) : null
+  const added = live ? {
+    ...sent, ...live,
+    months: [...new Set([...(sent.months ?? []), ...live.months])].sort(),
+    failed: [...new Set([...(sent.failed ?? []), ...live.failed])],
+  } : sent
+  const moved = `${live ? `${live.transactions}:${live.pending}` : ''}|${job?.id ?? ''}`
+  const [seenMove, setSeenMove] = useState(moved)
+  useEffect(() => {
+    if (moved === seenMove) return
+    setSeenMove(moved)
+    reloadAll()
+  })
+
   const [confirm, setConfirm] = useState(null)
   const [closing, setClosing] = useState(false)
   const [undoing, setUndoing] = useState(false)
+
+  function reloadAll() {
+    reload()
+    summary.reload()
+    latest.reload()
+    waiting.reload()
+    monthStates.reload()
+  }
 
   const closed = state.data?.state === 'closed'
   const name = month ? monthName(month) : ''
@@ -94,7 +137,7 @@ export default function Month() {
       if (action === 'close') toast(`${name} is closed. Reopen it from the menu if you need to change it.`, 'success', 6000)
       else toast(`${name} is open again.`, 'success', 4000)
     } catch (e) {
-      toast(couldnt(`${action} ${name}`, e), 'error')
+      toast(couldnt(`${action} ${name}`, e), 'error', { duration: 0 })
       // Someone else (or another tab) may have changed the month: ask again for every screen.
       state.reload()
       monthStates.reload()
@@ -105,14 +148,15 @@ export default function Month() {
     }
   }
 
-  // Take back the last answer given in Check, and go back there to give it again.
+  // Take back the last answer given in Check, and go back there to give it again. One that
+  // is refused cannot be taken back later either, so the button goes and the note says why.
   async function undoChecked(tokens) {
     setUndoing(true)
     try {
       for (const token of [...tokens].reverse()) await api.post('/annotations/review-queue/undo', { token })
       navigate('/check')
     } catch (e) {
-      toast(e.message, 'error')
+      setSaid(s => ({ ...s, tokens: [], refused: e.message }))
       setUndoing(false)
     }
   }
@@ -121,19 +165,19 @@ export default function Month() {
 
   if (data && !data.month) return <Navigate to="/add" replace />
 
-  const { checked, added } = location.state ?? {}
+  const checked = said?.at === location.pathname ? said : null
   const guesses = figures?.guesses?.count ?? 0
   const uncategorised = checklist?.uncategorised?.count ?? 0
   // A transfer question asked in another month is answered there: this month's list of
   // transactions without a category does not have it.
   const elsewhere = checklist?.uncategorised?.other_months?.[0]
-  const uncategorisedPath = elsewhere ? `/month/${elsewhere}` : '/check'
+  const uncategorisedPath = checkPath(elsewhere)
 
   // The month after the latest one with a statement, once it is over: its statement is
   // what to do next.
   const lastMonth = data?.months?.at(-1)
   const following = lastMonth ? dayjs(`${lastMonth}-01`).add(1, 'month') : null
-  const due = !closed && month === lastMonth && following?.endOf('month').isBefore(dayjs(), 'day')
+  const due = month === lastMonth && following?.endOf('month').isBefore(dayjs(), 'day')
     ? following.format('MMMM') : null
 
   const blocker = !closed && checklist?.month_over.done ? closeBlocker(checklist, month) : null
@@ -147,12 +191,32 @@ export default function Month() {
     </span>
   ) : 'This month'
 
+  // What is still open in this month, said in one note. Where the note says how many have
+  // no category, the line under the title does not say it again.
+  const open = !closed && !checked && guesses + uncategorised > 0
+  const setAside = figures?.guesses?.set_aside ?? 0
+  const inAll = waiting.data ? (waiting.data.unsorted ?? 0) + (waiting.data.guesses ?? 0) : null
+  const many = n => (n === 1 ? 'has' : 'have')
+  const openTitle = guesses === 0
+    ? `${count(uncategorised, 'transaction')} ${many(uncategorised)} no category`
+    : uncategorised === 0
+      ? `${count(guesses, 'transaction')} ${guesses === 1 ? 'is' : 'are'} our best guess`
+      : `${guesses} ${guesses === 1 ? 'is' : 'are'} our best guess, ${uncategorised} ${many(uncategorised)} no category`
+  const elsewhereCount = setAside > 0
+    ? `${setAside} ${setAside === 1 ? 'is' : 'are'} set aside for later.`
+    : inAll != null && inAll !== guesses + uncategorised && inAll > 0 ? `Check shows every month, ${inAll} in all.` : null
+
+  // How far the statements reach, while they stop short of the month's end.
+  const through = figures?.period?.covered_through
+  const short = through && figures.period.end && through < figures.period.end ? dayjs(through).format('D MMMM') : null
+
   const subtitle = summary.data && (
     <>
       {count(summary.data.count, 'transaction')}
-      {uncategorised === 0 ? (state.data ? ', all categorised' : '') : (
-        <>, <Link to={uncategorisedPath} className={LINK}>{uncategorised} {uncategorised === 1 ? 'has' : 'have'} no category</Link></>
+      {uncategorised === 0 ? (state.data ? ', all categorised' : '') : !open && (
+        <>, <Link to={uncategorisedPath} className={LINK}>{uncategorised} {many(uncategorised)} no category</Link></>
       )}
+      {short && `, up to ${short}`}
     </>
   )
 
@@ -176,7 +240,7 @@ export default function Month() {
         )}
       />
 
-      {insights.loading ? (
+      {insights.loading && (!data || (fromUrl && data.month !== fromUrl)) ? (
         <Skeleton label="Pulling it together…" lines={4} />
       ) : insights.error ? (
         <InlineError what="your month" error={insights.error} onRetry={reload} />
@@ -189,37 +253,29 @@ export default function Month() {
               action={<Button as={Link} to="/add" variant="primary">Add statement</Button>}
             />
           )}
-          {added && (
-            <Note
-              quiet
-              role="status"
-              title={`${count(added.transactions, 'transaction')} added`}
-              sub={[
-                added.already > 0 && `${added.already} ${added.already === 1 ? 'was' : 'were'} already in your ledger.`,
-                added.unchecked && 'No running balance in a file, so it could not be checked.',
-                added.transfers > 0 && `${count(added.transfers, 'transfer')} paired with your other accounts.`,
-                added.account && `They are in a new account, ${added.account.label}.`,
-              ].filter(Boolean).join(' ') || null}
-              action={added.account && <Button as={Link} to="/statements">Name the account</Button>}
-            />
-          )}
+          {added && <AddedNote added={added} onRemoved={() => { queue.removeStatement(added.statements[0].id); navigate(location.pathname, { replace: true, state: null }); reloadAll() }} />}
           {checked ? (
             <Note
               role="status"
               quiet={Boolean(due)}
               title={checked.count === 1 ? '1 transaction checked' : `All ${checked.count} transactions checked`}
-              sub={checked.newRules > 0
+              sub={checked.refused ?? (checked.newRules > 0
                 ? `${checked.newRules === 1 ? '1 payee' : `${checked.newRules} payees`} will be categorised on ${checked.newRules === 1 ? 'its' : 'their'} own from now on.`
-                : 'Your answers will be used for the same payees next month.'}
-              action={checked.tokens.length > 0 && <Button onClick={() => undoChecked(checked.tokens)} loading={undoing}>Undo</Button>}
+                : 'Your answers will be used for the same payees next month.')}
+              action={checked.tokens.length > 0 && <Button onClick={() => undoChecked(checked.tokens)} loading={undoing}>Undo last</Button>}
             />
-          ) : guesses > 0 && (
+          ) : open && (
             <Note
+              stack
               quiet={Boolean(due)}
-              title={`${count(guesses, 'transaction')} ${guesses === 1 ? 'is' : 'are'} our best guess`}
-              sub={due ? `Still open from ${name}.` : 'Check them whenever you like.'}
-              subWideOnly={!due}
-              action={<Button as={Link} to="/check" variant={due ? 'secondary' : 'primary'}>Check {guesses === 1 ? 'it' : 'them'}</Button>}
+              title={openTitle}
+              sub={elsewhereCount ?? (due ? `Still open from ${name}.` : 'Check them whenever you like.')}
+              subWideOnly={!due && !elsewhereCount}
+              action={(
+                <Button as={Link} to={uncategorised > 0 ? uncategorisedPath : '/check'} variant={due ? 'secondary' : 'primary'}>
+                  {guesses > 0 ? 'Check' : 'Categorise'} {guesses + uncategorised === 1 ? 'it' : 'them'}
+                </Button>
+              )}
             />
           )}
 
@@ -238,26 +294,25 @@ export default function Month() {
             </Card>
 
             <Card as="section" aria-label="In and out" className="flex flex-col max-nav:py-3">
-              <dl className="grid gap-x-3 max-nav:grid-cols-4 nav:gap-y-2">
+              <dl className="grid gap-x-3 max-nav:grid-cols-2 max-nav:gap-y-1 nav:gap-y-2">
                 {[
                   ['Came in', figures.verdict.money_in],
                   ['Spent', figures.verdict.money_out],
                   ['Saved', figures.verdict.invested],
-                  ['Left', figures.verdict.kept],
+                  ['Left', shownLeft(figures.verdict)],
                 ].map(([label, value]) => (
                   <div key={label} className="flex flex-wrap justify-between gap-x-3 max-nav:flex-col max-nav:text-sm">
                     <dt className="text-muted">{label}</dt>
                     <dd className="text-ink"><Amount value={value} decimals={0} /></dd>
-                    {/* With the figure it is about. On a phone the four stand side by side, so it goes under them. */}
-                    {!narrow && label === 'Came in' && (
-                      <dd className="w-full text-right">
+                    {/* Under the figure it is about. */}
+                    {label === 'Came in' && (
+                      <dd className="w-full text-right max-nav:text-left">
                         <OtherInNote amount={figures.verdict.other_in} unsorted={figures.verdict.unsorted_in} className="text-sm text-muted" />
                       </dd>
                     )}
                   </div>
                 ))}
               </dl>
-              {narrow && <OtherInNote amount={figures.verdict.other_in} unsorted={figures.verdict.unsorted_in} className="mt-1 text-sm text-muted" />}
               {/* The latest few, on a wide window: a phone has the whole list one press away. */}
               {!narrow && (
                 <>
@@ -280,7 +335,8 @@ export default function Month() {
           ) : blocker ? (
             <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
               <span>{blocker.text}</span>
-              <Link to={blocker.to} className={`${LINK} inline-flex min-h-11 items-center`}>{blocker.action}</Link>
+              {/* The note above already has the way to the ones without a category. */}
+              {!(open && checklist.statements.done) && <Link to={blocker.to} className={`${LINK} inline-flex min-h-11 items-center`}>{blocker.action}</Link>}
             </p>
           ) : state.data?.state === 'ready' && (
             <div>

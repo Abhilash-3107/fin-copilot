@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { maskRupees } from '../components/Amount.jsx'
 import { ToastStack } from '../components/ui/Toast.jsx'
 import { usePrivacy } from './PrivacyContext.jsx'
@@ -38,7 +38,10 @@ const ERROR_MS = 6000
 const MAX_TOASTS = 3
 
 // useToast() returns toast(message, type, options): type is 'info' (default), 'success'
-// or 'error'; options is a duration in milliseconds or { duration, action: { label, onClick } }.
+// or 'error'; options is a duration in milliseconds or { duration, key, action: { label, onClick } }.
+// A duration of 0 stays until it is dismissed: for the refusal of something the person asked.
+// A `key` names what a toast is about: the next one with it takes its place, and
+// toast.clear(key) takes it away. toast.clear() takes away all but errors.
 // Up to three toasts show at once, newest last; a fourth pushes out the oldest, and the
 // same message raised again replaces its earlier toast (so a retry loop does not stack
 // copies), unless either one has an action: those are never merged. Each has a Dismiss button and waits while the pointer or focus is on it.
@@ -49,16 +52,19 @@ export function ToastProvider({ children }) {
 
   const dismiss = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), [])
 
-  const toast = useCallback((message, type = 'info', options) => {
-    const { duration, action } = typeof options === 'object' && options !== null ? options : { duration: options }
+  const clear = useCallback(key => setToasts(list => list.filter(t => (key ? t.key !== key : t.type === 'error'))), [])
+
+  const show = useCallback((message, type = 'info', options) => {
+    const { duration, action, key } = typeof options === 'object' && options !== null ? options : { duration: options }
     const id = ++counter.current
     const ms = duration ?? (action ? ACTION_MS : type === 'error' ? ERROR_MS : DEFAULT_MS)
-    const next = { id, message, type, action, duration: ms }
+    const next = { id, message, type, action, key, duration: ms }
     // A repeat of a plain toast replaces it; a toast with an action is never replaced or
     // merged, because each one carries its own way to take something back.
-    const repeat = t => !action && !t.action && t.type === type && t.message === message
+    const repeat = t => (key && t.key === key) || (!action && !t.action && t.type === type && t.message === message)
     setToasts(list => [...list.filter(t => !repeat(t)), next].slice(-MAX_TOASTS))
   }, [])
+  const toast = useMemo(() => Object.assign((...args) => show(...args), { clear }), [show, clear])
 
   useEffect(() => {
     const parked = takeToastAfterReload()
