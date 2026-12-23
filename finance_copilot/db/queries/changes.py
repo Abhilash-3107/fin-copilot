@@ -144,7 +144,8 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
     # New: not a commitment before. One that began in its account's first month has only now
     # been seen often enough; it is not new. Nor is one whose payee was charged the month
     # before it began (a new price, a bill that varies), unless one of those amounts is still
-    # charged beside it (a second plan or SIP).
+    # charged beside it (a second plan or SIP). A charge under half the new amount (a card
+    # check) is not counted.
     spans = statement_spans(conn)
     account_of = dict(conn.execute("SELECT id, account_id FROM statements").fetchall())
     known = {c["id"] for _item, charges in before for c in charges} | repriced
@@ -156,7 +157,10 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         if not history or first["month"] <= history[0]["start"][:7]:
             continue
         key = item["keys"][0]
-        prior = [c for c in payees[key] if c["month"] == _month_before(first["month"])]
+        prior = [
+            c for c in payees[key]
+            if c["month"] == _month_before(first["month"]) and 2 * _cents(c["charged"]) >= _cents(item["amount"])
+        ]
         if prior and not any(_about(c, p["charged"]) for p in prior for c in in_month.get(key, [])):
             continue
         found.append({

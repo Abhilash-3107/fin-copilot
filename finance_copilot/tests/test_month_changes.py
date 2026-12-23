@@ -368,6 +368,22 @@ def test_the_demo_electricity_bill_is_never_news(day):
     conn.close()
 
 
+@pytest.mark.parametrize("earlier, reported", [(2, True), (97, True), (97.5, False), (2000, False)])
+def test_a_small_charge_the_month_before_does_not_hide_a_new_subscription(conn, earlier, reported):
+    account(conn)
+    pay(conn, "2026-01-02", 1, "shop")
+    pay(conn, "2026-06-28", earlier, "apple")
+    monthly(conn, "apple", 195, "2026-07", "2026-10")
+    assert (("new", "apple", None, 195) in said(conn, "2026-09")) is reported
+
+
+def test_accepted_miss_a_new_price_billed_on_another_day_is_not_said(conn):
+    account(conn)
+    monthly(conn, "netflix", 499, "2026-01", "2026-07")
+    monthly(conn, "netflix", 649, "2026-08", "2026-10", day=20)
+    assert [said(conn, m) for m in months("2026-08", "2026-10")] == [[], [], []]
+
+
 # --- possibly paid twice ------------------------------------------------------------------
 
 
