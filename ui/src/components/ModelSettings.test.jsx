@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 
 const { mockApi } = vi.hoisted(() => ({
   mockApi: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -31,10 +31,11 @@ const CONFIG = {
 }
 
 // Every route the screen reads; a test overrides the ones it cares about.
+const LOCAL = { extra_installed: true, model_present: true, quant: 'Q4', size: 2.7 * 1024 ** 3 }
 const READY = { ready: 36, total: 44, unavailable: null }
 const serve = ({ cfg = CONFIG, health = { ollama: 'ok' }, coverage = READY } = {}) =>
   mockApi.get.mockImplementation(path => Promise.resolve(
-    path === '/config/llm' ? cfg : path === '/health' ? health : path === '/embeddings/coverage' ? coverage : {}
+    path === '/config/llm' ? cfg : path === '/health' ? health : path === '/embeddings/coverage' ? coverage : path === '/local-llm/status' ? LOCAL : {}
   ))
 
 describe('ModelSettings', () => {
@@ -115,6 +116,56 @@ describe('ModelSettings', () => {
     expect(screen.getByText(/categorise similar ones on its own/)).toBeInTheDocument()
     // Remembered payees are the rules list in Settings > Rules, a different thing.
     expect(screen.queryByText(/Remembered payees/)).not.toBeInTheDocument()
+  })
+
+  describe('which AI', () => {
+    const labels = group => within(group).getAllByRole('radio').map(r => r.closest('label').querySelector(':scope > div > div').textContent)
+    const main = () => screen.getByRole('group', { name: 'Which AI does the categorising' })
+    const inside = () => screen.getByRole('group', { name: 'On this computer' })
+    const open = async cfg => {
+      serve({ cfg: { ...CONFIG, ...cfg } })
+      render(<ModelSettings />)
+      await screen.findByRole('heading', { name: 'Which AI does the categorising' })
+    }
+
+    it('offers three plain choices, with no add-on or address in them', async () => {
+      await open({ llm_provider: 'none' })
+      expect(labels(main())).toEqual(['On this computer', 'Online service', 'None'])
+      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama|OpenAI/)
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    })
+
+    it('has Ollama and the built-in download inside On this computer, stored as before', async () => {
+      mockApi.put.mockResolvedValue(CONFIG)
+      await open()
+      expect(within(main()).getByRole('radio', { name: /^On this computer/ })).toBeChecked()
+      expect(labels(inside())).toEqual(['Ollama', 'Built-in download'])
+      expect(within(inside()).getByRole('radio', { name: /^Ollama/ })).toBeChecked()
+      // The usual address is not something to read; it can still be changed.
+      expect(screen.queryByRole('textbox', { name: 'Ollama address' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Change the Ollama address' }))
+      expect(screen.getByRole('textbox', { name: 'Ollama address' })).toHaveFocus()
+      fireEvent.click(within(inside()).getByRole('radio', { name: /^Built-in download/ }))
+      await screen.findByText(/Model ready/)
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({ llm_provider: 'local' })))
+    })
+
+    it('shows the address at once when it is not the usual one', async () => {
+      await open({ ollama_url: 'http://box.local:11434' })
+      expect(screen.getByRole('textbox', { name: 'Ollama address' })).toHaveValue('http://box.local:11434')
+    })
+
+    it('keeps the choice made inside when going to Online service and back', async () => {
+      await open({ llm_provider: 'local' })
+      await screen.findByText(/Model ready/)
+      fireEvent.click(within(main()).getByRole('radio', { name: /^Online service/ }))
+      expect(screen.getByRole('textbox', { name: 'Address of the service' })).toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'On this computer' })).not.toBeInTheDocument()
+      fireEvent.click(within(main()).getByRole('radio', { name: /^On this computer/ }))
+      expect(within(inside()).getByRole('radio', { name: /^Built-in download/ })).toBeChecked()
+      await screen.findByText(/Model ready/)
+    })
   })
 
   describe('status', () => {
