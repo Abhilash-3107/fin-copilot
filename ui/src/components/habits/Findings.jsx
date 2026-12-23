@@ -1,7 +1,7 @@
 import Amount from '../Amount.jsx'
 import { joinWords } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
-import { categoryLabel, monthWords, recentWords } from './words.js'
+import { categoryLabel, monthWords, recentPhrase } from './words.js'
 
 const Money = ({ value }) => <Amount value={value} decimals={0} />
 
@@ -11,7 +11,7 @@ function words(finding, { compared, invests }) {
   if (finding.type === 'rising') {
     return {
       title: `${categoryLabel(finding.label)} has gone up`,
-      detail: <><Money value={finding.recent} /> a month in {recentWords(compared)}, up from <Money value={finding.earlier} /></>,
+      detail: <><Money value={finding.recent} /> a month {recentPhrase(compared)}, up from <Money value={finding.earlier} /></>,
     }
   }
   if (finding.type === 'unusual_month') {

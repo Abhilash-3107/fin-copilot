@@ -28,8 +28,8 @@ function AccountsNote({ changed, compared }) {
       {compared ? 'Some months have other accounts, so they are left out of the comparison.' : 'Changes are not shown yet.'}
       {added.map(a => ` ${a.name} was added in ${monthWords(a.month)}.`)}
       {returned.length > 0 && ` ${joinWords(returned)} ${has(returned, 'has', 'have')} statements again from ${since}.`}
-      {without.length > 0 && ` There is no statement from ${joinWords(without)} since ${since}.`}
-      {missed.length > 0 && ` ${joinWords(missed)} ${has(missed, 'has', 'have')} no whole month since ${since}.`}
+      {without.length > 0 && ` ${joinWords(without)} ${has(without, 'has', 'have')} no statement from ${since} on.`}
+      {missed.length > 0 && ` ${joinWords(missed)} ${has(missed, 'has', 'have')} no whole month from ${since} on.`}
     </p>
   )
 }
