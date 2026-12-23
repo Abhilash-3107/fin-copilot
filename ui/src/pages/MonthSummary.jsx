@@ -74,7 +74,7 @@ export default function MonthSummary() {
   return (
     <Page className="print-sheet mx-auto max-w-[45rem] space-y-4 print:max-w-none print:space-y-2">
       <div className="print:hidden">
-        <Link to={`/month/${month ?? ''}`} className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink">
+        <Link to={`/month/${month ?? ''}`} className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink max-nav:min-h-11">
           <ArrowLeft size={14} aria-hidden="true" /> Back to {name || 'this month'}
         </Link>
       </div>
