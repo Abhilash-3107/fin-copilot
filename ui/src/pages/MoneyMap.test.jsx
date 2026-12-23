@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, within, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, screen, within, fireEvent, act, waitFor , cleanup } from '@testing-library/react'
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
@@ -194,6 +194,19 @@ describe('Money Map with trends', () => {
     expect(column('October')).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(at()).toBe('/money-map')
+  })
+
+  it('says what a payee was charged instead, in the month\'s panel, and masks it when hidden', async () => {
+    insights = { ...INSIGHTS, recurring: [{ ...HABITS.recurring[0], charged_instead: { amount: 21000, date: '2026-10-05' } }, HABITS.recurring[1]] }
+    renderPage('/money-map/2026-10')
+    const panel = await screen.findByRole('region', { name: 'October' })
+    const row = await within(panel).findByRole('link', { name: /Oak Rentals/ })
+    expect(row).toHaveTextContent('Charged ₹21,000 on 5 Oct')
+    cleanup()
+    localStorage.setItem('fc_privacy_hidden', '1')
+    renderPage('/money-map/2026-10')
+    const hidden = await within(await screen.findByRole('region', { name: 'October' })).findByRole('link', { name: /Oak Rentals/ })
+    expect(within(hidden).getByText('₹21,000')).toHaveAttribute('data-privacy-mask')
   })
 
   it('returns to the average month on Back', async () => {
