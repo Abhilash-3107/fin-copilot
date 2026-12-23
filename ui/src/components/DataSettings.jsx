@@ -70,19 +70,25 @@ export default function DataSettings() {
     setConfirmDelete(false)
     setBusy('delete')
     try {
-      const { copies_left: left } = await api.post('/data/delete-all', { delete_saved_copies: deleteCopies })
-      // Hard reload so every page drops its now-empty caches.
-      if (left.length > 0) {
-        // Stays until closed: the person asked for these to be gone.
-        reloadWithToast(
-          `All data and settings deleted, but some saved copies could not be removed: ${left.join(', ')}. `
-            + "Delete them yourself from the app's data folder or its restore-points folder.",
-          'error',
-          0,
+      const answer = await api.post('/data/delete-all', { delete_saved_copies: deleteCopies })
+      // What was asked to be gone and is not: said in one message that stays until closed.
+      const problems = []
+      if (deleteCopies && answer.traces_left) {
+        problems.push(
+          "Your data is deleted, but traces of it can stay in the app's data folder while another program has finance.db open. "
+            + 'Close that program, then restart Finance Copilot.',
         )
-      } else {
-        reloadWithToast('All data and settings deleted. Your categories are kept.', 'info')
       }
+      if (answer.copies_left.length > 0) {
+        if (problems.length === 0) problems.push('All data and settings deleted.')
+        problems.push(
+          `Some saved copies could not be removed: ${answer.copies_left.join(', ')}. `
+            + "Delete them yourself from the app's data folder or its restore-points folder.",
+        )
+      }
+      // Hard reload so every page drops its now-empty caches.
+      if (problems.length > 0) reloadWithToast(problems.join(' '), 'error', 0)
+      else reloadWithToast('All data and settings deleted. Your categories are kept.', 'info')
     } catch (e) {
       toast(couldnt('delete', e), 'error')
       setBusy(null)

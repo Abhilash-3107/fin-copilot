@@ -6,7 +6,6 @@ whole-DB operations the Settings › Data tab needs.
 """
 from __future__ import annotations
 
-import logging
 import os
 import sqlite3
 import tempfile
@@ -26,16 +25,17 @@ from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
     FOLDER,
     UPLOAD_PREFIX,
+    clear_traces,
     create_restore_point,
     delete_saved_copies,
     forget_marker,
     list_restore_points,
+    note_pending_cleanup,
     restore_point_path,
     write_copy,
 )
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 # A multi-year personal ledger with vectors is tens of MB; this only stops a
 # wrong file (a disk image, a video) from filling the disk.
@@ -306,7 +306,9 @@ def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = 
 
     With `delete_saved_copies` there is no way back: no restore point is saved, and the
     ones there, with the copies older versions made, go too. They go last, so a wipe
-    that fails leaves them. `copies_left` names any that could not be removed.
+    that fails leaves them. `copies_left` names any that could not be removed, and
+    `traces_left` says that another program kept the ledger file from being cleared of
+    what was deleted; the next start does it.
 
     Refused while any job is waiting or running: a sort writing into rows that
     vanish under it dies with a foreign-key error."""
@@ -322,11 +324,6 @@ def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
     # reference mid-batch; the set we clear is self-contained. SQLite only takes
     # this setting outside a transaction.
     conn.execute("PRAGMA foreign_keys=OFF")
-    # Without the copies there is no way back, so the deleted rows are overwritten as they
-    # go: should VACUUM not get to run, they are not left on free pages.
-    secure_delete = conn.execute("PRAGMA secure_delete").fetchone()[0]
-    if forget_copies:
-        conn.execute("PRAGMA secure_delete=ON")
     try:
         with write_transaction(conn):
             _refuse_while_job_running(conn)
@@ -341,18 +338,17 @@ def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
                 pass
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute(f"PRAGMA secure_delete={('OFF', 'ON', 'FAST')[secure_delete]}")
     # The wipe is committed: nothing from here may turn the answer into a failure.
-    try:
-        conn.execute("VACUUM")
-    except sqlite3.Error:
-        logger.warning("the ledger could not be vacuumed after deleting all data", exc_info=True)
-    copies_left: list[str] = []
-    if forget_copies:
-        # The write-ahead log still holds the old pages until it is emptied.
-        try:
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        except sqlite3.Error:
-            logger.warning("the write-ahead log could not be emptied after deleting all data", exc_info=True)
-        copies_left = delete_saved_copies()
-    return {"deleted": deleted, "restore_point": point, "copies_left": copies_left}
+    cleared = clear_traces(conn)
+    copies_left = delete_saved_copies() if forget_copies else []
+    # Only someone who asked for the copies to go is told of traces, and has them cleared
+    # at the next start.
+    traces_left = forget_copies and not cleared
+    if cleared or traces_left:
+        note_pending_cleanup(traces_left)
+    return {
+        "deleted": deleted,
+        "restore_point": point,
+        "copies_left": copies_left,
+        "traces_left": traces_left,
+    }

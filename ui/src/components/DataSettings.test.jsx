@@ -154,4 +154,36 @@ describe('DataSettings delete all', () => {
     await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith(
       expect.stringMatching(/20261224-101500-000001\.db, pre-restore-20260101-000000\.db/), 'error', 0))
   })
+
+  const TRACES = "Your data is deleted, but traces of it can stay in the app's data folder while another program has finance.db open. Close that program, then restart Finance Copilot."
+
+  it('says when traces can stay, until closed', async () => {
+    mockApi.post.mockResolvedValue({ deleted: {}, copies_left: [], traces_left: true })
+    render(<DataSettings />)
+    openDelete()
+    fireEvent.click(screen.getByRole('checkbox', { name: BOX }))
+    confirmDelete()
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith(TRACES, 'error', 0))
+  })
+
+  it('says both in one message', async () => {
+    mockApi.post.mockResolvedValue({ deleted: {}, copies_left: ['a.db'], traces_left: true })
+    render(<DataSettings />)
+    openDelete()
+    fireEvent.click(screen.getByRole('checkbox', { name: BOX }))
+    confirmDelete()
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalledTimes(1))
+    const [message, type, duration] = reloadWithToast.mock.calls[0]
+    expect(message.startsWith(TRACES)).toBe(true)
+    expect(message).toContain('could not be removed: a.db.')
+    expect([type, duration]).toEqual(['error', 0])
+  })
+
+  it('says nothing of traces when the box was not ticked', async () => {
+    mockApi.post.mockResolvedValue({ deleted: {}, copies_left: [], traces_left: true })
+    render(<DataSettings />)
+    openDelete()
+    confirmDelete()
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith('All data and settings deleted. Your categories are kept.', 'info'))
+  })
 })
