@@ -682,7 +682,7 @@ describe('answering and undoing', () => {
     stubGet(n => (n === 0 ? [makeCard()] : []))
     await renderQueue()
     key('Enter')
-    expect(await backOnTheMonth()).toEqual({ count: 1, tokens: ['tok-1'], newRules: 0 })
+    expect(await backOnTheMonth()).toEqual({ count: 1, tokens: ['tok-1'], newRules: 0, remembered: false })
   })
 
   it('adds how many other payments the server sorted as a result', async () => {
@@ -1232,6 +1232,13 @@ describe('ReviewQueue finish', () => {
     await renderQueue()
     key('Enter')
     expect(await backOnTheMonth()).toMatchObject({ count: 1, newRules: 0 })
+  })
+
+  it.each([[null, false], ['SWIGGY', true]])('tells the month whether an answered payee can be remembered (key %s)', async (key_, remembered) => {
+    stubGet([makeCard({ counterparty_key: key_ })])
+    await renderQueue()
+    key('Enter')
+    expect((await backOnTheMonth()).remembered).toBe(remembered)
   })
 
   it('stays when something was set aside, says so, and keeps Undo', async () => {

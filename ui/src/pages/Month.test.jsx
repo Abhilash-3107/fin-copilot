@@ -357,6 +357,12 @@ describe('What This month says after an action', () => {
     ])
   })
 
+  it.each([[true, 1], [false, 0]])('promises the same answers next month only when a payee can be remembered (%s)', async (remembered, times) => {
+    after({ checked: { count: 2, tokens: ['a'], newRules: 0, remembered } })
+    expect(await screen.findByText('All 2 transactions checked')).toBeInTheDocument()
+    expect(screen.queryAllByText('Your answers will be used for the same payees next month.')).toHaveLength(times)
+  })
+
   it('takes the button away and says why when the undo is refused', async () => {
     mockApi.post.mockRejectedValue(new Error('Some transactions changed since.'))
     after({ checked: { count: 1, tokens: ['a'] } })

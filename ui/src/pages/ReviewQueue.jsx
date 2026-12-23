@@ -944,6 +944,9 @@ export default function ReviewQueue() {
   // The last answer is given: back to the month, which says so and offers Undo. Something
   // set aside, or a question still open here, keeps the finish on this page.
   const answeredCount = handled - stats.skipped
+  // Whether an answer given here is one the app will know again: only a payee with a key of
+  // its own is remembered, so nothing is promised before such a payee has been answered.
+  const remembers = done.some(d => d.item.counterparty_key && d.outcome !== 'skipped' && d.outcome !== 'paired')
   const finished = verified && queue.length === 0 && !looking && !loadError && answeredCount > 0
     && counts.set_aside === 0 && !propagate && !policySuggestion && !saving
   useEffect(() => {
@@ -959,10 +962,10 @@ export default function ReviewQueue() {
       : Promise.resolve(0)
     learned.then(newRules => {
       const last = undoRef.current.at(-1)
-      if (!stale) navigate('/month', { state: { checked: { count: answeredCount, tokens: last?.tokens ?? [], newRules } } })
+      if (!stale) navigate('/month', { state: { checked: { count: answeredCount, tokens: last?.tokens ?? [], newRules, remembered: remembers } } })
     })
     return () => { stale = true }
-  }, [finished, answeredCount, navigate])
+  }, [finished, answeredCount, remembers, navigate])
 
   // Payments no sorting run has touched yet (a statement added since, or a run
   // that failed): they are in the queue and can be sorted by hand, or the
@@ -1237,7 +1240,8 @@ export default function ReviewQueue() {
                   <div className="h-full bg-accent transition-[width]" style={{ width: `${checkedSoFar.of ? (checkedSoFar.done / checkedSoFar.of) * 100 : 0}%` }} />
                 </div>
                 <p className="mt-4 text-muted">
-                  You can stop at any time. Payees you answer here are remembered, so next month there will be fewer.
+                  You can stop at any time.
+                  {remembers && ' Payees you answer here are remembered, so next month there will be fewer.'}
                 </p>
                 {undoCount > 0 && (
                   <Button variant="ghost" icon={Undo2} className="-ml-4 mt-2" onClick={undoLast} disabled={saving}>Undo last</Button>
