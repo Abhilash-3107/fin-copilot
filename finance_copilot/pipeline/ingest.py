@@ -269,10 +269,10 @@ def check_description_formats(conn: sqlite3.Connection, statement: Statement) ->
         "statement %s: %d UPI line(s) in an unrecognized layout (shapes %s)",
         statement.id, len(shapes), sorted(set(shapes)),
     )
-    noun = "payment is" if len(shapes) == 1 else "payments are"
+    noun = "transaction is" if len(shapes) == 1 else "transactions are"
     return [
         f"{len(shapes)} UPI {noun} in a format Finance Copilot doesn't fully recognise yet, "
-        "so automatic sorting may be weaker for them."
+        "so automatic categorising may be weaker for them."
     ]
 
 
@@ -292,9 +292,9 @@ class NothingNewError(ValueError):
 
     def __init__(self, count: int, account_label: str):
         what = (
-            "the one payment in this file is"
+            "the one transaction in this file is"
             if count == 1
-            else f"all {count} payments in this file are"
+            else f"all {count} transactions in this file are"
         )
         super().__init__(f"Nothing new: {what} already in {account_label}.")
 
@@ -471,7 +471,7 @@ def ingest_parsed(
     person chose). `on_landed` runs inside the same write, after the rows are in."""
     transactions, opening_balance, closing_balance = _split_balance_artifacts(parsed.transactions)
     if not transactions:
-        raise ValueError("No payments were found in this statement.")
+        raise ValueError("No transactions were found in this statement.")
 
     period_start = min(t.txn_date for t in transactions)
     period_end = max(t.txn_date for t in transactions)
@@ -519,7 +519,7 @@ def ingest_parsed(
             if split.overlaps_without_match:
                 statement.notices.append(
                     f"This file covers dates already in {account_labels(conn)[statement.account_id]}, "
-                    "but none of its payments match. If it is another account, "
+                    "but none of its transactions match. If it is another account, "
                     "move it with Move to account."
                 )
             insert_statement(conn, statement)
@@ -570,7 +570,7 @@ def ingest_pdf(
         parser = detect_parser(pdf_path, password=password)
         if parser is None:
             raise ValueError(
-                "This PDF has no table of payments that Finance Copilot can read. "
+                "This PDF has no table of transactions that Finance Copilot can read. "
                 "Kotak statements are supported, and other banks work when the "
                 "statement has a running-balance column."
             )

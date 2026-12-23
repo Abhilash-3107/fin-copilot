@@ -149,7 +149,7 @@ def add(group_id: str, body: MemberAdd, conn: sqlite3.Connection = Depends(get_d
     if other:
         raise HTTPException(
             status_code=409,
-            detail=f"That payment is already in {other['name']}. Remove it there first.",
+            detail=f"That transaction is already in {other['name']}. Remove it there first.",
         )
     add_member(conn, group_id, body.transaction_id, body.role, body.people or None, txn_type=body.txn_type)
     conn.commit()

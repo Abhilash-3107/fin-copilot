@@ -43,7 +43,7 @@ def pair(body: PairBody, conn: sqlite3.Connection = Depends(get_db)):
     the card was shown)."""
     ids = [body.transaction_id, body.with_transaction_id]
     if not all(_exists(conn, t) for t in ids):
-        raise HTTPException(status_code=404, detail="That payment is gone. Reload the list.")
+        raise HTTPException(status_code=404, detail="That transaction is gone. Reload the list.")
     with write_transaction(conn):
         # The check and the snapshot happen under the write lock, so a payment sorted or
         # paired by another request cannot slip between them and the write.
@@ -51,7 +51,7 @@ def pair(body: PairBody, conn: sqlite3.Connection = Depends(get_db)):
         if fit is None:
             raise HTTPException(
                 status_code=409,
-                detail="These two payments can't be paired any more. One may have been paired or sorted since.",
+                detail="These two transactions can't be paired any more. One may have been paired or categorised since.",
             )
         capture = UndoCapture(conn, ids)
         link_pair(conn, *fit)
@@ -67,11 +67,11 @@ def unpair_payment(body: UnpairBody, conn: sqlite3.Connection = Depends(get_db))
     again. `unpaired` is the two payments, `to_sort` the ones that went back to To sort,
     and `account_labels` says which account each of the two is in (for the toast)."""
     if not _exists(conn, body.transaction_id):
-        raise HTTPException(status_code=404, detail="That payment is gone. Reload the list.")
+        raise HTTPException(status_code=404, detail="That transaction is gone. Reload the list.")
     with write_transaction(conn):
         link = transfer_link(conn, body.transaction_id)
         if link is None:
-            raise HTTPException(status_code=409, detail="That payment is not paired.")
+            raise HTTPException(status_code=409, detail="That transaction is not paired.")
         ids = [link["txn_a"], link["txn_b"]]
         # Each side's link names the other's account, so the other's row says this one's.
         sides = with_transfer(conn, [{"id": t} for t in ids])

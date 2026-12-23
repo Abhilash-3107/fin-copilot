@@ -52,7 +52,7 @@ MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 # running into the trigger.
 OUTSIDE_CLOSED_MONTHS_SQL = "substr(t.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes)"
 
-CLOSED_PAYMENT_MESSAGE = "That payment is in a closed month. Reopen the month to change it."
+CLOSED_PAYMENT_MESSAGE = "That transaction is in a closed month. Reopen the month to change it."
 
 
 class MonthConflict(Exception):

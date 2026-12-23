@@ -56,7 +56,7 @@ _WIPE_ORDER = (
 )
 
 
-BUSY_SORTING = "Finance Copilot is busy sorting. Try again when it finishes."
+BUSY_SORTING = "Finance Copilot is busy categorising. Try again when it finishes."
 
 
 def _refuse_while_job_running(conn: sqlite3.Connection) -> None:

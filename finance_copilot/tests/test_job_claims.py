@@ -207,7 +207,7 @@ class TestStartup:
                 assert reap_interrupted_jobs(conn) == 1
         row = conn.execute("SELECT status, error, attempts FROM annotation_jobs WHERE id='sort'").fetchone()
         assert (row["status"], row["attempts"]) == ("failed", 2)
-        assert row["error"] == "Stopped: the app closed twice while sorting this statement. Use Sort again."
+        assert row["error"] == "Stopped: the app closed twice while categorising this statement. Use Categorise again."
         assert "requeued 0" in caplog.text and "failed 1" in caplog.text
 
     def test_a_failed_interrupted_sort_no_longer_blocks_delete_reset_or_restore(self, ledger):
@@ -251,7 +251,7 @@ class TestDeleteWhileSorting:
 
         resp = client.post("/api/data/delete-all")
         assert resp.status_code == 409
-        assert resp.json()["detail"] == "Finance Copilot is busy sorting. Try again when it finishes."
+        assert resp.json()["detail"] == "Finance Copilot is busy categorising. Try again when it finishes."
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
 
     def test_deleting_a_statement_is_refused_while_its_sort_runs(self, ledger):
@@ -261,7 +261,7 @@ class TestDeleteWhileSorting:
 
         resp = client.delete("/api/statements/s1")
         assert resp.status_code == 409
-        assert "sorting" in resp.json()["detail"].lower()
+        assert "categorising" in resp.json()["detail"].lower()
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
 
     def test_deleting_a_statement_removes_its_waiting_sort_and_keeps_the_others(self, ledger):
