@@ -32,7 +32,7 @@ const isChosen = (suggestion, chosen) =>
 export default function SortCard({
   item, form, setForm, tree, chosen, needsPick, dirty, picking, onPicking, onReset, saving, canUndo, devMode,
   groupSize, applyToGroup, onApplyToGroup,
-  onChoose, onCreateCategory, onConfirm, onSkip, onUndo,
+  onChoose, onCreateCategory, onConfirm, onAnswer, onSkip, onUndo,
   cardRef, typeaheadRef,
   position, onPrevious, onNext, progress = null,
   answered = null, canChange = false, changePending = false, reopens = 0, onChangeAnswer,
@@ -42,6 +42,10 @@ export default function SortCard({
   useEffect(() => { setShowTags(false) }, [item.transaction_id])
 
   const suggestions = item.suggestions ?? []
+  // With nothing to suggest, the field is the whole question: what is chosen there is the
+  // answer, unless tags are being edited, which go with it.
+  const unsuggested = needsPick && suggestions.length === 0
+  const answersAtOnce = unsuggested && !showTags
   const pickedFromList = suggestions.some(s => isChosen(s, chosen))
   // What the closed card shows: the suggestion that matches what would be saved.
   const shown = chosen && (suggestions.find(s => isChosen(s, chosen)) ?? chosen)
@@ -174,7 +178,8 @@ export default function SortCard({
                     tree={tree}
                     chosenCategory={form.category}
                     chosenSubcategory={form.subcategory}
-                    onPick={onChoose}
+                    label={unsuggested ? 'Choose a category' : 'Another category'}
+                    onPick={(option, event) => (answersAtOnce ? onAnswer(option) : onChoose(option, event))}
                     onCreate={onCreateCategory}
                     onDone={() => cardRef.current?.focus({ preventScroll: true })}
                     inputRef={typeaheadRef}
@@ -203,9 +208,7 @@ export default function SortCard({
           </div>
 
           <div className="mt-auto flex flex-wrap items-center gap-2 px-6 pb-6 pt-2 max-nav:px-4 max-nav:pb-4">
-            {needsPick ? (
-              <Button aria-disabled="true">Pick a category</Button>
-            ) : (
+            {!needsPick && (
               <Button variant="primary" onClick={onConfirm} loading={saving}>{saving ? 'Saving…' : action}</Button>
             )}
             {!picking && <Button onClick={() => onPicking(true)}>Change</Button>}

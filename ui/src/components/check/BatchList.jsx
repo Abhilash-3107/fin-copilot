@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import Amount from '../Amount.jsx'
 import CategoryIcon from '../CategoryIcon.jsx'
@@ -7,28 +7,54 @@ import { count } from '../../lib/plural.js'
 
 const SHOWN = 8
 
-// One payee: who, how much and why, the guess, and the answer.
+// The category a row agrees to. The subcategory is there only when the whole of it fits on
+// the line; half a name says nothing.
+function RowCategory({ category, subcategory }) {
+  const line = useRef(null)
+  const [fits, setFits] = useState(true)
+  useLayoutEffect(() => {
+    const el = line.current
+    if (!el) return undefined
+    const measure = () => {
+      const full = el.querySelector('[data-full]')
+      setFits(!full || full.offsetWidth <= el.clientWidth)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [category, subcategory])
+  return (
+    <span ref={line} className="relative min-w-0 flex-1 overflow-hidden whitespace-nowrap xl:text-right">
+      {subcategory && <span data-full aria-hidden="true" className="invisible absolute left-0 top-0">{category} › {subcategory}?</span>}
+      <span className="block truncate">{subcategory && fits ? `${category} › ${subcategory}?` : `${category}?`}</span>
+    </span>
+  )
+}
+
+// One payee: who, how much and why, the guess, and the answer. Two lines where there is room.
 function Row({ group, busy, disabled, onAgree, onOpen }) {
   const [first] = group.items
-  const what = group.category && (first.subcategory ? `${group.category} › ${first.subcategory}` : group.category)
   return (
     <li
       aria-label={group.name}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 xl:grid-cols-[minmax(0,1fr)_14rem_auto] xl:py-2"
+      data-check-row={group.key}
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 xl:grid-cols-[minmax(0,1fr)_14rem_auto] xl:py-1"
     >
       <div className="min-w-0">
         <p className="break-words text-ink">{group.name}</p>
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted xl:truncate">
           {group.items.length > 1
             ? <>{count(group.items.length, 'transaction')}, <Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} /></>
             : <><Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} />, {dayjs(first.txn_date).format('D MMM')}</>}
           {group.reason && `. ${group.reason}`}
         </p>
       </div>
-      <p className="flex min-w-0 items-center gap-2 font-medium text-accent max-xl:order-last xl:justify-end">
-        {what
-          ? <><CategoryIcon category={group.category} size={18} /><span className="min-w-0">{what}?</span></>
-          : <span className="text-muted">No category</span>}
+      <p className="flex min-w-0 items-center gap-2 font-medium text-accent max-xl:order-last">
+        {group.category
+          ? <><CategoryIcon category={group.category} size={18} /><RowCategory category={group.category} subcategory={first.subcategory} /></>
+          : <span className="flex-1 text-muted xl:text-right">No category</span>}
       </p>
       <div className="flex shrink-0 items-center gap-1">
         {group.canAgree && <Button onClick={() => onAgree(group)} loading={busy} disabled={disabled}>Yes</Button>}

@@ -20,11 +20,15 @@ function fairlySure(item) {
     && !(item.suggestions ?? []).some(s => s.pair_with)
 }
 
+// Lines the server gives that say nothing about this payee. A reason is shown on the list
+// only when it tells the person something: their own earlier answer, a rule, a known company.
+const SAYS_NOTHING = new Set(['Best match for this kind of payment', 'A weak guess', 'Similar to past payments', 'Current label'])
+
 function reasonOf(item) {
-  if (!isRealCategory(item.category)) return 'No guess yet'
+  if (!isRealCategory(item.category)) return null
   if ((item.suggestions ?? []).some(s => s.pair_with)) return 'Could be a transfer between your own accounts'
   const guess = (item.suggestions ?? []).find(s => s.category === item.category)
-  return guess?.why ?? guess?.reason ?? null
+  return guess?.why ?? (SAYS_NOTHING.has(guess?.reason) ? null : guess?.reason ?? null)
 }
 
 export function checkGroups(queue) {
