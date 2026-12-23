@@ -11,50 +11,58 @@ const SHOWN = 8
 // the line; half a name says nothing.
 function RowCategory({ category, subcategory }) {
   const line = useRef(null)
+  const full = useRef(null)
   const [fits, setFits] = useState(true)
   useLayoutEffect(() => {
     const el = line.current
     if (!el) return undefined
-    const measure = () => {
-      const full = el.querySelector('[data-full]')
-      setFits(!full || full.offsetWidth <= el.clientWidth)
-    }
+    const measure = () => setFits(!full.current || full.current.offsetWidth <= el.clientWidth)
     measure()
     if (typeof ResizeObserver === 'undefined') return undefined
     const watch = new ResizeObserver(measure)
     watch.observe(el)
     return () => watch.disconnect()
   }, [category, subcategory])
+  const mark = text => (
+    <>
+      <CategoryIcon category={category} size={18} />
+      <span className="truncate">{text}</span>
+    </>
+  )
   return (
-    <span ref={line} className="relative min-w-0 flex-1 overflow-hidden whitespace-nowrap xl:text-right">
-      {subcategory && <span data-full aria-hidden="true" className="invisible absolute left-0 top-0">{category} › {subcategory}?</span>}
-      <span className="block truncate">{subcategory && fits ? `${category} › ${subcategory}?` : `${category}?`}</span>
+    <span ref={line} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap md:justify-end">
+      {subcategory && (
+        <span ref={full} aria-hidden="true" className="invisible absolute left-0 top-0 flex gap-2">{mark(`${category} › ${subcategory}?`)}</span>
+      )}
+      {mark(subcategory && fits ? `${category} › ${subcategory}?` : `${category}?`)}
     </span>
   )
 }
 
-// One payee: who, how much and why, the guess, and the answer. Two lines where there is room.
+// One payee: who, how much and why, the guess, and the answer. Two lines where there is room;
+// on a phone the name has the width, and the guess stands with the answer under it (above it
+// on the narrowest, where the two do not fit side by side).
 function Row({ group, busy, disabled, onAgree, onOpen }) {
   const [first] = group.items
   return (
     <li
       aria-label={group.name}
       data-check-row={group.key}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 xl:grid-cols-[minmax(0,1fr)_14rem_auto] xl:py-1"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_auto] xl:grid-cols-[minmax(0,1fr)_minmax(0,11.5rem)_auto] xl:py-1"
     >
-      <div className="min-w-0">
+      <div className="min-w-0 max-sm:col-span-2">
         <p className="break-words text-ink">{group.name}</p>
-        <p className="text-sm text-muted xl:truncate">
+        <p className="text-sm text-muted xl:truncate" title={group.reason ?? undefined}>
           {group.items.length > 1
             ? <>{count(group.items.length, 'transaction')}, <Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} /></>
             : <><Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} />, {dayjs(first.txn_date).format('D MMM')}</>}
           {group.reason && `. ${group.reason}`}
         </p>
       </div>
-      <p className="flex min-w-0 items-center gap-2 font-medium text-accent max-xl:order-last">
+      <p className="flex min-w-0 items-center font-medium text-accent max-[359px]:col-span-2 sm:max-md:order-last">
         {group.category
-          ? <><CategoryIcon category={group.category} size={18} /><RowCategory category={group.category} subcategory={first.subcategory} /></>
-          : <span className="flex-1 text-muted xl:text-right">No category</span>}
+          ? <RowCategory category={group.category} subcategory={first.subcategory} />
+          : <span className="flex-1 text-muted md:text-right">No category</span>}
       </p>
       <div className="flex shrink-0 items-center gap-1">
         {group.canAgree && <Button onClick={() => onAgree(group)} loading={busy} disabled={disabled}>Yes</Button>}

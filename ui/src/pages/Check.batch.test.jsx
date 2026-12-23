@@ -19,7 +19,7 @@ const card = (payee, extra = {}) => {
     annotation_id: `a-${id}`, transaction_id: id, txn_date: '2026-10-03', amount: 100, debit_credit: 'debit',
     raw_description: `UPI/${payee}`, payee, category: 'Food', subcategory: null, tags: [], confidence: 0.7,
     group_key: `${payee}|debit`, payee_kind: 'business',
-    suggestions: [{ category: 'Food', subcategory: null, reason: 'Known food company' }], ...extra,
+    suggestions: [{ category: 'Food', subcategory: null, reason: 'Matches one of the built-in payee patterns.' }], ...extra,
   }
 }
 // Six waiting, four payees: two fairly sure groups of two and one, a weak guess, a person, a bare one.
@@ -60,7 +60,7 @@ describe('Check with more than five waiting', () => {
   it('groups by payee, with the number, the total and the reason', async () => {
     await renderCheck()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('6 transactions to check')
-    expect(row('BAKERY')).toHaveTextContent('2 transactions, ₹140.00. Known food company')
+    expect(row('BAKERY')).toHaveTextContent('2 transactions, ₹140.00. Matches one of the built-in payee patterns.')
     expect(row('BAKERY')).toHaveTextContent('Food?')
     expect(screen.queryByRole('group', { name: /Payment to/ })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Finish later' })).toHaveAttribute('href', '/month')
