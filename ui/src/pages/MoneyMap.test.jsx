@@ -116,6 +116,11 @@ beforeEach(() => {
 })
 
 describe('Money Map with trends', () => {
+  it('gives the title the focus when a month is opened from the year page', async () => {
+    renderPage({ pathname: '/money-map/2026-10', state: { focusTitle: true } })
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+
   it('has one quiet link to the year page', async () => {
     renderPage()
     expect(await screen.findByRole('link', { name: 'Year' })).toHaveAttribute('href', '/money-map/year')

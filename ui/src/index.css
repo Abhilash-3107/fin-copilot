@@ -321,15 +321,17 @@ html, body {
     --accent-faded: gray; --positive: black; --negative: black; --warning: black;
     max-width: none; padding: 0; color: black; background: white; font-size: 11pt;
   }
-  /* The year page prints its chart and bars. A hidden amount prints as dots: the blur of the
-     screen would leave the figure in the file. */
+  /* A hidden amount (Amount.jsx) prints as dots: the blur of the screen prints as a picture
+     in which the digits can be made out. */
+  [data-masked] > [data-privacy-mask] { display: none; }
+  [data-masked]::after { content: "\2022\2022\2022\2022"; }
+  /* The year page prints its chart and bars. */
   .year-sheet {
     --grid: lightgray; --axis: dimgray;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
-  .year-sheet [data-privacy-mask] { display: none; }
-  .year-sheet :has(> [data-privacy-mask])::after { content: "\2022\2022\2022\2022"; }
   /* Rows close up: a row on paper is not a button. */
   .year-sheet td, .year-sheet th { padding-block: 0.15rem; }
+  .year-sheet tr, .year-sheet [data-row], .year-sheet li > a { break-inside: avoid; }
   .year-sheet [data-row] > div, .year-sheet li > a { min-height: 0; padding-block: 0.2rem; }
 }

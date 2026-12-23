@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { CalendarDays } from 'lucide-react'
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
@@ -14,6 +14,7 @@ import { categoryLabel, monthValue, monthWords, spanWords } from '../components/
 import { Button, InlineError, Page, PageHeader, Section, Skeleton } from '../components/ui'
 import { cx } from '../components/ui/cx.js'
 import { MONTH_PATTERN } from '../lib/months.js'
+import { focusTitle } from '../lib/focusTitle.js'
 import { joinWords } from '../lib/plural.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 
@@ -49,6 +50,9 @@ function show(el, part) {
 // /money-map/2026-11?open=categories for a month with "Where it went" open.
 export default function MoneyMap() {
   const navigate = useNavigate()
+  // A month opened from the year page starts at the title.
+  const { state: from } = useLocation()
+  useEffect(() => { if (from?.focusTitle) focusTitle() }, [from])
   const { month: urlMonth } = useParams()
   const [params] = useSearchParams()
   const { month: periodMonth, setMonth, months: ledgerMonths } = usePeriod()
