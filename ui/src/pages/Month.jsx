@@ -91,6 +91,9 @@ export default function Month() {
     navigate(location.pathname, { replace: true, state: Object.keys(rest).length ? rest : null })
   }, [location.state, location.pathname, navigate])
 
+  // It is where the keyboard lands: the page it was on, and its button, are gone.
+  const focusSaid = useCallback(note => note?.focus({ preventScroll: true }), [])
+
   // Files still being added, and categorising at work: the figures are read again as they
   // move.
   const queue = useAddQueue()
@@ -260,6 +263,7 @@ export default function Month() {
           {checked ? (
             <Note
               role="status"
+              focusRef={focusSaid}
               quiet={Boolean(due)}
               title={checked.count === 1 ? '1 transaction checked' : `All ${checked.count} transactions checked`}
               sub={checked.refused ?? (checked.newRules > 0

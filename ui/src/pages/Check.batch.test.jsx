@@ -159,6 +159,21 @@ describe('Check with more than five waiting', () => {
     expect(screen.queryByRole('group', { name: /Payment to/ })).not.toBeInTheDocument()
   })
 
+  it.each([['shown', 0], ['beyond the first eight', 9]])('puts the keyboard on the payee an undo brought back, %s', async (_name, before) => {
+    const earlier = Array.from({ length: before }, (_, i) => card(`SHOP${i}`, { category: null, suggestions: [] }))
+    const back = card('ZEBRA', { category: null, suggestions: [] })
+    queue = [...earlier, ...sixAndMore()]
+    queue.splice(before, 0, back)
+    const all = queue
+    await renderCheck()
+    queue = all.filter(it => it !== back)
+    if (before) fireEvent.click(screen.getByRole('button', { name: /^Show \d+ more/ }))
+    await act(async () => { fireEvent.keyDown(within(row('ZEBRA')).getByRole('button', { name: 'Choose' }), { key: 's' }) })
+    queue = all
+    await act(async () => { fireEvent.keyDown(window, { key: 'z' }) })
+    await waitFor(() => expect(within(row('ZEBRA')).getByRole('button', { name: 'Choose' })).toHaveFocus())
+  })
+
   it('leaves the answer keys alone while the list is showing', async () => {
     await renderCheck()
     fireEvent.keyDown(window, { key: 'Enter' })
