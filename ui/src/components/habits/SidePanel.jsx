@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import Amount, { Percent } from '../Amount.jsx'
@@ -9,9 +8,11 @@ import { cx } from '../ui/cx.js'
 import { txnFilterPath } from '../../lib/txnLink.js'
 import { comparisonLabel } from '../../lib/period.js'
 import { count } from '../../lib/plural.js'
-import { monthName, nb } from '../../lib/months.js'
+import { nb } from '../../lib/months.js'
 import { ALL_TIME } from '../../contexts/PeriodContext.jsx'
-import { categoryLabel, monthWords, stillRunning } from './words.js'
+import Disclosure from './Disclosure.jsx'
+import Opens from './Opens.jsx'
+import { categoryLabel, changeKind, earlierWords, monthWords, recentWords, rowLabel, spanWords, stillRunning } from './words.js'
 
 const LINK = 'flex min-h-11 items-center justify-between gap-4 border-t border-rule py-2 transition-colors duration-base hover:bg-hover'
 const Money = ({ value, className }) => <Amount value={value} decimals={0} className={className} />
@@ -29,58 +30,62 @@ function Big({ children }) {
   return <p className="text-[2rem] leading-tight tracking-[-0.02em] text-ink">{children}</p>
 }
 
-// A part of the month that is there when asked for.
-function More({ title, children }) {
-  const [open, setOpen] = useState(false)
+// What was not spent, or, where more went out than came in, that said in words: never a
+// figure below nothing.
+function Shortfall({ moneyIn, moneyOut }) {
+  if (moneyIn >= moneyOut) return null
   return (
-    <details className="border-t border-rule" onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary className="flex min-h-11 cursor-pointer items-center text-ink">{title}</summary>
-      <div className="pb-4">{typeof children === 'function' ? children(open) : children}</div>
-    </details>
+    <p className="py-1.5 text-muted">
+      {moneyIn > 0 ? <><Money value={moneyOut - moneyIn} /> more went out than came in.</> : 'No money came in.'}
+    </p>
   )
 }
 
 export function AveragePanel({ average, complete }) {
   const share = average?.not_spent_share
   return (
-    <Section title="An average month" className="flex h-full flex-col">
+    <Section title="An average month">
       {!average ? (
-        <p className="text-muted">No whole month in this stretch yet, so there is nothing to average.</p>
+        <p className="text-muted">Fewer than two whole months here, so there is no average yet.</p>
       ) : (
         <>
-          <p className="-mt-2 mb-2 text-sm text-muted">Over {count(complete, 'whole month')}</p>
+          <p className="-mt-2 mb-2 text-sm text-muted">Over {count(complete.length, 'whole month')}, {spanWords(complete)}</p>
           <dl>
             <Pair label="Came in"><Money value={average.money_in} /></Pair>
             <Pair label="Spent"><Money value={average.money_out} /></Pair>
-            <Pair label="Not spent"><Money value={average.not_spent} /></Pair>
+            {average.not_spent >= 0 && <Pair label="Not spent"><Money value={average.not_spent} /></Pair>}
           </dl>
+          <Shortfall moneyIn={average.money_in} moneyOut={average.money_out} />
           {share != null && share >= 0 && (
             <div className="mb-6 mt-6">
               <Big><Percent value={share} /></Big>
               <p className="mt-2 text-muted">of what came in was not spent. That includes what you invested or saved.</p>
             </div>
           )}
-          {share != null && share < 0 && <p className="mb-6 mt-6 text-muted">More went out than came in, on average.</p>}
         </>
       )}
-      <p className="mt-auto text-sm text-muted">Choose a month or a category to look closer.</p>
+      <p className="mt-4 text-sm text-muted">Choose a month or a category to look closer.</p>
     </Section>
   )
 }
 
 const Close = ({ onClose }) => <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
 
-// The difference in words. A month within a fiftieth of the average is an ordinary one: no
-// amount of money is written here, so it holds in any currency.
+// A month within a fiftieth of the average is an ordinary one: no amount of money is written
+// here, so it holds in any currency.
+const ordinary = entry => Math.abs(entry.difference) * 50 <= entry.average
+
+// The difference in words.
 function Compared({ month, entry, average }) {
   if (month.status === 'partial') {
     return <p className="text-muted">{stillRunning(month.month) ? 'The month is not over, so it is not compared yet.' : 'Statements cover only part of the month, so it is not compared.'}</p>
   }
-  if (!entry || !average) return null
-  if (Math.abs(entry.difference) * 50 <= average.money_out) return <p className="text-muted">A normal month for you.</p>
+  if (!entry) return null
+  if (ordinary(entry)) return <p className="text-muted">A normal month for you.</p>
   return (
     <p className="text-muted">
-      <Money value={Math.abs(entry.difference)} /> {entry.difference > 0 ? 'more' : 'less'} than your average month.
+      <Money value={Math.abs(entry.difference)} /> {entry.difference > 0 ? 'more' : 'less'} than{' '}
+      {entry.average === average?.money_out ? 'your average month.' : 'an average month with the same accounts.'}
     </p>
   )
 }
@@ -94,15 +99,15 @@ function Different({ rows, onCategory }) {
         {rows.map(r => {
           const inside = (
             <>
-              <span className="min-w-0 truncate text-left">{categoryLabel(r.label)}</span>
+              <span className="min-w-0 flex-1 break-words text-left">{rowLabel(r)}</span>
               <span className="whitespace-nowrap">{r.difference > 0 ? '+' : '−'}<Money value={Math.abs(r.difference)} /></span>
             </>
           )
           return (
             <li key={r.key}>
               {r.kind === 'category' || r.key === 'transfers' || r.key === 'other'
-                ? <button type="button" className={cx(LINK, 'w-full cursor-pointer text-ink')} onClick={() => onCategory(r.key)}>{inside}</button>
-                : <div className={cx(LINK, 'text-muted hover:bg-transparent')}>{inside}</div>}
+                ? <button type="button" className={cx(LINK, 'w-full cursor-pointer text-ink')} onClick={() => onCategory(r.key)}>{inside}<Opens /></button>
+                : <div className={cx(LINK, 'pr-8 text-muted hover:bg-transparent')}>{inside}</div>}
             </li>
           )
         })}
@@ -111,7 +116,7 @@ function Different({ rows, onCategory }) {
   )
 }
 
-const ROW = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-rule py-2'
+const ROW = 'grid min-h-11 grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-x-3 gap-y-1 border-t border-rule py-2'
 
 // Every category (net of refunds and paybacks), then the rows that reconcile to what was
 // spent, then what was spent itself.
@@ -122,8 +127,9 @@ function WhereItWent({ categories, breakdown, month, account }) {
       {categories.map(c => (
         <li key={c.category}>
           <Link to={txnFilterPath({ category: c.category, month, account })} className={cx(ROW, 'hover:bg-hover')} data-row="category">
-            <span className="truncate text-ink">{categoryLabel(c.category)}</span>
+            <span className="break-words text-ink">{categoryLabel(c.category)}</span>
             <Money value={c.net} className="text-right text-ink" />
+            <Opens />
             <span aria-hidden="true" className="col-span-2 h-1 overflow-hidden rounded-full">
               <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.min(100, (Math.max(c.net, 0) / max) * 100)}%` }} />
             </span>
@@ -133,14 +139,14 @@ function WhereItWent({ categories, breakdown, month, account }) {
       {breakdown.extras.map(e => {
         const inside = (
           <>
-            <span className="min-w-0">{e.label}{e.count != null && <span className="text-sm"> × {e.count}</span>}</span>
+            <span className="min-w-0 break-words">{categories.length ? e.label : rowLabel(e)}{e.count != null && <span className="text-sm"> × {e.count}</span>}</span>
             <Money value={e.total} className="text-right" />
           </>
         )
         return (
           <li key={e.key}>
             {e.key === 'transfers'
-              ? <Link to={txnFilterPath({ category: 'Transfers', month, account })} className={cx(ROW, 'text-muted hover:bg-hover')} data-row="extra">{inside}</Link>
+              ? <Link to={txnFilterPath({ category: 'Transfers', month, account })} className={cx(ROW, 'text-muted hover:bg-hover')} data-row="extra">{inside}<Opens /></Link>
               : <div className={cx(ROW, 'text-muted')} data-row="extra">{inside}</div>}
           </li>
         )
@@ -149,6 +155,7 @@ function WhereItWent({ categories, breakdown, month, account }) {
         <div className={cx(ROW, 'font-medium text-ink')} data-row="total">
           <span>Spent</span>
           <Money value={breakdown.total} className="text-right" />
+          <span />
         </div>
       </li>
     </ul>
@@ -162,11 +169,12 @@ function Payees({ payees, month, account }) {
       {payees.map(p => (
         <li key={p.keys.join('|') || p.name}>
           <Link to={txnFilterPath({ payeeKeys: p.keys, month, account })} state={{ payeeName: p.name }} className={LINK} data-row="payee">
-            <span className="min-w-0">
+            <span className="min-w-0 flex-1">
               <span className="block truncate text-ink">{p.name}</span>
               <span className="block text-sm text-muted">{count(p.count, 'payment')}</span>
             </span>
             <Money value={p.total} className="text-ink" />
+            <Opens />
           </Link>
         </li>
       ))}
@@ -205,11 +213,12 @@ function Repeating({ figures, month, account }) {
         {rows.map(r => (
           <li key={r.name}>
             <Link to={txnFilterPath({ payeeKeys: r.keys, month, account })} state={{ payeeName: r.name }} className={LINK} data-row="commitment">
-              <span className="min-w-0">
+              <span className="min-w-0 flex-1">
                 <span className="block truncate text-ink">{r.name}</span>
                 <span className="block text-sm text-muted">{commitmentStatus(r, { over, month }).text}</span>
               </span>
               <Money value={r.amount} className="text-ink" />
+              <Opens />
             </Link>
           </li>
         ))}
@@ -218,15 +227,18 @@ function Repeating({ figures, month, account }) {
   )
 }
 
-export function MonthPanel({ month, entry, average, latest, detail, account, onClose, onCategory, onRetry }) {
+export function MonthPanel({ month, entry, average, months, detail, account, accountName, showCategories, onClose, onCategory, onRetry }) {
   const chosen = month.month
-  const name = monthName(chosen)
+  const name = monthWords(chosen)
   const { data, error } = detail
   const figures = data?.figures
   // The server answers with its latest month when the one asked for has no payments.
   const empty = data && figures?.month !== chosen
+  const outside = months.length > 0 && !months.some(m => m.month === chosen)
   return (
-    <Section title={monthWords(chosen, latest)} actions={<Close onClose={onClose} />} className="h-full">
+    <Section title={name} actions={<Close onClose={onClose} />}>
+      {accountName && <p className="-mt-2 mb-2 break-words text-sm text-muted">{accountName} only</p>}
+      {outside && <p className="mb-2 text-muted">{name} is outside the period shown, {spanWords(months)}.</p>}
       {error ? (
         <InlineError what={`${name}'s figures`} error={error} onRetry={onRetry} />
       ) : !data ? (
@@ -237,22 +249,25 @@ export function MonthPanel({ month, entry, average, latest, detail, account, onC
         <>
           <Big><Money value={figures.verdict.money_out} /></Big>
           <p className="mb-1 text-sm text-muted">spent{stillRunning(chosen) ? ' so far' : ''}{data.closed ? ', month closed' : ''}</p>
-          <Compared month={month} entry={entry} average={average} />
-          <Different rows={entry?.rows ?? []} onCategory={onCategory} />
+          {!outside && <Compared month={month} entry={entry} average={average} />}
+          {entry && !ordinary(entry) && <Different rows={entry.rows} onCategory={onCategory} />}
           <dl className="mt-4 border-t border-rule pt-2">
             <Pair label="Came in"><Money value={figures.verdict.money_in} /></Pair>
-            <Pair label="Not spent"><Money value={figures.verdict.money_in - figures.verdict.money_out} /></Pair>
+            {figures.verdict.money_in >= figures.verdict.money_out && (
+              <Pair label="Not spent"><Money value={figures.verdict.money_in - figures.verdict.money_out} /></Pair>
+            )}
             {figures.verdict.invested > 0 && <Pair label="Of that, invested"><Money value={figures.verdict.invested} /></Pair>}
           </dl>
+          <Shortfall moneyIn={figures.verdict.money_in} moneyOut={figures.verdict.money_out} />
           <div className="mt-3">
-            <More title="Where it went">
+            <Disclosure title="Where it went" initiallyOpen={showCategories} data-part="categories">
               <WhereItWent categories={figures.categories} breakdown={figures.breakdown} month={chosen} account={account} />
-            </More>
-            <More title="Top payees">
+            </Disclosure>
+            <Disclosure title="Top payees">
               <Payees payees={figures.merchants ?? []} month={chosen} account={account} />
-            </More>
+            </Disclosure>
             {figures.pace && (
-              <More title="Day by day">
+              <Disclosure title="Day by day">
                 {open => (
                   <>
                     {figures.pace.previous && figures.pace.through >= 1 && (
@@ -261,14 +276,14 @@ export function MonthPanel({ month, entry, average, latest, detail, account, onC
                     {open && <PaceChart pace={figures.pace} month={chosen} previousMonth={figures.prev_month} className="h-56" />}
                   </>
                 )}
-              </More>
+              </Disclosure>
             )}
-            <More title="Repeating payments">
+            <Disclosure title="Repeating payments">
               <Repeating figures={figures} month={chosen} account={account} />
-            </More>
+            </Disclosure>
           </div>
           <div className="flex flex-wrap gap-2 border-t border-rule pt-4">
-            <Button as={Link} to={`/month/${chosen}`}>See {name}</Button>
+            <Button as={Link} to={`/month/${chosen}`}>See {name}{account ? ', all accounts' : ''}</Button>
             <Button as={Link} variant="ghost" to={txnFilterPath({ month: chosen, account })}>See transactions</Button>
           </div>
         </>
@@ -277,40 +292,63 @@ export function MonthPanel({ month, entry, average, latest, detail, account, onC
   )
 }
 
-export function CategoryPanel({ category, older, account, windowWords, onClose }) {
-  const name = categoryLabel(category.label)
-  const lately = category.moved && category.change
+// What changed, said only as far as it holds.
+function Lately({ category, compared }) {
+  const kind = changeKind(category)
+  if (kind === 'varies') {
+    const { month, total } = category.stood_out
+    return (
+      <p className="mt-4 text-ink">
+        This varies from month to month. {category.change > 0 ? 'Highest' : 'Lowest'} in {monthWords(month)}, <Money value={total} />.
+      </p>
+    )
+  }
+  if (kind !== 'changed' || !compared) return null
+  const more = category.change > 0 ? 'more' : 'less'
+  if (compared.recent.length === 1) {
+    return (
+      <p className="mt-4 text-ink">
+        <Money value={Math.abs(category.change)} /> {more} in {recentWords(compared)} than in an average month of {earlierWords(compared)}.
+      </p>
+    )
+  }
   // Ten times a whole amount: "about", and no more precise than that.
-  const yearly = lately > 0 ? Math.round((category.change * 12) / 10) * 10 : null
+  const yearly = category.sustained && category.change > 0 ? Math.round((category.change * 12) / 10) * 10 : 0
+  return (
+    <p className="mt-4 text-ink">
+      <Money value={Math.abs(category.change)} /> {more} a month in {recentWords(compared)} than before.
+      {yearly > 0 && <> Going back would free up about <Money value={yearly} /> a year.</>}
+    </p>
+  )
+}
+
+export function CategoryPanel({ category, compared, older, account, windowWords, onClose }) {
+  const name = categoryLabel(category.label)
   const list = category.key === 'transfers' ? 'Transfers' : category.kind === 'category' ? category.key : null
   return (
-    <Section title={name} actions={<Close onClose={onClose} />} className="h-full">
+    <Section title={name} actions={<Close onClose={onClose} />}>
       {category.average != null && (
         <>
           <Big><Money value={category.average} /></Big>
           <p className="text-muted">in an average month</p>
         </>
       )}
-      {lately ? (
-        <p className="mt-4 text-ink">
-          <Money value={Math.abs(category.change)} /> {category.change > 0 ? 'more' : 'less'} a month lately than before.
-          {yearly > 0 && <> Going back would free up about <Money value={yearly} /> a year.</>}
-        </p>
-      ) : null}
+      <Lately category={category} compared={compared} />
       {category.payees.length > 0 && (
         <>
-          <h3 className="mb-1 mt-5 font-medium text-ink">Who you paid in {windowWords}</h3>
+          <h3 className="mb-1 mt-5 font-medium text-ink">Who you paid, {windowWords}</h3>
           <ul>
             {category.payees.map(p => (
               <li key={p.keys.join('|') || p.label}>
                 <Link to={txnFilterPath({ payeeKeys: p.keys, month: ALL_TIME, account })} state={{ payeeName: p.label }} className={LINK}>
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate text-ink">{p.label}</span>
                     <span className="block text-sm text-muted">
                       {p.count === 1 ? 'Once' : <>{p.count} times, about <Money value={p.total / p.count} /> each</>}
                     </span>
                   </span>
                   <Money value={p.total} className="text-ink" />
+                  <Opens />
                 </Link>
               </li>
             ))}
@@ -319,8 +357,8 @@ export function CategoryPanel({ category, older, account, windowWords, onClose }
         </>
       )}
       {list && (
-        <Button as={Link} className="mt-4 max-w-full" to={txnFilterPath({ category: list, month: ALL_TIME, account })}>
-          <span className="truncate">See all {name} transactions</span>
+        <Button as={Link} className="mt-4 h-auto max-w-full whitespace-normal py-2" to={txnFilterPath({ category: list, month: ALL_TIME, account })}>
+          See all {name} transactions
         </Button>
       )}
     </Section>

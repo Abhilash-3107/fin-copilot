@@ -1,12 +1,43 @@
 import dayjs from 'dayjs'
 import { categoryLabel } from '../month/parts.jsx'
 import { monthName, monthTitle } from '../../lib/months.js'
+import { joinWords } from '../../lib/plural.js'
 
 export { categoryLabel }
 
-// "October", or "October 2025" when the year is not the one the page is mostly about.
-export function monthWords(month, latest) {
-  return !latest || month.slice(0, 4) === latest.slice(0, 4) ? monthName(month) : monthTitle(month)
+// A month's refunds line, named where there are no category rows above it to speak of.
+export const rowLabel = row => (row.key === 'paid_back' ? 'Refunds and paybacks' : categoryLabel(row.label))
+
+// "October", or "October 2025" when that is not this year.
+export function monthWords(month) {
+  return month.slice(0, 4) === dayjs().format('YYYY') ? monthName(month) : monthTitle(month)
+}
+
+// The months a figure covers: "July to October".
+export function spanWords(months) {
+  const [first, last] = [months[0]?.month, months.at(-1)?.month]
+  if (!first) return ''
+  return first === last ? monthWords(first) : `${monthWords(first)} to ${monthWords(last)}`
+}
+
+const asSpan = list => spanWords(list.map(month => ({ month })))
+
+// What a change is measured over and against: `compared` is {recent, earlier} month keys.
+export const recentWords = compared => asSpan(compared.recent)
+export const earlierWords = compared => joinWords(compared.earlier.map(monthWords))
+
+export function comparedWords(compared) {
+  return compared.recent.length === 1
+    ? `${recentWords(compared)} against the average of ${earlierWords(compared)}`
+    : `${recentWords(compared)} against the months before`
+}
+
+// What may be said of a category's change: nothing, that it is about the same, that it
+// moves about from month to month, or by how much it changed.
+export function changeKind(category) {
+  if (category.moved == null) return null
+  if (!category.moved) return 'same'
+  return category.sustained === false ? 'varies' : 'changed'
 }
 
 // Whether a month is still running (or yet to come), by the person's own clock.
