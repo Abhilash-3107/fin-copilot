@@ -20,6 +20,7 @@ import { formatStoredTime, statementSpan } from '../lib/dates.js'
 import { annotationSummary, summaryDuration } from '../lib/annotationSummary.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
+import { deleteDescription } from '../lib/statementDelete.js'
 
 // A link inside a sentence: underlined, so it does not lean on colour to be found.
 const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
@@ -59,18 +60,6 @@ function CoverageBadge({ done, total }) {
 
 // A dialog's text is built while it is closed, when there is no statement yet.
 const spanOf = s => (s ? statementSpan(s) : '')
-
-// What deleting a statement says. Payments that another statement also covered
-// were skipped when that one was added (or moved in), so they go for good: one
-// plain sentence.
-function deleteDescription(statement) {
-  if (!statement) return ''
-  const shared = statement.shared_with_others ?? 0
-  const sentence = shared > 0
-    ? ` ${shared} of its payments ${shared === 1 ? 'is' : 'are'} also in another statement, which did not add ${shared === 1 ? 'it' : 'them'} again, so deleting this removes ${shared === 1 ? 'it' : 'them'} from your ledger.`
-    : ''
-  return `This will permanently remove "${statement.account_label} - ${statementSpan(statement)}" and all its payments.${sentence} This can't be undone.`
-}
 
 // "A new account" as a place to move a statement to: for one that ingest put in
 // the wrong account (a second account that printed no number joins the bank's

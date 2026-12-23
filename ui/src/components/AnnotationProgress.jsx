@@ -8,7 +8,7 @@ import { Sparkles, ArrowRight } from 'lucide-react'
 // model download blocks sorting on this computer, so it shows here too: its
 // numbers are bytes. A kind this list has not met still gets a plain card.
 const KINDS = {
-  annotate: { title: 'Sorting your payments', to: '/transactions' },
+  annotate: { title: 'Categorising your transactions', to: '/transactions' },
   reembed: { title: 'Updating matching', to: '/settings/model' },
   model_download: { title: 'Downloading the AI model', to: '/settings/model', bytes: true },
 }
@@ -21,9 +21,24 @@ function gigabytesOrMegabytes(n) {
 // Floating realtime progress card for a running background job.
 // `job` is the polled annotation_jobs row ({status, processed, total, kind}) or
 // null. Renders nothing when there is no active job.
-export default function AnnotationProgress({ job }) {
+export default function AnnotationProgress({ job: running, files = [] }) {
+  // Files of a drop still to be sent, and ones that are waiting on the person.
+  const toCome = files.filter(f => f.status === 'ready' || f.status === 'uploading').length
+  const needYou = files.filter(f => f.status === 'needs' || (f.status === 'failed' && !f.seen)).length
+  if (!running && !toCome && needYou) {
+    return createPortal(
+      <Link to="/add" className="fixed bottom-5 right-4 max-nav:bottom-20 z-dropdown block w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-warning bg-surface px-4 py-3.5 text-ink shadow-popover">
+        {needYou === 1 ? '1 file needs you' : `${needYou} files need you`}
+        <span className="block text-sm text-muted">Open to see why.</span>
+      </Link>,
+      document.body,
+    )
+  }
+  const job = running ?? (toCome ? { kind: 'annotate', status: 'queued' } : null)
   if (!job) return null
-  const { title, to, bytes } = KINDS[job.kind] ?? UNKNOWN_KIND
+  const kind = KINDS[job.kind] ?? UNKNOWN_KIND
+  const { title, bytes } = kind
+  const to = toCome || needYou ? '/add' : kind.to
 
   const total = job.total ?? 0
   const processed = job.processed ?? 0
@@ -65,7 +80,7 @@ export default function AnnotationProgress({ job }) {
         )}
       </div>
 
-      <div className="num mt-2 flex justify-between text-xs text-muted">
+      <div className="num mt-2 flex justify-between text-sm text-muted">
         <span>
           {indeterminate
             ? 'Getting started…'
@@ -75,6 +90,8 @@ export default function AnnotationProgress({ job }) {
         </span>
         {!indeterminate && <span>{pct}%</span>}
       </div>
+      {toCome > 0 && <p className="mt-1 text-sm text-muted">{toCome === 1 ? '1 more file to come' : `${toCome} more files to come`}</p>}
+      {needYou > 0 && <p className="mt-1 text-sm text-warning">{needYou === 1 ? '1 file needs you' : `${needYou} files need you`}</p>}
     </Link>,
     document.body,
   )

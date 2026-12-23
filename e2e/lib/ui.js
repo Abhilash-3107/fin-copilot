@@ -43,11 +43,12 @@ export function sectionOf(page, heading) {
  * A route with a heading names it. The Transactions page waits for its search box. Check
  * has neither, so open() waits for the request only that page makes, its queue.
  */
-const MONTH_HEADING = /^(This month|(January|February|March|April|May|June|July|August|September|October|November|December) \d{4})/
+const MONTH_HEADING = /^(This month|January|February|March|April|May|June|July|August|September|October|November|December)$/
 const ARRIVED = {
   // The month page names its month once the figures are in; before that, and on an empty ledger, "This month".
   '/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
   '/month/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
+  '/add': (page) => page.getByRole('list', { name: 'Steps' }),
   '/money-map': (page) => page.getByRole('heading', { level: 1, name: 'Money Map', exact: true }),
   '/month/summary': (page) => page.getByRole('heading', { level: 1, name: /summary$/ }),
   '/people': (page) => page.getByRole('heading', { name: 'People', exact: true }),
@@ -205,21 +206,58 @@ export async function accessibleMoneyLeaks(page) {
 }
 
 /**
- * Check: press Skip until the card for a payment whose accessible name matches `pattern`
- * is showing, and return it. The other cards are not the journey's business.
+ * Check: bring up the card for a payment whose accessible name ("Payment to X") matches
+ * `pattern`, and return it. With many waiting Check lists them by payee, so its row is opened;
+ * one at a time, "s" (Later) goes past the other cards, which are not the journey's business.
  */
 export async function skipToPayment(page, pattern) {
   const wanted = page.getByRole('group', { name: pattern })
-  const anyCard = page.getByRole('group', { name: /^Payment (to|from) / })
-  await expect(anyCard).toBeVisible()
-  for (let i = 0; i < 12; i++) {
-    const label = await anyCard.getAttribute('aria-label')
-    if (pattern.test(label)) break
-    await page.keyboard.press('s')
-    await expect(anyCard).not.toHaveAttribute('aria-label', label)
+  const anyCard = page.getByRole('group', { name: /^(Payment to|Money from) / })
+  const list = page.getByRole('region', { name: 'Waiting, by payee' })
+  await expect(anyCard.or(list)).toBeVisible()
+  if (await list.isVisible()) {
+    const more = list.getByRole('button', { name: /^Show \d+ more$/ })
+    if (await more.isVisible()) await more.click()
+    const rows = list.getByRole('listitem')
+    const names = await rows.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
+    const at = names.findIndex((name) => pattern.test(`Payment to ${name}`))
+    expect(at, `a row for ${pattern} among ${names.join(', ')}`).toBeGreaterThanOrEqual(0)
+    await rows.nth(at).getByRole('button', { name: /^(Change|Choose)$/ }).click()
+  } else {
+    for (let i = 0; i < 12; i++) {
+      const label = await anyCard.getAttribute('aria-label')
+      if (pattern.test(label)) break
+      await page.keyboard.press('s')
+      await expect(anyCard).not.toHaveAttribute('aria-label', label)
+    }
   }
   await expect(wanted).toBeVisible()
   return wanted
+}
+
+/** Choose statement files on the adding screen; they are sent at once. */
+export async function chooseStatements(page, files) {
+  await open(page, '/add')
+  await page.locator('input[type=file]').setInputFiles(files)
+}
+
+/** Wait until the adding screen has moved on to the month of the statements. */
+export async function landedOnMonth(page) {
+  await expect(page).toHaveURL(/#\/month\/\d{4}-\d{2}$/)
+}
+
+/**
+ * Answer most of the waiting queue through the API, so that Check asks one card at a time:
+ * the first four stay, and any `keep` picks. Returns what still waits.
+ */
+export async function fewWaiting(app, keep = () => false, first = 4) {
+  let queue = await app.api.get('/annotations/review-queue')
+  const kept = new Set(queue.filter((item, at) => at < first || keep(item)).map((item) => item.transaction_id))
+  for (let next = queue.find((item) => !kept.has(item.transaction_id)); next; next = queue.find((item) => !kept.has(item.transaction_id))) {
+    await app.api.post('/annotations/bulk-label', { transaction_ids: [next.transaction_id], label: { category: 'Shopping' } })
+    queue = await app.api.get('/annotations/review-queue')
+  }
+  return queue
 }
 
 /** Open the More sheet of a narrow window, and return it. */

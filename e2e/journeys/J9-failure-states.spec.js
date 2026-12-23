@@ -33,27 +33,27 @@ test.describe('J9 failure states', () => {
     await page.goto('/#/month')
     await expect(alertWith(page, "Couldn't load your month.")).toBeVisible()
     await expect(page.getByText(/Welcome!/)).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Load demo data' })).toHaveCount(0)
+    await expect(page.getByText('Drop your statement here')).toHaveCount(0)
 
     api.heal()
     await alertWith(page, "Couldn't load your month.").getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByText('Where it went')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Spent' })).toBeVisible()
     await expect(failures(page)).toHaveCount(0)
   })
 
   test('the checklist of This month that fails says so in its own place while the figures stay', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/months\/\d{4}-\d{2}$/)
     await open(page, '/month')
-    await expect(alertWith(page, "Couldn't load the checklist for this month.")).toBeVisible()
-    await expect(page.getByText('Where it went')).toBeVisible()
-    await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
+    await expect(alertWith(page, "Couldn't load whether this month can be closed.")).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Spent' })).toBeVisible()
+    await expect(page.getByText('Left', { exact: true }).first()).toBeVisible()
     // With the checklist unknown the month cannot be closed from here.
     await expect(page.getByRole('button', { name: /^Close / })).toHaveCount(0)
 
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
     await expect(failures(page)).toHaveCount(0)
-    await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Check them' })).toBeVisible()
   })
 
   test('Transactions says the list could not load, never "No payments", and recovers', async ({ page, tolerate }) => {
@@ -85,12 +85,12 @@ test.describe('J9 failure states', () => {
   test('Check says the list could not load, never "all done", and recovers', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/annotations\/review-queue(\?|$)/)
     await page.goto('/#/check')
-    await expect(alertWith(page, "Couldn't load your payments to sort.")).toBeVisible()
-    await expect(page.getByText("You're all done!")).toHaveCount(0)
+    await expect(alertWith(page, "Couldn't load your transactions to check.")).toBeVisible()
+    await expect(page.getByText('Nothing to check')).toHaveCount(0)
 
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByRole('group', { name: /^Payment to / })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /transactions? to check$/ })).toBeVisible()
     await expect(failures(page)).toHaveCount(0)
   })
 
@@ -208,7 +208,7 @@ test.describe('J9 failure states', () => {
     await page.goto('/#/nope')
     await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
     await page.getByRole('link', { name: 'Back to This month' }).click()
-    await expect(page.getByRole('heading', { level: 1, name: /^(This month|[A-Z][a-z]+ \d{4})/ })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^(This month|[A-Z][a-z]+)$/ })).toBeVisible()
   })
 
   test('closing a payment opened from the search waits for a slow list and lands on its row', async ({ page, app }) => {

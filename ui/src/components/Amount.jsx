@@ -77,7 +77,8 @@ export default function Amount({ value, debitCredit, decimals = 2, tone = 'auto'
   const { hidden } = usePrivacy()
   const text = formatRupees(value, { decimals, debitCredit })
   const resolved = tone === 'auto' ? (debitCredit === 'credit' ? 'positive' : null) : TONE[tone] ? tone : null
-  const classes = ['num', resolved && TONE[resolved], className].filter(Boolean).join(' ')
+  // An amount never breaks across lines, the sign from the figure least of all.
+  const classes = ['num', 'whitespace-nowrap', resolved && TONE[resolved], className].filter(Boolean).join(' ')
 
   if (hidden) return <Masked text={text} label="Amount hidden" className={classes} style={style} />
   return <span className={classes} style={style}>{text}</span>

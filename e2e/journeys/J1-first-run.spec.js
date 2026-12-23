@@ -10,29 +10,37 @@ const BANNED = WORDS.banned.map((w) => [new RegExp(w.pattern, w.flags), w.use])
 const machineWords = (line) => (WORDS.wholeStringsAllowed.includes(line.trim()) ? [] : BANNED.filter(([re]) => re.test(line)).map(([re]) => line.match(re)[0]))
 
 test.describe('J1 first run', () => {
-  test('a fresh app offers to load demo data', async ({ page }) => {
-    await open(page, '/month')
-    await expect(page.getByRole('button', { name: 'Load demo data' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Add your first statement' })).toBeVisible()
+  test('a fresh app is the drop area for a statement, with demo data as a quiet way to look around', async ({ page }) => {
+    await page.goto('/#/month')
+    await expect(page).toHaveURL(/#\/add$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Add your bank statement' })).toBeVisible()
+    await expect(page.getByText('Drop your statement here')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Try it with demo data' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Cancel' })).toHaveCount(0)
   })
 
   test('loading demo data fills the home screen', async ({ page, app }) => {
-    await open(page, '/month')
-    await page.getByRole('button', { name: 'Load demo data' }).click()
+    await open(page, '/add')
+    await page.getByRole('button', { name: 'Try it with demo data' }).click()
+    await expect(page).toHaveURL(/#\/month$/)
 
-    for (const label of ['Came in', 'Went out', 'Kept']) {
-      expect(await figureNear(page, label), `${label} figure`).toBeGreaterThan(0)
+    const figures = page.getByRole('region', { name: 'In and out' })
+    for (const label of ['Came in', 'Spent', 'Left']) {
+      await expect(figures.getByText(label, { exact: true })).toBeVisible()
     }
-    await expect(page.getByRole('button', { name: 'Load demo data' })).toHaveCount(0)
+    expect(await figureNear(page, 'Spent'), 'Spent').toBeGreaterThan(0)
 
     // The counts and accuracy refresh with it: the page does not keep what it fetched when it was empty.
     const { month } = await app.api.get('/insights')
     const { checklist } = await app.api.get(`/months/${month}`)
-    const waiting = checklist.uncategorised.count + checklist.to_confirm.count
-    expect(waiting, 'payments of the month waiting in the demo').toBeGreaterThan(0)
-    // The checklist names what is waiting and links to Check; the title row has no Sort button.
-    await expect(page.locator('[data-step]').getByRole('link', { name: /^(Sort|Check) \d+ / }).first()).toHaveAttribute('href', '#/check')
-    await expect(page.getByText(/\d of 4 done/).first()).toBeVisible()
+    expect(checklist.to_confirm.count, 'best guesses of the month in the demo').toBeGreaterThan(0)
+    // Checking is offered, in one line with its way in, which counts what has no category too.
+    const [guesses, bare] = [checklist.to_confirm.count, checklist.uncategorised.count]
+    const says = bare
+      ? `${guesses} are our best guess, ${bare} ${bare === 1 ? 'has' : 'have'} no category`
+      : `${guesses} transactions are our best guess`
+    await expect(page.getByText(says)).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '#/check')
   })
 
   test('Settings > Categories shows no tidy-up warnings', async ({ page, app }) => {
@@ -83,7 +91,7 @@ test.describe('J1 first run', () => {
     await page.getByRole('main').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Remove sample data', exact: true }).click()
     // The app returns to This month by itself once the data is gone.
-    await expect(page.getByRole('button', { name: 'Load demo data' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Try it with demo data' })).toBeVisible()
 
     expect(await app.api.get('/statements')).toEqual([])
     expect((await app.api.get('/people')).map((p) => p.id)).toEqual([person.id])
@@ -202,7 +210,7 @@ test.describe('J1 first run', () => {
       status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'down for the test' }),
     }))
     await open(page, '/month')
-    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the checklist for this month." })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load whether this month can be closed." })).toBeVisible()
     await check('an error state')
 
     expect(seen, 'lines that use a word from the machine room').toEqual({})

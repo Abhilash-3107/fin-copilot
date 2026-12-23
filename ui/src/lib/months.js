@@ -21,36 +21,36 @@ export const storedWhen = at => nb(stored(at).format('D MMM YYYY, h:mm A'))
 // What a payment in a closed month says about its category controls.
 export const closedMessage = month => `${month ? monthName(month) : 'That month'} is closed. Reopen it to change this.`
 
-// "6 payees will sort themselves from now on."
+// "6 payees will be categorised on their own from now on."
 export function learnedSentence(learned) {
   const n = learned?.count ?? 0
-  if (n === 0) return 'No payee needed teaching this month.'
-  return `${n} ${n === 1 ? 'payee' : 'payees'} will sort ${n === 1 ? 'itself' : 'themselves'} from now on.`
+  if (n === 0) return 'No new payee to remember this month.'
+  return `${n} ${n === 1 ? 'payee' : 'payees'} will be categorised on ${n === 1 ? 'its' : 'their'} own from now on.`
 }
 
-// The first open step of a month's checklist, as the reason Close is waiting. Words, not a
-// tooltip: the reason sits beside the disabled button.
-export function closeReason(checklist) {
-  if (!checklist) return ''
-  const { statements, uncategorised, to_confirm: confirm, month_over: over } = checklist
+// Check, opened on a transfer question asked in another month when one is what is open.
+export const checkPath = elsewhere => (elsewhere ? `/check?pair=${elsewhere}` : '/check')
+
+// What stops a month that is over from being closed, in one line with the way to deal
+// with it, or null when nothing does. Open guesses never do.
+export function closeBlocker(checklist, month) {
+  if (!checklist) return null
+  const { statements, uncategorised } = checklist
+  const name = monthName(month)
   if (!statements.done) {
-    return statements.accounts.length === 0
-      ? 'Add a statement for this month to close it.'
-      : 'Every account needs statements covering the whole month, and balanced, to close it.'
+    const off = statements.accounts.filter(a => a.balanced === false).map(a => a.name)
+    return off.length
+      ? { text: `${name} cannot close: a ${off[0]} statement does not add up.`, to: '/statements', action: 'Open Statements' }
+      : { text: `${name} has no statement, so it cannot close.`, to: '/add', action: 'Add a statement' }
   }
   if (!uncategorised.done) {
-    return `Sort the ${uncategorised.count} ${uncategorised.count === 1 ? 'payment' : 'payments'} with no category to close it.`
+    const n = uncategorised.count
+    const elsewhere = uncategorised.other_months?.[0]
+    return {
+      text: `${name} can close once ${n} ${n === 1 ? 'transaction has' : 'transactions have'} a category.`,
+      to: checkPath(elsewhere),
+      action: `Categorise ${n === 1 ? 'it' : 'them'}`,
+    }
   }
-  if (!confirm.done) {
-    return `Check the ${confirm.count} ${confirm.count === 1 ? 'guess' : 'guesses'} waiting in Check to close it.`
-  }
-  if (!over.done) {
-    return `The month is not over yet: ${over.days_left} ${over.days_left === 1 ? 'day' : 'days'} still to come.`
-  }
-  return ''
-}
-
-export function stepsDone(checklist) {
-  if (!checklist) return 0
-  return [checklist.statements, checklist.uncategorised, checklist.to_confirm, checklist.month_over].filter(s => s.done).length
+  return null
 }
