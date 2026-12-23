@@ -182,7 +182,7 @@ Delete any `finance.db-wal` and `finance.db-shm` files next to it first, or SQLi
 
 ## Demo Data
 
-Click "Load demo data" on an empty This month page to explore with four months of fictional transactions, people, and an expense group.
+Click "Load demo data" on an empty This month page to explore with thirteen months of fictional transactions, people, and an expense group.
 To build a separate demo database instead (it never touches your real ledger):
 
 ```bash
