@@ -74,12 +74,14 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
 
 // What is waiting, by payee. The fairly sure ones come first and can be confirmed together;
 // the rest are read one by one.
-export default function BatchList({ groups, saving, onConfirm, onOpen }) {
+export default function BatchList({ groups, saving, reveal, onConfirm, onOpen }) {
   const [all, setAll] = useState(false)
   const sure = groups.filter(g => g.sure)
   const rest = groups.filter(g => !g.sure)
   const sureCount = sure.reduce((t, g) => t + g.items.length, 0)
   const ordered = [...sure, ...rest]
+  // A row asked for further down (one an undo brought back) opens the whole list.
+  if (!all && ordered.findIndex(g => g.key === reveal) >= SHOWN) setAll(true)
   const shown = all ? ordered : ordered.slice(0, SHOWN)
   const list = rows => (
     <ul className="min-w-0">

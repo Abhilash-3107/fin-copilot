@@ -136,6 +136,9 @@ function sortedMessage(group, category, subcategory, alsoSorted) {
 // The refusal of something the person asked for stays until it is dismissed.
 const STAY = { duration: 0 }
 
+// The list row a transaction is on.
+const groupKeyOf = (queue, id) => checkGroups(queue).find(g => g.items.some(it => it.transaction_id === id))?.key
+
 function focusHeading() {
   const h1 = document.querySelector('h1')
   if (!h1) return
@@ -422,8 +425,12 @@ export default function ReviewQueue() {
   useEffect(() => {
     if (loading || busy || isDialogOpen() || listFocusRef.current == null) return
     if (listView) {
-      const rows = document.querySelectorAll('[data-check-row]')
-      rows[Math.min(listFocusRef.current, rows.length - 1)]?.querySelector('button')?.focus()
+      const rows = [...document.querySelectorAll('[data-check-row]')]
+      const at = listFocusRef.current
+      const target = typeof at === 'number'
+        ? rows[Math.min(at, rows.length - 1)]
+        : rows.find(row => row.dataset.checkRow === groupKeyOf(queue, at.id)) ?? rows[0]
+      target?.querySelector('button')?.focus()
       if (rows.length) listFocusRef.current = null
     } else if (queue.length === 0 && verified) {
       focusHeading()
@@ -662,6 +669,8 @@ export default function ReviewQueue() {
       setDone(d => d.filter(x => !back.has(x.item.transaction_id)))
       setViewId(show)
       setPropagate(null)
+      // On the list the keyboard goes to the row of what came back.
+      if (show == null) listFocusRef.current = { id: entry.ids[0] }
       const reloadError = await refresh({ first: entry.ids })
       if (refusal) toast(`Only part of that was undone - ${refusal.replace('Nothing was undone: ', '')}`, 'error', STAY)
       else if (reloadError) toast(`Undone. ${couldnt('reload the list', reloadError)}`, 'error')
@@ -1159,6 +1168,8 @@ export default function ReviewQueue() {
   const toCheck = Math.max(waiting, queue.length)
   const bare = queue.filter(it => !isRealCategory(it.category)).length
   const groups = listView ? checkGroups(queue) : []
+  // The row the keyboard is bound for has to be on the list, however far down it is.
+  const revealed = listView && listFocusRef.current?.id != null ? groupKeyOf(queue, listFocusRef.current.id) : null
   // Counted over the months in question when their size is known and everything waiting is
   // in them; else over this visit's answers.
   const sure = span && waiting <= queue.length ? span.total - waiting - counts.set_aside : null
@@ -1224,7 +1235,7 @@ export default function ReviewQueue() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
           {listView ? (
             <>
-              <BatchList groups={groups} saving={batchKey} onConfirm={confirmMany} onOpen={g => { noteRow(g.key); setViewId(g.items[0].transaction_id) }} />
+              <BatchList groups={groups} reveal={revealed} saving={batchKey} onConfirm={confirmMany} onOpen={g => { noteRow(g.key); setViewId(g.items[0].transaction_id) }} />
               <Card as="aside" aria-label="How far along">
                 <p className="text-muted">Checked</p>
                 <p className="text-[2rem] font-medium leading-tight tracking-[-0.02em] text-ink">{checkedSoFar.done} of {checkedSoFar.of}</p>

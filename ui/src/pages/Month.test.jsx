@@ -363,6 +363,12 @@ describe('What This month says after an action', () => {
     expect(screen.queryAllByText('Your answers will be used for the same payees next month.')).toHaveLength(times)
   })
 
+  it('puts the keyboard on what it says after the last answer', async () => {
+    after({ checked: { count: 3, tokens: ['a'] } })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveFocus())
+    expect(screen.getByRole('status')).toHaveTextContent('All 3 transactions checked')
+  })
+
   it('takes the button away and says why when the undo is refused', async () => {
     mockApi.post.mockRejectedValue(new Error('Some transactions changed since.'))
     after({ checked: { count: 1, tokens: ['a'] } })
