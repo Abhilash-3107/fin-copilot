@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { Lock } from 'lucide-react'
@@ -103,12 +103,13 @@ export default function Month() {
     failed: [...new Set([...(sent.failed ?? []), ...live.failed])],
   } : sent
   const moved = `${live ? `${live.transactions}:${live.pending}` : ''}|${job?.id ?? ''}`
-  const [seenMove, setSeenMove] = useState(moved)
+  const seenMove = useRef(moved)
+  const reloadRef = useRef(null)
   useEffect(() => {
-    if (moved === seenMove) return
-    setSeenMove(moved)
-    reloadAll()
-  })
+    if (moved === seenMove.current) return
+    seenMove.current = moved
+    reloadRef.current()
+  }, [moved])
 
   const [confirm, setConfirm] = useState(null)
   const [closing, setClosing] = useState(false)
@@ -121,6 +122,8 @@ export default function Month() {
     waiting.reload()
     monthStates.reload()
   }
+
+  reloadRef.current = reloadAll
 
   const closed = state.data?.state === 'closed'
   const name = month ? monthName(month) : ''
