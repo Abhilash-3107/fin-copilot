@@ -19,7 +19,7 @@ price: a commitment of `since` whose amount was not charged in the month, when
   Its date is the first charge at the new amount after `since`.
 
 new: a commitment of the month that was none in `since` and is no price change, when
-  - its first charge is 31 days or more after the first day its account's statements cover;
+  - its first charge is 31 days or more into an unbroken stretch of its account's statements;
   - it was not already charged in three months up to `since` (two for Subscriptions and
     Investments), as after a skipped or late payment;
   - no charge of the payee in the month before its first one counts against it, or that one's
@@ -62,7 +62,7 @@ from finance_copilot.db.queries.payee import PayeeGroups, payee_groups
 from finance_copilot.parsers.description import parse_description
 
 NOT_PAID_AFTER_DAYS = 35  # more than this since the last charge, on covered days
-NEW_AFTER_DAYS = 31  # a commitment seen sooner after its account's first day may be old
+NEW_AFTER_DAYS = 31  # a commitment seen sooner after its statements (re)start may be old
 STEADY_MONTHS = 3  # paid months that say what a price has been
 NEAR_USUAL_DAYS = 7  # a new price is charged this close to the day the old one usually was
 CAME_BACK_WITHIN_DAYS = 60  # a repeat or a fee given back later than this is not looked for
@@ -272,8 +272,9 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         if any(c["id"] in known for c in charges):
             continue
         first = charges[0]
-        history = spans.get(account_of.get(first["statement_id"]))
-        if not history or (_day(first["txn_date"]) - _day(history[0]["start"])).days < NEW_AFTER_DAYS:
+        paid_on = first["txn_date"][:10]
+        stretch = covered_ranges(spans[account_of[first["statement_id"]]], "0001-01-01", paid_on)[-1]
+        if (_day(paid_on) - _day(stretch[0])).days < NEW_AFTER_DAYS:
             continue
         enough = 2 if item["category"] in COMMITMENT_CATEGORIES else 3
         if len({c["month"] for c in charges if c["month"] <= since}) >= enough:
