@@ -40,6 +40,7 @@ def get_evidence_csv(key: str, conn: sqlite3.Connection = Depends(get_db)):
     """The evidence, came_back included, one row each. "Best guess" is "yes" while it waits in Check."""
     year = _year(key)
     buf = io.StringIO()
+    buf.write("\ufeff")  # Excel reads a CSV without one in the machine's own code page
     writer = csv.writer(buf)
     writer.writerow(_COLUMNS)
     for group, i, way in evidence_rows(conn, year):

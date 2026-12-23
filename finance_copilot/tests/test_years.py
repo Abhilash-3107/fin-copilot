@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import random
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from test_insights_accounts import group as expense_group
 from finance_copilot.clock import today
 from finance_copilot.db.connection import get_connection, init_db
 from finance_copilot.db.queries.categories import (
+    add_subcategory,
     merge_subcategory,
     rename_subcategory,
     resolve_category_ids,
@@ -368,10 +370,11 @@ def test_a_credit_counts_once_however_it_belongs(client, conn, acct):
     assert came_back(year(client), "rent") == ([returned], 900.0)
 
 
-def test_a_link_that_pays_nothing_back_is_not_money_back(client, conn, acct):
-    paid = rent(conn, "2026-05-01", 900)
-    credit = pay(conn, "2026-05-01", 900, "Income", "Refund", dc="credit")
-    link(conn, paid, credit, "transfer")
+@pytest.mark.parametrize("credit_first", [False, True])
+def test_a_link_that_pays_nothing_back_is_not_money_back(client, conn, acct, credit_first):
+    made = [lambda: rent(conn, "2026-05-01", 900), lambda: pay(conn, "2026-05-01", 900, "Income", "Refund", dc="credit")]
+    first, second = (make() for make in (made[::-1] if credit_first else made))
+    link(conn, first, second, "transfer")
     conn.commit()
     assert "came_back" not in groups(year(client))["rent"]
 
@@ -486,14 +489,232 @@ def test_a_category_merged_away_takes_its_group_with_it(client, conn, acct):
     assert result["evidence"][0]["total"] == 40
 
 
-def test_a_transfer_question_is_in_no_group(client, conn, acct):
+def test_a_payment_waiting_on_a_transfer_question_reads_as_not_sorted(client, conn, acct):
     other = add_account(conn, "b", "sbi", name="SBI")
     add_statement(conn, "o", other, "2026-05-01", "2026-05-31")
-    pay(conn, "2026-05-01", 9000, "Transfers", "Peer Transfer", source="llm", confidence=0.9)
-    pay(conn, "2026-05-01", 9000, dc="credit", statement="o")
-    held = year(client)
-    assert held["evidence"] == []
-    assert held["unexplained"]["total"] == 9000
+    paid = rent(conn, "2026-05-01", 20000)
+    waiting = pay(conn, "2026-05-02", 9000, "Transfers", "Peer Transfer", dc="credit", source="llm")
+    pay(conn, "2026-05-02", 9000, statement="o")
+    link(conn, paid, waiting)
+    conn.commit()
+    item = groups(year(client))["rent"]["came_back"]["items"][0]
+    assert (item["id"], item["category"], item["subcategory"]) == (waiting, "Uncategorized", None)
+
+
+# --- what a link or an expense group may claim --------------------------------
+
+
+def linked(conn, payments, credit):
+    for payment in payments:
+        link(conn, payment, credit, "split")
+
+
+def grouped(conn, payments, credit):
+    expense_group(conn, [(p, None) for p in payments] + [(credit, "split")])
+
+
+THROUGH = pytest.mark.parametrize("through", [linked, grouped])
+
+
+def claims(result):
+    """{group key: came_back ids} of the groups that have any."""
+    return {g["key"]: [i["id"] for i in g["came_back"]["items"]] for g in result["evidence"] if "came_back" in g}
+
+
+def refunded(conn, day, amount):
+    return pay(conn, day, amount, "Income", "Refund", dc="credit")
+
+
+@THROUGH
+def test_a_credit_larger_than_what_it_pays_back_is_not_claimed(client, conn, acct, through):
+    through(conn, [rent(conn, "2026-05-01", 500)], refunded(conn, "2026-05-03", 500.01))
+    conn.commit()
+    assert claims(year(client)) == {}
+
+
+@THROUGH
+def test_a_credit_may_pay_back_several_payments_together(client, conn, acct, through):
+    payments = [rent(conn, "2026-05-01", 500), rent(conn, "2026-06-01", 500)]
+    credit = refunded(conn, "2026-06-03", 1000)
+    through(conn, payments, credit)
+    conn.commit()
+    assert claims(year(client)) == {"rent": [credit]}
+
+
+@THROUGH
+def test_credits_on_one_payment_are_claimed_oldest_first_up_to_it(client, conn, acct, through):
+    paid = rent(conn, "2026-05-01", 1000)
+    late = refunded(conn, "2026-07-01", 600)
+    early = refunded(conn, "2026-06-01", 600)
+    small = refunded(conn, "2026-08-01", 400)
+    for credit in (late, early, small):
+        through(conn, [paid], credit)
+    conn.commit()
+    assert claims(year(client)) == {"rent": [early, small]}
+
+
+def test_credits_of_earlier_years_use_the_payment_up(client, conn, acct):
+    paid = rent(conn, "2026-03-20", 700)
+    first = refunded(conn, "2026-03-25", 700)
+    again = refunded(conn, "2026-04-05", 700)
+    link(conn, paid, first)
+    link(conn, paid, again)
+    conn.commit()
+    assert claims(year(client)) == {}
+    assert claims(year(client, "2025-26")) == {"rent": [first]}
+
+
+def test_a_credit_under_the_category_uses_the_payment_up_first(client, conn, acct):
+    paid = rent(conn, "2026-05-01", 1000)
+    other = refunded(conn, "2026-06-01", 900)
+    own = rent(conn, "2026-07-01", 900, dc="credit")
+    link(conn, paid, other)
+    link(conn, paid, own)
+    conn.commit()
+    assert claims(year(client)) == {"rent": [own]}
+
+
+@THROUGH
+def test_a_credit_paying_back_more_than_one_kind_is_claimed_by_none(client, conn, acct, through):
+    payments = [
+        rent(conn, "2026-05-01", 500), pay(conn, "2026-05-01", 2500, "Food & Dining"),
+        pay(conn, "2026-05-02", 7000, "Education", "Tuition & Fees"),
+    ]
+    through(conn, payments, refunded(conn, "2026-05-03", 300))
+    conn.commit()
+    assert claims(year(client)) == {}
+
+
+def test_a_link_to_rent_and_a_mixed_expense_group_is_claimed_by_none(client, conn, acct):
+    paid, dinner = rent(conn, "2026-05-01", 500), pay(conn, "2026-05-01", 2500, "Food & Dining")
+    credit = refunded(conn, "2026-05-03", 300)
+    link(conn, paid, credit)
+    grouped(conn, [dinner], credit)
+    conn.commit()
+    assert claims(year(client)) == {}
+
+
+@THROUGH
+def test_an_item_of_one_group_is_not_claimed_by_another(client, conn, acct, through):
+    salary = pay(conn, "2026-05-03", 400, "Income", "Salary", dc="credit")
+    own = rent(conn, "2026-05-04", 300, dc="credit")
+    through(conn, [rent(conn, "2026-05-01", 500)], salary)
+    through(conn, [pay(conn, "2026-05-01", 800, "Finances", "Insurance Premium")], own)
+    conn.commit()
+    result = year(client)
+    assert claims(result) == {"rent": [own]}
+    assert [i["id"] for i in groups(result)["salary"]["items"]] == [salary]
+
+
+@THROUGH
+def test_a_salary_reversal_claims_nothing_through_its_link(client, conn, acct, through):
+    reversal = pay(conn, "2026-05-01", 500, "Income", "Salary")
+    through(conn, [reversal], refunded(conn, "2026-05-03", 100))
+    conn.commit()
+    result = year(client)
+    assert claims(result) == {"salary": [reversal]}
+    assert groups(result)["salary"]["items"] == []
+
+
+def test_a_link_made_from_the_credit_end(client, conn, acct):
+    credit = refunded(conn, "2026-05-03", 100)
+    paid = rent(conn, "2026-05-01", 500)
+    assert credit < paid  # so the link stores the credit as txn_a
+    link(conn, paid, credit)
+    conn.commit()
+    assert claims(year(client)) == {"rent": [credit]}
+
+
+def test_a_credit_listed_elsewhere_does_not_use_a_payment_up(client, conn, acct):
+    paid = rent(conn, "2026-05-01", 500)
+    salary = pay(conn, "2026-05-02", 400, "Income", "Salary", dc="credit")
+    refund = refunded(conn, "2026-05-03", 500)
+    link(conn, paid, salary, "reimbursement")
+    link(conn, paid, refund)
+    conn.commit()
+    assert claims(year(client)) == {"rent": [refund]}
+
+
+@THROUGH
+def test_a_payment_typed_as_paying_back_is_not_money_back(client, conn, acct, through):
+    paid = rent(conn, "2026-05-01", 500)
+    dinner = pay(conn, "2026-05-02", 300, "Food & Dining")
+    if through is linked:
+        link(conn, paid, dinner, "split")
+    else:  # an expense group of rent alone, with a second rent payment typed as paying back
+        dinner = rent(conn, "2026-05-02", 300)
+        expense_group(conn, [(paid, None), (dinner, "split")])
+    conn.commit()
+    group = groups(year(client))["rent"]
+    assert "came_back" not in group and group["total"] == (500 if through is linked else 800)
+
+
+def test_only_the_member_typed_as_paying_back_is_claimed(client, conn, acct):
+    paid = rent(conn, "2026-05-01", 500)
+    refund, event = refunded(conn, "2026-05-03", 50), pay(conn, "2026-05-04", 60, "Income", "Freelance", dc="credit")
+    expense_group(conn, [(paid, None), (refund, "refund"), (event, "event")])
+    conn.commit()
+    assert claims(year(client)) == {"rent": [refund]}
+
+
+def test_no_transaction_is_in_two_groups_on_a_random_ledger(client, conn, acct):
+    pick = random.Random(7)
+    kinds = [("Housing", "Rent"), ("Finances", "Insurance Premium"), ("Education", "Tuition & Fees"),
+             ("Income", "Salary"), ("Income", "Refund"), ("Food & Dining", None), ("Investments", None)]
+    debits, credits = {}, {}
+    for _ in range(300):
+        dc = pick.choice(["debit", "credit"])
+        amount = pick.randint(1, 100000) / 100
+        txn = pay(conn, f"2026-{pick.randint(4, 12):02d}-{pick.randint(1, 28):02d}", amount, *pick.choice(kinds), dc=dc)
+        (debits if dc == "debit" else credits)[txn] = amount
+    pairs = set()
+    for _ in range(60):
+        pairs.add((pick.choice(list(debits)), pick.choice(list(credits))))
+    for debit, credit in sorted(pairs):
+        link(conn, debit, credit, pick.choice(["refund", "split", "reimbursement"]))
+    for _ in range(40):
+        expense_group(conn, [(pick.choice(list(debits)), None), (pick.choice(list(credits)), "refund")])
+    conn.commit()
+    result = year(client)
+    listed = [i["id"] for g in result["evidence"] for i in g["items"] + g.get("came_back", {}).get("items", [])]
+    assert claims(result) and len(listed) == len(set(listed))
+    for group in result["evidence"]:
+        check_group(client, result, group)
+
+
+def test_the_same_subcategory_name_under_another_category(client, conn, acct):
+    add_subcategory(conn, "cat_travel", "Rent")
+    conn.commit()
+    paid = rent(conn, "2026-05-01", 33)
+    pay(conn, "2026-05-01", 22, "Travel", "Rent")
+    assert [i["id"] for i in groups(year(client))["rent"]["items"]] == [paid]
+
+
+def test_no_subcategory(client, conn, acct):
+    pay(conn, "2026-05-01", 70, "Investments")
+    assert groups(year(client))["investments"]["items"][0]["subcategory"] is None
+    # One with none is filed as Other, as the Ledger does.
+    pay(conn, "2026-05-02", 80, "Housing")
+    rename_subcategory(conn, "cat_housing_rent", "Other")
+    conn.commit()
+    result = year(client)
+    assert groups(result)["rent"]["total"] == 80 == get(
+        client, "/api/transactions/summary", date_from=result["start"], date_to=result["end"],
+        category="Housing", subcategory="Other")["money_out"]
+
+
+def test_totals_are_rounded_to_the_paisa(client, conn, acct):
+    rent(conn, "2026-05-01", 0.1)
+    rent(conn, "2026-05-02", 0.2)
+    for day, amount in (("2026-05-03", 0.1), ("2026-05-04", 0.2)):
+        rent(conn, day, amount, dc="credit")
+    group = groups(year(client))["rent"]
+    assert group["total"] == 0.3 and group["came_back"]["total"] == 0.3
+
+
+def test_the_count_takes_the_whole_of_the_last_day(client, conn, acct):
+    rent(conn, "2027-03-31 23:59:00")
+    assert year(client)["count"] == 1
 
 
 # --- the CSV -----------------------------------------------------------------
@@ -504,8 +725,9 @@ def rows_of(client, key=FY):
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/csv; charset=utf-8"
     assert response.headers["content-disposition"] == f"attachment; filename=evidence-{key}.csv"
-    assert not response.content.startswith(b"\xef\xbb\xbf")
-    return list(csv.reader(io.StringIO(response.content.decode("utf-8"), newline="")))
+    # A BOM, or Excel reads the account labels and payees as something else.
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    return list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"), newline="")))
 
 
 HEADER = ["Group", "Date", "Payee", "Amount", "Direction", "Category", "Subcategory", "Reference", "Account",
