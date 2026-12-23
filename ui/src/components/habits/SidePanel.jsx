@@ -11,7 +11,7 @@ import { count } from '../../lib/plural.js'
 import { nb } from '../../lib/months.js'
 import { ALL_TIME } from '../../contexts/PeriodContext.jsx'
 import Disclosure from './Disclosure.jsx'
-import Opens from './Opens.jsx'
+import Opens, { Named } from './Opens.jsx'
 import { categoryLabel, changeKind, earlierWords, monthWords, recentWords, rowLabel, spanWords, stillRunning } from './words.js'
 
 const LINK = 'flex min-h-11 items-center justify-between gap-4 border-t border-rule py-2 transition-colors duration-base hover:bg-hover'
@@ -169,11 +169,10 @@ function Payees({ payees, month, account }) {
       {payees.map(p => (
         <li key={p.keys.join('|') || p.name}>
           <Link to={txnFilterPath({ payeeKeys: p.keys, month, account })} state={{ payeeName: p.name }} className={LINK} data-row="payee">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">{p.name}</span>
+            <Named figure={<Money value={p.total} className="text-ink" />}>
+              <span className="block w-0 min-w-full truncate text-ink">{p.name}</span>
               <span className="block text-sm text-muted">{count(p.count, 'payment')}</span>
-            </span>
-            <Money value={p.total} className="text-ink" />
+            </Named>
             <Opens />
           </Link>
         </li>
@@ -213,11 +212,10 @@ function Repeating({ figures, month, account }) {
         {rows.map(r => (
           <li key={r.name}>
             <Link to={txnFilterPath({ payeeKeys: r.keys, month, account })} state={{ payeeName: r.name }} className={LINK} data-row="commitment">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-ink">{r.name}</span>
+              <Named figure={<Money value={r.amount} className="text-ink" />}>
+                <span className="block w-0 min-w-full truncate text-ink">{r.name}</span>
                 <span className="block text-sm text-muted">{commitmentStatus(r, { over, month }).text}</span>
-              </span>
-              <Money value={r.amount} className="text-ink" />
+              </Named>
               <Opens />
             </Link>
           </li>
@@ -341,13 +339,12 @@ export function CategoryPanel({ category, compared, older, account, windowWords,
             {category.payees.map(p => (
               <li key={p.keys.join('|') || p.label}>
                 <Link to={txnFilterPath({ payeeKeys: p.keys, month: ALL_TIME, account })} state={{ payeeName: p.label }} className={LINK}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ink">{p.label}</span>
+                  <Named figure={<Money value={p.total} className="text-ink" />}>
+                    <span className="block w-0 min-w-full truncate text-ink">{p.label}</span>
                     <span className="block text-sm text-muted">
                       {p.count === 1 ? 'Once' : <>{p.count} times, about <Money value={p.total / p.count} /> each</>}
                     </span>
-                  </span>
-                  <Money value={p.total} className="text-ink" />
+                  </Named>
                   <Opens />
                 </Link>
               </li>
@@ -357,7 +354,7 @@ export function CategoryPanel({ category, compared, older, account, windowWords,
         </>
       )}
       {list && (
-        <Button as={Link} className="mt-4 h-auto max-w-full whitespace-normal py-2" to={txnFilterPath({ category: list, month: ALL_TIME, account })}>
+        <Button as={Link} className="mt-4 h-auto! min-h-11 max-w-full py-2 text-center whitespace-normal!" to={txnFilterPath({ category: list, month: ALL_TIME, account })}>
           See all {name} transactions
         </Button>
       )}

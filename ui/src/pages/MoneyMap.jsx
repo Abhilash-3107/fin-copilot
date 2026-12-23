@@ -62,6 +62,9 @@ export default function MoneyMap() {
   const complete = months.filter(m => m.status === 'complete')
   // One month is no average.
   const average = complete.length > 1 ? data.average : null
+  // With one month to show, its own figures stand where the average would.
+  const covered = months.filter(m => m.status !== 'missing')
+  const only = !average && covered.length > 0 ? complete.at(-1) ?? covered.at(-1) : null
   const categories = (data?.categories ?? []).map(c => (average ? c : { ...c, average: null }))
   // A key that names nothing, or nothing in these months, is the normal view.
   const category = categories.find(c => c.key === asked && months.some(m => monthValue(m, c.key))) ?? null
@@ -163,6 +166,7 @@ export default function MoneyMap() {
         months={months}
         compared={data.compared}
         average={average}
+        only={only}
         chosen={categoryKey}
         onChoose={key => go({ month: null, category: key }, { reveal: true })}
       />

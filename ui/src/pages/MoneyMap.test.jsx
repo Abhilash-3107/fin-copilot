@@ -346,6 +346,15 @@ describe('Money Map with too little data', () => {
     expect(await screen.findByRole('region', { name: 'October' })).toBeInTheDocument()
   })
 
+  it('gives each category the figure of the only month there is', async () => {
+    habits = { ...habits, months: [month('2026-10', 9000)], categories: HABITS.categories }
+    renderPage('/money-map/2026-10')
+    const categories = await screen.findByRole('region', { name: 'Categories' })
+    expect(categories).toHaveTextContent('In October')
+    expect(within(categories).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent('₹9,000')
+    expect(within(categories).getByRole('button', { name: /^Housing/ })).toHaveTextContent('₹20,000')
+  })
+
   it('has a first step for an empty ledger too', async () => {
     habits = { ...habits, months: [], enough: { complete: 0, compare: false, trends: false } }
     renderPage()
@@ -448,6 +457,17 @@ describe('Money Map says only what holds', () => {
     habits = { ...HABITS, months: HABITS.months.map(m => (m.month === '2026-09' ? { ...m, money_out: -500 } : m)) }
     renderPage()
     expect(await panelOf('Spending each month')).toHaveTextContent('More came back than was spent in September.')
+  })
+
+  it('draws no plot, and no line below zero, when nothing was spent in any month', async () => {
+    habits = { ...HABITS, months: HABITS.months.map(m => ({ ...m, money_out: -500 })), average: { ...HABITS.average, money_out: -500 } }
+    renderPage()
+    const chart = await panelOf('Spending each month')
+    expect(chart).toHaveTextContent('More came back than was spent in')
+    expect(chart).not.toHaveTextContent('Dashed line')
+    expect(chart.querySelector('[data-average]')).toBeNull()
+    expect(within(chart).queryByRole('button', { name: /₹/ })).toBeNull()
+    expect(within(chart).getByRole('table', { name: 'Money in each month' })).toBeInTheDocument()
   })
 })
 
