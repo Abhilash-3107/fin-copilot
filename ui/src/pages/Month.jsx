@@ -387,7 +387,7 @@ function Latest({ rows }) {
       {rows.map(row => (
         <li key={row.id} className="flex items-center justify-between gap-3 border-t border-rule py-2">
           <div className="min-w-0">
-            <p className="break-words text-ink">{row.payee || row.raw_description}</p>
+            <p className="truncate text-ink" title={row.payee || row.raw_description}>{row.payee || row.raw_description}</p>
             <p className={`truncate text-sm ${row.guess ? 'text-accent' : 'text-muted'}`}>
               {row.category && row.category !== 'Uncategorized' ? `${row.category}${row.guess ? '?' : ''}` : 'No category'}
             </p>
