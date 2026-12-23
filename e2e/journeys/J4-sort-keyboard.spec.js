@@ -494,7 +494,7 @@ test.describe('J4 internals stay out of sight', () => {
     // The payment drawer of a labelled payment: no pill, no bar.
     const labelled = (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.annotation_id && t.txn_date.startsWith('2026-11'))
     await page.locator(`[data-txn-id="${labelled.id}"]`).click()
-    const drawer = page.getByRole('dialog', { name: /this payment$/ })
+    const drawer = page.getByRole('dialog', { name: /this transaction$/ })
     await expect(drawer.getByRole('button', { name: 'Close' }).first()).toBeVisible()
     await expect(drawer.getByText(/^(from history|guess|remembered payee|you|rule|your rule|your policy|imported|paired)$/)).toHaveCount(0)
     expect(await drawer.innerText()).not.toMatch(/\b(from history|remembered payee|your rule|your policy)\b|\d+%/)
@@ -505,7 +505,7 @@ test.describe('J4 internals stay out of sight', () => {
     await open(page, '/transactions?source=llm')
     await waitForRows(page)
     expect(await page.getByRole('row').count()).toBe(rows)
-    await expect(page.getByRole('button', { name: /^Filters \(/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Filter, / })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /^Source/ })).toHaveCount(0)
     expect(requests.filter((u) => u.includes('source=')), 'requests that filter by source').toEqual([])
 
@@ -544,7 +544,7 @@ test.describe('J4 internals stay out of sight', () => {
     await waitForRows(page)
     const labelled = (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.annotation_id && t.txn_date.startsWith('2026-11'))
     await page.locator(`[data-txn-id="${labelled.id}"]`).click()
-    await expect(page.getByRole('dialog', { name: /this payment$/ }).getByText(/^(from history|guess|remembered payee|you|rule|your rule|imported|paired|not sorted)$/)).toBeVisible()
+    await expect(page.getByRole('dialog', { name: /this transaction$/ }).getByText(/^(from history|guess|remembered payee|you|rule|your rule|imported|paired|not sorted)$/)).toBeVisible()
   })
 })
 
@@ -599,10 +599,10 @@ test.describe('J4 the keyboard outside Check', () => {
     await open(page, '/transactions?category=Uncategorized')
     await waitForRows(page)
     const before = (await app.api.get('/transactions?category=Uncategorized&limit=500')).length
-    await page.getByRole('checkbox', { name: 'Select payment' }).first().check()
+    await page.getByRole('checkbox', { name: 'Select transaction' }).first().check()
     await page.getByRole('combobox', { name: 'Set category' }).selectOption({ index: 1 })
     await page.getByRole('button', { name: 'Apply' }).click()
-    await expect(page.getByText(/^Sorted 1 payment/)).toBeVisible()
+    await expect(page.getByText(/^Categorised 1 transaction/)).toBeVisible()
     await expect(page.getByText('1 selected')).toHaveCount(0)
     await expect(page.getByRole('checkbox', { name: 'Select all' })).toBeFocused()
     expect((await app.api.get('/transactions?category=Uncategorized&limit=500')).length).toBe(before - 1)
@@ -611,7 +611,7 @@ test.describe('J4 the keyboard outside Check', () => {
     await page.keyboard.press('ControlOrMeta+k')
     await page.getByPlaceholder(/Search payments/).fill('swiggy')
     await page.getByRole('option', { name: /Swiggy/ }).filter({ hasNotText: 'all payments' }).first().click()
-    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    const panel = page.getByRole('dialog', { name: /(Categorise|Edit) this transaction/ })
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'Cancel' }).focus()
     await page.keyboard.press('Enter')
@@ -727,7 +727,7 @@ test.describe('J4 the keyboard outside Check', () => {
     const row = page.getByRole('row').nth(1)
     await tabTo(page, row)
     await page.keyboard.press('Enter')
-    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    const panel = page.getByRole('dialog', { name: /(Categorise|Edit) this transaction/ })
     await expect(panel).toBeVisible()
 
     // Tab stays inside the panel, however long the walk is.
@@ -760,7 +760,7 @@ test.describe('J4 the keyboard outside Check', () => {
     await open(page, '/transactions')
     await waitForRows(page)
     await page.getByRole('row').nth(1).click()
-    const panel = page.getByRole('dialog', { name: /(Sort|Edit) this payment/ })
+    const panel = page.getByRole('dialog', { name: /(Categorise|Edit) this transaction/ })
     await expect(panel).toBeVisible()
     await page.getByRole('button', { name: /^(Edit|Add) note$/ }).click()
     const note = page.getByRole('textbox', { name: 'Your note' })
