@@ -221,7 +221,7 @@ describe('ModelSettings', () => {
     })
 
     it('is disabled with the reason when matching is off', async () => {
-      await open({ coverage: { ready: 0, total: 44, unavailable: 'Matching similar transactions is turned off. Turn it on under Advanced in Settings > Model.' } })
+      await open({ coverage: { ready: 0, total: 44, unavailable: 'Matching similar transactions is turned off. Turn it on under Advanced in Settings > Categorising.' } })
       expect(update()).toBeDisabled()
       expect(update()).toHaveAccessibleDescription(/turned off/)
     })

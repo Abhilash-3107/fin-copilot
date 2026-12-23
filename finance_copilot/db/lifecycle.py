@@ -46,7 +46,7 @@ def reconcile_database(conn: sqlite3.Connection, *, reset_llm_settings: bool = F
     if ensure_vec_dimension(conn):
         logger.warning(
             "embedding dimension changed - vector memory cleared; run a re-embed "
-            "from Settings > Model to rebuild RAG retrieval"
+            "under Advanced in Settings > Categorising to rebuild RAG retrieval"
         )
     # Jobs still marked in-flight were orphaned by a previous process, or were
     # in flight when a restored snapshot was taken; either way nothing is

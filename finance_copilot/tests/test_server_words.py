@@ -157,7 +157,7 @@ SERVER_ONLY = [
     (re.compile(r"Settings > (Model|Sorting|Data|Rules|Developer)\b"), "Settings > Categorising or Your data"),
 ]
 # Said only of money going out, or a name the app cannot change.
-MONEY_OUT = ("small payments", "UPI payments to people", "kind of payment", "payments up to", "UPI payment ")
+MONEY_OUT = ("small payments", "kind of payment", "payments up to", "UPI payment ")
 
 
 def test_server_messages_call_rows_transactions_and_the_action_categorise() -> None:
@@ -176,8 +176,8 @@ def test_server_messages_call_rows_transactions_and_the_action_categorise() -> N
 
 
 def spoken(source: str) -> list[tuple[int, str]]:
-    """Sentences that reach the screen another way: raised as exceptions, returned as a reason
-    or appended to a statement's notices."""
+    """Sentences that reach the screen another way: raised as exceptions, returned as a reason,
+    gathered into a list (notices, problems) or standing in for a missing name."""
     found = []
     for node in ast.walk(ast.parse(source)):
         values: list[ast.AST] = []
@@ -187,8 +187,10 @@ def spoken(source: str) -> list[tuple[int, str]]:
             values = [node.value]
         elif isinstance(node, ast.Call):
             name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-            if name == "__init__" or (name == "append" and "notices" in ast.dump(node.func)):
+            if name in {"__init__", "append", "extend", "insert"}:
                 values = node.args
+        elif isinstance(node, ast.BoolOp):
+            values = list(node.values)
         elif isinstance(node, ast.Dict):
             values = [v for v in node.values if v is not None]
         elif isinstance(node, ast.Assign):
@@ -201,3 +203,15 @@ def spoken(source: str) -> list[tuple[int, str]]:
                 if " " in text.strip() and not re.search(r"\b(SELECT|FROM|WHERE|UPDATE|INSERT|JOIN)\b", text):
                     found.append((value.lineno, text))
     return found
+
+
+def test_reads_what_is_gathered_into_a_list_and_what_stands_in_for_a_name() -> None:
+    source = """
+def f(problems, row):
+    problems.append("Use Settings > Model instead.")
+    problems.extend(["A second payment was found."])
+    return row or "a past payment"
+"""
+    texts = [t for _, t in spoken(source)]
+    for expected in ("Use Settings > Model instead.", "A second payment was found.", "a past payment"):
+        assert expected in texts, expected

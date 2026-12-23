@@ -20,12 +20,12 @@ function policyName(p) {
 
 function sortedMessage(resolved) {
   return resolved
-    ? ` It categorised ${count(resolved, 'waiting payment')}.`
+    ? ` It categorised ${count(resolved, 'waiting transaction')}.`
     : ''
 }
 
 // Standing answers to a whole class of review questions (POST /policies). The
-// one kind today: small UPI payments to people who aren't on the People page.
+// one kind today: small payments to people who aren't on the People page.
 export default function ReviewPolicies() {
   const toast = useToast()
   const { data, error, reload, setData: setPolicies } = useLoad(useCallback(() => api.get('/policies'), []))
@@ -103,7 +103,7 @@ export default function ReviewPolicies() {
       setPolicies(ps => ps.filter(x => x.id !== p.id))
       toast(
         back
-          ? `Policy removed. ${count(back, 'payment')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
+          ? `Policy removed. ${count(back, 'transaction')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
           : 'Policy removed.',
         'info',
       )
@@ -116,8 +116,8 @@ export default function ReviewPolicies() {
     <section aria-labelledby="policies-title">
       <h2 id="policies-title" className="mb-1 text-base font-medium text-ink">Policies</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        One answer for a kind of payment you'd otherwise categorise one at a time. Small UPI
-        payments to people who aren't in your People list (autos, street vendors) get this
+        One answer for transactions you'd otherwise categorise one at a time. Small payments
+        to people who aren't in your People list (a taxi driver, a street stall) get this
         category automatically. Businesses, people you've added, and payees you've categorised
         differently before are never affected.
       </p>
