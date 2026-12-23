@@ -70,7 +70,7 @@ function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
             label={(
               <span className="block min-w-0">
                 <span className="block truncate text-ink">{it.payee}</span>
-                <span className="text-xs text-muted">
+                <span className="text-sm text-muted">
                   {dayjs(it.txn_date).format('DD MMM')} · <Amount value={it.amount} debitCredit={it.debit_credit} /> · currently {it.category}
                   {it.similarity != null && ` · ${Math.round(it.similarity * 100)}% similar`}
                 </span>
