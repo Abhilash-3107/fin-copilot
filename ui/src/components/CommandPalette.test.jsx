@@ -124,7 +124,7 @@ describe('CommandPalette and privacy mode', () => {
     renderPalette()
     search()
     const amount = await screen.findByText('−₹1,200')
-    expect(amount).not.toHaveClass('blur-[5px]')
+    expect(amount).not.toHaveClass('blur-[max(5px,0.3em)]')
   })
 
   it('blurs and labels that amount when privacy mode is on', async () => {
@@ -132,7 +132,7 @@ describe('CommandPalette and privacy mode', () => {
     renderPalette()
     search()
     const amount = await screen.findByText('−₹1,200')
-    expect(amount).toHaveClass('blur-[5px]')
+    expect(amount).toHaveClass('blur-[max(5px,0.3em)]')
     expect(amount).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByText('Amount hidden')).toBeInTheDocument()
   })

@@ -106,7 +106,7 @@ describe('<Amount>', () => {
     renderWithPrivacy(<Amount value={2500} decimals={0} />)
 
     const el = screen.getByText('₹2,500')
-    expect(el).toHaveClass('blur-[5px]')
+    expect(el).toHaveClass('blur-[max(5px,0.3em)]')
     expect(el).toHaveClass('select-none')
   })
 
@@ -147,13 +147,13 @@ describe('<Amount>', () => {
   it('toggles blur when the Shift+P shortcut fires', () => {
     renderWithPrivacy(<Amount value={2500} decimals={0} />)
 
-    expect(screen.getByText('₹2,500')).not.toHaveClass('blur-[5px]')
+    expect(screen.getByText('₹2,500')).not.toHaveClass('blur-[max(5px,0.3em)]')
 
     fireEvent.keyDown(window, { key: 'P', shiftKey: true })
-    expect(screen.getByText('₹2,500')).toHaveClass('blur-[5px]')
+    expect(screen.getByText('₹2,500')).toHaveClass('blur-[max(5px,0.3em)]')
 
     fireEvent.keyDown(window, { key: 'P', shiftKey: true })
-    expect(screen.getByText('₹2,500')).not.toHaveClass('blur-[5px]')
+    expect(screen.getByText('₹2,500')).not.toHaveClass('blur-[max(5px,0.3em)]')
   })
 })
 
@@ -185,7 +185,7 @@ describe('formatRupeesCompact', () => {
 describe('<Percent>', () => {
   it('renders a fraction as a whole percentage when privacy mode is off', () => {
     renderWithPrivacy(<Percent value={0.314} />)
-    expect(screen.getByText('31%')).not.toHaveClass('blur-[5px]')
+    expect(screen.getByText('31%')).not.toHaveClass('blur-[max(5px,0.3em)]')
   })
 
   it('blurs and labels the percentage when privacy mode is on', () => {
@@ -193,7 +193,7 @@ describe('<Percent>', () => {
     renderWithPrivacy(<Percent value={0.314} />)
 
     const el = screen.getByText('31%')
-    expect(el).toHaveClass('blur-[5px]')
+    expect(el).toHaveClass('blur-[max(5px,0.3em)]')
     expect(el).toHaveClass('select-none')
     expect(el).toHaveAttribute('aria-hidden', 'true')
     expect(el).toHaveAttribute('data-privacy-mask')
@@ -216,7 +216,7 @@ describe('<Percent>', () => {
   it('follows the Shift+P shortcut like an amount does', () => {
     renderWithPrivacy(<Percent value={0.5} />)
     fireEvent.keyDown(window, { key: 'P', shiftKey: true })
-    expect(screen.getByText('50%')).toHaveClass('blur-[5px]')
+    expect(screen.getByText('50%')).toHaveClass('blur-[max(5px,0.3em)]')
   })
 })
 
