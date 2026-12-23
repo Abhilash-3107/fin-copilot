@@ -69,13 +69,13 @@ describe('ModelSettings', () => {
   // Opening it starts the coverage loading: wait for that, so no update lands after the test.
   const openAdvanced = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
-    await screen.findByText(/payments? ready to match|No sorted payments/)
+    await screen.findByText(/transactions? ready to match|No categorised transactions/)
   }
 
   it('disables Built-in matching where the server cannot run it', async () => {
     serve({ health: { ollama: 'ok', local_embeddings_available: false } })
     render(<ModelSettings />)
-    await screen.findByText('AI model')
+    await screen.findByText('Which AI does the categorising')
     await openAdvanced()
     await screen.findByText(/Not available on this Python version/)
     expect(builtinRadio()).toBeDisabled()
@@ -84,7 +84,7 @@ describe('ModelSettings', () => {
   it('keeps Built-in matching selectable when the server reports it available', async () => {
     serve({ health: { ollama: 'ok', local_embeddings_available: true } })
     render(<ModelSettings />)
-    await screen.findByText('AI model')
+    await screen.findByText('Which AI does the categorising')
     await openAdvanced()
     await screen.findByText('Built-in')
     expect(builtinRadio()).toBeEnabled()
@@ -97,7 +97,7 @@ describe('ModelSettings', () => {
       health: { embedding_provider: 'local', embeddings: 'unavailable', local_embeddings_available: false },
     })
     render(<ModelSettings />)
-    await screen.findByText('AI model')
+    await screen.findByText('Which AI does the categorising')
     await openAdvanced()
     await screen.findByText(/the built-in matcher isn't available\s+on this Python version/)
     expect(screen.queryByText(/Switch to Built-in/)).not.toBeInTheDocument()
@@ -105,14 +105,14 @@ describe('ModelSettings', () => {
 
   it('keeps the machinery behind Advanced, in plain words', async () => {
     render(<ModelSettings />)
-    await screen.findByText('AI model')
+    await screen.findByText('Which AI does the categorising')
     expect(screen.queryByText('Matching similar payments')).not.toBeInTheDocument()
     expect(screen.queryByText(/chat\/completions|vLLM|embedding/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'false')
     await openAdvanced()
     expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('Matching similar payments')).toBeInTheDocument()
-    expect(screen.getByText(/sort similar ones on its own/)).toBeInTheDocument()
+    expect(screen.getByText(/categorise similar ones on its own/)).toBeInTheDocument()
     // Remembered payees are the rules list in Settings > Rules, a different thing.
     expect(screen.queryByText(/Remembered payees/)).not.toBeInTheDocument()
   })
@@ -122,11 +122,11 @@ describe('ModelSettings', () => {
       serve({ health: { ollama: 'ok' } })
       render(<ModelSettings />)
       expect(await screen.findByRole('status')).toHaveTextContent(
-        'Sorting uses qwen3.5:4b through Ollama on your computer. It is reachable.')
+        'Categorising uses qwen3.5:4b through Ollama on your computer. It is reachable.')
     })
 
     it('says sorting uses rules and remembered payees only when Ollama is down', async () => {
-      serve({ health: { ollama: 'unavailable', ai_message: "Ollama isn't reachable right now, so sorting is using your rules and remembered payees only." } })
+      serve({ health: { ollama: 'unavailable', ai_message: "Ollama isn't reachable right now, so only your rules your rules and remembered payees only." } })
       render(<ModelSettings />)
       expect(await screen.findByRole('status')).toHaveTextContent('rules and remembered payees only')
     })
@@ -134,7 +134,7 @@ describe('ModelSettings', () => {
     it('says the same when no model is chosen', async () => {
       serve({ cfg: { ...CONFIG, llm_provider: 'none' }, health: { ollama: 'ok', ai_message: '' } })
       render(<ModelSettings />)
-      expect(await screen.findByRole('status')).toHaveTextContent('Sorting is using your rules and remembered payees only')
+      expect(await screen.findByRole('status')).toHaveTextContent('Only your rules and remembered payees are categorising')
     })
 
     it('does not claim a hosted model is reachable before it is tested', async () => {
@@ -148,15 +148,15 @@ describe('ModelSettings', () => {
     const open = async (opts) => {
       serve(opts)
       render(<ModelSettings />)
-      await screen.findByText('AI model')
+      await screen.findByText('Which AI does the categorising')
       await openAdvanced()
     }
     const update = () => screen.queryByRole('button', { name: 'Update now' })
 
-    it('says how many sorted payments are ready, with one Update now when some are missing', async () => {
+    it('says how many categorised transactions are ready, with one Update now when some are missing', async () => {
       mockApi.post.mockResolvedValue({ embedded: 8 })
       await open()
-      expect(screen.getByText('36 of 44 payments ready to match')).toBeInTheDocument()
+      expect(screen.getByText('36 of 44 transactions ready to match')).toBeInTheDocument()
       expect(screen.queryByText(/Forget/)).not.toBeInTheDocument()
       fireEvent.click(update())
       await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/embeddings/generate', {}))
@@ -165,7 +165,7 @@ describe('ModelSettings', () => {
 
     it('has no Update now when everything sortable is ready', async () => {
       await open({ coverage: { ready: 44, total: 44, unavailable: null } })
-      expect(screen.getByText('44 of 44 payments ready to match')).toBeInTheDocument()
+      expect(screen.getByText('44 of 44 transactions ready to match')).toBeInTheDocument()
       expect(update()).not.toBeInTheDocument()
     })
 
@@ -185,12 +185,12 @@ describe('ModelSettings', () => {
       jobState.job = { id: 'j', status: 'running', kind: 'annotate' }
       await open()
       expect(update()).toBeDisabled()
-      expect(update()).toHaveAccessibleDescription('Finance Copilot is busy sorting. Try again when it finishes.')
+      expect(update()).toHaveAccessibleDescription('Finance Copilot is busy categorising. Try again when it finishes.')
     })
 
     it('says so when there is nothing sorted to match yet', async () => {
       await open({ coverage: { ready: 0, total: 0, unavailable: null } })
-      expect(screen.getByText(/No sorted payments to match yet/)).toBeInTheDocument()
+      expect(screen.getByText(/No categorised transactions to match yet/)).toBeInTheDocument()
       expect(update()).not.toBeInTheDocument()
     })
   })

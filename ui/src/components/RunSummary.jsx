@@ -29,7 +29,7 @@ function StageFunnel({ funnel, total }) {
         const widthPct = total ? (s.count / total) * 100 : 0
         const reviewFrac = s.count ? s.review / s.count : 0
         return (
-          <div key={s.stage} className="flex items-center gap-3 text-xs">
+          <div key={s.stage} className="flex items-center gap-3 text-sm">
             <span className="w-28 shrink-0 text-muted">{STAGE_LABEL[s.stage] ?? s.stage}</span>
             <div className="flex h-5 flex-1 overflow-hidden rounded-control bg-raised" title={`${s.count} total`}>
               <div className="flex h-full items-center" style={{ width: `${widthPct}%` }}>
@@ -82,21 +82,21 @@ function ThresholdHistogram({ hist, markers }) {
         ))}
       </div>
       {/* Axis + marker legend */}
-      <div className="num mt-1 flex justify-between text-xs text-muted">
+      <div className="num mt-1 flex justify-between text-sm text-muted">
         <span>0.0</span>
         <span>0.5</span>
         <span>1.0</span>
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
         {markers.map(m => (
-          <span key={m.label} className="flex items-center gap-1 text-xs">
+          <span key={m.label} className="flex items-center gap-1 text-sm">
             <span className={`inline-block w-3 border-t-2 border-dashed ${m.line}`} />
             <span className="text-muted">{m.label}</span>
             <span className="num text-muted">{m.value.toFixed(2)}</span>
           </span>
         ))}
       </div>
-      <p className="mt-1 text-xs text-muted">{count(hist.n, 'annotation')} with this signal</p>
+      <p className="mt-1 text-sm text-muted">{count(hist.n, 'annotation')} with this signal</p>
     </div>
   )
 }
@@ -105,16 +105,16 @@ function NearMissList({ title, items, band, gate, valueKey, gateLabel }) {
   if (!items.length) return null
   return (
     <div>
-      <h3 className="mb-1.5 text-xs font-medium text-muted">
+      <h3 className="mb-1.5 text-sm font-medium text-muted">
         {title} ({items.length})
       </h3>
-      <p className="mb-2 text-xs text-muted">
+      <p className="mb-2 text-sm text-muted">
         Within {band.toFixed(2)} of {gateLabel} ({gate.toFixed(2)}) - lowering that
         threshold slightly would flip these.
       </p>
       <div className="space-y-1">
         {items.map(m => (
-          <div key={m.transaction_id} className="flex items-center justify-between gap-3 text-xs">
+          <div key={m.transaction_id} className="flex items-center justify-between gap-3 text-sm">
             <span className="truncate text-muted">
               <span className="text-ink">{m.category}</span>
               <span> · {m.source}</span>
@@ -180,17 +180,17 @@ export default function RunSummary({ threshold }) {
       {/* Headline */}
       <div className="flex flex-wrap items-baseline gap-4">
         <span className="num text-2xl font-medium text-ink">{data.total}</span>
-        <span className="text-xs text-muted">annotated</span>
+        <span className="text-sm text-muted">annotated</span>
         <span className="num text-sm text-ink">
           {data.auto_accepted_count} auto-accepted · {data.review_count} to review
         </span>
-        <span className="num ml-auto text-xs text-muted">
+        <span className="num ml-auto text-sm text-muted">
           {pct(data.review_rate)} review rate
         </span>
       </div>
 
       {data.truncated && (
-        <p className="text-xs text-muted">
+        <p className="text-sm text-muted">
           Showing the most recent {data.scan_cap.toLocaleString()} annotations; older
           ones are excluded from these aggregates.
         </p>
@@ -198,7 +198,7 @@ export default function RunSummary({ threshold }) {
 
       {/* Stage funnel */}
       <div>
-        <h3 className="mb-2.5 text-xs font-medium text-muted">
+        <h3 className="mb-2.5 text-sm font-medium text-muted">
           Stage funnel
           <span className="ml-2 font-normal">solid = auto-accepted, faded = routed to review</span>
         </h3>
@@ -208,11 +208,11 @@ export default function RunSummary({ threshold }) {
       {/* Distributions */}
       <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-medium text-muted">RAG best-similarity</h3>
+          <h3 className="mb-2 text-sm font-medium text-muted">RAG best-similarity</h3>
           <ThresholdHistogram hist={data.similarity} markers={simMarkers} />
         </div>
         <div>
-          <h3 className="mb-2 text-xs font-medium text-muted">Final confidence</h3>
+          <h3 className="mb-2 text-sm font-medium text-muted">Final confidence</h3>
           <ThresholdHistogram hist={data.confidence} markers={confMarkers} />
         </div>
       </div>
@@ -242,7 +242,7 @@ export default function RunSummary({ threshold }) {
   )
 }
 
-// Settings > Sorting in developer mode: the run summary with its heading. The
+// Settings > Categorising in developer mode: the run summary with its heading. The
 // words here are the machinery's own, which is why this file is on the
 // vocabulary guard's developer-mode list.
 export function DeveloperInsights({ threshold }) {

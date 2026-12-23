@@ -20,7 +20,7 @@ function policyName(p) {
 
 function sortedMessage(resolved) {
   return resolved
-    ? ` It sorted ${count(resolved, 'waiting payment')}.`
+    ? ` It categorised ${count(resolved, 'waiting payment')}.`
     : ''
 }
 
@@ -103,7 +103,7 @@ export default function ReviewPolicies() {
       setPolicies(ps => ps.filter(x => x.id !== p.id))
       toast(
         back
-          ? `Policy removed. ${count(back, 'payment')} it sorted ${back === 1 ? 'is' : 'are'} back in Check.`
+          ? `Policy removed. ${count(back, 'payment')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
           : 'Policy removed.',
         'info',
       )
@@ -116,9 +116,9 @@ export default function ReviewPolicies() {
     <section aria-labelledby="policies-title">
       <h2 id="policies-title" className="mb-1 text-base font-medium text-ink">Policies</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        One answer for a kind of payment you'd otherwise sort one at a time. Small UPI
+        One answer for a kind of payment you'd otherwise categorise one at a time. Small UPI
         payments to people who aren't in your People list (autos, street vendors) get this
-        category automatically. Businesses, people you've added, and payees you've sorted
+        category automatically. Businesses, people you've added, and payees you've categorised
         differently before are never affected.
       </p>
 

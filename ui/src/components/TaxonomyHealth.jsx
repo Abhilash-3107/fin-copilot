@@ -29,7 +29,7 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
     setBusy(pairKey(d))
     try {
       const { moved } = await api.post(`/categories/subcategories/${d.merge.id}/merge`, { target_id: d.keep.id })
-      toast(`Merged "${d.merge.name}" into "${d.keep.name}" - ${count(moved, 'payment')} moved`, 'info')
+      toast(`Merged "${d.merge.name}" into "${d.keep.name}" - ${count(moved, 'transaction')} moved`, 'info')
       await onChanged()
     } catch (e) {
       toast(couldnt('merge', e), 'error')
@@ -60,7 +60,7 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
       const { moved } = await api.post('/categories/tidy-up/orphans', {
         category_id: o.category_id, name: o.subcategory, target_id: target,
       })
-      toast(`Moved ${count(moved, 'payment')}`, 'info')
+      toast(`Moved ${count(moved, 'transaction')}`, 'info')
       await onChanged()
     } catch (e) {
       toast(couldnt('move', e), 'error')
@@ -94,7 +94,7 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
               disabled={busy === pairKey(d)}
             >
               {confirming === pairKey(d)
-                ? `Move ${count(d.merge.uses, 'payment')} and delete "${d.merge.name}"?`
+                ? `Move ${count(d.merge.uses, 'transaction')} and delete "${d.merge.name}"?`
                 : `Merge into "${d.keep.name}"`}
             </Button>
             <Button size="sm" variant="ghost" icon={X} onClick={() => keepBoth(d)} disabled={busy === pairKey(d)}>
@@ -109,7 +109,7 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
           return (
             <li key={key} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
               <span className="min-w-56 flex-1 text-ink">
-                {count(o.count, 'payment')} in {o.category} use "{o.subcategory}",
+                {count(o.count, 'transaction')} in {o.category} use "{o.subcategory}",
                 <span className="text-muted"> which isn't one of its subcategories</span>
               </span>
               <div className="flex items-center gap-2">

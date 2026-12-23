@@ -38,10 +38,10 @@ function Sheet({ onClose }) {
         {shortcutScopes().map(({ scope, items }) => (
           <section key={scope} role="group" aria-label={scope}>
             <h3 className="mb-2 text-sm font-medium text-muted">{scope}</h3>
-            <ul className="divide-y divide-rule rounded-panel bg-surface">
+            <ul className="divide-y divide-rule">
               {items.map(item => (
-                <li key={item.label} className="flex items-center justify-between gap-4 px-3 py-2">
-                  <span className="text-sm text-ink">{item.label}</span>
+                <li key={item.label} className="flex items-center justify-between gap-4 py-2">
+                  <span className="text-base text-ink">{item.label}</span>
                   <span className="flex shrink-0 gap-1">
                     {item.keys.map(k => <Kbd key={k} always>{k}</Kbd>)}
                   </span>

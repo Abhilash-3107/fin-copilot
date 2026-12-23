@@ -17,13 +17,13 @@ import { cx } from '../components/ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { couldnt } from '../lib/errors.js'
-import { SETTINGS_VIEWS, settingsViewForTab } from '../lib/legacyRoutes.jsx'
+import { SETTINGS_VIEWS, settingsViewFor } from '../lib/legacyRoutes.jsx'
 
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
-// The payees Finance Copilot sorts without asking, and without an AI model:
-// each one was sorted the same way, by you, enough times. The list is computed
-// from your own sorting, so sorting a payee differently is how you change one.
+// The payees Finance Copilot categorises without asking, and without an AI model:
+// you gave each one the same category enough times. The list is computed from your
+// own choices, so choosing differently for a payee is how you change one.
 function RememberedPayees() {
   const toast = useToast()
   const { data, error, reload, setData: setRules } = useLoad(useCallback(() => api.get('/annotations/learned-rules'), []))
@@ -38,7 +38,7 @@ function RememberedPayees() {
       )
       setRules(rs => rs.filter(r => ruleId(r) !== ruleId(rule)))
       const which = rule.direction === 'credit' ? ' (money in)' : ''
-      toast(`Stopped sorting "${rule.payee}"${which} on its own`, 'info')
+      toast(`Stopped categorising "${rule.payee}"${which} on its own`, 'info')
     } catch (e) {
       toast(couldnt('stop that', e), 'error')
     } finally {
@@ -56,7 +56,7 @@ function RememberedPayees() {
           <Link to={txnFilterPath({ payeeKeys: [r.counterparty_key] })} className="rounded-control hover:underline">
             {r.payee}
           </Link>
-          {r.direction === 'credit' && <span className="ml-2 text-xs text-muted">money in</span>}
+          {r.direction === 'credit' && <span className="ml-2 text-sm text-muted">money in</span>}
         </span>
       ),
     },
@@ -74,7 +74,7 @@ function RememberedPayees() {
     },
     {
       key: 'support',
-      header: 'Sorted this way',
+      header: 'Chosen this way',
       align: 'right',
       className: 'whitespace-nowrap text-muted',
       cell: r => `${r.support} of ${r.total} ${r.total === 1 ? 'time' : 'times'}`,
@@ -90,7 +90,7 @@ function RememberedPayees() {
           size="sm"
           variant="danger"
           icon={X}
-          label={`Stop sorting ${r.payee} on its own`}
+          label={`Stop categorising ${r.payee} on its own`}
           onClick={() => dismiss(r)}
           disabled={dismissing === ruleId(r)}
         />
@@ -102,10 +102,10 @@ function RememberedPayees() {
     <section aria-labelledby="remembered-title">
       <h2 id="remembered-title" className="mb-1 text-base font-medium text-ink">Remembered payees</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        When you sort a payee the same way enough times, Finance Copilot sorts its
-        payments for you, no AI needed. This list follows your sorting: sort a payee
-        differently to change one. Remove (×) one to stop it - useful once you've added
-        that person to People and they're handled there.
+        When you give a payee the same category enough times, Finance Copilot categorises
+        its transactions for you, no AI needed. This list follows your choices: choose
+        differently to change one. Remove (×) one to stop it, for example once you have
+        added that person to People and they are handled there.
       </p>
 
       {error ? (
@@ -115,7 +115,7 @@ function RememberedPayees() {
       ) : rules.length === 0 ? (
         <EmptyState
           title="No remembered payees yet"
-          description="As you sort payments, payees you sort the same way again and again will show up here."
+          description="As you categorise transactions, payees you give the same category again and again show up here."
         />
       ) : (
         <Card padded={false} className="overflow-hidden">
@@ -126,9 +126,8 @@ function RememberedPayees() {
   )
 }
 
-// Sorting view: when Finance Copilot should ask you. Moving the slider
-// repreviews the run summary at the candidate value (developer mode) before saving.
-// The draft lives in Settings, so looking at another view and coming back keeps it.
+// When Finance Copilot should ask you. The draft lives in Settings, so looking at another
+// view and coming back keeps it.
 function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
   const toast = useToast()
   const [saving, setSaving] = useState(false)
@@ -148,68 +147,60 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
   }
 
   return (
-    <div className="space-y-8">
-      <section aria-labelledby="ask-title">
-        <h2 id="ask-title" className="mb-1 text-base font-medium text-ink">When to ask you</h2>
-        <p className="mb-4 max-w-xl text-sm text-muted">
-          When a guess is less sure than this, the payment waits for you in Check.
-          Guesses at or above it are accepted on their own. Raise it to be asked more
-          often, lower it to be asked less.
-        </p>
-        <Card>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-            <input
-              type="range"
-              min="0.5" max="0.99" step="0.01"
-              value={value}
-              onChange={e => onChange(parseFloat(e.target.value))}
-              aria-label="Ask you about guesses less sure than this"
-              className="min-w-48 flex-1 accent-accent"
-            />
-            <span className="num w-24 text-right text-base font-medium text-ink">
-              {Math.round(value * 100)}% sure
-            </span>
-            <Button variant="primary" onClick={save} disabled={!dirty || saving}>
-              {saving ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-          {dirty && (
-            <p className="mt-2 text-xs text-warning">
-              {devMode ? `Preview below reflects ${Math.round(value * 100)}% - not saved yet.` : 'Not saved yet.'}
-            </p>
-          )}
-        </Card>
-      </section>
-
-      {devMode ? (
-        <DeveloperInsights threshold={value} />
-      ) : (
-        <p className="max-w-xl text-sm text-muted">
-          Turn on Developer mode (Settings, Developer) to preview which payments this setting
-          would ask you about.
+    <section aria-labelledby="ask-title">
+      <h2 id="ask-title" className="mb-1 text-base font-medium text-ink">When to ask you</h2>
+      <p className="mb-4 max-w-xl text-sm text-muted">
+        When a guess is less sure than this, the transaction waits for you in Check.
+        Guesses at or above it are accepted on their own. Raise it to be asked more
+        often, lower it to be asked less.
+      </p>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <input
+          type="range"
+          min="0.5" max="0.99" step="0.01"
+          value={value}
+          onChange={e => onChange(parseFloat(e.target.value))}
+          aria-label="Ask you about guesses less sure than this"
+          className="min-w-48 flex-1 accent-accent"
+        />
+        <span className="num w-24 text-right text-base font-medium text-ink">
+          {Math.round(value * 100)}% sure
+        </span>
+        <Button variant={dirty ? 'primary' : 'default'} onClick={save} disabled={!dirty || saving}>
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+      {dirty && (
+        <p className="mt-2 text-sm text-warning">
+          {devMode ? `Preview below reflects ${Math.round(value * 100)}% - not saved yet.` : 'Not saved yet.'}
         </p>
       )}
-    </div>
+      {!devMode && (
+        <p className="mt-2 max-w-xl text-sm text-muted">
+          Turn on Developer mode below to preview which transactions this setting would ask you about.
+        </p>
+      )}
+    </section>
   )
 }
 
 // The views are links, each with its own address (#/settings/rules), so a link opens one
-// and a reload keeps it. On a phone the row scrolls sideways and keeps the current view in
-// sight; the current view's underline sits on the row's rule.
+// and a reload keeps it. Beside the view on a wide window; on a phone a row that scrolls
+// sideways and keeps the current view in sight.
 function ViewList({ view }) {
   const list = useRef(null)
   useEffect(() => {
     list.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
   }, [view])
   return (
-    <nav ref={list} aria-label="Settings" className="mb-6 flex overflow-x-auto border-b border-border">
+    <nav ref={list} aria-label="Settings" className="flex gap-1 overflow-x-auto lg:flex-col lg:self-start">
       {SETTINGS_VIEWS.map(v => (
         <NavLink
           key={v.id}
           to={`/settings/${v.id}`}
           className={({ isActive }) => cx(
-            '-mb-px inline-flex shrink-0 items-center whitespace-nowrap rounded-t-control border-b-2 px-3 py-2 text-sm transition-colors duration-base pointer-coarse:min-h-11',
-            isActive ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
+            'inline-flex shrink-0 items-center whitespace-nowrap rounded-control px-3 py-2 text-base transition-colors duration-base pointer-coarse:min-h-11',
+            isActive ? 'bg-active text-ink' : 'text-muted hover:text-ink',
           )}
         >
           {v.label}
@@ -278,72 +269,74 @@ export default function Settings() {
 
   // No view, an unknown one or an old ?tab= link: the right view, replacing the address. This
   // component stays mounted through it, so an unsaved draft is not lost on the way.
-  if (!known) return <Navigate to={`/settings/${settingsViewForTab(view ? null : params.get('tab'))}`} replace />
+  if (!known) return <Navigate to={`/settings/${settingsViewFor(view, params.get('tab'))}`} replace />
 
   return (
     <Page>
-      <PageHeader title="Settings" documentTitle={`${SETTINGS_VIEWS.find(v => v.id === view).label} - Settings`} subtitle="Choose how payments get sorted, and look after your data." />
+      <PageHeader title="Settings" documentTitle={`${SETTINGS_VIEWS.find(v => v.id === view).label} - Settings`} />
 
-      <ViewList view={view} />
+      <div className="grid gap-4 lg:grid-cols-[11.25rem_minmax(0,1fr)] lg:gap-6">
+        <ViewList view={view} />
 
-      <div>
-        {loading ? (
-          <Skeleton lines={3} label="Loading your settings" />
-        ) : (
-          <>
-            {view === 'developer' && configError && configFailed}
-            {view === 'developer' && !configError && (
-              <Card>
-                <div className="flex items-start justify-between gap-6">
-                  <div>
-                    <h2 id="dev-title" className="text-sm font-medium text-ink">Developer mode</h2>
-                    <p id="dev-description" className="mt-1 text-sm text-muted">
-                      Show how each payment was sorted - the similar payments it was compared
-                      with, the scores, the model's explanation, and a summary of recent runs
-                      in Settings, Sorting. This is always recorded, so turning it on also
-                      explains payments sorted earlier.
-                    </p>
+        <div className="min-w-0">
+          {loading ? (
+            <Skeleton lines={3} label="Loading your settings" />
+          ) : (
+            <>
+              {view === 'categorising' && (
+                <Card className="space-y-6">
+                  <ModelSettings />
+                  <div className="space-y-6 border-t border-rule pt-6">
+                    {configError ? configFailed : (
+                      <>
+                        <WhenToAskYou
+                          devMode={devMode}
+                          threshold={threshold}
+                          value={draft ?? threshold}
+                          onChange={setDraft}
+                          onSave={saveThreshold}
+                        />
+                        <div className="flex items-start justify-between gap-6 border-t border-rule pt-6">
+                          <div>
+                            <h2 id="dev-title" className="text-base font-medium text-ink">Developer mode</h2>
+                            <p id="dev-description" className="mt-1 max-w-xl text-sm text-muted">
+                              Show how each transaction was categorised - the similar ones it was compared
+                              with, the scores, the model&apos;s explanation, and a summary of recent runs
+                              here. This is always recorded, so turning it on also explains earlier ones.
+                            </p>
+                          </div>
+                          <Switch
+                            aria-labelledby="dev-title"
+                            aria-describedby="dev-description"
+                            checked={devMode}
+                            disabled={saving}
+                            onChange={event => setDev(event.target.checked)}
+                          />
+                        </div>
+                        {devMode && <DeveloperInsights threshold={draft ?? threshold} />}
+                      </>
+                    )}
                   </div>
-                  <Switch
-                    aria-labelledby="dev-title"
-                    aria-describedby="dev-description"
-                    checked={devMode}
-                    disabled={saving}
-                    onChange={event => setDev(event.target.checked)}
-                  />
+                </Card>
+              )}
+
+              {view === 'categories' && <CategorySettings />}
+
+              {view === 'rules' && (
+                <div className="space-y-8">
+                  <UserRules />
+                  <ReviewPolicies />
+                  <RememberedPayees />
                 </div>
-              </Card>
-            )}
+              )}
 
-            {view === 'model' && <ModelSettings />}
-
-            {view === 'sorting' && configError && configFailed}
-            {view === 'sorting' && !configError && (
-              <WhenToAskYou
-                devMode={devMode}
-                threshold={threshold}
-                value={draft ?? threshold}
-                onChange={setDraft}
-                onSave={saveThreshold}
-              />
-            )}
-
-            {view === 'categories' && <CategorySettings />}
-
-            {view === 'rules' && (
-              <div className="space-y-8">
-                <UserRules />
-                <ReviewPolicies />
-                <RememberedPayees />
-              </div>
-            )}
-
-            {view === 'data' && <DataSettings />}
-          </>
-        )}
+              {view === 'data' && <DataSettings />}
+            </>
+          )}
+        </div>
       </div>
       {version && (
-        <p className="mt-8 text-xs text-muted">Finance Copilot v{version}</p>
+        <p className="mt-8 text-sm text-muted">Finance Copilot v{version}</p>
       )}
     </Page>
   )

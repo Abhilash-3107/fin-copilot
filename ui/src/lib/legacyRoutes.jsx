@@ -39,29 +39,31 @@ export function LegacyRedirects() {
 
 // One view per section of Settings, in the order the list shows them.
 export const SETTINGS_VIEWS = [
-  { id: 'model', label: 'Model' },
-  { id: 'sorting', label: 'Sorting' },
+  { id: 'categorising', label: 'Categorising' },
   { id: 'categories', label: 'Categories' },
-  { id: 'rules', label: 'Rules' },
-  { id: 'data', label: 'Data' },
-  { id: 'developer', label: 'Developer' },
+  { id: 'rules', label: 'Payees and rules' },
+  { id: 'data', label: 'Your data' },
 ]
-export const DEFAULT_SETTINGS_VIEW = 'model'
+export const DEFAULT_SETTINGS_VIEW = 'categorising'
+
+// Addresses of views that are now part of another one.
+const MOVED_VIEWS = { model: 'categorising', sorting: 'categorising', developer: 'categorising' }
 
 // What /settings?tab=<old id> opened, by its view. 'insights' was the old name of the
 // sorting tab.
 const OLD_TABS = {
-  general: 'developer',
-  ai: 'model',
-  teach: 'sorting',
-  insights: 'sorting',
+  general: 'categorising',
+  ai: 'categorising',
+  teach: 'categorising',
+  insights: 'categorising',
   categories: 'categories',
   rules: 'rules',
   data: 'data',
 }
 
-// The view an old /settings?tab=<id> link named (the first view when it named none, or
-// one that does not exist). Settings applies it, so the page stays mounted.
-export function settingsViewForTab(tab) {
-  return Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab] : DEFAULT_SETTINGS_VIEW
+// The view an old /settings?tab=<id> or /settings/<id> link meant (the first view when it
+// named none, or one that does not exist). Settings applies it, so the page stays mounted.
+export function settingsViewFor(view, tab) {
+  const [table, key] = view ? [MOVED_VIEWS, view] : [OLD_TABS, tab]
+  return Object.hasOwn(table, key) ? table[key] : DEFAULT_SETTINGS_VIEW
 }
