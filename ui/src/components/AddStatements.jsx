@@ -590,7 +590,7 @@ export default function AddStatements() {
                 </li>
               </ul>
             </details>
-            {!hasData && <Button variant="ghost" onClick={loadDemoData} loading={seeding}>Try it with demo data</Button>}
+            {!hasData && <Button variant="ghost" className="max-sm:-ml-4" onClick={loadDemoData} loading={seeding}>Try it with demo data</Button>}
           </div>
         )}
       </div>

@@ -1084,12 +1084,13 @@ export default function ReviewQueue() {
             />
           </div>
         )}
-        {unannotatedLeft > 0 && (
+        {/* On the list the rows themselves say which have none; there it is only for the run. */}
+        {unannotatedLeft > 0 && (!listView || canSort || job != null || sorting) && (
           <Card className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
             <p className="min-w-48 flex-1 text-ink">
               {job != null || sorting
                 ? 'Categorising is running. What it settles leaves this list.'
-                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'transaction has' : 'transactions have'} no guess yet. Choose ${unannotatedLeft === 1 ? 'a category' : 'their categories'}${canSort ? ', or categorise them now.' : '.'}`}
+                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'transaction has' : 'transactions have'} not been categorised yet. Choose ${unannotatedLeft === 1 ? 'a category' : 'their categories'}${canSort ? ', or categorise them now.' : '.'}`}
             </p>
             {canSort && job == null && !sorting && (
               <Button icon={Sparkles} onClick={sortAutomatically}>Categorise</Button>

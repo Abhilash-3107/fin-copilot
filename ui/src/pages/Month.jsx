@@ -216,11 +216,12 @@ export default function Month() {
               quiet={Boolean(due)}
               title={`${count(guesses, 'transaction')} ${guesses === 1 ? 'is' : 'are'} our best guess`}
               sub={due ? `Still open from ${name}.` : 'Check them whenever you like.'}
+              subWideOnly={!due}
               action={<Button as={Link} to="/check" variant={due ? 'secondary' : 'primary'}>Check {guesses === 1 ? 'it' : 'them'}</Button>}
             />
           )}
 
-          <div className="grid gap-3 nav:gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          <div className="grid gap-3 nav:gap-4 nav:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
             <Card as="section" aria-label="Spent">
               <h2 className="text-base text-muted">Spent</h2>
               <p className="text-[2rem] font-medium leading-tight tracking-[-0.02em] text-ink">
@@ -242,13 +243,19 @@ export default function Month() {
                   ['Saved', figures.verdict.invested],
                   ['Left', figures.verdict.kept],
                 ].map(([label, value]) => (
-                  <div key={label} className="flex justify-between gap-3 max-nav:flex-col max-nav:gap-0 max-nav:text-sm">
+                  <div key={label} className="flex flex-wrap justify-between gap-x-3 max-nav:flex-col max-nav:text-sm">
                     <dt className="text-muted">{label}</dt>
                     <dd className="text-ink"><Amount value={value} decimals={0} /></dd>
+                    {/* With the figure it is about. On a phone the four stand side by side, so it goes under them. */}
+                    {!narrow && label === 'Came in' && (
+                      <dd className="w-full text-right">
+                        <OtherInNote amount={figures.verdict.other_in} unsorted={figures.verdict.unsorted_in} className="text-sm text-muted" />
+                      </dd>
+                    )}
                   </div>
                 ))}
               </dl>
-              <OtherInNote amount={figures.verdict.other_in} unsorted={figures.verdict.unsorted_in} className="mt-1 text-sm text-muted" />
+              {narrow && <OtherInNote amount={figures.verdict.other_in} unsorted={figures.verdict.unsorted_in} className="mt-1 text-sm text-muted" />}
               {/* The latest few, on a wide window: a phone has the whole list one press away. */}
               {!narrow && (
                 <>
