@@ -23,7 +23,7 @@ function Where() {
   return <p data-testid="where">{pathname + search}</p>
 }
 
-function renderSettings(entry = '/settings/model') {
+function renderSettings(entry = '/settings/categorising') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <PrivacyProvider>
@@ -53,38 +53,40 @@ describe('Settings', () => {
     mockApi.put.mockResolvedValue({ dev_mode: false, confidence_threshold: 0.7 })
   })
 
-  it('lists the six views as links, not tabs, with the current one marked', async () => {
+  it('lists the four views as links, not tabs, with the current one marked', async () => {
     renderSettings('/settings/rules')
     const links = within(settingsNav()).getAllByRole('link')
     expect(links.map(l => [l.textContent, l.getAttribute('href')])).toEqual([
-      ['Model', '/settings/model'],
-      ['Sorting', '/settings/sorting'],
+      ['Categorising', '/settings/categorising'],
       ['Categories', '/settings/categories'],
-      ['Rules', '/settings/rules'],
-      ['Data', '/settings/data'],
-      ['Developer', '/settings/developer'],
+      ['Payees and rules', '/settings/rules'],
+      ['Your data', '/settings/data'],
     ])
-    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, null, 'page', null, null])
+    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null])
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     await screen.findByRole('heading', { name: 'Remembered payees' })
   })
 
-  it('shows the developer switch on the Developer view', async () => {
-    renderSettings('/settings/developer')
-    expect(await screen.findByText('Developer mode')).toBeInTheDocument()
-    expect(screen.queryByText('AI model')).not.toBeInTheDocument()
-  })
-
-  it('shows when to ask you, as a slider, on the Sorting view', async () => {
-    renderSettings('/settings/sorting')
-    expect(await screen.findByText('When to ask you')).toBeInTheDocument()
+  it('has which AI, when to ask you and developer mode on Categorising', async () => {
+    renderSettings()
+    expect(await screen.findByRole('heading', { name: 'Which AI does the categorising' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'When to ask you' })).toBeInTheDocument()
     expect(screen.getByRole('slider')).toBeInTheDocument()
     expect(screen.getByText('85% sure')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Developer mode' })).toBeInTheDocument()
     expect(screen.getByText(/in Check/)).toBeInTheDocument()
   })
 
+  it('has no filled button until there is something to save', async () => {
+    renderSettings()
+    await screen.findByRole('heading', { name: 'Which AI does the categorising' })
+    for (const save of screen.getAllByRole('button', { name: 'Save' })) expect(save.className).not.toMatch(/bg-accent/)
+    fireEvent.click(screen.getByRole('radio', { name: /^None/ }))
+    expect(screen.getAllByRole('button', { name: 'Save' }).filter(b => /bg-accent/.test(b.className))).toHaveLength(1)
+  })
+
   it('words the slider and the unsaved hint for a person, with no preview outside developer mode', async () => {
-    renderSettings('/settings/sorting')
+    renderSettings()
     const slider = await screen.findByRole('slider', { name: 'Ask you about guesses less sure than this' })
     fireEvent.change(slider, { target: { value: '0.7' } })
     expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
@@ -92,32 +94,27 @@ describe('Settings', () => {
   })
 
   it('keeps an unsaved slider draft when you look at another view and come back', async () => {
-    renderSettings('/settings/sorting')
+    renderSettings()
     const slider = await screen.findByRole('slider')
     fireEvent.change(slider, { target: { value: '0.7' } })
-    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Rules' }))
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Payees and rules' }))
     await screen.findByRole('heading', { name: 'Remembered payees' })
-    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Sorting' }))
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Categorising' }))
     expect(await screen.findByText('70% sure')).toBeInTheDocument()
     expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
   })
 
-  it('keeps the draft when the Settings entry of the menu is followed from a view', async () => {
-    renderSettings('/settings/sorting')
-    fireEvent.change(await screen.findByRole('slider'), { target: { value: '0.7' } })
-    fireEvent.click(screen.getByRole('link', { name: 'Settings entry' }))
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/model'))
-    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Sorting' }))
-    expect(await screen.findByText('70% sure')).toBeInTheDocument()
-  })
-
   it.each([
-    ['/settings', '/settings/model'],
-    ['/settings?tab=ai', '/settings/model'],
-    ['/settings?tab=general', '/settings/developer'],
-    ['/settings?tab=teach', '/settings/sorting'],
-    ['/settings?tab=insights', '/settings/sorting'],
-    ['/settings/nope', '/settings/model'],
+    ['/settings', '/settings/categorising'],
+    ['/settings/model', '/settings/categorising'],
+    ['/settings/sorting', '/settings/categorising'],
+    ['/settings/developer', '/settings/categorising'],
+    ['/settings?tab=ai', '/settings/categorising'],
+    ['/settings?tab=general', '/settings/categorising'],
+    ['/settings?tab=teach', '/settings/categorising'],
+    ['/settings?tab=insights', '/settings/categorising'],
+    ['/settings?tab=data', '/settings/data'],
+    ['/settings/nope', '/settings/categorising'],
   ])('%s opens %s', async (from, to) => {
     renderSettings(from)
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(to))
@@ -125,18 +122,18 @@ describe('Settings', () => {
 
   it('names the tab for the view: "<View> - Settings"', async () => {
     renderSettings('/settings/rules')
-    await waitFor(() => expect(document.title).toBe('Rules - Settings - Finance Copilot'))
+    await waitFor(() => expect(document.title).toBe('Payees and rules - Settings - Finance Copilot'))
   })
 
-  it('loads the BYOM form on the Model view', async () => {
+  it('loads the AI form, with the machinery behind Advanced', async () => {
     renderSettings()
-    await waitFor(() => expect(screen.getByText('AI model')).toBeInTheDocument())
+    await screen.findByRole('heading', { name: 'Which AI does the categorising' })
     // The machinery sits behind Advanced: Ollama is only the AI provider until it opens.
     expect(screen.getAllByText('Ollama')).toHaveLength(1)
     expect(screen.queryByText('Matching similar payments')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     expect(await screen.findByText('Matching similar payments')).toBeInTheDocument()
-    await screen.findByText('36 of 44 payments ready to match')
+    await screen.findByText('36 of 44 transactions ready to match')
     // "Ollama" now also appears as the matching provider.
     expect(screen.getAllByText('Ollama')).toHaveLength(2)
     expect(screen.getByRole('button', { name: /Test connection/ })).toBeInTheDocument()
@@ -159,7 +156,7 @@ describe('Settings', () => {
     expect(screen.getAllByText('money in')).toHaveLength(1)
     // One name for this list, and the count reads as a sentence.
     expect(screen.getByRole('heading', { name: 'Remembered payees' })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Sorted this way' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Chosen this way' })).toBeInTheDocument()
     expect(screen.getAllByText('3 of 3 times')).toHaveLength(2)
     expect(screen.getByText('Practo')).toBeInTheDocument()
     expect(screen.queryByText('RAVI KUMAR')).not.toBeInTheDocument()
@@ -170,10 +167,10 @@ describe('Settings', () => {
 
   it('writes the view into the path when you pick one', async () => {
     renderSettings()
-    await screen.findByText('AI model')
-    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Data' }))
+    await screen.findByRole('heading', { name: 'Which AI does the categorising' })
+    fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Your data' }))
     expect(screen.getByTestId('where').textContent).toBe('/settings/data')
-    expect(within(settingsNav()).getByRole('link', { name: 'Data' })).toHaveAttribute('aria-current', 'page')
+    expect(within(settingsNav()).getByRole('link', { name: 'Your data' })).toHaveAttribute('aria-current', 'page')
   })
 })
 
@@ -193,7 +190,7 @@ describe('Settings when the API fails', () => {
   it('says the settings could not load instead of showing defaults, and recovers on Retry', async () => {
     let failing = true
     mockApi.get.mockImplementation(path => (failing && path === '/config' ? down() : baseGet(path)))
-    renderSettings('/settings/developer')
+    renderSettings()
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your settings.")
     expect(screen.queryByText('Developer mode')).not.toBeInTheDocument()
     failing = false
@@ -204,8 +201,8 @@ describe('Settings when the API fails', () => {
 
   it('keeps the other views usable when only the settings failed', async () => {
     mockApi.get.mockImplementation(path => (path === '/config' ? down() : baseGet(path)))
-    renderSettings('/settings/model')
-    expect(await screen.findByText('AI model')).toBeInTheDocument()
+    renderSettings()
+    expect(await screen.findByRole('heading', { name: 'Which AI does the categorising' })).toBeInTheDocument()
   })
 
   it('names each failed block on the Rules view and never shows its empty text', async () => {
@@ -240,11 +237,11 @@ describe('Settings when the API fails', () => {
   it('says the model settings could not load instead of loading forever', async () => {
     let failing = true
     mockApi.get.mockImplementation(path => (failing && path === '/config/llm' ? down() : baseGet(path)))
-    renderSettings('/settings/model')
+    renderSettings()
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load your model settings.")
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('AI model')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Which AI does the categorising' })).toBeInTheDocument()
   })
 })

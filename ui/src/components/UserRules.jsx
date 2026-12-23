@@ -17,26 +17,26 @@ const EMPTY = { pattern: '', category: '', subcategory: '', merchant: '' }
 // What saving + applying this rule would do, from POST /rules/preview.
 function PreviewSummary({ preview }) {
   if (preview.matches === 0) {
-    return <p className="text-sm text-muted">No payments match yet - the rule will catch future ones.</p>
+    return <p className="text-sm text-muted">No transactions match yet - the rule will catch future ones.</p>
   }
   const parts = [
     preview.relabel && `${preview.relabel} would change category`,
-    preview.unlabeled && `${preview.unlabeled} not sorted yet`,
+    preview.unlabeled && `${preview.unlabeled} not categorised yet`,
     preview.unchanged && `${preview.unchanged} already match`,
-    preview.protected && `${preview.protected} you sorted yourself (kept)`,
+    preview.protected && `${preview.protected} you categorised yourself (kept)`,
   ].filter(Boolean)
   return (
     <div>
       <p className="text-sm text-muted">
-        Matches {count(preview.matches, 'payment')}: {parts.join(' · ')}
+        Matches {count(preview.matches, 'transaction')}: {parts.join(' · ')}
       </p>
       <ul className="mt-2 space-y-1">
         {preview.sample.map(t => (
-          <li key={t.id} className="flex items-center gap-3 text-xs">
+          <li key={t.id} className="flex items-center gap-3 text-sm">
             <span className="num w-20 shrink-0 text-muted">{dayjs(t.txn_date).format('DD MMM YY')}</span>
             <span className="min-w-0 flex-1 truncate text-ink">{t.raw_description}</span>
             <span className="max-w-[45%] shrink-0 truncate text-muted">
-              {t.category ? `${t.category}${t.subcategory ? ` › ${t.subcategory}` : ''}` : 'unsorted'}
+              {t.category ? `${t.category}${t.subcategory ? ` › ${t.subcategory}` : ''}` : 'not categorised'}
             </span>
             <span className="num w-24 shrink-0 text-right">
               <Amount value={t.amount} debitCredit={t.debit_credit} />
@@ -102,7 +102,7 @@ export default function UserRules() {
       let msg = `Rule added: "${rule.pattern}" → ${rule.category}${rule.subcategory ? ` › ${rule.subcategory}` : ''}`
       if (applyNow && applicable > 0) {
         const r = await api.post(`/rules/${rule.id}/apply`)
-        msg += `. Sorted ${count(r.relabeled + r.labeled, 'existing payment')}`
+        msg += `. Categorised ${count(r.relabeled + r.labeled, 'existing transaction')}`
       }
       toast(msg, 'success')
       setDraft(EMPTY)
@@ -127,7 +127,7 @@ export default function UserRules() {
     try {
       const r = await api.post(`/rules/${rule.id}/apply`)
       const n = r.relabeled + r.labeled
-      toast(n ? `Sorted ${count(n, 'payment')} with "${rule.pattern}"` : 'Nothing to change - matching payments already agree', n ? 'success' : 'info')
+      toast(n ? `Categorised ${count(n, 'transaction')} with "${rule.pattern}"` : 'Nothing to change - matching transactions already agree', n ? 'success' : 'info')
     } catch (err) {
       toast(couldnt('apply rule', err), 'error')
     }
@@ -139,7 +139,7 @@ export default function UserRules() {
       const at = rules.findIndex(r => r.id === rule.id)
       focusAfterRemove.current = { id: (rules[at + 1] ?? rules[at - 1])?.id }
       setRules(rs => rs.filter(r => r.id !== rule.id))
-      toast(`Removed "${rule.pattern}". Payments it already sorted keep their category.`, 'info')
+      toast(`Removed "${rule.pattern}". Transactions it already categorised keep their category.`, 'info')
     } catch (err) {
       toast(couldnt('remove rule', err), 'error')
     }
@@ -149,7 +149,7 @@ export default function UserRules() {
     <section aria-labelledby="rules-title">
       <h2 id="rules-title" className="mb-1 text-base font-medium text-ink">Your rules</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        Sort every payment that mentions a word or phrase into a category. Your rules run
+        Give every transaction that mentions a word or phrase a category. Your rules run
         first, ahead of the built-in ones and your remembered payees, and match whole
         words in the description or your note.
       </p>
@@ -157,7 +157,7 @@ export default function UserRules() {
       <form onSubmit={save} className="mb-4 space-y-4 rounded-panel bg-surface p-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-3">
-            <Field label="When the payment mentions" required>
+            <Field label="When the transaction mentions" required>
               <Input
                 ref={patternRef}
                 value={draft.pattern}
@@ -188,7 +188,7 @@ export default function UserRules() {
               className="mr-auto"
               checked={applyNow}
               onChange={e => setApplyNow(e.target.checked)}
-              label={`Also sort the ${count(applicable, 'existing match', 'existing matches')} now`}
+              label={`Also categorise the ${count(applicable, 'existing match', 'existing matches')} now`}
             />
           )}
           <Button type="submit" variant="primary" icon={Plus} disabled={!ready || saving}>
@@ -212,7 +212,7 @@ export default function UserRules() {
                 <span className={cx('min-w-40 flex-1', r.enabled ? 'text-ink' : 'text-muted')}>
                   → {r.category}
                   {r.subcategory && <span className="text-muted"> › {r.subcategory}</span>}
-                  {r.merchant && <span className="ml-2 text-xs text-muted">as {r.merchant}</span>}
+                  {r.merchant && <span className="ml-2 text-sm text-muted">as {r.merchant}</span>}
                 </span>
                 <div className="ml-auto flex items-center gap-3">
                   {!r.enabled && <Pill>Paused</Pill>}
@@ -222,7 +222,7 @@ export default function UserRules() {
                     onClick={() => applyExisting(r)}
                     loading={busyId === r.id}
                     disabled={!r.enabled}
-                    aria-label={`Apply rule "${r.pattern}" to existing payments`}
+                    aria-label={`Apply rule "${r.pattern}" to existing transactions`}
                   >
                     Apply to existing
                   </Button>
