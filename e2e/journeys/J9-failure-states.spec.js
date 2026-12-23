@@ -168,7 +168,7 @@ test.describe('J9 failure states', () => {
     // A rule of the user's own, so that the recovered list differs from the empty one.
     await app.api.post('/rules', { pattern: 'bookstore', category: 'Shopping', subcategory: 'General Retail' })
     const api = await breakApi(page, tolerate, /\/api\/rules(\?|$)/)
-    await openSettingsView(page, 'Rules')
+    await openSettingsView(page, 'Payees and rules')
     await expect(alertWith(page, "Couldn't load your rules.")).toBeVisible()
     await expect(page.getByText(/No rules yet/)).toHaveCount(0)
 
@@ -180,7 +180,7 @@ test.describe('J9 failure states', () => {
 
   test('Settings does not show default values when the settings could not load', async ({ page, tolerate }) => {
     const api = await breakApi(page, tolerate, /\/api\/config$/)
-    await page.goto('/#/settings/developer')
+    await page.goto('/#/settings/categorising')
     await expect(alertWith(page, "Couldn't load your settings.")).toBeVisible()
     await expect(page.getByText('Developer mode')).toHaveCount(0)
 

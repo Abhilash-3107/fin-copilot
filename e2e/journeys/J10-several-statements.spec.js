@@ -127,7 +127,7 @@ test.describe('J10 several statements in one month', () => {
     const seen = {}
     for (const [label, expectedCount] of [['All accounts', 12], [FIRST, 7], [SECOND, 5]]) {
       await chooseAccount(label)
-      await expect(summary).toContainText(`${expectedCount} payments`)
+      await expect(summary).toContainText(`${expectedCount} transactions`)
       seen[label] = await read()
     }
     expect(seen[FIRST].count + seen[SECOND].count).toBe(seen['All accounts'].count)

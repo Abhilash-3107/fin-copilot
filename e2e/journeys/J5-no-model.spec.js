@@ -19,16 +19,16 @@ test.describe('J5 no model connected', () => {
   })
 
   test('Settings says plainly that sorting uses your rules and remembered payees only', async ({ page }) => {
-    await openSettingsView(page, 'Model')
-    await expect(page.getByRole('status').filter({ hasText: /^Sorting is using/ })).toContainText('rules and remembered payees only')
+    await openSettingsView(page, 'Categorising')
+    await expect(page.getByRole('status').filter({ hasText: /^Only your rules/ })).toContainText('rules and remembered payees')
   })
 
   test('Update now is disabled, with the reason, when matching is off', async ({ page, app }) => {
     await app.loadDemo()
     const { unavailable, ready, total } = await app.api.get('/embeddings/coverage')
     expect(unavailable).toContain('turned off')
-    expect(ready, 'payments ready to match with matching off').toBeLessThan(total)
-    await openSettingsView(page, 'Model')
+    expect(ready, 'transactions ready to match with matching off').toBeLessThan(total)
+    await openSettingsView(page, 'Categorising')
     await page.getByRole('button', { name: 'Advanced' }).click()
     const update = page.getByRole('button', { name: 'Update now' })
     await expect(update).toBeDisabled()
