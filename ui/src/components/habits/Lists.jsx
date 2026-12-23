@@ -133,7 +133,7 @@ export function Repeats({ recurring, average, account }) {
   )
 }
 
-export function Frequent({ payees, windowWords, account }) {
+export function Frequent({ payees, windowWords, older, account }) {
   return (
     <Section title="Where you go most">
       <p className="-mt-2 mb-3 text-sm text-muted">In {windowWords}</p>
@@ -150,6 +150,7 @@ export function Frequent({ payees, windowWords, account }) {
           </li>
         ))}
       </ul>
+      {older && <p className="mt-2 text-sm text-muted">Opening one shows every month you have added.</p>}
     </Section>
   )
 }

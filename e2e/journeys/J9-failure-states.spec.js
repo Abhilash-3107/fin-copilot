@@ -97,10 +97,11 @@ test.describe('J9 failure states', () => {
   // The pages that ask for "the period" used to ask once with no month and again when the
   // ledger (accounts and months) arrived and chose one. The second answer replaced the first, so a
   // person (or a test) holding the error saw its Retry vanish.
-  for (const [name, route, text, pattern] of [
-    ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/],
-    ['Money Map', '/#/money-map', "Couldn't load your money map.", /\/api\/insights/],
-    ['Transactions', '/#/transactions', "Couldn't load your payments.", /\/api\/transactions(\?|$)/],
+  // The last word of each row is what the question asked again must still carry: the period.
+  for (const [name, route, text, pattern, period] of [
+    ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/, 'month='],
+    ['Money Map', '/#/money-map', "Couldn't load your money map.", /\/api\/insights/, 'months=12'],
+    ['Transactions', '/#/transactions', "Couldn't load your payments.", /\/api\/transactions(\?|$)/, 'month='],
   ]) {
     test(`${name} asks once, so a slow account list never replaces its error`, async ({ page, tolerate }) => {
       const asked = []
@@ -122,7 +123,7 @@ test.describe('J9 failure states', () => {
       await alertWith(page, text).getByRole('button', { name: 'Retry' }).click()
       await expect(alertWith(page, text)).toHaveCount(0)
       expect(asked).toHaveLength(2)
-      expect(asked[1]).toContain('month=')
+      expect(asked[1]).toContain(period)
     })
   }
 
