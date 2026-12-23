@@ -255,6 +255,13 @@ describe('Money Map with trends', () => {
     expect(column('June')).toHaveAccessibleName('June, ₹24,000')
   })
 
+  it('opens a category that only the month still running has in that month', async () => {
+    habits = { ...HABITS, months: HABITS.months.map(m => (m.month === '2026-11' ? { ...m, rows: [...m.rows, row('Travel', 900)] } : m)) }
+    renderPage('/money-map?category=Travel')
+    await screen.findByRole('region', { name: 'November' })
+    expect(at()).toBe('/money-map/2026-11?open=categories')
+  })
+
   it('opens a category whose key needs encoding', async () => {
     renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
     expect(await screen.findByRole('region', { name: FOOD })).toBeInTheDocument()
@@ -353,6 +360,12 @@ describe('Money Map with too little data', () => {
     expect(categories).toHaveTextContent('In October')
     expect(within(categories).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent('₹9,000')
     expect(within(categories).getByRole('button', { name: /^Housing/ })).toHaveTextContent('₹20,000')
+  })
+
+  it('opens a category linked from This month in the month it was spent, with "Where it went"', async () => {
+    renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
+    await screen.findByRole('region', { name: 'November' })
+    expect(at()).toBe('/money-map/2026-11?open=categories')
   })
 
   it('has a first step for an empty ledger too', async () => {

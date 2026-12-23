@@ -56,11 +56,11 @@ export default function Layout() {
             <Outlet />
           </ErrorBoundary>
         </main>
+        {/* The adding screen shows its own progress; away from it, this speaks for the
+            files too. On a phone it is a line between the page and the bar. */}
+        {(pathname !== '/add' || (entries.length === 0 && !job?.statement_id)) && <AnnotationProgress job={job} files={entries} slim={!sideMenu} />}
         {!sideMenu && <BottomBar />}
       </div>
-      {/* The adding screen shows its own progress; away from it, the card speaks for the
-          files too. */}
-      {(pathname !== '/add' || (entries.length === 0 && !job?.statement_id)) && <AnnotationProgress job={job} files={entries} />}
       <CommandPalette />
       <ShortcutSheet />
     </div>

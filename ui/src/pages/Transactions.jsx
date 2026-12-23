@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
 import { RefreshCw, X } from 'lucide-react'
 import { api } from '../lib/api.js'
@@ -779,10 +779,33 @@ export default function Transactions() {
     setAccountId('')
   }
 
+  // This month's "Spent" leaves out what was invested and what moved between your own
+  // accounts, and both are in "out" here, one click from it. So a month with nothing but the
+  // account narrowing it says how much of "out" they are. The server has Spent and invested;
+  // the rest of "out" is the moves.
+  const [notSpent, setNotSpent] = useState(null)
+  useEffect(() => {
+    setNotSpent(null)
+    const params = buildScopeParams()
+    if (!summary || !month || [...params.keys()].some(key => key !== 'month' && key !== 'account_id')) return
+    let stale = false
+    api.get(`/insights?${params}`).then(figures => {
+      if (stale || figures?.month !== month || !figures.verdict) return
+      const { money_out: spent, invested } = figures.verdict
+      setNotSpent({ invested, moved: summary.money_out - spent - invested })
+    }).catch(() => {}) // the line stands without it
+    return () => { stale = true }
+  }, [summary, month, buildScopeParams])
+  const also = [['invested', 'invested'], ['moved', 'moved between your accounts']]
+    .filter(([key]) => Math.round(notSpent?.[key] ?? 0) > 0)
+
   const summaryLine = busy ? 'Loading…' : loadError ? null : summary ? (
     <span>
       {count(summary.count, 'transaction')}
       {' · '}<Amount value={summary.money_out} decimals={0} /> out
+      {also.map(([key, words], at) => (
+        <Fragment key={key}>{at === 0 ? ', including ' : ' and '}<Amount value={notSpent[key]} decimals={0} /> {words}</Fragment>
+      ))}
       {' · '}<Amount value={summary.money_in} decimals={0} /> in
     </span>
   ) : (

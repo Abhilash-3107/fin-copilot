@@ -120,7 +120,8 @@ test.describe('J10 several statements in one month', () => {
     /** The one-line summary of the list as the page shows it: count, out, in. */
     const read = async () => {
       const text = await summary.innerText()
-      const [, count, out, inn] = text.match(/^(\d+) transactions? · ₹([\d,.]+) out · ₹([\d,.]+) in/)
+      // "out" may be followed by how much of it was invested or moved between your accounts.
+      const [, count, out, inn] = text.match(/^(\d+) transactions? · ₹([\d,.]+) out(?:, including .+?)? · ₹([\d,.]+) in/)
       return { count: Number(count), out: Number(out.replaceAll(',', '')), in: Number(inn.replaceAll(',', '')) }
     }
     const seen = {}

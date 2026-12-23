@@ -73,4 +73,16 @@ describe('AnnotationProgress', () => {
     )
     expect(screen.getByRole('progressbar', { name: 'Categorising your transactions' })).not.toHaveAttribute('aria-valuenow')
   })
+
+  it('on a phone is one line in the flow of the screen, with its count and a progress bar', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <AnnotationProgress slim job={{ status: 'running', processed: 12, total: 40, kind: 'annotate' }} />
+      </MemoryRouter>,
+    )
+    const line = container.querySelector('a')
+    expect(line).toHaveTextContent('Categorising your transactions12 of 40')
+    expect(line.className).not.toMatch(/\bfixed\b/)
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '30')
+  })
 })

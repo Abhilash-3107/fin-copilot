@@ -74,6 +74,22 @@ export default function MoneyMap() {
   const category = categories.find(c => c.key === asked && months.some(m => monthValue(m, c.key))) ?? null
   const categoryKey = category?.key ?? null
 
+  // Too little to show habits from. A month named in the address is opened all the same.
+  const first = data && !data.enough.compare && !(chosen && months.length > 0)
+
+  // A category that has money in these months but that habits cannot show (too few months, or
+  // only in the month still running) is opened where it can be read: in "Where it went" of the
+  // month being looked at, or the latest one that has it. This month links here by category.
+  const held = !chosen && asked && data && (first || !category)
+    ? months.filter(m => monthValue(m, asked)).map(m => m.month)
+    : []
+  const fallback = held.includes(periodMonth) ? periodMonth : held.at(-1)
+  useEffect(() => {
+    if (!fallback) return
+    setWanted({ month: fallback, category: null, part: 'categories' })
+    navigate(`/money-map/${fallback}?open=categories`, { replace: true })
+  }, [fallback, navigate])
+
   // The month in the address is the month Transactions shows too.
   useEffect(() => { if (chosen && chosen !== periodMonth) setMonth(chosen) }, [chosen, periodMonth, setMonth])
 
@@ -120,8 +136,6 @@ export default function MoneyMap() {
 
   const windowWords = spanWords(months)
   const older = months.length > 0 && ledgerMonths.some(m => m < months[0].month)
-  // Too little to show habits from. A month named in the address is opened all the same.
-  const first = data && !data.enough.compare && !(chosen && months.length > 0)
   const chosenMonth = chosen ? months.find(m => m.month === chosen) ?? { month: chosen, status: null } : null
 
   function content() {
