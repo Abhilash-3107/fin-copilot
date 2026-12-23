@@ -1,15 +1,17 @@
 import { MONTH_PATTERN } from './months.js'
 import { Navigate, Route, useLocation, useSearchParams } from 'react-router-dom'
 
-// The screens that were renamed in R6: old path (no slash) to the new one. Bookmarks,
+// The screens that were renamed: old path (no slash) to the new one. Bookmarks,
 // deep links and links in older versions keep working: the query string and hash
-// travel with the redirect, so /transactions?category=Food lands on a filtered Ledger.
+// travel with the redirect, so /ledger?category=Food lands on filtered Transactions.
 export const LEGACY_REDIRECTS = {
   dashboard: '/month',
-  review: '/sort',
-  transactions: '/ledger',
+  review: '/check',
+  sort: '/check',
+  ledger: '/transactions',
   upload: '/statements',
   groups: '/people/groups',
+  more: '/month', // once a screen, now a sheet over whichever screen is open
 }
 
 function Renamed({ to }) {

@@ -8,7 +8,7 @@ import { Sparkles, ArrowRight } from 'lucide-react'
 // model download blocks sorting on this computer, so it shows here too: its
 // numbers are bytes. A kind this list has not met still gets a plain card.
 const KINDS = {
-  annotate: { title: 'Sorting your payments', to: '/ledger' },
+  annotate: { title: 'Sorting your payments', to: '/transactions' },
   reembed: { title: 'Updating matching', to: '/settings/model' },
   model_download: { title: 'Downloading the AI model', to: '/settings/model', bytes: true },
 }
@@ -34,7 +34,7 @@ export default function AnnotationProgress({ job }) {
   return createPortal(
     <Link
       to={to}
-      className="group fixed bottom-5 right-4 z-dropdown block w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-border bg-raised px-4 py-3.5 shadow-popover transition-colors duration-base hover:border-control"
+      className="group fixed bottom-5 right-4 max-nav:bottom-20 z-dropdown block w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-border bg-surface px-4 py-3.5 shadow-popover transition-colors duration-base hover:border-control"
     >
       <div className="mb-2.5 flex items-center gap-2">
         <Sparkles size={16} aria-hidden="true" className="shrink-0 text-muted" />
@@ -56,10 +56,10 @@ export default function AnnotationProgress({ job }) {
         className="h-1.5 overflow-hidden rounded-full bg-active"
       >
         {indeterminate ? (
-          <div className="h-full w-1/3 animate-progress-indeterminate rounded-full bg-primary" />
+          <div className="h-full w-1/3 animate-progress-indeterminate rounded-full bg-accent" />
         ) : (
           <div
-            className="h-full rounded-full bg-primary transition-[width] duration-slow ease-out"
+            className="h-full rounded-full bg-accent transition-[width] duration-slow ease-out"
             style={{ width: `${pct}%` }}
           />
         )}

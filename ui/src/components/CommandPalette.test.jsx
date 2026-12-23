@@ -52,7 +52,7 @@ describe('CommandPalette', () => {
     renderPalette()
     openPalette()
     expect(screen.getByText('Go to')).toBeInTheDocument()
-    for (const name of ['This month', 'Money Map', 'To sort', 'Ledger', 'People', 'Statements', 'Settings']) {
+    for (const name of ['This month', 'Money Map', 'Check', 'Transactions', 'People', 'Statements', 'Settings']) {
       expect(screen.getByText(name)).toBeInTheDocument()
     }
     expect(screen.queryByText('Dashboard')).not.toBeInTheDocument()
@@ -63,7 +63,7 @@ describe('CommandPalette', () => {
     renderPalette()
     openPalette()
     const field = screen.getByPlaceholderText(/Search payments/)
-    for (const [typed, found] of [['dashboard', 'This month'], ['insights', 'Money Map'], ['teach', 'To sort'], ['transactions', 'Ledger'], ['upload', 'Statements'], ['add statement', 'Statements']]) {
+    for (const [typed, found] of [['dashboard', 'This month'], ['insights', 'Money Map'], ['teach', 'Check'], ['transactions', 'Transactions'], ['upload', 'Statements'], ['add statement', 'Statements']]) {
       fireEvent.change(field, { target: { value: typed } })
       expect(screen.getByRole('option', { name: new RegExp(found) })).toBeInTheDocument()
     }
@@ -219,7 +219,7 @@ describe('CommandPalette results', () => {
     renderWithLocation()
     await search('swiggy')
     fireEvent.click(screen.getByRole('option', { name: /05 Jan/ }))
-    expect(screen.getByTestId('where')).toHaveTextContent('/ledger?txn=t1')
+    expect(screen.getByTestId('where')).toHaveTextContent('/transactions?txn=t1')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -229,7 +229,7 @@ describe('CommandPalette results', () => {
     const payee = screen.getByRole('option', { name: /Swiggy - all payments/ })
     fireEvent.click(payee)
     const where = screen.getByTestId('where').textContent
-    expect(where).toMatch(/^\/ledger\?/)
+    expect(where).toMatch(/^\/transactions\?/)
     const params = new URLSearchParams(where.split('?')[1])
     expect(params.getAll('payee_key')).toEqual(['SWIGGY'])
     expect(params.get('month')).toBe('all')

@@ -82,18 +82,18 @@ describe('Money Map', () => {
     expect(screen.queryByText(/and \d+ more/)).toBeNull()
   })
 
-  it('lists every category, then the rows that sum to Went out, each a way into the Ledger', async () => {
+  it('lists every category, then the rows that sum to Went out, each a way into the Transactions', async () => {
     renderPage()
     await screen.findByText('Where it went')
     expect(document.querySelectorAll('[data-row="category"]')).toHaveLength(6)
     expect(document.querySelector('[data-row="total"]')).toHaveTextContent('₹40,000')
-    expect(screen.getByRole('link', { name: /Transfers and cash/ })).toHaveAttribute('href', '/ledger?category=Transfers&month=2026-10')
+    expect(screen.getByRole('link', { name: /Transfers and cash/ })).toHaveAttribute('href', '/transactions?category=Transfers&month=2026-10')
   })
 
-  it('sends a payee row to the Ledger for that payee and month', async () => {
+  it('sends a payee row to the Transactions for that payee and month', async () => {
     renderPage()
     const row = await screen.findByRole('link', { name: /Zomato/ })
-    expect(row).toHaveAttribute('href', '/ledger?payee_key=ZOMATO&month=2026-10')
+    expect(row).toHaveAttribute('href', '/transactions?payee_key=ZOMATO&month=2026-10')
   })
 
   it('says the pace in the comparison words', async () => {

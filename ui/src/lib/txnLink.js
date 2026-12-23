@@ -19,5 +19,5 @@ export function txnFilterPath({ category, merchant, payeeKeys, source, person, q
   if (month) params.set('month', month)
   if (account) params.set('account', account)
   const qs = params.toString()
-  return qs ? `/ledger?${qs}` : '/ledger'
+  return qs ? `/transactions?${qs}` : '/transactions'
 }

@@ -1,10 +1,9 @@
 import dayjs from 'dayjs'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
-import { useChartTheme } from '../../lib/chartTheme.js'
 import { useMoney } from '../Amount.jsx'
 import Chart from '../ui/Chart.jsx'
 
-// Spending pace: Went out added up day by day, this month in the one hue and the previous
+// Spending pace: Went out added up day by day, this month in the accent and the previous
 // month in grey, through the last day the statements cover. It ends at the same Went out
 // the verdict strip shows (the server builds both from one definition).
 //
@@ -13,7 +12,6 @@ import Chart from '../ui/Chart.jsx'
 export default function PaceChart({ pace, month, previousMonth, className = 'min-h-52 flex-1 lg:min-h-[22rem]' }) {
   const { hidden } = usePrivacy()
   const { money, compact } = useMoney()
-  const { tokens } = useChartTheme()
 
   const days = Array.from({ length: pace.days }, (_, i) => i + 1)
   const current = days.map(d => (d <= pace.through ? pace.current[d - 1] : null))
@@ -22,8 +20,6 @@ export default function PaceChart({ pace, month, previousMonth, className = 'min
     datasets.push({
       label: dayjs(`${previousMonth}-01`).format('MMMM'),
       data: days.map(d => pace.previous[d - 1] ?? null),
-      borderColor: tokens.chartMuted,
-      backgroundColor: tokens.chartMuted,
     })
   }
   const last = pace.current.at(-1) ?? 0

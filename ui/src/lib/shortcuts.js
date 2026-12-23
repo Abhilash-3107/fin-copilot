@@ -1,9 +1,9 @@
 // Every keyboard shortcut the app has, in one list: the `?` sheet renders it, so
 // a shortcut added here shows up there. The handlers live beside what they do
-// (the palette, To sort, the Ledger) and are described here.
+// (the palette, Check, Transactions) and are described here.
 
 // The keys themselves. A handler reads its key from here, and so do the
-// legends that name it (the sheet, To sort's footer, the card's buttons), so
+// legends that name it (the sheet, Check's footer, the card's buttons), so
 // a key changed here changes everywhere. Letters are lowercase; `keyLabel` shows them.
 export const PALETTE_KEY = 'k' // with the modifier
 export const PRIVACY_KEY = 'p' // with Shift
@@ -18,7 +18,7 @@ export const TEACH_ME_KEYS = {
   previous: 'p',
   next: 'n',
 }
-export const LEDGER_KEYS = { closePanel: 'Escape' }
+export const TRANSACTION_KEYS = { closePanel: 'Escape' }
 
 const KEY_LABELS = { Enter: '↵', Escape: 'Esc' }
 export const keyLabel = key => KEY_LABELS[key] ?? key.toUpperCase()
@@ -64,7 +64,7 @@ export function shortcutScopes() {
       ],
     },
     {
-      scope: 'To sort',
+      scope: 'Check',
       items: [
         { keys: t.choose.map(keyLabel), label: 'Choose a suggested category' },
         { keys: [keyLabel(t.confirm)], label: 'Confirm the highlighted category' },
@@ -76,9 +76,9 @@ export function shortcutScopes() {
       ],
     },
     {
-      scope: 'Ledger',
+      scope: 'Transactions',
       items: [
-        { keys: [keyLabel(LEDGER_KEYS.closePanel)], label: 'Close the open payment' },
+        { keys: [keyLabel(TRANSACTION_KEYS.closePanel)], label: 'Close the open payment' },
       ],
     },
   ]

@@ -20,7 +20,7 @@ describe('AnnotationProgress', () => {
       </MemoryRouter>
     )
     const link = screen.getByRole('link', { name: /sorting your payments/i })
-    expect(link).toHaveAttribute('href', '/ledger')
+    expect(link).toHaveAttribute('href', '/transactions')
     expect(screen.getByText('40 of 120')).toBeInTheDocument()
   })
 

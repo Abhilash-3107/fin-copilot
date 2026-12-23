@@ -51,18 +51,18 @@ export default function SortCard({
       tabIndex={-1}
       role="group"
       aria-label={`Payment to ${payeeName(item)}`}
-      className="@container relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-panel border border-border bg-surface focus:outline-none"
+      className="@container relative mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-panel bg-surface focus:outline-none"
     >
       {progress && (
         <div
           role="progressbar"
-          aria-label="To sort progress"
+          aria-label="Check progress"
           aria-valuemin={0}
           aria-valuemax={progress.total}
           aria-valuenow={progress.done}
           className="absolute inset-x-0 top-0 h-0.5 bg-active"
         >
-          <div className="h-full bg-primary transition-[width]" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+          <div className="h-full bg-accent transition-[width]" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
         </div>
       )}
       {position && (
@@ -151,7 +151,7 @@ export default function SortCard({
                     type="button"
                     aria-pressed={pressed}
                     onClick={e => onChoose(s, e)}
-                    className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-raised'}`}
+                    className={`${ROW} ${pressed ? CHOSEN : 'border-control hover:bg-hover'}`}
                   >
                     <Kbd>{keyLabel(TEACH_ME_KEYS.choose[i] ?? String(i + 1))}</Kbd>
                     <span className="min-w-0">
@@ -207,7 +207,7 @@ export default function SortCard({
 
           <div className="mt-auto flex items-center gap-2 border-t border-border px-6 py-4 sm:gap-3">
             {needsPick ? (
-              <Button aria-disabled="true" className="cursor-not-allowed text-muted">
+              <Button aria-disabled="true">
                 Pick a category
               </Button>
             ) : (

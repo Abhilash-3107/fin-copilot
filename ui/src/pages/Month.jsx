@@ -112,7 +112,7 @@ export default function Month() {
   const title = month ? (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {monthTitle(month)}
-      {closedState && <Pill tone="hue" icon={Lock}>Closed{closedOn ? ` ${closedOn}` : ''}</Pill>}
+      {closedState && <Pill tone="accent" icon={Lock}>Closed{closedOn ? ` ${closedOn}` : ''}</Pill>}
     </span>
   ) : 'This month'
 

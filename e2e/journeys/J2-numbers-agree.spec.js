@@ -21,7 +21,7 @@ async function readRow(item) {
 }
 
 /**
- * The Ledger rows whose payee reads `name` (the payee starts the row header's name: the select checkbox is a cell of its own). A row's accessible name holds every cell,
+ * The Transactions page rows whose payee reads `name` (the payee starts the row header's name: the select checkbox is a cell of its own). A row's accessible name holds every cell,
  * so a name like "Rent" would also match the "Housing > Rent" subcategory of other rows.
  */
 const rowsPaidTo = (page, name) =>
@@ -59,7 +59,7 @@ async function keptInSentence(page) {
 /** The month This month shows when nothing was picked: the server's latest. */
 const latestMonth = async (app) => (await app.api.get('/insights')).month
 
-// This month looks at every account together; the Ledger keeps the account filter.
+// This month looks at every account together; the Transactions page keeps the account filter.
 test.describe('J2 numbers agree', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
@@ -134,7 +134,7 @@ test.describe('J2 numbers agree', () => {
     expect(row, 'a Not sorted yet row on This month').toBeDefined()
     await row.item.getByRole('link').click()
 
-    await expect(page).toHaveURL(/#\/ledger/)
+    await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
     const listed = await visibleSpend(page)
     // The Transactions summary line states money out when the page has one.
@@ -151,12 +151,12 @@ test.describe('J2 numbers agree', () => {
     expect(row, 'Food & Dining among the rows').toBeDefined()
     await row.item.getByRole('link').click()
 
-    await expect(page).toHaveURL(/#\/ledger/)
+    await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
     expect(await visibleSpend(page)).toBe(row.amount)
   })
 
-  test('the first top payee of Money Map opens a Ledger whose money out is its amount', async ({ page }) => {
+  test('the first top payee of Money Map opens a Transactions page whose money out is its amount', async ({ page }) => {
     await open(page, '/money-map')
     const card = sectionOf(page, /^Top payees/)
     const first = card.locator('[data-row="payee"]').first()
@@ -165,7 +165,7 @@ test.describe('J2 numbers agree', () => {
     expect(row.amount, 'an amount on the first payee row').not.toBeNull()
     await first.click()
 
-    await expect(page).toHaveURL(/#\/ledger/)
+    await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
     expect(await visibleSpend(page)).toBe(row.amount)
   })
@@ -273,21 +273,21 @@ test.describe('J2 renaming', () => {
     await app.loadDemo()
   })
 
-  /** Open a payment's panel from the Ledger and start renaming it. */
+  /** Open a payment's panel from the Transactions page and start renaming it. */
   async function startRename(page, rowName) {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     await page.getByRole('row', { name: rowName }).first().click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await page.getByRole('button', { name: 'Rename' }).click()
   }
 
-  test('a payee renamed to Rent reads Rent on the Ledger and This month, and no figure moves', async ({ page, app }) => {
+  test('a payee renamed to Rent reads Rent on the Transactions page and This month, and no figure moves', async ({ page, app }) => {
     await open(page, '/month')
     const before = await commitments(page)
     await expect(before.card).toContainText('Amit Kumar')
 
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     // Two lines: the payee, then the note and the channel. The bank line is not on the row.
     const row = page.getByRole('row', { name: /Amit Kumar/ }).first()
@@ -327,7 +327,7 @@ test.describe('J2 renaming', () => {
     await expect(page.getByRole('main')).not.toContainText('Amit Kumar')
 
     // The name is searchable: every row the search finds is paid to Rent (the header row is the one extra).
-    await open(page, '/ledger?q=Rent')
+    await open(page, '/transactions?q=Rent')
     await waitForRows(page)
     const found = await page.getByRole('row').count()
     expect(found).toBeGreaterThan(1)
@@ -407,7 +407,7 @@ test.describe('J2 renaming', () => {
     expect(noted.counterparty_key).toBe(swiggy.counterparty_key)
     expect(await figures()).toEqual(before)
 
-    // The palette finds the payment by the note, and the Ledger search lists it.
+    // The palette finds the payment by the note, and the Transactions page search lists it.
     await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('zebra crossing')
@@ -416,7 +416,7 @@ test.describe('J2 renaming', () => {
     await expect(panel).toContainText(swiggy.raw_description)
     await expect(panel).toContainText('Zebra crossing party')
     await page.keyboard.press('Escape')
-    await open(page, '/ledger?q=zebra')
+    await open(page, '/transactions?q=zebra')
     await waitForRows(page)
     await expect(page.getByRole('row')).toHaveCount(2)
 
@@ -432,7 +432,7 @@ test.describe('J2 renaming', () => {
 })
 
 // Two accounts with a same-amount pair that nothing says is the user's own money: it waits for an
-// answer in To sort, and until then it is not sorted, in every figure and every list. The same
+// answer in Check, and until then it is not sorted, in every figure and every list. The same
 // holds looking at all accounts and at each account alone: the debit's account loses the amount
 // from its unsorted money and its Out, the credit's account loses it from its In, and the screens
 // agree with each other before and after.
@@ -442,7 +442,7 @@ for (const [title, side] of WHICH) {
   test.describe(`J2 numbers agree while a transfer waits for an answer (${title})`, () => {
     test.use({ modelMode: 'none' })
 
-    /** The unsorted money as the API, the Not sorted yet row of This month and the Ledger list behind it state it. */
+    /** The unsorted money as the API, the Not sorted yet row of This month and the Transactions page list behind it state it. */
     async function unsortedEverywhere(page, app) {
       // The screens round to the rupee.
       const api = Math.round((await app.api.get('/insights?month=2026-10')).unexplained.total)
@@ -453,7 +453,7 @@ for (const [title, side] of WHICH) {
       if (row) {
         month = row.amount
         await row.item.getByRole('link').click()
-        await expect(page).toHaveURL(/#\/ledger/)
+        await expect(page).toHaveURL(/#\/transactions/)
         await waitForRows(page)
         const summary = page.getByText(/payments? · ₹[\d,]+ out/)
         await expect(summary).toBeVisible()
@@ -492,7 +492,7 @@ for (const [title, side] of WHICH) {
       const drop = drops(amount)
       expect(before.api, `the ${amount} waits for an answer, so it is unsorted`).toBeGreaterThanOrEqual(amount)
 
-      await open(page, '/sort')
+      await open(page, '/check')
       await skipToPayment(page, payee)
       await page.keyboard.press('1')
       await page.keyboard.press('Enter')
@@ -533,7 +533,7 @@ for (const [title, side] of WHICH) {
       expect([lone.transfer, arrived.transfer], 'nothing pairs without a sign').toEqual([null, null])
       expect([lone.waiting_on_pair, arrived.waiting_on_pair], 'the guess is held back').toEqual([true, true])
       expect((await app.api.get('/transactions/facets?month=2026-10')).categories, 'a filter offers only what it can return').not.toContain('Transfers')
-      await open(page, '/ledger?month=2026-10&category=Uncategorized')
+      await open(page, '/transactions?month=2026-10&category=Uncategorized')
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
       const waiting = page.getByRole('row').filter({ hasText: 'Not sorted - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)

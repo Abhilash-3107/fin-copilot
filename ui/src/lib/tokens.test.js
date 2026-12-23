@@ -45,7 +45,7 @@ function ratio(a, b) {
 
 const COLOUR_TOKENS = [
   'ground', 'surface', 'raised', 'active', 'border', 'rule', 'control', 'border-strong', 'ink', 'muted', 'faint',
-  'primary', 'on-primary', 'hue', 'positive', 'negative', 'warning',
+  'hover', 'accent', 'on-accent', 'accent-faded', 'tint', 'positive', 'negative', 'warning',
   'chart-1', 'chart-2', 'chart-muted', 'grid', 'axis',
 ]
 const OTHER_TOKENS = [
@@ -63,23 +63,47 @@ describe.each(Object.keys(themes))('%s tokens', name => {
   }
   const onGrounds = ['ground', 'surface', 'raised']
 
+  // The approved palette (design reset, prototype round 9).
+  it('uses the approved palette', () => {
+    const approved = name === 'dark'
+      ? { ground: '#141414', surface: '#1b1b1b', raised: '#262626', active: '#262626', rule: '#2b2b2b', border: '#2b2b2b', ink: '#f3f3f1', muted: '#a6a6a2', accent: '#7ccf9f', 'on-accent': '#0b1f14', tint: '#19261f', 'accent-faded': '#3f6350' }
+      : { ground: '#ffffff', surface: '#f7f7f5', raised: '#ebebe8', active: '#ebebe8', rule: '#e4e4e0', border: '#e4e4e0', ink: '#171717', muted: '#5c5c58', accent: '#1c6b45', 'on-accent': '#ffffff', tint: '#e8f4ed', 'accent-faded': '#9cc8b0' }
+    for (const [key, value] of Object.entries(approved)) expect(t[key], `--${key}`).toBe(value)
+  })
+
   it('defines every colour token as a 6-digit hex', () => {
     for (const key of COLOUR_TOKENS) hex(key)
   })
 
-  it.each(['ink', 'muted', 'faint', 'positive', 'negative', 'warning', 'hue', 'axis'])(
+  it.each(['ink', 'muted', 'faint', 'positive', 'negative', 'warning', 'accent', 'axis'])(
     'text colour %s reads at 4.5:1 on ground, surface and raised', key => {
       for (const ground of onGrounds) {
         expect(ratio(hex(key), hex(ground)), `${key} on ${ground}`).toBeGreaterThanOrEqual(4.5)
       }
     })
 
-  it.each(['ink', 'muted', 'faint'])('text colour %s reads at 4.5:1 on the selected row', key => {
+  it.each(['ink', 'muted', 'faint'])('text colour %s reads at 4.5:1 on the selected row and a hovered button', key => {
     expect(ratio(hex(key), hex('active'))).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(hex(key), hex('hover'))).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('the primary button label reads at 4.5:1 on the primary fill', () => {
-    expect(ratio(hex('on-primary'), hex('primary'))).toBeGreaterThanOrEqual(4.5)
+  it.each(['ink', 'muted', 'accent'])('text colour %s reads at 4.5:1 on the tint', key => {
+    expect(ratio(hex(key), hex('tint'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // A selected item is `active`, one under the pointer is `hover`: each shows on the page
+  // and on a panel, and the two are not each other.
+  it.each(['ground', 'surface'])('hover and selected are both seen on %s, and differ', ground => {
+    for (const key of ['hover', 'active']) expect(ratio(hex(key), hex(ground)), `${key} on ${ground}`).toBeGreaterThanOrEqual(1.1)
+    expect(ratio(hex('hover'), hex('active'))).toBeGreaterThanOrEqual(1.09)
+  })
+
+  it.each(['positive', 'negative', 'warning', 'accent'])('a %s figure reads at 4.5:1 on a hovered row', key => {
+    expect(ratio(hex(key), hex('hover'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('the filled button label reads at 4.5:1 on the accent', () => {
+    expect(ratio(hex('on-accent'), hex('accent'))).toBeGreaterThanOrEqual(4.5)
   })
 
   it('control borders and the focus ring hold 3:1 on the surfaces they sit on', () => {
@@ -88,21 +112,26 @@ describe.each(Object.keys(themes))('%s tokens', name => {
     }
     // The focus ring also lands on the selected row.
     for (const ground of [...onGrounds, 'active']) {
-      expect(ratio(hex('hue'), hex(ground)), `focus ring (hue) on ${ground}`).toBeGreaterThanOrEqual(3)
+      expect(ratio(hex('accent'), hex(ground)), `focus ring (accent) on ${ground}`).toBeGreaterThanOrEqual(3)
     }
   })
 
-  // chart-muted is a mark: the dimmed series of a chart (a previous period beside the
-  // current one, lineDataset(..., { muted: true })), so it is held to the 3:1 a mark needs
-  // and stays quieter than chart-2 so the dimming still reads.
+  it('draws the series in the accent, muted and the faded accent', () => {
+    expect(t['chart-1']).toBe(t.accent)
+    expect(t['chart-muted']).toBe(t['accent-faded'])
+  })
+
   it('chart marks hold 3:1 on the panel', () => {
-    for (const key of ['chart-1', 'chart-2', 'chart-muted']) {
+    for (const key of ['chart-1', 'chart-2']) {
       expect(ratio(hex(key), hex('surface')), key).toBeGreaterThanOrEqual(3)
     }
   })
 
-  it('the dimmed chart series is quieter than the neutral one', () => {
-    expect(ratio(hex('chart-muted'), hex('surface'))).toBeLessThan(ratio(hex('chart-2'), hex('surface')))
+  // The faded accent is the dimmed part of a bar or the months not picked. It is below 3:1
+  // on purpose, so it is only used where the figure it stands for is also written.
+  it('the faded mark is quieter than the accent and still seen', () => {
+    expect(ratio(hex('chart-muted'), hex('surface'))).toBeGreaterThanOrEqual(1.5)
+    expect(ratio(hex('chart-muted'), hex('surface'))).toBeLessThan(ratio(hex('chart-1'), hex('surface')))
   })
 
   it('keeps the two series apart', () => {
@@ -111,7 +140,7 @@ describe.each(Object.keys(themes))('%s tokens', name => {
 
   it('panel edges and row dividers are quieter than controls', () => {
     expect(ratio(hex('control'), hex('surface'))).toBeGreaterThan(ratio(hex('border'), hex('surface')))
-    expect(ratio(hex('border'), hex('surface'))).toBeGreaterThan(ratio(hex('rule'), hex('surface')))
+    expect(ratio(hex('border'), hex('surface'))).toBeGreaterThanOrEqual(ratio(hex('rule'), hex('surface')))
   })
 
   it('defines the non-colour tokens', () => {
@@ -132,7 +161,7 @@ describe('token layer wiring', () => {
 
   it('has dropped the names this file used before the token layer', () => {
     const exposed = variables(block(css, '@theme inline {'))
-    for (const old of ['bg', 'elevated', 'text-primary', 'text-secondary', 'accent']) {
+    for (const old of ['bg', 'elevated', 'text-primary', 'text-secondary', 'primary', 'on-primary', 'hue']) {
       expect(exposed, `--color-${old}`).not.toHaveProperty(`color-${old}`)
     }
   })
@@ -144,9 +173,50 @@ describe('token layer wiring', () => {
     expect(stripped.match(/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\(/g) ?? []).toEqual([])
   })
 
-  it('draws one focus ring in the hue, 2px off the control', () => {
+  it('uses Instrument Sans, self-hosted', () => {
+    expect(fonts['font-sans']).toMatch(/^"FC Currency Signs", "Instrument Sans Variable"/)
+    const main = fs.readFileSync(path.resolve(import.meta.dirname, '../main.jsx'), 'utf8')
+    expect(main).toContain("import '@fontsource-variable/instrument-sans'")
+    expect(css + main).not.toMatch(/@fontsource[\w-]*\/geist|fonts\.googleapis/i)
+  })
+
+  // Instrument Sans has no rupee or won: without a face of our own the system supplies one.
+  it('ships its own currency signs, and only signs, ahead of the text face', () => {
+    const faces = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)].map(m => m[0]).filter(f => f.includes('FC Currency Signs'))
+    const covered = new Set()
+    for (const face of faces) {
+      const file = face.match(/url\("\/(fonts\/[\w-]+\.woff2)"\)/)[1]
+      expect(fs.existsSync(path.resolve(import.meta.dirname, '../../public', file)), file).toBe(true)
+      for (const [, from, to] of face.match(/unicode-range:([^;]+);/)[1].matchAll(/U\+([0-9A-F]+)(?:-([0-9A-F]+))?/g)) {
+        for (let c = parseInt(from, 16); c <= parseInt(to ?? from, 16); c++) covered.add(c)
+      }
+    }
+    expect([...covered].every(c => c >= 0x20a0 && c <= 0x20c0), 'nothing but currency signs').toBe(true)
+    for (const sign of '₹€₩') expect(covered.has(sign.codePointAt(0)), sign).toBe(true)
+  })
+
+  it('hovers in the hover token, never the fill of a selected item or a secondary button', () => {
+    const src = path.resolve(import.meta.dirname, '..')
+    const offenders = fs.readdirSync(src, { recursive: true })
+      .filter(f => /\.jsx?$/.test(f) && !/\.test\./.test(f))
+      .flatMap(f => (fs.readFileSync(path.join(src, f), 'utf8').match(/(hover|focus):bg-(raised|active)/g) ?? []).map(m => `${f}: ${m}`))
+    expect(offenders).toEqual([])
+  })
+
+  // A pill's fill is the selected fill, so on a selected row raised becomes the ground.
+  it('keeps a pill or a cell visible on a selected row', () => {
+    const rule = block(css, ":is([aria-current='true'], [aria-selected='true'])")
+    expect(rule).toMatch(/--raised:\s*var\(--ground\)/)
+  })
+
+  it('rounds panels at 12px and controls at 8px', () => {
+    expect(fonts['radius-panel']).toBe('12px')
+    expect(fonts['radius-control']).toBe('8px')
+  })
+
+  it('draws one focus ring in the accent, 2px off the control', () => {
     const ring = block(css, ':focus-visible')
-    expect(ring).toMatch(/outline:\s*2px solid var\(--hue\)/)
+    expect(ring).toMatch(/outline:\s*2px solid var\(--accent\)/)
     expect(ring).toMatch(/outline-offset:\s*2px/)
   })
 

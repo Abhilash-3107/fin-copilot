@@ -9,42 +9,46 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces */
-  --ground: #0b0b0c;
-  --surface: #141415;
-  --raised: #1c1c1e;
-  --active: #26262a;
+  /* Surfaces. A panel is the surface on the ground, with no border. raised is the fill of a
+     secondary button, active the selected item, hover a raised fill under the pointer. */
+  --ground: #141414;
+  --surface: #1b1b1b;
+  --raised: #262626;
+  --active: #262626;
+  --hover: #303030;
 
-  /* Lines. border is a panel edge, rule a row divider, border-strong the edge of a disabled
-     button (1.5:1 on every ground), control an input border (3:1). */
-  --border: #2a2a2e;
-  --rule: #1f1f22;
-  --control: #6b6b72;
-  --border-strong: #404046;
+  /* Lines. border is the edge of something that floats (a dialog, a menu), rule a row divider,
+     border-strong the edge of a disabled button (1.5:1 on every ground), control an input
+     border (3:1). */
+  --border: #2b2b2b;
+  --rule: #2b2b2b;
+  --control: #74746f;
+  --border-strong: #4c4c4a;
 
   /* Text */
-  --ink: #f2f2f3;
-  --muted: #a1a1a8;
-  --faint: #8e8e95;
+  --ink: #f3f3f1;
+  --muted: #a6a6a2;
+  --faint: #999995;
 
-  /* The primary button is the inverse of the ground. */
-  --primary: #f2f2f3;
-  --on-primary: #0b0b0c;
+  /* The one hue: the filled button, focus rings, the figures being looked at. tint is its
+     wash behind a note that asks for something, faded its quiet part in a chart. */
+  --accent: #7ccf9f;
+  --on-accent: #0b1f14;
+  --tint: #19261f;
+  --accent-faded: #3f6350;
 
-  /* The one hue: the current month's data and focus rings. */
-  --hue: #5b9bf0;
-
-  /* Status text. Money in is positive, a change in the bad direction is negative. */
-  --positive: #4ec27a;
-  --negative: #f0686c;
-  --warning: #e0a13a;
+  /* Status text. Money in is positive (and always carries a plus, so colour is never the
+     only sign), a change in the bad direction is negative. */
+  --positive: #7ccf9f;
+  --negative: #f2918a;
+  --warning: #e3b866;
 
   /* Charts */
-  --chart-1: #5b9bf0;
-  --chart-2: #74747c;
-  --chart-muted: #66666d;
-  --grid: #232327;
-  --axis: #8e8e95;
+  --chart-1: #7ccf9f;
+  --chart-2: #a6a6a2;
+  --chart-muted: #3f6350;
+  --grid: #2b2b2b;
+  --axis: #a6a6a2;
 
   /* Stacking */
   --z-sticky: 20;
@@ -69,34 +73,35 @@
   :root {
     color-scheme: light;
 
-    --ground: #f2f4f7;
-    --surface: #ffffff;
-    --raised: #f3f4f6;
-    --active: #e4e7ec;
+    --ground: #ffffff;
+    --surface: #f7f7f5;
+    --raised: #ebebe8;
+    --active: #ebebe8;
+    --hover: #e0e0dc;
 
-    --border: #e3e5e9;
-    --rule: #eef0f2;
-    --control: #80868f;
-    --border-strong: #bfc4cb;
+    --border: #e4e4e0;
+    --rule: #e4e4e0;
+    --control: #82827d;
+    --border-strong: #b9b9b3;
 
-    --ink: #0a0a0a;
-    --muted: #565b63;
-    --faint: #636870;
+    --ink: #171717;
+    --muted: #5c5c58;
+    --faint: #63635f;
 
-    --primary: #141414;
-    --on-primary: #ffffff;
+    --accent: #1c6b45;
+    --on-accent: #ffffff;
+    --tint: #e8f4ed;
+    --accent-faded: #9cc8b0;
 
-    --hue: #1d5fbf;
+    --positive: #1c6b45;
+    --negative: #ad2b22;
+    --warning: #7a5200;
 
-    --positive: #1d7439;
-    --negative: #c4242a;
-    --warning: #8a5a00;
-
-    --chart-1: #1d5fbf;
-    --chart-2: #7b828c;
-    --chart-muted: #8a909a;
-    --grid: #e9ebee;
-    --axis: #636870;
+    --chart-1: #1c6b45;
+    --chart-2: #898984;
+    --chart-muted: #9cc8b0;
+    --grid: #e4e4e0;
+    --axis: #5c5c58;
 
     --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.12);
     --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.18);
@@ -104,15 +109,46 @@
   }
 }
 
-/* Fonts and radii. Geist is self-hosted (main.jsx imports it): the
-   app never calls a font CDN. */
+/* The currency signs. Instrument Sans has no rupee (or won, and so on), and a system fallback
+   would make an amount look different on every computer. Two small subsets come first in the
+   stack, limited by unicode-range to U+20A0-20C0, so nothing else is drawn with them and the
+   browser never asks Instrument's latin-ext file for a sign it does not have. Geist has six of
+   the signs; Noto Sans (the latin-ext file of @fontsource-variable/noto-sans 5.3.1) the rest.
+   Licences: public/fonts/OFL-Geist.txt and OFL-NotoSans.txt. Made with
+     pyftsubset <source> --unicodes=<the unicode-range below> --flavor=woff2 --layout-features='*'
+   from geist 1.10.0 dist/fonts/geist-sans/Geist-Variable.woff2 for the first. */
+@font-face {
+  font-family: "FC Currency Signs";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/currency-geist.woff2") format("woff2");
+  unicode-range: U+20AA, U+20AC, U+20B1, U+20B4, U+20B9, U+20BD;
+}
+@font-face {
+  font-family: "FC Currency Signs";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/currency-noto.woff2") format("woff2");
+  unicode-range: U+20A0-20A9, U+20AB, U+20AD-20B0, U+20B2-20B3, U+20B5-20B8, U+20BA-20BC, U+20BE-20C0;
+}
+
+/* Fonts, radii and the shell's one breakpoint. Instrument Sans is self-hosted (main.jsx
+   imports it): the app never calls a font CDN. */
 @theme {
-  --font-sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "FC Currency Signs", "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
-  /* Radius: 8 on panels, 6 on controls, full on pills. Nothing else. */
-  --radius-panel: 8px;
-  --radius-control: 6px;
+  /* Radius: 12 on panels, 8 on controls, full on pills. Nothing else. */
+  --radius-panel: 12px;
+  --radius-control: 8px;
+}
+
+/* The shell's one breakpoint: below it the menu is a bar along the bottom (nav: and max-nav:).
+   50rem is 800px at the default font size. Layout reads the variable, so it is static. */
+@theme static {
+  --breakpoint-nav: 50rem;
 }
 
 @theme inline {
@@ -120,6 +156,7 @@
   --color-surface: var(--surface);
   --color-raised: var(--raised);
   --color-active: var(--active);
+  --color-hover: var(--hover);
   --color-border: var(--border);
   --color-rule: var(--rule);
   --color-control: var(--control);
@@ -127,9 +164,10 @@
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
-  --color-primary: var(--primary);
-  --color-on-primary: var(--on-primary);
-  --color-hue: var(--hue);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-faded: var(--accent-faded);
+  --color-tint: var(--tint);
   --color-positive: var(--positive);
   --color-negative: var(--negative);
   --color-warning: var(--warning);
@@ -138,6 +176,12 @@
   --color-chart-muted: var(--chart-muted);
   --color-grid: var(--grid);
   --color-axis: var(--axis);
+}
+
+/* The raised fill (a pill, a cell) is the fill of a selected item too, so on a selected row
+   it is the ground instead and still shows. */
+:is([aria-current='true'], [aria-selected='true']) {
+  --raised: var(--ground);
 }
 
 /* z-index, motion and elevation are plain variables with a utility each:
@@ -175,7 +219,7 @@ html, body {
 /* One focus ring for every control that does not draw its own. */
 @layer base {
   :focus-visible {
-    outline: 2px solid var(--hue);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
@@ -196,6 +240,11 @@ html, body {
 @keyframes slideIn {
   from { transform: translateX(100%); }
   to   { transform: translateX(0); }
+}
+
+@keyframes slideInUp {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
 }
 
 @keyframes slideInLeft {
@@ -240,6 +289,9 @@ html, body {
   .animate-drawer-left {
     animation: slideInLeft var(--duration-slow) ease;
   }
+  .animate-drawer-bottom {
+    animation: slideInUp var(--duration-slow) ease;
+  }
   .animate-tooltip-in {
     animation: tooltipIn var(--duration-base) ease forwards;
   }
@@ -265,7 +317,8 @@ html, body {
   [data-app-shell] main { overflow: visible !important; height: auto !important; background: white !important; container-type: normal !important; }
   .print-sheet {
     --ink: black; --muted: dimgray; --faint: dimgray; --border: gray; --rule: lightgray;
-    --surface: white; --raised: white; --positive: black; --negative: black; --warning: black; --hue: black;
+    --surface: white; --raised: white; --active: white; --tint: white; --accent: black; --on-accent: white;
+    --accent-faded: gray; --positive: black; --negative: black; --warning: black;
     max-width: none; padding: 0; color: black; background: white; font-size: 11pt;
   }
 }

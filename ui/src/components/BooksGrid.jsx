@@ -113,7 +113,7 @@ function Cell({ account, month, cell, selected, onShowStatements }) {
   const words = cellWords(account.account_label, month, cell)
   return (
     <td className="border-b border-rule p-1 align-top">
-      <div className={`${CELL_BOX} ${selected ? 'border-control bg-active' : 'border-border bg-raised'}`}>
+      <div className={`${CELL_BOX} ${selected ? 'border-control bg-active' : 'border-border bg-ground'}`}>
         <Link
           to={txnFilterPath({ month, account: account.id })}
           aria-label={words}

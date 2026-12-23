@@ -10,7 +10,7 @@ describe('Pill', () => {
   })
 
   it('takes every tone', () => {
-    for (const tone of ['neutral', 'hue', 'positive', 'warning', 'negative']) {
+    for (const tone of ['neutral', 'accent', 'positive', 'warning', 'negative']) {
       const { unmount } = render(<Pill tone={tone}>{tone}</Pill>)
       expect(screen.getByText(tone)).toBeInTheDocument()
       unmount()

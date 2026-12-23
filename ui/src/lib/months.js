@@ -42,7 +42,7 @@ export function closeReason(checklist) {
     return `Sort the ${uncategorised.count} ${uncategorised.count === 1 ? 'payment' : 'payments'} with no category to close it.`
   }
   if (!confirm.done) {
-    return `Check the ${confirm.count} ${confirm.count === 1 ? 'guess' : 'guesses'} waiting in To sort to close it.`
+    return `Check the ${confirm.count} ${confirm.count === 1 ? 'guess' : 'guesses'} waiting in Check to close it.`
   }
   if (!over.done) {
     return `The month is not over yet: ${over.days_left} ${over.days_left === 1 ? 'day' : 'days'} still to come.`

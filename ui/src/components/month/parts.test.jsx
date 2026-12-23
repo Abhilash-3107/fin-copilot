@@ -91,11 +91,11 @@ describe('Where it went on This month', () => {
 })
 
 describe('Top payees', () => {
-  it('lists each payee with its total, a way into the Ledger for that payee and month', () => {
+  it('lists each payee with its total, a way into the Transactions for that payee and month', () => {
     wrap(<TopPayees month="2026-10" payees={[{ name: 'Zomato', keys: ['ZOMATO'], total: 1500, count: 3, avg: 500 }, { name: 'Rent', keys: ['RENT'], total: 20000, count: 1, avg: 20000 }]} />)
     const rows = [...document.querySelectorAll('[data-row="payee"]')]
     expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveAttribute('href', '/ledger?payee_key=ZOMATO&month=2026-10')
+    expect(rows[0]).toHaveAttribute('href', '/transactions?payee_key=ZOMATO&month=2026-10')
     expect(rows[0].textContent).toContain('3 payments')
   })
 
@@ -122,7 +122,7 @@ describe('Checklist', () => {
     wrap(<Checklist month="2026-10" state={list()} />)
     expect(screen.getByText('3 of 4 done: statements in, every payment has a category, October is over')).toBeInTheDocument()
     expect(document.querySelectorAll('[data-step]')).toHaveLength(1)
-    expect(screen.getByRole('link', { name: 'Check 31 guesses' })).toHaveAttribute('href', '/sort')
+    expect(screen.getByRole('link', { name: 'Check 31 guesses' })).toHaveAttribute('href', '/check')
     expect(screen.getByRole('button', { name: 'Close October' })).toBeDisabled()
   })
 
@@ -204,8 +204,8 @@ describe('Kept each month, zero line and current loss', () => {
     wrap(<KeptTrend trend={[{ month: '2026-01', kept: 5 }, { month: '2026-02', kept: -6 }]} month="2026-02" closedMonths={new Set()} />)
     const bar = document.querySelectorAll('[data-bar]')[1]
     expect(bar.dataset.bar).toBe('negative')
-    expect(bar).toHaveClass('bg-negative', 'outline-hue')
-    expect(document.querySelectorAll('[data-bar]')[0]).not.toHaveClass('outline-hue')
+    expect(bar).toHaveClass('bg-negative', 'outline-accent')
+    expect(document.querySelectorAll('[data-bar]')[0]).not.toHaveClass('outline-accent')
   })
 })
 
