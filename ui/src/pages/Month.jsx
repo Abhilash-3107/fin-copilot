@@ -16,6 +16,7 @@ import { addReport, useAddQueue } from '../contexts/AddQueueContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
 import SpendBars from '../components/SpendBars.jsx'
+import SinceLast from '../components/month/SinceLast.jsx'
 import { Button, Card, InlineError, Page, PageHeader, Pill, Skeleton } from '../components/ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
@@ -345,6 +346,8 @@ export default function Month() {
               )}
             </Card>
           </div>
+
+          <SinceLast month={shown} stamp={data} />
 
           {state.error ? (
             <InlineError what="whether this month can be closed" error={state.error} onRetry={state.reload} compact />

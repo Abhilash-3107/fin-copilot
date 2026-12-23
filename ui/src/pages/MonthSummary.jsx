@@ -6,6 +6,7 @@ import Amount, { Percent } from '../components/Amount.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
 import { shownLeft } from '../lib/spend.js'
 import { accountWords, categoryLabel, commitments, commitmentStatus, KeptFigure } from '../components/month/parts.jsx'
+import { ChangeList, hasChanges, sinceTitle, useMonthChanges } from '../components/month/SinceLast.jsx'
 import { Button, InlineError, Page, PageHeader, Skeleton } from '../components/ui'
 import { comparisonLabel } from '../lib/period.js'
 import { learnedSentence, monthName, monthTitle, storedWhen, MONTH_PATTERN } from '../lib/months.js'
@@ -56,6 +57,8 @@ export default function MonthSummary() {
   const { setMonth } = usePeriod()
   const month = MONTH_PATTERN.test(param ?? '') ? param : null
   const { insights, state, figures, reload } = useMonthData(month, Boolean(month))
+
+  const changes = useMonthChanges(insights.data?.month === month ? month : null, insights.data)
 
   useEffect(() => { if (month) setMonth(month) }, [month, setMonth])
 
@@ -165,15 +168,24 @@ export default function MonthSummary() {
 
           </div>
 
+          {changes.error ? (
+            <InlineError what="what changed" error={changes.error} onRetry={changes.reload} compact className="print:hidden" />
+          ) : hasChanges(changes.data) && (
+            <Part title={sinceTitle(changes.data, month)}>
+              <ChangeList changes={changes.data} month={month} paper />
+            </Part>
+          )}
+
+          {/* On paper the checklist stands beside the rest, so the month still fits one page. */}
+          <div className="space-y-4 print:grid print:grid-cols-2 print:items-start print:gap-x-6 print:space-y-0">
           {closed && learned && (
             <Part title="Payees remembered this month">
               <p className="text-sm" data-learned>{learnedSentence(learned)}</p>
               {learned.names.length > 0 && <p className="text-sm text-muted">{learned.names.join(', ')}{learned.count > learned.names.length ? ` and ${learned.count - learned.names.length} more` : ''}.</p>}
             </Part>
           )}
-
           {state.data && (
-            <Part title={closed ? 'The checklist as it closed' : 'The checklist so far'}>
+            <Part title={closed ? 'The checklist as it closed' : 'The checklist so far'} className="print:col-start-2 print:row-span-2 print:row-start-1">
               <ul className="print:text-sm">
                 {state.data.checklist.statements.accounts.map(a => (
                   <li key={a.account_id ?? a.name} className="py-0.5">{a.name}: {accountWords(a, month)}</li>
@@ -206,6 +218,7 @@ export default function MonthSummary() {
               </p>
             )}
           </Part>
+          </div>
         </div>
       )}
     </Page>

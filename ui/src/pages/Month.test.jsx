@@ -68,6 +68,7 @@ let latest
 let monthState
 let insights
 let reviewCounts
+let changes
 function route(path) {
   if (path === '/annotations/review-queue/counts') return Promise.resolve(reviewCounts)
   if (path === '/statements') return Promise.resolve([{ id: 's1', account_label: 'Kotak savings', statement_month: '2026-10' }])
@@ -76,8 +77,10 @@ function route(path) {
   if (path.startsWith('/transactions?')) return Promise.resolve(latest)
   if (path === '/transactions/months') return Promise.resolve({ months: ['2026-09', '2026-10'] })
   if (path === '/months') return Promise.resolve({ current: '2026-12', months: [{ month: '2026-09', state: 'closed' }, { month: '2026-10', state: monthState.state }] })
+  if (path.endsWith('/changes')) return Promise.resolve(changes)
   if (path.startsWith('/months/')) return monthState instanceof Error ? Promise.reject(monthState) : Promise.resolve(monthState)
-  if (path.startsWith('/insights')) return insights instanceof Error ? Promise.reject(insights) : Promise.resolve(insights)
+  // A new object each time, as a real read is.
+  if (path.startsWith('/insights')) return insights instanceof Error ? Promise.reject(insights) : Promise.resolve({ ...insights })
   return Promise.resolve({})
 }
 
@@ -108,6 +111,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   insights = INSIGHTS
   reviewCounts = null
+  changes = { available: true, since: null, commitments: [], paid_twice: [], fees: { total: 0, items: [] } }
   monthState = state('open')
   txnCount = 16
   latest = [
@@ -469,5 +473,45 @@ describe('The month summary', () => {
     clone.querySelectorAll('[data-privacy-mask]').forEach(n => n.remove())
     expect(clone.textContent).not.toMatch(/₹\d/)
     expect(document.querySelectorAll('[data-privacy-mask]').length).toBeGreaterThan(8)
+  })
+})
+
+const FOUND = {
+  available: true, since: { month: '2026-09', closed: true }, paid_twice: [], fees: { total: 0, items: [] },
+  commitments: [{ type: 'price', name: 'Netflix', keys: ['NFLX'], before: 649, after: 799, date: '2026-10-05' }],
+}
+
+describe('what changed since the last close', () => {
+  it('sits under the panels on This month, and is read again when the month closes', async () => {
+    changes = FOUND
+    monthState = state('ready')
+    mockApi.post.mockResolvedValue(CLOSED)
+    renderMonth()
+    const block = await screen.findByRole('region', { name: 'Since September' })
+    const figures = screen.getByRole('region', { name: 'In and out' })
+    expect(figures.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const asked = () => mockApi.get.mock.calls.filter(([p]) => p === '/months/2026-10/changes').length
+    expect(asked()).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Close October' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close October' }))
+    await waitFor(() => expect(asked()).toBe(2))
+  })
+
+  it('is a part of the summary, with every line and no links', async () => {
+    changes = FOUND
+    monthState = CLOSED
+    renderMonth('/month/2026-10/summary')
+    const part = await screen.findByRole('region', { name: 'Since September' })
+    expect(part).toHaveTextContent('Netflix charged ₹799, was ₹649')
+    expect(within(part).queryByRole('link')).toBeNull()
+  })
+
+  it('is no part of the summary of a month closed before it was kept', async () => {
+    changes = { ...FOUND, available: false, since: null, commitments: [] }
+    monthState = CLOSED
+    renderMonth('/month/2026-10/summary')
+    await screen.findByRole('region', { name: 'History' })
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/months/2026-10/changes'))
+    expect(screen.queryByRole('region', { name: /Since|Worth a look/ })).toBeNull()
   })
 })

@@ -96,6 +96,13 @@ export function Percent({ value, className = '', style }) {
   return <span className={classes} style={style}>{text}</span>
 }
 
+// A bank's reference for a payment: as private as the amount it can be traced by.
+export function Reference({ value }) {
+  const { hidden } = usePrivacy()
+  if (hidden) return <Masked text={value} label="Reference hidden" />
+  return <span className="num">{value}</span>
+}
+
 // Privacy-safe money strings for the places JSX cannot reach: toast messages,
 // chart tooltips and axis ticks. `money` takes formatRupees' arguments; `tick`
 // is the thousands label for a chart axis, `compact` the lakh and crore one.
