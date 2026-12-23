@@ -1,0 +1,24 @@
+{
+  "note": "Every fixed sentence the server offers as a reason for a category, with sample values. finance_copilot/tests/test_server_reasons.py builds each from the server's own code and ui/src/lib/checkGroups.test.js reads which of them a Check row shows, so a change on either side fails.",
+  "tells": [
+    "You chose this once for Meadow Bakery",
+    "You chose this 3 times for Meadow Bakery",
+    "Remembered payee",
+    "Your rule",
+    "Your rule for small payments",
+    "Similar to Harbour Cafe, which you categorised this way",
+    "You have categorised this payee this way before.",
+    "Matches one of the built-in payee patterns.",
+    "Matches a rule you wrote.",
+    "1 similar transaction you categorised went under Food & Dining.",
+    "4 similar transactions you categorised went under Food & Dining > Groceries.",
+    "Your 3 earlier transactions to Meadow Bakery were mostly Food & Dining."
+  ],
+  "silent": [
+    "A weak guess",
+    "Best match for this kind of transaction",
+    "Similar to past transactions",
+    "Imported label",
+    "Current label"
+  ]
+}

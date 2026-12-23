@@ -90,6 +90,14 @@ def _is_weak(item: dict) -> bool:
     return unknown or (confidence is not None and confidence < WEAK_GUESS_BELOW)
 
 
+def _history_reason(times: int, payee: str) -> str:
+    return f"You chose this {_times(times)} for {payee}"
+
+
+def _similar_reason(payee: str) -> str:
+    return f"Similar to {payee}, which you categorised this way"
+
+
 def _guess_reason(item: dict) -> str:
     source = item["source"]
     if source in ("llm", "model", "rag_prompted"):
@@ -263,7 +271,7 @@ def _similar_labels(conn: sqlite3.Connection, items: list[dict]) -> dict[str, li
             label = _label(n["category"], n["subcategory"])
             payee = parse_description(n["raw_description"]).counterparty or "a past transaction"
             if label:
-                labels.append((label, f"Similar to {payee}, which you categorised this way"))
+                labels.append((label, _similar_reason(payee)))
         out[it["transaction_id"]] = labels
     return out
 
@@ -316,7 +324,7 @@ def attach_suggestions(conn: sqlite3.Connection, items: list[dict]) -> None:
         counts = history.get((it["counterparty_key"], it["debit_credit"]), Counter())
         payee = it.get("payee_all") or it.get("payee") or "this payee"
         for label, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1] or "")):
-            reasons[label] = f"You chose this {_times(n)} for {payee}"
+            reasons[label] = _history_reason(n, payee)
         guess = _label(it["category"], it["subcategory"])
         guess_of[it["transaction_id"]] = guess
         if guess and guess not in reasons:
