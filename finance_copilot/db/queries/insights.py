@@ -824,7 +824,10 @@ def recurring_charges(
 
     `month` adds what the month page marks: `paid_on`, the day this unit was paid in that
     month (None while it is still to come), and `usual_day`, the day of the month it
-    usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th".
+    usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th". It also
+    adds `charged_instead`, {amount, date}: when the unit was not paid in that month and the
+    payee's one charge of the month that is in no other row is another amount, what that was.
+    It claims no reason and moves no figure.
 
     `through` asks as of an earlier day: only charges up to it are read, and `latest_date`
     is then the newest payment up to it.
@@ -879,6 +882,15 @@ def recurring_units(
             "usual_day": int(median(int(d[8:10]) for d in dates)),
             "active": _days_between(last_date, latest_date) <= STOPPED_AFTER_DAYS,
         }, charges))
+    if month:
+        for item, _charges in items:
+            key = item["keys"][0]
+            listed = {c["id"] for i, mine in items if i["keys"] == [key] for c in mine}
+            left = [c for c in payees[key] if c["month"] == month and c["id"] not in listed]
+            item["charged_instead"] = (
+                {"amount": left[0]["charged"], "date": left[0]["txn_date"][:10]}
+                if item["paid_on"] is None and len(left) == 1 else None
+            )
     items.sort(key=lambda i: -i[0]["amount"])
     return items
 
