@@ -329,6 +329,14 @@ describe('Money Map with two complete months', () => {
     expect(categories.querySelector('polyline')).toBeNull()
     expect(screen.queryByRole('group', { name: 'What stands out' })).toBeNull()
   })
+
+  it('says no difference the server will not say', async () => {
+    habits = { ...habits, categories: habits.categories.map(c => ({ ...c, unsaid: true })) }
+    renderPage()
+    const categories = await screen.findByRole('region', { name: 'Categories' })
+    expect(within(categories).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent(/₹7,000.*₹9,000/)
+    expect(categories).not.toHaveTextContent(/more|less|About the same/)
+  })
 })
 
 describe('Money Map with too little data', () => {

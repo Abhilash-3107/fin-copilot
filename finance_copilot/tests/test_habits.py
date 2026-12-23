@@ -347,7 +347,7 @@ def test_a_fall_an_unsorted_row_and_a_row_outside_the_categories_are_never_risin
         "Uncategorized": [100] * 3 + [900] * 3,
     })
     result = habits(conn)
-    assert by_key(result)["transfers"]["moved"] and by_key(result)["Uncategorized"]["moved"]
+    assert by_key(result)["transfers"]["moved"] and by_key(result)["Uncategorized"]["change"] == 800
     assert finding(result, "rising") is None
 
 
@@ -744,3 +744,32 @@ def test_a_payee_paid_one_and_a_half_times_as_often_as_it_repeats_is_not_a_place
             seed(conn, "a2026-10", f"2026-10-{day}", 30, "debit", category="Food & Dining", counterparty=name)
     keys = [p["keys"][0] for p in habits(conn)["frequent"]]
     assert "BEYOND" in keys and "ATMOST" not in keys
+
+
+@pytest.mark.parametrize(("food", "none"), [
+    ([0] * 5 + [2000] * 3, [2000] * 5 + [0] * 3),   # older months were never categorised
+    ([2000] * 5 + [0] * 3, [0] * 5 + [2000] * 3),   # the latest ones are not yet
+    ([500] * 3 + [900] * 3, [400] * 3 + [20] * 3),  # most of the rise was there, without a category
+])
+def test_a_change_the_no_category_row_could_explain_is_not_said(conn, food, none):
+    months_of(conn, {"Food & Dining": food, "Uncategorized": none})
+    result = habits(conn, months=12)
+    rows = by_key(result)
+    assert finding(result, "rising") is None
+    for row in rows.values():
+        assert (row["moved"], row["sustained"], row["stood_out"], row["unsaid"]) == (None, None, None, True), row["key"]
+
+
+def test_a_change_far_beyond_the_no_category_move_is_still_said(conn):
+    months_of(conn, {"Food & Dining": [500] * 3 + [900] * 3, "Uncategorized": [130] * 3 + [30] * 3})
+    result = habits(conn)
+    assert by_key(result)["Food & Dining"]["moved"] is True and by_key(result)["Food & Dining"]["unsaid"] is False
+    assert finding(result, "rising")["key"] == "Food & Dining"
+    # The row itself never says more or less.
+    assert (by_key(result)["Uncategorized"]["moved"], by_key(result)["Uncategorized"]["unsaid"]) == (None, True)
+
+
+@pytest.mark.parametrize(("none", "unsaid"), [([300, 0], True), ([0, 300], False), ([0, 0], False)])
+def test_two_months_side_by_side_are_hedged_the_same_way(conn, none, unsaid):
+    months_of(conn, {"Shopping": [100, 400], "Uncategorized": none})
+    assert by_key(habits(conn))["Shopping"]["unsaid"] is unsaid
