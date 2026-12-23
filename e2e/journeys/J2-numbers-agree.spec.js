@@ -290,9 +290,10 @@ test.describe('J2 renaming', () => {
 
     await open(page, '/transactions')
     await waitForRows(page)
-    // Two lines: the payee, then the note and the channel. The bank line is not on the row.
+    // Two lines: the payee, then the note. How it was paid and the bank line are not on the row.
     const row = page.getByRole('row', { name: /Amit Kumar/ }).first()
-    await expect(row).toContainText(/November rent\s*·\s*UPI/)
+    await expect(row).toContainText('November rent')
+    await expect(row).not.toContainText(/·\s*UPI/)
     await expect(row).not.toContainText('AMIT.LANDLORD@OKSBI')
 
     await row.click()
@@ -399,7 +400,7 @@ test.describe('J2 renaming', () => {
     const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Your noteZebra crossing party')
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
+    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party/ })).toHaveCount(1)
 
     // The line as printed, the key and the figures are as they were.
     const noted = await app.api.get(`/transactions/${swiggy.id}`)
@@ -538,7 +539,11 @@ for (const [title, side] of WHICH) {
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
       const waiting = page.getByRole('row').filter({ hasText: 'Not categorised - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)
-      await expect(waiting.filter({ hasText: 'Guess was Transfers › Peer Transfer' })).toHaveCount(2)
+      // The guess that is held back is on the transaction's own panel, not on the row.
+      await waiting.first().click()
+      await expect(page.getByRole('dialog').getByText('The guess was Transfers › Peer Transfer.', { exact: false })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
 
       // That link cleared the account filter: look at the account this run is about from here on,
       // from a page whose address no longer names a slice (a reload would read the link again).

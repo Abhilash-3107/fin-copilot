@@ -106,6 +106,8 @@ describe('People', () => {
     // Matching and relationship wait below until asked for.
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
     expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
+    // Deleting is not one of them: it stays where it can be seen.
+    expect(within(dialog).getByRole('button', { name: 'Delete Karabi' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'View 3 transactions' })).toBeInTheDocument()
   })
 
@@ -240,7 +242,6 @@ describe('People', () => {
     mockApi.delete.mockResolvedValue(null)
     renderPeople()
     await open('Karabi')
-    openMatching()
     fireEvent.click(screen.getByRole('button', { name: 'Delete Karabi' }))
     const confirm = screen.getByRole('dialog', { name: 'Delete person?' })
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
@@ -266,7 +267,6 @@ describe('People', () => {
     mockApi.delete.mockImplementation(() => { left = PEOPLE.filter(p => p.name !== gone); return Promise.resolve(null) })
     renderPeople()
     await open(gone)
-    openMatching()
     fireEvent.click(screen.getByRole('button', { name: `Delete ${gone}` }))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete person?' })).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.getByRole('button', { name: `Open ${next}` })).toHaveFocus())
@@ -280,7 +280,6 @@ describe('People', () => {
     renderPeople()
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Search people' }), { target: { value: 'karabi' } })
     await open('Karabi')
-    openMatching()
     fireEvent.click(screen.getByRole('button', { name: 'Delete Karabi' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete person?' })).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Search people' })).toHaveFocus())

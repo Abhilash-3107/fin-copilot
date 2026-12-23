@@ -192,7 +192,9 @@ test.describe('J7 narrow screens', () => {
 
   test('Statements shows the balance of each account and the moves between them', async ({ page }) => {
     await open(page, '/statements')
-    await expect(page.getByRole('list', { name: /^Statements in / })).toContainText(/Balance ₹[\d,.]+ on /)
+    const files = page.getByRole('list', { name: /^Statements in / })
+    await files.getByRole('button', { name: 'Details' }).first().click()
+    await expect(files).toContainText(/Balance ₹[\d,.]+ on /)
     await page.getByRole('region', { name: 'Months you have added' }).getByRole('button', { name: /^October/ }).click()
     await expectAmounts(sectionOf(page, /^Moved between your accounts/).locator('ul > li'), 'the moves between accounts')
   })
@@ -227,19 +229,19 @@ test.describe('J7 narrow screens', () => {
     await noSidewaysScroll(page)
   })
 
-  // Search, Best guesses and Filter are all there is above the list: one line from a tablet up.
-  test('the search, the best guesses and the filter button sit on one line, and the rest is in the sheet', async ({ page, app }) => {
+  // Search, the month, Best guesses and Filter are all there is above the list: one line from a tablet up.
+  test('the search, the month and the filter button sit on one line, and the rest is in the sheet', async ({ page, app }) => {
     await app.api.put('/config', { dev_mode: true }) // so the sheet's Source filter is there to find
     await open(page, '/transactions')
     const filter = page.getByRole('button', { name: /^Filter(,|$)/ })
     if (page.viewportSize().width >= 640) {
-      const tops = await Promise.all([page.getByRole('searchbox'), filter].map(async (c) => Math.round((await c.boundingBox()).y)))
+      const tops = await Promise.all([page.getByRole('searchbox'), page.getByRole('combobox', { name: 'Period' }), filter].map(async (c) => Math.round((await c.boundingBox()).y)))
       expect(new Set(tops).size, 'the bar is one line').toBe(1)
     }
     await filter.click()
     const sheet = page.getByRole('dialog', { name: 'Filter' })
     for (const name of ['Minimum amount', 'Maximum amount']) await expect(sheet.getByLabel(name)).toBeVisible()
-    for (const name of ['Account', 'Period']) await expect(sheet.getByRole('combobox', { name })).toBeVisible()
+    await expect(sheet.getByRole('combobox', { name: 'Account' })).toBeVisible()
     for (const name of ['Source', 'Category']) await expect(sheet.getByText(name, { exact: true }).first()).toBeVisible()
     await sheet.getByRole('button', { name: 'Done' }).click()
     await expect(sheet).toBeHidden()

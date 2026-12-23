@@ -157,10 +157,10 @@ function PersonDetail({ person, onPayments, onMatch, onRelationship, onDelete, o
                     ))}
                   </Select>
                 </Field>
-                <Button variant="ghost" className="-ml-3" icon={Trash2} aria-label={`Delete ${person.name}`} onClick={() => onDelete(person)}>Delete person</Button>
               </div>
             )}
           </div>
+          <Button variant="ghost" className="-ml-3" icon={Trash2} aria-label={`Delete ${person.name}`} onClick={() => onDelete(person)}>Delete person</Button>
         </>
       )}
     </div>
