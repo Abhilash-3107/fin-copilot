@@ -89,7 +89,7 @@ test.describe('J6 privacy mode', () => {
     await expect(page.getByText('Where it went', { exact: true })).toBeVisible()
     expect((await moneyLeaks(page)).length, 'figures on a month with amounts shown').toBeGreaterThan(0)
     await hideWithButton(page)
-    for (const part of ['Where it went', 'Top payees', 'Day by day', 'Repeating payments']) {
+    for (const part of ['Where it went', 'Top payees', 'Day by day', 'Repeating payments', 'Show the figures']) {
       await page.getByText(part, { exact: true }).click()
     }
     await expectNoLeaks(page, 'a month on Money Map')

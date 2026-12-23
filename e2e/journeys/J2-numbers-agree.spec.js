@@ -257,6 +257,36 @@ test.describe('J2 numbers agree over a year on Money Map', () => {
     await expect(page.getByRole('region', { name: 'Repeats every month' })).toBeInViewport()
   })
 
+  test('a finding takes the focus to its evidence', async ({ page }) => {
+    await open(page, '/money-map')
+    const findings = page.getByRole('group', { name: 'What stands out' }).getByRole('button')
+    const focused = page.locator(':focus')
+    for (const [finding, evidence] of [
+      ['has gone up', 'Food & Dining'],
+      ['above average', 'October'],
+      ['repeats every month', 'Repeats every month'],
+    ]) {
+      await findings.filter({ hasText: finding }).focus()
+      await page.keyboard.press('Enter')
+      await expect(focused).toContainText(evidence)
+      await expect(focused.getByRole('heading', { name: evidence, exact: true }).first()).toBeInViewport()
+      await expect(findings.filter({ hasText: finding })).toHaveAttribute('aria-current', 'true')
+    }
+  })
+
+  test('with one account chosen, the month reads as the server has it for that account', async ({ page, app }) => {
+    const [account] = await app.api.get('/accounts')
+    await uploadTransferFixtures(app.api)
+    await page.addInitScript((id) => localStorage.setItem('fc_account_id', id), account.id)
+    const { verdict } = await app.api.get(`/insights?month=2026-10&account_id=${account.id}`)
+    const rows = await breakdownRows(page, app, '2026-10')
+    const panel = page.getByRole('region', { name: 'October' })
+    await expect(panel).toContainText(`${account.account_label} only`)
+    await expect(panel.getByRole('link', { name: 'See October, all accounts' })).toBeVisible()
+    expect({ panel: firstRupees(await panel.locator('p').filter({ hasText: '₹' }).first().innerText()), total: rows.at(-1).amount })
+      .toEqual({ panel: Math.round(verdict.money_out), total: Math.round(verdict.money_out) })
+  })
+
   test('a category linked by its key opens, and its transactions add up to what they were listed as', async ({ page, app }) => {
     await open(page, `/money-map?category=${encodeURIComponent('Food & Dining')}`)
     const panel = page.getByRole('region', { name: 'Food & Dining', exact: true })
