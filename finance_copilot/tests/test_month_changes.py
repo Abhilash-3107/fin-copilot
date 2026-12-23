@@ -1068,6 +1068,52 @@ def test_one_credit_gives_back_one_fee(conn):
     assert [i["date"] for i in fees(conn)["items"]] == ["2026-10-03"]
 
 
+# --- what was charged instead, on the repeating charges ---------------------------------
+
+
+def instead(conn, month="2026-10"):
+    return {(i["name"], i["amount"]): i["charged_instead"] for i in summarize_insights(conn, month)["recurring"]}
+
+
+def test_a_repeating_charge_says_the_new_price_charged_instead(conn):
+    account(conn)
+    monthly(conn, "netflix", 649, "2026-01", "2026-09")
+    pay(conn, "2026-10-07", 799, "netflix")
+    assert instead(conn) == {("netflix", 649): {"amount": 799, "date": "2026-10-07"}}
+    assert instead(conn, "2026-09") == {("netflix", 649): None}  # it was charged itself
+    assert summarize_insights(conn, "2026-10")["recurring_summary"] == {"monthly_total": 649, "count": 1}
+    try:
+        [row] = TestClient(app_for(conn)).get("/api/insights/habits").json()["recurring"]
+    finally:
+        app.dependency_overrides.pop(get_db)
+    assert row["charged_instead"] == {"amount": 799, "date": "2026-10-07"}
+
+
+def test_of_two_plans_only_the_unpaid_one_says_what_was_charged_instead(conn):
+    account(conn)
+    monthly(conn, "google", 130, "2026-01", "2026-10")
+    monthly(conn, "google", 650, "2026-01", "2026-09", day=20)
+    pay(conn, "2026-10-20", 850, "google")
+    assert instead(conn) == {("google", 650): {"amount": 850, "date": "2026-10-20"}, ("google", 130): None}
+
+
+@pytest.mark.parametrize("charged", [[], [200, 3000]])
+def test_no_charge_or_two_unrelated_ones_say_nothing_instead(conn, charged):
+    account(conn)
+    monthly(conn, "netflix", 649, "2026-01", "2026-09")
+    for amount in charged:
+        pay(conn, "2026-10-07", amount, "netflix")
+    assert instead(conn) == {("netflix", 649): None}
+
+
+def test_the_closed_months_summary_carries_what_was_charged_instead(conn):
+    account(conn)
+    monthly(conn, "netflix", 649, "2026-01", "2026-09")
+    pay(conn, "2026-10-07", 799, "netflix")
+    [row] = close_month(conn, "2026-10")["summary"]["figures"]["recurring"]
+    assert row["charged_instead"] == {"amount": 799, "date": "2026-10-07"}
+
+
 # --- the route and the snapshot ------------------------------------------------------------
 
 
@@ -1078,6 +1124,11 @@ def ledger_rows(conn, key, month):
     finally:
         app.dependency_overrides.pop(get_db)
     return response.json()
+
+
+def app_for(conn):
+    app.dependency_overrides[get_db] = lambda: conn
+    return app
 
 
 @pytest.fixture
