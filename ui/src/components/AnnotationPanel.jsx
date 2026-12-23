@@ -108,7 +108,7 @@ function GroupsSection({ txnId, locked = false }) {
       {open && (
         <div className="flex flex-col gap-2">
           {loading ? (
-            <p className="text-xs text-muted">Loading…</p>
+            <p className="text-sm text-muted">Loading…</p>
           ) : groups.length > 0 ? (
             groups.map(g => (
               <div key={g.id} className="flex items-center justify-between rounded-control border border-border bg-surface py-1 pl-3 pr-1">
@@ -222,17 +222,17 @@ function RenameForm({ txn, onRenamed, onCancel }) {
         {canRenamePayee && (
           <label className="flex items-center gap-2 pointer-coarse:min-h-11">
             <input type="radio" name="rename-scope" checked={scope === 'payee'} onChange={() => pick('payee')} className="accent-accent" />
-            Every payment to {txn.payee_all}
+            Every transaction with {txn.payee_all}
           </label>
         )}
         <label className="flex items-center gap-2 pointer-coarse:min-h-11">
           <input type="radio" name="rename-scope" checked={scope === 'payment'} onChange={() => pick('payment')} className="accent-accent" />
-          Just this payment
+          Just this transaction
         </label>
       </div>
       {keepsOwnName && (
-        <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span>This payment keeps its own name, {txn.display_name}</span>
+        <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <span>This transaction keeps its own name, {txn.display_name}</span>
           <Button size="sm" variant="ghost" disabled={saving} onClick={() => save(null, 'payment')}>
             Clear name
           </Button>
@@ -320,7 +320,7 @@ function ConfidenceBar({ confidence }) {
       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-active">
         <div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} />
       </div>
-      <span className="num text-xs text-muted">{pct}%</span>
+      <span className="num text-sm text-muted">{pct}%</span>
     </div>
   )
 }
@@ -454,7 +454,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
     onClose?.()
   }
 
-  const title = loadError ? "Couldn't load this payment" : annotation ? 'Edit this payment' : 'Sort this payment'
+  const title = loadError ? "Couldn't load this transaction" : annotation ? 'Edit this transaction' : 'Categorise this transaction'
 
   return (
     <Drawer
@@ -475,8 +475,8 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
       {/* Transaction summary */}
       <div className="-mx-5 border-y border-border bg-surface px-5 py-4">
         <div className="mb-2 flex items-start justify-between gap-4">
-          <span className="text-xs text-muted">{dayjs(txn.txn_date).format('DD MMM YYYY')}</span>
-          <Amount value={txn.amount} debitCredit={txn.debit_credit} className="text-2xl font-medium" />
+          <span className="text-sm text-muted">{dayjs(txn.txn_date).format('DD MMM YYYY')}</span>
+          <Amount value={txn.amount} debitCredit={txn.debit_credit === 'credit' ? 'credit' : undefined} className="text-2xl font-medium" />
         </div>
         <div className="flex items-center justify-between gap-3">
           <h3 className="min-w-0 break-words text-base font-medium text-ink">{txn.payee || txn.raw_description}</h3>
@@ -508,7 +508,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         ) : (
           <div className="mt-2 flex items-start gap-3">
             {txn.note && (
-              <div className="min-w-0 flex-1 break-words rounded-control bg-raised px-3 py-1.5 text-xs text-ink">
+              <div className="min-w-0 flex-1 break-words rounded-control bg-raised px-3 py-1.5 text-sm text-ink">
                 <span className="mr-1.5 whitespace-nowrap text-muted">{noteLabel(txn)}</span>{txn.note}
               </div>
             )}
@@ -528,9 +528,9 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         <div ref={pairedRef} tabIndex={-1} className="outline-none">
           {txn.transfer && (
             <div className="mt-3 flex items-start gap-3 rounded-control border border-border bg-raised px-3 py-2">
-              <p className="min-w-0 flex-1 break-words text-xs text-ink">
+              <p className="min-w-0 flex-1 break-words text-sm text-ink">
                 <span className="font-medium">{txn.transfer.text}.</span>{' '}
-                Paired with the payment on {dayjs(txn.transfer.txn_date).format('D MMM')} in {txn.transfer.account_label}.
+                Paired with the transaction on {dayjs(txn.transfer.txn_date).format('D MMM')} in {txn.transfer.account_label}.
                 Not counted as spending or income.
                 {locked && <span id="unpair-locked" className="mt-1 block text-muted">{closedMessage(month)}</span>}
               </p>
@@ -541,14 +541,30 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
           )}
         </div>
         {txn.waiting_on_pair && annotation && (
-          <p className="mt-3 break-words rounded-control border border-warning bg-raised px-3 py-2 text-xs text-ink">
+          <p className="mt-3 break-words rounded-control border border-warning bg-raised px-3 py-2 text-sm text-ink">
             <span className="font-medium text-warning">{WAITING_WORDS}.</span>{' '}
-            The guess was {categoryText(annotation)}. It is in Check, where you can pair it with the other payment,
+            The guess was {categoryText(annotation)}. It is in Check, where you can pair it with the other transaction,
             or pick a category here.
           </p>
         )}
-        <p className="mt-3 text-xs font-medium text-muted">As printed on the statement</p>
-        <p className="mt-1 break-words text-xs leading-relaxed text-muted">{txn.raw_description}</p>
+        {(txn.account_label || txn.running_balance != null) && (
+          <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+            {txn.account_label && (
+              <>
+                <dt className="text-muted">Account</dt>
+                <dd className="break-words text-right text-ink">{txn.account_label}</dd>
+              </>
+            )}
+            {txn.running_balance != null && (
+              <>
+                <dt className="text-muted">Balance after this</dt>
+                <dd className="text-right text-ink"><Amount value={txn.running_balance} tone="neutral" /></dd>
+              </>
+            )}
+          </dl>
+        )}
+        <p className="mt-3 text-sm font-medium text-muted">As printed on the statement</p>
+        <p className="mt-1 break-words text-sm leading-relaxed text-muted">{txn.raw_description}</p>
         {/* The stage that labelled it and how sure it was are internals: dev mode only. A payment still
             to sort says so for everyone. */}
         {annotation && (devMode || src === 'pending') && (
@@ -571,7 +587,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
       {/* Form */}
       <div className="flex flex-col gap-4 pt-4">
         {loadError ? (
-          <InlineError what="this payment's details" error={loadError} onRetry={onRetryLoad} />
+          <InlineError what="this transaction's details" error={loadError} onRetry={onRetryLoad} />
         ) : (
           <>
             {locked && <p className="text-sm text-muted" data-closed-note>{closedMessage(month)}</p>}
