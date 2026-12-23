@@ -87,20 +87,20 @@ class TransactionFilter(_Part):
     accounts: list[Text] | None = Field(None, description="Account ids, from list_accounts")
     direction: Literal["in", "out"] | None = Field(None, description="Money in or money out")
     categories: list[Text] | None = Field(
-        None, description=f"Category names, from list_categories. {UNCATEGORIZED} is what is not sorted yet"
+        None, description=f"Category names, from list_categories. {UNCATEGORIZED} is what has no category yet"
     )
     subcategories: list[Text] | None = Field(
-        None, description="Subcategory names. Other also matches payments with no subcategory"
+        None, description="Subcategory names. Other also matches transactions with no subcategory"
     )
     payee: Text | None = Field(None, description="Part of the name of who was paid, or who paid")
     person: Text | None = Field(None, description="A person's id, from list_people")
-    text: Text | None = Field(None, description="Part of the payment's note or of the line the bank printed")
+    text: Text | None = Field(None, description="Part of the transaction's note or of the line the bank printed")
     amount: AmountRange | None = None
     state: Literal["sorted", "unsorted", "guessed"] | None = Field(
         None,
         description="unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest",
     )
-    tags: list[Text] | None = Field(None, description="Tags on the payment")
+    tags: list[Text] | None = Field(None, description="Tags on the transaction")
 
     def query(self, conn: sqlite3.Connection) -> dict:
         """This filter as the keywords list_transactions and summarize_transactions take.
@@ -219,4 +219,4 @@ def ledger_link(conn: sqlite3.Connection, wanted: TransactionFilter) -> tuple[st
             omitted.append(name)
     if wanted.amount and (wanted.amount.min is not None or wanted.amount.max is not None):
         omitted.append("amount")
-    return "#/ledger?" + urlencode(params), omitted
+    return "#/transactions?" + urlencode(params), omitted

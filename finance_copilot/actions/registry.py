@@ -135,7 +135,7 @@ def run(conn: sqlite3.Connection, name: str, data: BaseModel | dict | None = Non
     the rows would otherwise make them disagree."""
     found = get_action(name)
     if found.effect != "read":
-        raise TypeError(f"{name} changes the ledger, so it cannot be run as a read")
+        raise TypeError(f"{name} writes, so it cannot be run as a read")
     inp = parse_input(found, data)
     if conn.in_transaction:
         return found.handler.run(conn, inp)

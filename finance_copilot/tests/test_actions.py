@@ -49,6 +49,12 @@ def conn(_today):
         "VALUES ('g_open', ?, 'refund', '[\"demo_p02\"]')", (dinner[4]["id"],),
     )
     conn.execute("UPDATE transactions SET review_snoozed_at = '2026-11-15' WHERE id = 'demo_202611_044'")
+    conn.executemany(
+        "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+        "VALUES (?, 'demo_stmt_2026_11', ?, ?, 'debit', ?)",
+        [("card_1", "2026-11-03", 310, "CARD PAYMENT CORNER GROCER LONDON 4821"),
+         ("card_2", "2026-11-09", 275, "CARD PAYMENT CORNER GROCER LONDON 5177")],
+    )
     conn.commit()
     close_month(conn, "2026-08")
     yield conn
@@ -149,7 +155,7 @@ class TestRegistry:
         monkeypatch.setattr(registry, "_registry", {})
         steps = {m: staticmethod(lambda *a: pytest.fail("ran")) for m in ("run", "preview", "apply", "inverse")}
         action(name="w", effect="write", summary="W")(type("W", (), {"Input": BaseModel, "Output": BaseModel, **steps}))
-        with pytest.raises(TypeError, match="changes the ledger"):
+        with pytest.raises(TypeError, match="cannot be run as a read"):
             run(conn, "w", {})
 
     @pytest.mark.parametrize("name, data, code, says", [
@@ -192,7 +198,7 @@ class TestShape:
                            ("get_month_status", {"month": "2026-11"}),
                            ("get_overview", {"period": {"financial_year": 2026}})):
             assert run(conn, name, data).rows == []
-        with pytest.raises(ActionError, match="no payments yet"):
+        with pytest.raises(ActionError, match="no transactions yet"):
             run(conn, "get_overview")
 
     def test_the_totals_and_the_rows_are_of_one_moment(self, tmp_path):
@@ -305,7 +311,7 @@ class TestPayments:
             assert [g.id for g in row.groups] == [g["id"] for g in api(f"/groups/for-transaction/{txn_id}")]
             assert (row.paired_with.payment_id if row.paired_with else None) == (t["transfer"] or {}).get("transaction_id")
             assert [h.what for h in row.history] == (["added"] if state == "unsorted" else ["added", "sorted"])
-            assert out.link == f"#/ledger?txn={txn_id}"
+            assert out.link == f"#/transactions?txn={txn_id}"
         assert row.groups
 
 
@@ -339,8 +345,11 @@ class TestOverview:
             assert (left.unsorted, left.guessed) == (steps["uncategorised"]["count"], steps["to_confirm"]["count"])
 
     def test_a_longer_period_is_the_sum_of_its_months(self, conn, api):
-        months = [api("/insights", month=m) for m in MONTHS]
-        for period in ({"financial_year": 2026}, {"from": "2026-08-01"}, {"from": "2026-08-01", "to": "2026-11-30"}):
+        for period, names in (
+            ({"financial_year": 2026}, [f"2026-{m:02}" for m in range(4, 12)]),
+            ({"from": "2026-08-01"}, MONTHS), ({"from": "2026-08-01", "to": "2026-11-30"}, MONTHS),
+        ):
+            months = [api("/insights", month=m) for m in names]
             out = run(conn, "get_overview", {"period": period})
             for name in ("money_in", "money_out", "invested", "kept", "earned"):
                 assert getattr(out.facts, name) == pytest.approx(sum(m["verdict"][name] for m in months))
@@ -353,7 +362,7 @@ class TestOverview:
         ("get_overview", {"period": {"month": "2020-01"}}), ("list_recurring", {"month": "2020-01"}),
     ])
     def test_a_month_without_payments_is_not_answered_with_another(self, conn, name, data):
-        with pytest.raises(ActionError, match="from 2026-08 to 2026-11"):
+        with pytest.raises(ActionError, match="from 2025-11 to 2026-11"):
             run(conn, name, data)
 
     def test_recurring(self, conn, api, accounts):
@@ -381,7 +390,7 @@ class TestPeople:
             one = run(conn, "get_person", {"id": p["id"]})
             assert one.facts.balance == p["balance"] == pytest.approx(sum(r.balance for r in one.rows))
             assert [r.group_id for r in one.rows] == [g["group_id"] for g in p["balance_by_group"]]
-            assert one.link.startswith("#/ledger?" if p["upi"] else "#/people")
+            assert one.link.startswith("#/transactions?" if p["upi"] else "#/people")
 
     def test_groups(self, conn, api):
         want = api("/groups")
@@ -425,10 +434,10 @@ class TestLedger:
             conn.execute(
                 "INSERT INTO statements (id, bank_name, parser_version, statement_month, account_id, printed_start, "
                 "printed_end, balance_checked, balance_consistent) "
-                "VALUES ('early', 'sbi', '1', '2026-05', ?, '2026-05-01', '2026-05-31', 4, 3)", (sbi,))
+                "VALUES ('early', 'sbi', '1', '2025-08', ?, '2025-08-01', '2025-08-31', 4, 3)", (sbi,))
             row = next(r for r in run(conn, "list_accounts").rows if r.id == sbi)
-            assert [(g.start, g.end) for g in row.gaps][0][0] == "2026-06-01"
-            assert row.covered[0].end == "2026-05-31"
+            assert [(g.start, g.end) for g in row.gaps][0][0] == "2025-09-01"
+            assert row.covered[0].end == "2025-08-31"
             assert row.balanced is False
         finally:
             conn.execute("ROLLBACK TO gap")
@@ -460,6 +469,9 @@ class TestLedger:
             assert [(s.category, s.subcategory, s.reason) for s in row.suggestions] == [
                 (s["category"], s["subcategory"], s["reason"]) for s in group[0]["suggestions"]]
         assert any(row.suggestions for row in out.rows)
+        # One payee is one question however it was paid, as on Check: the tests above pass on
+        # a queue where every payee has a UPI key, so this one has a card payee, twice.
+        assert max(len(g) for g in questions.values() if not g[0]["counterparty_key"]) == 2
         few = run(conn, "get_sort_queue", {"limit": 2})
         assert few.facts == out.facts and few.more == len(questions) - 2
 
@@ -473,6 +485,6 @@ class TestLedger:
             assert (f.unsorted, f.unsorted_total, f.to_confirm, f.days_left) == (
                 steps["uncategorised"]["count"], steps["uncategorised"]["amount"],
                 steps["to_confirm"]["count"], steps["month_over"]["days_left"])
-            assert f.steps_left == [name for name, step in steps.items() if not step["done"]]
+            assert f.steps_left == [name for name, step in steps.items() if step["required"] and not step["done"]]
             assert [(r.id, r.statements) for r in out.rows] == [
                 (a["account_id"], a["state"]) for a in steps["statements"]["accounts"]]

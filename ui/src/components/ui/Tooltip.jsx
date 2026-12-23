@@ -122,7 +122,7 @@ export default function Tooltip({ content, position = 'top', delay = 300, focusa
           ref={bubbleRef}
           id={id}
           role="tooltip"
-          className="pointer-events-none fixed z-tooltip w-max max-w-64 whitespace-normal break-words rounded-control border border-border bg-raised px-2.5 py-1.5 text-xs text-ink shadow-popover animate-tooltip-in"
+          className="pointer-events-none fixed z-tooltip w-max max-w-64 whitespace-normal break-words rounded-control border border-border bg-raised px-2.5 py-1.5 text-sm text-ink shadow-popover animate-tooltip-in"
           style={style}
         >
           {content}

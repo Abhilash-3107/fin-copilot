@@ -34,20 +34,24 @@ const ratio = (a, b) => {
 }
 
 const TEXT_PAIRS = [
-  ['danger button', 'on-primary', 'negative'],
+  ['filled button', 'on-accent', 'accent'],
+  ['danger button', 'on-accent', 'negative'],
+  ['secondary button', 'ink', 'raised'],
+  ['hovered secondary button', 'ink', 'hover'],
+  ['disabled button on a panel', 'muted', 'surface'],
   ['neutral pill', 'muted', 'raised'],
-  ['disabled button', 'muted', 'active'],
-  ['hue pill', 'hue', 'raised'],
+  ['accent pill', 'accent', 'raised'],
   ['positive pill', 'positive', 'raised'],
   ['warning pill', 'warning', 'raised'],
   ['negative pill', 'negative', 'raised'],
-  ['dialog text', 'ink', 'raised'],
-  ['dialog hint', 'muted', 'raised'],
+  ['dialog text', 'ink', 'surface'],
+  ['dialog hint', 'muted', 'surface'],
+  ['toast', 'ground', 'ink'],
   ['selected row', 'ink', 'active'],
   ['selected row figure', 'positive', 'active'],
   ['selected row negative figure', 'negative', 'active'],
   ['selected row warning', 'warning', 'active'],
-  ['selected row hue', 'hue', 'active'],
+  ['selected row accent', 'accent', 'active'],
   ['error text beside controls', 'negative', 'ground'],
 ]
 
@@ -56,10 +60,9 @@ describe.each([['dark', dark], ['light', light]])('kit contrast, %s', (_name, t)
     expect(ratio(t[fg], t[bg])).toBeGreaterThanOrEqual(4.5)
   })
 
-  // A disabled button is exempt from text contrast, but it must still be seen as a button
-  // on the page, on a panel and in a dialog: bg-raised on the ground was invisible.
-  it.each(['ground', 'surface', 'raised'])('a disabled button fill is visible on %s', bg => {
-    expect(ratio(t.active, t[bg])).toBeGreaterThanOrEqual(1.1)
+  // The secondary button has no border: its fill is what shows it on the page and on a panel.
+  it.each(['ground', 'surface'])('a secondary button fill is visible on %s', bg => {
+    expect(ratio(t.raised, t[bg])).toBeGreaterThanOrEqual(1.1)
   })
 
   // The edge is what makes a disabled button read as a button where its fill is only 1.1:1 away.
@@ -68,7 +71,6 @@ describe.each([['dark', dark], ['light', light]])('kit contrast, %s', (_name, t)
   })
 
   it('a switch track and a checkbox border hold 3:1 on the surface and on a dialog', () => {
-    expect(ratio(t.control, t.surface)).toBeGreaterThanOrEqual(3)
-    expect(ratio(t.control, t.raised)).toBeGreaterThanOrEqual(3)
+    for (const bg of ['ground', 'surface', 'raised']) expect(ratio(t.control, t[bg]), bg).toBeGreaterThanOrEqual(3)
   })
 })

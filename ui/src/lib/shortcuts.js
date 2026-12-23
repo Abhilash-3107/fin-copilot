@@ -1,9 +1,9 @@
 // Every keyboard shortcut the app has, in one list: the `?` sheet renders it, so
 // a shortcut added here shows up there. The handlers live beside what they do
-// (the palette, To sort, the Ledger) and are described here.
+// (the palette, Check, Transactions) and are described here.
 
 // The keys themselves. A handler reads its key from here, and so do the
-// legends that name it (the sheet, To sort's footer, the card's buttons), so
+// legends that name it (the sheet, Check's footer, the card's buttons), so
 // a key changed here changes everywhere. Letters are lowercase; `keyLabel` shows them.
 export const PALETTE_KEY = 'k' // with the modifier
 export const PRIVACY_KEY = 'p' // with Shift
@@ -18,7 +18,7 @@ export const TEACH_ME_KEYS = {
   previous: 'p',
   next: 'n',
 }
-export const LEDGER_KEYS = { closePanel: 'Escape' }
+export const TRANSACTION_KEYS = { closePanel: 'Escape' }
 
 const KEY_LABELS = { Enter: '↵', Escape: 'Esc' }
 export const keyLabel = key => KEY_LABELS[key] ?? key.toUpperCase()
@@ -50,7 +50,7 @@ export function shortcutScopes() {
     {
       scope: 'Everywhere',
       items: [
-        { keys: [mod, keyLabel(PALETTE_KEY)], label: 'Search payments, people and groups, or jump to a page' },
+        { keys: [mod, keyLabel(PALETTE_KEY)], label: 'Search transactions, people and groups, or jump to a page' },
         { keys: ['Shift', keyLabel(PRIVACY_KEY)], label: 'Hide or show amounts' },
         { keys: [keyLabel(SHORTCUTS_KEY)], label: 'Show this list' },
       ],
@@ -64,21 +64,21 @@ export function shortcutScopes() {
       ],
     },
     {
-      scope: 'To sort',
+      scope: 'Check',
       items: [
         { keys: t.choose.map(keyLabel), label: 'Choose a suggested category' },
         { keys: [keyLabel(t.confirm)], label: 'Confirm the highlighted category' },
         { keys: [keyLabel(t.another)], label: 'Type to find another category' },
-        { keys: [keyLabel(t.skip)], label: 'Skip this payment' },
+        { keys: [keyLabel(t.skip)], label: 'Skip this transaction' },
         { keys: [keyLabel(t.undo)], label: 'Undo the last answer' },
-        { keys: [keyLabel(t.group)], label: 'Apply to every payment from this payee' },
-        { keys: [keyLabel(t.previous), keyLabel(t.next)], label: 'Go to the previous or next payment without answering' },
+        { keys: [keyLabel(t.group)], label: 'Apply to every transaction from this payee' },
+        { keys: [keyLabel(t.previous), keyLabel(t.next)], label: 'Go to the previous or next transaction without answering' },
       ],
     },
     {
-      scope: 'Ledger',
+      scope: 'Transactions',
       items: [
-        { keys: [keyLabel(LEDGER_KEYS.closePanel)], label: 'Close the open payment' },
+        { keys: [keyLabel(TRANSACTION_KEYS.closePanel)], label: 'Close the open transaction' },
       ],
     },
   ]

@@ -182,7 +182,7 @@ def ingest_spreadsheet(
         table = sheet.read_table(contents)
         if not sheet.has_payment_rows(table):
             raise sheet.SpreadsheetError(
-                "No table of payments was found in this file. A statement needs a date, a "
+                "No table of transactions was found in this file. A statement needs a date, a "
                 "description and an amount on each row."
             )
         ref = account_ref_in_text(table.preamble)
@@ -206,7 +206,7 @@ def ingest_spreadsheet(
         if new_account_name is not None and not name:
             raise ValueError("Give the new account a name, so you can tell your accounts apart.")
         if account_id is not None and _exists(_conn, account_id) is None:
-            raise ValueError("That account isn't in your ledger any more. Choose the account again.")
+            raise ValueError("That account isn't there any more. Choose the account again.")
         if account_id is not None:
             decided: str | None = account_id
         elif name:
@@ -251,7 +251,7 @@ def ingest_spreadsheet(
             # Looked again under the lock: it may have been deleted since.
             row = _exists(c, decided)
             if row is None:
-                raise ValueError("That account isn't in your ledger any more. Choose the account again.")
+                raise ValueError("That account isn't there any more. Choose the account again.")
             if row["account_ref"] is None and parsed.account_ref:
                 c.execute("UPDATE accounts SET account_ref = ? WHERE id = ?", (parsed.account_ref, decided))
             if row["bank_name"] == UNKNOWN_BANK and parsed.bank:

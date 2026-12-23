@@ -13,7 +13,7 @@ from collections import Counter
 from finance_copilot.db.queries.accounts import account_labels
 from finance_copilot.db.queries.common import effective_category_sql
 from finance_copilot.db.queries.insights import _merge_merchant_keys
-from finance_copilot.db.queries.payee import payee_labels
+from finance_copilot.db.queries.payee import payee_groups
 from finance_copilot.db.queries.people import _txn_vpa, list_people, person_token_matches
 from finance_copilot.db.queries.transactions import _filter_conditions
 
@@ -34,9 +34,8 @@ def group_payments(conn: sqlite3.Connection, group_by: str, **filters) -> list[d
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     rows = conn.execute(
         f"""
-        SELECT t.amount, t.debit_credit, t.counterparty_key, t.raw_description, t.upi_meta, a.merchant,
+        SELECT t.id, t.amount, t.debit_credit, t.counterparty_key, t.raw_description, t.upi_meta,
                strftime('%Y-%m', t.txn_date) AS month, {effective_category_sql("a")} AS category,
-               UPPER(COALESCE(t.counterparty_key, a.merchant)) AS payee_key,
                (SELECT account_id FROM statements WHERE id = t.statement_id) AS account_id
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id{where}
@@ -86,17 +85,16 @@ def _groups_of(conn: sqlite3.Connection, group_by: str, rows: list[sqlite3.Row])
 
 
 def _payees_of(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[list[tuple]]:
-    canonical = _merge_merchant_keys([r["payee_key"] for r in rows if r["payee_key"]])
-    labels = payee_labels(conn, [r["counterparty_key"] for r in rows if r["counterparty_key"]])
+    payees = payee_groups(conn)
+    keys = [payees.keys.get(r["id"]) for r in rows]
+    canonical = _merge_merchant_keys([key.upper() for key in keys if key])
     names: dict[str, Counter] = {}
-    for r in rows:
-        if r["payee_key"]:
-            name = labels.get(r["counterparty_key"]) or (r["merchant"] or r["payee_key"]).strip()
-            names.setdefault(canonical[r["payee_key"]], Counter())[name] += 1
+    for key in keys:
+        if key:
+            names.setdefault(canonical[key.upper()], Counter())[payees.labels[key]] += 1
     chosen = {key: min(c.items(), key=lambda kv: (-kv[1], kv[0]))[0] for key, c in names.items()}
     # Two payees can go by one name; the key keeps them apart until the ids are dropped.
     return [
-        [(None, chosen[canonical[r["payee_key"]]], canonical[r["payee_key"]])] if r["payee_key"]
-        else [(None, NO_PAYEE)]
-        for r in rows
+        [(None, chosen[canonical[key.upper()]], canonical[key.upper()])] if key else [(None, NO_PAYEE)]
+        for key in keys
     ]

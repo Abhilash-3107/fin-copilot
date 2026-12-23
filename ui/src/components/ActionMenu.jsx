@@ -18,7 +18,8 @@ const FOCUS = { preventScroll: true }
 // button, flips above it when it would run off the bottom of the window, and
 // stays inside the window sideways.
 //
-// items: [{ label, onSelect, danger? }]
+// items: [{ label, onSelect, danger?, disabled? }]. A disabled one stays in the list, so the
+// menu reads the same while it waits, and does nothing.
 // triggerRef: optional callback that receives the button, for a caller that
 // returns focus to it after a flow the menu started (Rename) ends.
 export default function ActionMenu({ label, items, triggerRef }) {
@@ -124,7 +125,7 @@ export default function ActionMenu({ label, items, triggerRef }) {
           aria-label={label}
           onKeyDown={onMenuKeyDown}
           style={{ top: at.top, left: at.left, width: MENU_WIDTH }}
-          className="fixed z-dropdown rounded-panel border border-border bg-raised py-1 shadow-popover"
+          className="fixed z-dropdown rounded-panel border border-border bg-surface py-1 shadow-popover"
         >
           {items.map(item => (
             <button
@@ -132,9 +133,10 @@ export default function ActionMenu({ label, items, triggerRef }) {
               type="button"
               role="menuitem"
               tabIndex={-1}
-              onClick={() => { close(); item.onSelect() }}
-              className={`block w-full px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-active focus:bg-active focus:outline-2 focus:-outline-offset-2 focus:outline-hue pointer-coarse:min-h-11 ${
-                item.danger ? 'text-negative' : 'text-ink'
+              aria-disabled={item.disabled || undefined}
+              onClick={() => { if (!item.disabled) { close(); item.onSelect() } }}
+              className={`block w-full px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-hover focus:bg-hover focus:outline-2 focus:-outline-offset-2 focus:outline-accent pointer-coarse:min-h-11 ${
+                item.disabled ? 'cursor-not-allowed text-muted' : item.danger ? 'text-negative' : 'text-ink'
               }`}
             >
               {item.label}

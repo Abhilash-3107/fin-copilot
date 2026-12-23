@@ -100,3 +100,10 @@ test('an entry can say the new value is the old one plus a word', () => {
   assert.equal(unexplained(change('SWIGGY', 'SWIGGY/')), 1)
   assert.equal(unexplained(change(null, 'SWIGGY/ORDER')), 1)
 })
+
+test('an entry for each of its paths is unused when one of them did not happen', () => {
+  const entry = { path: ['months.2026-10.total', 'months.2026-11.total'], each: true }
+  const changed = (path) => ({ path, kind: 'changed', from: 0, to: 5 })
+  assert.deepEqual(explain([changed('months.2026-10.total'), changed('months.2026-11.total')], [entry]).unused, [])
+  assert.deepEqual(explain([changed('months.2026-10.total')], [entry]).unused, [entry])
+})

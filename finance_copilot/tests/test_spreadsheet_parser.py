@@ -391,7 +391,7 @@ class TestPlainErrors:
             parsed(as_csv(rows))
 
     def test_no_payments_in_a_table(self):
-        with pytest.raises(SpreadsheetError, match="No payments"):
+        with pytest.raises(SpreadsheetError, match="No transactions"):
             parsed(as_csv([HEADER, ("", "", "", "", "")]))
 
     def test_the_messages_use_no_parser_words(self):

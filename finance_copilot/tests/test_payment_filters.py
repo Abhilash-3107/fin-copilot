@@ -96,7 +96,7 @@ CASES = {
     "since": ("period", {"from": "2026-10-28"}, lambda r, c: r["txn_date"] >= "2026-10-28"),
     "until": ("period", {"to": "2026-09-01"}, lambda r, c: r["txn_date"] <= "2026-09-01"),
     "financial_year": ("period", {"financial_year": 2026}, lambda r, c: "2026-04-01" <= r["txn_date"] <= "2027-03-31"),
-    "other_year": ("period", {"financial_year": 2025}, lambda r, c: False),
+    "other_year": ("period", {"financial_year": 2024}, lambda r, c: False),
     "account": ("accounts", ["SBI savings"], lambda r, c: r["account_label"] == "SBI savings"),
     "accounts": ("accounts", ["SBI savings", "Kotak savings"], lambda r, c: True),
     "in": ("direction", "in", lambda r, c: r["debit_credit"] == "credit"),
@@ -214,19 +214,19 @@ class TestLinks:
 
     def test_a_payee_opens_by_its_keys(self, conn):
         assert self.link(conn, payee="groww", period={"month": "2026-10"}) == (
-            "#/ledger?month=2026-10&payee_key=GROWW", [],
+            "#/transactions?month=2026-10&payee_key=GROWW", [],
         )
 
     def test_a_payee_found_by_one_payments_own_name_falls_back_to_search(self, conn):
         link, omitted = self.link(conn, payee="Swiggy for Mum")
-        assert link == "#/ledger?month=all&q=Swiggy+for+Mum"
+        assert link == "#/transactions?month=all&q=Swiggy+for+Mum"
         assert omitted == ["payee"]
 
     def test_days_that_are_a_month_open_as_the_month(self, conn):
-        assert self.link(conn, period={"from": "2026-10-01", "to": "2026-10-31"}) == ("#/ledger?month=2026-10", [])
+        assert self.link(conn, period={"from": "2026-10-01", "to": "2026-10-31"}) == ("#/transactions?month=2026-10", [])
 
     def test_unsorted_opens_as_uncategorized(self, conn):
-        assert self.link(conn, state="unsorted") == ("#/ledger?month=all&category=Uncategorized", [])
+        assert self.link(conn, state="unsorted") == ("#/transactions?month=all&category=Uncategorized", [])
 
     def test_what_the_ledger_cannot_open_is_named(self, conn, accounts):
         _, omitted = self.link(

@@ -74,7 +74,7 @@ def generate_embeddings(
         logger.warning("update matching failed | %s", e)
         raise HTTPException(
             status_code=409,
-            detail="Couldn't reach Ollama to match payments. Check that it is running, then try again.",
+            detail="Couldn't reach Ollama to match transactions. Check that it is running, then try again.",
         ) from e
 
 

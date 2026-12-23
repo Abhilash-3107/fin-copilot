@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Search, LayoutDashboard, Map as MapIcon, List, ClipboardCheck, Layers,
-  Users, Upload, Settings as SettingsIcon, Receipt,
+  Users, Upload, Settings as SettingsIcon, Receipt, Plus,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -21,22 +21,23 @@ import { SETTINGS_VIEWS } from '../lib/legacyRoutes.jsx'
 // a name a person no longer reads, so it stays out of the strings the vocabulary guard checks).
 const PAGES = [
   { to: '/month', icon: LayoutDashboard, label: 'This month' },
+  { to: '/transactions', icon: List, label: 'Transactions' },
+  { to: '/check', icon: ClipboardCheck, label: 'Check' },
+  { to: '/statements', icon: Upload, label: 'Statements' },
+  { to: '/add', icon: Plus, label: 'Add statement' },
   { to: '/money-map', icon: MapIcon, label: 'Money Map' },
-  { to: '/sort', icon: ClipboardCheck, label: 'To sort' },
-  { to: '/ledger', icon: List, label: 'Ledger' },
   { to: '/people', icon: Users, label: 'People' },
   { to: '/people/groups', icon: Layers, label: 'Groups' },
-  { to: '/statements', icon: Upload, label: 'Statements' },
   { to: '/settings', icon: SettingsIcon, label: 'Settings' },
   ...SETTINGS_VIEWS.map(v => ({ to: `/settings/${v.id}`, icon: SettingsIcon, label: `Settings - ${v.label}` })),
 ]
 
-// Payments fetched per search. A few are listed; the rest only show that a payee repeats.
+// Transactions fetched per search. A few are listed; the rest only show that a payee repeats.
 const FETCH_LIMIT = 20
 const LISTED_PAYMENTS = 6
 
 // A payee that shows up in two or more results becomes one result that filters
-// to all of its payments, so "Swiggy" is not six identical rows. Needs the
+// to all of its transactions, so "Swiggy" is not six identical rows. Needs the
 // payee's key: a payment without one has nothing to filter by.
 export function payeeSummaries(rows) {
   const byKey = new Map()
@@ -50,7 +51,7 @@ export function payeeSummaries(rows) {
 }
 
 // Global search over payments / people / groups, plus jump-to-page. Opened with
-// Cmd/Ctrl-K or from the top bar's search field. Up/Down move, Enter opens, Esc closes.
+// Cmd/Ctrl-K or from Search in the menu. Up/Down move, Enter opens, Esc closes.
 export default function CommandPalette() {
   const [open, setOpen] = useState(false)
 
@@ -126,7 +127,7 @@ function Palette({ onClose }) {
       kind: 'payee',
       key: `payee:${e.key}`,
       icon: Receipt,
-      label: `${e.name} - all payments`,
+      label: `${e.name} - all transactions`,
       meta: 'all months',
       run: () => navigate(
         txnFilterPath({ payeeKeys: [e.key], month: ALL_TIME }),
@@ -134,7 +135,7 @@ function Palette({ onClose }) {
       ),
     }))
 
-    // Each payment opens itself: the Transactions page switches to its month
+    // Each one opens itself: the Transactions page switches to its month
     // and opens its panel, whatever the period was when the search started.
     const txnMatches = txns.slice(0, LISTED_PAYMENTS).map(t => ({
       kind: 'txn',
@@ -142,10 +143,10 @@ function Palette({ onClose }) {
       icon: Receipt,
       label: t.payee,
       meta: <>{dayjs(t.txn_date).format('DD MMM')} · <Amount value={t.amount} decimals={0} debitCredit={t.debit_credit} />{multiple && t.account_label ? ` · ${t.account_label}` : ''}</>,
-      run: () => navigate(`/ledger?txn=${encodeURIComponent(t.id)}`),
+      run: () => navigate(`/transactions?txn=${encodeURIComponent(t.id)}`),
     }))
 
-    // A person filters the Ledger to their payments across every month (the
+    // A person filters Transactions to theirs across every month (the
     // People page's "matched" link, over all time), never to a text search.
     const peopleMatches = people.map(p => ({
       kind: 'person',
@@ -182,7 +183,7 @@ function Palette({ onClose }) {
     else if (e.key === 'Enter') { e.preventDefault(); runItem(items[active]) }
   }
 
-  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Payments', person: 'People', group: 'Groups' }
+  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Transactions', person: 'People', group: 'Groups' }
   const optionId = i => `${listId}-${i}`
   let lastKind = null
 
@@ -193,7 +194,7 @@ function Palette({ onClose }) {
         role="dialog"
         aria-modal="true"
         aria-label="Search"
-        className="w-[36rem] max-w-full overflow-hidden rounded-panel border border-border bg-raised shadow-dialog outline-none"
+        className="w-[36rem] max-w-full overflow-hidden rounded-panel border border-border bg-surface shadow-dialog outline-none"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">
@@ -203,21 +204,21 @@ function Palette({ onClose }) {
             value={query}
             onChange={e => { setQuery(e.target.value); setActive(0) }}
             onKeyDown={onKeyDown}
-            placeholder="Search payments or jump to a page"
+            placeholder="Search or jump to a page"
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={items.length ? optionId(Math.min(active, items.length - 1)) : undefined}
             aria-label="Search"
-            className="flex-1 bg-transparent text-sm text-ink outline-none"
+            className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none"
           />
           <Kbd>Esc</Kbd>
         </div>
 
         <div id={listId} role="listbox" aria-label="Results" className="max-h-[52vh] overflow-y-auto py-1">
           {failed && (
-            <p className="flex items-center justify-center gap-2 px-4 py-3 text-xs text-negative" role="status">
+            <p className="flex items-center justify-center gap-2 px-4 py-3 text-sm text-negative" role="status">
               Couldn't search just now.
               <button
                 type="button"
@@ -230,7 +231,7 @@ function Palette({ onClose }) {
           )}
           {items.length === 0 ? (
             !failed && (
-              <p className="px-4 py-6 text-center text-sm text-muted">
+              <p className="px-4 py-6 text-center text-base text-muted">
                 {query.trim() ? 'No matches.' : 'Type to search.'}
               </p>
             )
@@ -242,7 +243,7 @@ function Palette({ onClose }) {
               return (
                 <div key={item.key} role="presentation">
                   {showHeader && (
-                    <p role="presentation" className="px-4 pb-1 pt-2 text-xs text-muted">
+                    <p role="presentation" className="px-4 pb-1 pt-2 text-sm text-muted">
                       {GROUP_TITLES[item.kind]}
                     </p>
                   )}
@@ -252,13 +253,13 @@ function Palette({ onClose }) {
                     aria-selected={i === active}
                     onClick={() => runItem(item)}
                     onMouseEnter={() => setActive(i)}
-                    className={`flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left transition-colors duration-fast ${
+                    className={`flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left transition-colors duration-fast pointer-coarse:min-h-11 ${
                       i === active ? 'bg-active' : ''
                     }`}
                   >
                     <Icon size={16} aria-hidden="true" className="shrink-0 text-muted" />
-                    <span className="flex-1 truncate text-sm text-ink">{item.label}</span>
-                    {item.meta && <span className="num shrink-0 text-xs text-muted">{item.meta}</span>}
+                    <span className="flex-1 truncate text-base text-ink">{item.label}</span>
+                    {item.meta && <span className="num shrink-0 text-sm text-muted">{item.meta}</span>}
                   </div>
                 </div>
               )

@@ -228,7 +228,7 @@ class TestOverlappingFixtures:
         }
         with pytest.raises(NothingNewError) as nothing:
             self._fixture(conn, "sample_statement_nov.pdf")
-        assert "all 8 payments in this file are already in Bank ··0000" in str(nothing.value)
+        assert "all 8 transactions in this file are already in Bank ··0000" in str(nothing.value)
         assert _count(conn) == 15 + 4
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 2
 
@@ -302,7 +302,7 @@ class TestNothingNew:
         before = (_count(conn), conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0])
         with pytest.raises(NothingNewError) as nothing:
             _ingest(conn, _FakeParser(_days(2, 3)), "b")
-        assert str(nothing.value) == "Nothing new: all 2 payments in this file are already in Kotak ··1111."
+        assert str(nothing.value) == "Nothing new: all 2 transactions in this file are already in Kotak ··1111."
         assert (_count(conn), conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0]) == before
 
     def test_the_message_for_one_payment(self):
@@ -310,7 +310,7 @@ class TestNothingNew:
         _ingest(conn, _FakeParser(_days(1, 2)), "a")
         with pytest.raises(NothingNewError) as nothing:
             _ingest(conn, _FakeParser(_days(1)), "b")
-        assert str(nothing.value) == "Nothing new: the one payment in this file is already in Kotak ··1111."
+        assert str(nothing.value) == "Nothing new: the one transaction in this file is already in Kotak ··1111."
 
     def test_the_message_names_the_account_by_the_name_the_user_gave_it(self):
         conn = _make_conn()
@@ -327,7 +327,7 @@ class TestNothingNew:
         with pytest.raises(NothingNewError) as nothing:
             _ingest(conn, _FakeParser(_days(1, 2), ref="5551111"), "b")
         # The account is named as it stands now, not by the number the file would have given it.
-        assert str(nothing.value) == "Nothing new: all 2 payments in this file are already in Kotak."
+        assert str(nothing.value) == "Nothing new: all 2 transactions in this file are already in Kotak."
         assert conn.execute("SELECT account_ref FROM accounts").fetchone()[0] is None
         assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 1
 
@@ -372,7 +372,7 @@ class TestOverlapWithNoMatch:
         other = _ingest(conn, _FakeParser(_chain(50000, [2, 3, 4, 5])), "b")
         assert other.rows_added == 4  # still added: the user may have meant it
         assert other.notices == [
-            "This file covers dates already in Kotak ··1111, but none of its payments match. "
+            "This file covers dates already in Kotak ··1111, but none of its transactions match. "
             "If it is another account, move it with Move to account."
         ]
 
@@ -403,7 +403,7 @@ class TestOverlapWithNoMatch:
         with patch("finance_copilot.pipeline.ingest.detect_parser", return_value=parser):
             r = client.post("/api/statements/upload", files={"file": ("b.pdf", b"%PDF b", "application/pdf")})
         assert r.status_code == 200
-        assert any("none of its payments match" in w for w in r.json()["warnings"])
+        assert any("none of its transactions match" in w for w in r.json()["warnings"])
 
 
 class TestContinuityBesideOverlaps:
@@ -537,7 +537,7 @@ class TestUploadResponse:
         _upload(client, "sample_statement_overlap.pdf")
         r = _upload(client, "sample_statement_nov.pdf")
         assert r.status_code == 409
-        assert r.json()["detail"] == "Nothing new: all 8 payments in this file are already in Bank ··0000."
+        assert r.json()["detail"] == "Nothing new: all 8 transactions in this file are already in Bank ··0000."
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
 
     def test_the_balance_check_is_the_files_own(self, api):
@@ -619,6 +619,20 @@ class TestMonthsWithPayments:
         _upload(client, "sample_statement.pdf")
         _upload(client, "sample_statement_overlap.pdf")
         assert client.get("/api/insights").json()["months"] == client.get("/api/transactions/months").json()["months"]
+
+    def test_one_answer_counts_every_month_as_its_own_summary_does(self, api):
+        client, _ = api
+        _upload(client, "sample_statement.pdf")
+        _upload(client, "sample_statement_overlap.pdf")
+        counts = client.get("/api/transactions/month-counts").json()["counts"]
+        months = client.get("/api/transactions/months").json()["months"]
+        assert list(counts) == months
+        for month in months:
+            assert counts[month] == client.get(f"/api/transactions/summary?month={month}").json()["count"]
+
+    def test_no_payments_nothing_counted(self, api):
+        client, _ = api
+        assert client.get("/api/transactions/month-counts").json() == {"counts": {}}
 
 
 # --- moving a statement into an account that holds its rows ---------------------

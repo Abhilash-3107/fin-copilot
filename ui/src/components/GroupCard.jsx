@@ -55,20 +55,20 @@ function AddTransactionSearch({ existingIds, onAdd }) {
         onChange={e => setQuery(e.target.value)}
         onFocus={() => query.trim() && setOpen(true)}
         onClear={() => { setQuery(''); setResults([]) }}
-        aria-label="Add a payment to this group"
-        placeholder="Add a payment to this group…"
+        aria-label="Add a transaction to this group"
+        placeholder="Add a transaction to this group…"
         className="max-w-md"
       />
       {open && results.length > 0 && (
-        <div className="absolute inset-x-4 z-dropdown mt-1 max-h-64 max-w-md overflow-auto rounded-control border border-border bg-raised shadow-popover">
+        <div className="absolute inset-x-4 z-dropdown mt-1 max-h-64 max-w-md overflow-auto rounded-control border border-border bg-surface shadow-popover">
           {results.map(r => (
             <button
               key={r.id}
               type="button"
               onClick={async () => { await onAdd(r.id); setQuery(''); setResults([]); setOpen(false) }}
-              className="flex w-full items-center gap-2 border-b border-rule px-3 py-2 text-left transition-colors duration-fast last:border-b-0 hover:bg-active"
+              className="flex w-full items-center gap-2 border-b border-rule px-3 py-2 text-left transition-colors duration-fast last:border-b-0 hover:bg-hover"
             >
-              <span className="num whitespace-nowrap text-xs text-muted">{dayjs(r.txn_date).format('DD MMM YY')}</span>
+              <span className="num whitespace-nowrap text-sm text-muted">{dayjs(r.txn_date).format('DD MMM YY')}</span>
               <span className="flex-1 truncate text-sm text-ink">{r.payee}</span>
               <Amount value={r.amount} debitCredit={r.debit_credit} className="shrink-0 text-sm" />
               <Plus size={14} aria-hidden="true" className="shrink-0 text-muted" />
@@ -143,7 +143,7 @@ function SettleUp({ settleUp, hasPeople }) {
   return (
     <div className={frame}>
       <h3 className="text-sm font-medium text-ink">Settle up</h3>
-      <p className="mb-2 text-xs text-muted">This group's part of each person's balance. Their balance on People adds up every group.</p>
+      <p className="mb-2 text-sm text-muted">This group's part of each person's balance. Their balance on People adds up every group.</p>
       <div role="list" aria-label="Settle up" className="flex flex-wrap gap-2">
         {settleUp.map(s => {
           const owesYou = s.net > 0
@@ -157,7 +157,7 @@ function SettleUp({ settleUp, hasPeople }) {
           )
         })}
       </div>
-      <p className="mt-2 text-xs text-muted">
+      <p className="mt-2 text-sm text-muted">
         Money a tagged person sent you counts in full. A payment you made is split evenly across them plus you (split, event or blank), counted in full (transfer, refund), or ignored (reimbursement: repaying something they covered).
       </p>
     </div>
@@ -168,18 +168,18 @@ function SettleUp({ settleUp, hasPeople }) {
 // names; narrower, the payee and the amount lead and the date, the tags and the type follow
 // beneath. It is a list rather than a table because the people picker opens a menu below
 // its row, and a table's scroll wrapper would clip it.
-const MEMBER_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-2 lg:grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(12rem,16rem)_10rem_auto]'
+const MEMBER_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-2 lg:grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(12rem,16rem)_12rem_auto]'
 
 function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
   return (
     <div>
-      <div aria-hidden="true" className={cx(MEMBER_GRID, 'hidden border-t border-border px-4 py-2 text-xs text-muted lg:grid')}>
+      <div aria-hidden="true" className={cx(MEMBER_GRID, 'hidden border-t border-border px-4 py-2 text-sm text-muted lg:grid')}>
         <span>Date</span><span>Payee</span><span className="text-right">Amount</span><span>People</span><span>Type</span><span className="w-7" />
       </div>
       <ul>
         {members.map(m => (
           <li key={m.transaction_id} className={cx(MEMBER_GRID, 'border-t border-rule px-4 py-3 text-sm')}>
-            <span className="num col-span-3 row-start-2 text-xs text-muted lg:col-span-1 lg:col-start-1 lg:row-start-1 lg:pt-2 lg:text-sm">
+            <span className="num col-span-3 row-start-2 text-sm text-muted lg:col-span-1 lg:col-start-1 lg:row-start-1 lg:pt-2 lg:text-sm">
               {dayjs(m.txn_date).format('DD MMM YY')}
             </span>
             <span className="col-start-1 row-start-1 truncate pt-2 text-ink lg:col-start-2">{m.payee}{m.locked && <Pill className="ml-2">Closed month</Pill>}</span>
@@ -199,7 +199,7 @@ function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
                   onCreatePerson={onCreatePerson}
                 />
               </div>
-              <div className="w-32 shrink-0 lg:col-start-5 lg:row-start-1 lg:w-auto">
+              <div className="w-44 shrink-0 lg:col-start-5 lg:row-start-1 lg:w-auto">
                 <TypeSelect member={m} onChange={patch => onUpdate(m.transaction_id, patch)} />
               </div>
             </div>
@@ -380,7 +380,7 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
               onChange={labels => setDraft(d => ({ ...d, labels }))}
               placeholder="Labels - type and press Enter"
             />
-            {saveError && <p role="alert" className="text-xs text-negative">{saveError}</p>}
+            {saveError && <p role="alert" className="text-sm text-negative">{saveError}</p>}
             <div className="flex gap-2">
               <Button size="sm" onClick={saveEdit} loading={saving} disabled={!draft.name.trim()}>
                 {saving ? 'Saving…' : 'Save'}
@@ -394,11 +394,10 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
             <span className="text-sm font-medium text-ink">{group.name}</span>
             {labels.map(l => <Pill key={l}>{l}</Pill>)}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-4 text-sm text-muted">
             {dateRange && <span>{dateRange}</span>}
-            {dateRange && <span aria-hidden="true">·</span>}
-            <span>{count(summary.member_count ?? 0, 'payment')}</span>
-            {group.note && <><span aria-hidden="true">·</span><span className="max-w-60 truncate">{group.note}</span></>}
+            <span>{count(summary.member_count ?? 0, 'transaction')}</span>
+            {group.note && <span className="max-w-60 truncate">{group.note}</span>}
           </div>
         </div>
         )}
@@ -406,10 +405,10 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
         {summary.member_count > 0 && (
           <div className="shrink-0 text-right max-sm:order-last max-sm:w-full max-sm:pl-11 max-sm:text-left">
             <div className="num text-sm text-ink">
-              <span className="text-xs text-muted">Your share</span>{' '}
+              <span className="text-sm text-muted">Your share</span>{' '}
               <span className="font-medium"><Money value={summary.your_share} /></span>
             </div>
-            <div className="num text-xs"><OwedLine summary={summary} /></div>
+            <div className="num text-sm"><OwedLine summary={summary} /></div>
           </div>
         )}
         {!editing && (
@@ -436,7 +435,7 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
                   onCreatePerson={createPerson}
                 />
               ) : (
-                <p className="px-4 py-3 text-sm text-muted">No payments yet. Search below to add some.</p>
+                <p className="px-4 py-3 text-sm text-muted">No transactions yet. Search below to add some.</p>
               )}
 
               {actionError && <p role="alert" className="border-t border-rule px-4 py-3 text-sm text-negative">{actionError}</p>}

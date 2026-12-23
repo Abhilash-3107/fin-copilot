@@ -2,12 +2,15 @@
 
 All data is entirely fictional - no real bank accounts, people, or transactions.
 
-The generator is anchored to today's date and produces three full months of
+The generator is anchored to today's date and produces twelve full months of
 history plus the current partial month, so the demo always looks current:
 
 - Recurring commitments (rent, EMI, SIPs, subscriptions) repeat monthly with
   stable amounts and UPI counterparties, so the Money Map recurring panel,
   learned rules, and the counterparty prior all light up.
+- The nine months before the latest four give Money Map a year to read: eating
+  out climbs, one month has a large one-off purchase, and the commitments repeat.
+  The latest four hold the stories below.
 - History months are fully annotated with a realistic mix of pipeline sources
   and confidences; the current month carries a small low-confidence review
   backlog plus a batch of unannotated transactions for a live auto-annotate.
@@ -204,17 +207,21 @@ def _fixed_monthly(led: Ledger, year: int, month: int, rng: random.Random, first
             (None, "Self Transfers", "Self Transfer", "savings", "manual", 1.0))
 
 
-def _variable_monthly(led: Ledger, year: int, month: int, rng: random.Random) -> None:
-    """Discretionary spending with realistic jitter in counts and amounts."""
+def _variable_monthly(
+    led: Ledger, year: int, month: int, rng: random.Random,
+    swiggy: tuple[int, int] = (5, 7), zomato: tuple[int, int] = (2, 4),
+) -> None:
+    """Discretionary spending with realistic jitter in counts and amounts. `swiggy` and
+    `zomato` are the fewest and most orders of the month."""
     def scatter(count: int, lo_day: int, hi_day: int) -> list[int]:
         return sorted(rng.sample(range(lo_day, hi_day + 1), count))
 
-    for day in scatter(rng.randint(5, 7), 2, 28):
+    for day in scatter(rng.randint(*swiggy), 2, 28):
         led.add(year, month, day, rng.randint(180, 640), "debit",
                 f"UPI/SWIGGY/ORDER/{rng.randint(9100000000, 9199999999)}",
                 rng.choice(["Swiggy dinner", "Swiggy biryani", "Swiggy thali", "Swiggy breakfast dosa"]),
                 ("Swiggy", "Food & Dining", "Food Delivery", "food,delivery", "rule", 0.95))
-    for day in scatter(rng.randint(2, 4), 3, 27):
+    for day in scatter(rng.randint(*zomato), 3, 27):
         led.add(year, month, day, rng.randint(220, 720), "debit", "UPI/ZOMATO/PAYMENT",
                 rng.choice(["Zomato lunch order", "Pizza night", "Weekend momos"]),
                 ("Zomato", "Food & Dining", "Food Delivery", "food,delivery", "rule", 0.95))
@@ -408,9 +415,8 @@ def _recent_activity_policy(led: Ledger, today: date, rng: random.Random) -> Non
     """
     from datetime import timedelta
     window_start = (today - timedelta(days=9)).isoformat()
-    trusted = ("rule", "learned_rule", "manual")
     recent = [t for t in led.txns
-              if t["ann"] and t["ann"][4] not in trusted and t["date"] >= window_start]
+              if t["ann"] and t["ann"][4] not in _TRUSTED and t["date"] >= window_start]
     rng.shuffle(recent)
     review_count = max(3, len(recent) * 3 // 5)
     for t in recent[:review_count]:
@@ -420,11 +426,19 @@ def _recent_activity_policy(led: Ledger, today: date, rng: random.Random) -> Non
     for t in recent[review_count:]:
         t["ann"] = None
 
-    for t in led.txns:
-        if not t["ann"] or t["date"] >= window_start:
+    _settle((t for t in led.txns if t["date"] < window_start), rng)
+
+
+_TRUSTED = ("rule", "learned_rule", "manual")
+
+
+def _settle(txns, rng: random.Random) -> None:
+    """Low-confidence guesses of long ago read as already reviewed."""
+    for t in txns:
+        if not t["ann"]:
             continue
         merchant, category, sub, tags, source, conf = t["ann"]
-        if source in trusted or conf >= 0.85:
+        if source in _TRUSTED or conf >= 0.85:
             continue
         if source == "llm":
             t["ann"] = (merchant, category, sub, tags, "manual", 1.0)
@@ -432,7 +446,32 @@ def _recent_activity_policy(led: Ledger, today: date, rng: random.Random) -> Non
             t["ann"] = (merchant, category, sub, tags, source, round(rng.uniform(0.86, 0.90), 2))
 
 
-def _savings_account(led: Ledger, months: list[tuple[int, int]]) -> None:
+# The months before the latest four, counted back from the current one.
+_EARLIER = range(-12, -3)
+# The one with a large purchase in it.
+_UNUSUAL = -7
+
+
+def _earlier_history(led: Ledger, today: date) -> None:
+    """The older part of the year, so Money Map has habits to show: fewer orders in than
+    lately (they pick up over the year), and one month with a large one-off. Each month
+    has its own seed and is settled here, so the latest four months are not disturbed."""
+    before = len(led.txns)
+    for offset in _EARLIER:
+        year, month = _month_add(today, offset)
+        rng = random.Random(2000 + offset)
+        _fixed_monthly(led, year, month, rng, first_month=False)
+        more = 1 if offset >= -7 else 0
+        _variable_monthly(led, year, month, rng, swiggy=(1 + more, 2 + more), zomato=(1, 1 + more))
+        if offset == _UNUSUAL:
+            led.add(year, month, 19, 54990, "debit", "POS/CROMA ELECTRONICS PHOENIX MALL", "Fridge and washing machine",
+                    ("Croma", "Shopping", "Electronics", "electronics,home", "manual", 1.0))
+    _settle(led.txns[before:], random.Random(11))
+
+
+def _savings_account(
+    led: Ledger, months: list[tuple[int, int]], interest_in: int | None = 1,
+) -> None:
     """The SBI savings account: a life insurance premium on the 10th, a recurring
     deposit on the 12th, interest in one month, and the credit side of Kotak's
     monthly move on the 28th. That credit is left unsorted on purpose: the pairing
@@ -442,7 +481,7 @@ def _savings_account(led: Ledger, months: list[tuple[int, int]]) -> None:
                 ("SBI Life", "Finances", "Insurance Premium", "insurance,premium", "rule", 0.95), account="sbi")
         led.add(year, month, 12, 5000, "debit", "NACH/SBI RECURRING DEPOSIT/INSTALMENT", "",
                 ("SBI Recurring Deposit", "Investments", None, "recurring-deposit,savings", "rule", 0.95), account="sbi")
-        if i == 1:
+        if i == interest_in:
             led.add(year, month, 30, 412, "credit", "INT.PD/SAVINGS INTEREST", "",
                     ("SBI", "Income", "Interest & Dividends", "interest", "rule", 0.95), account="sbi")
         led.add(year, month, 28, 10000, "credit", "IMPS/P2P/TRANSFER/FROM KOTAK SAVINGS", "", None, account="sbi")
@@ -461,6 +500,8 @@ def build_ledger(today: date) -> Ledger:
     _review_backlog(led, today)
     _fresh_unannotated(led, today)
     _savings_account(led, months)
+    _earlier_history(led, today)
+    _savings_account(led, [_month_add(today, off) for off in _EARLIER], interest_in=None)
     return led
 
 

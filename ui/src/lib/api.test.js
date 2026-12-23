@@ -63,7 +63,7 @@ describe('runAnnotationJob', () => {
   it("refuses another statement's run", async () => {
     vi.stubGlobal('fetch', vi.fn(() => attached({ kind: 'annotate', statement_id: 's2' })))
     await expect(runAnnotationJob({ statement_id: 's1' }, null, 0))
-      .rejects.toThrow('Another sort is already running')
+      .rejects.toThrow('Categorising is already running')
   })
 
   it('re-attaches to the same run (a double-click, a second tab)', async () => {

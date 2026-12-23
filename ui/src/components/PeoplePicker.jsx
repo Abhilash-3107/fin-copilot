@@ -87,9 +87,9 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
 
   return (
     <div ref={ref} className="relative">
-      <div className={`flex flex-wrap items-center rounded-control border border-control bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-hue ${compact ? 'min-h-7 gap-1 px-1.5 py-0.5' : 'min-h-9 gap-1.5 px-2 py-1'}`}>
+      <div className={`flex flex-wrap items-center rounded-control border border-control bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${compact ? 'min-h-7 gap-1 px-1.5 py-0.5' : 'min-h-9 gap-1.5 px-2 py-1'}`}>
         {selected.map(p => (
-          <span key={p.id} className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-raised font-medium text-ink ${compact ? 'h-5 pl-1.5 pr-0.5 text-xs' : 'h-6 pl-2 pr-0.5 text-xs'}`}>
+          <span key={p.id} className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-raised font-medium text-ink ${compact ? 'h-6 pl-2 pr-0.5 text-sm' : 'h-7 pl-2 pr-0.5 text-sm'}`}>
             {p.name}
             <button
               type="button"
@@ -113,7 +113,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
           aria-activedescendant={menuOpen && active >= 0 ? optionId(active) : undefined}
           placeholder={selected.length === 0 ? (compact ? 'Tag people…' : 'Search people…') : ''}
           aria-label="Search people"
-          className={`min-w-16 flex-1 border-none bg-transparent text-ink outline-none ${compact ? 'text-xs' : 'text-sm'}`}
+          className={"min-w-16 flex-1 border-none bg-transparent text-sm text-ink outline-none"}
         />
       </div>
       {menuOpen && (
@@ -121,7 +121,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
           id={listId}
           role="listbox"
           aria-label="People"
-          className="absolute z-dropdown top-full left-0 right-0 mt-1 overflow-hidden rounded-panel border border-border bg-raised shadow-popover"
+          className="absolute z-dropdown top-full left-0 right-0 mt-1 overflow-hidden rounded-panel border border-border bg-surface shadow-popover"
         >
           {options.map((option, i) => (
             <div
@@ -132,12 +132,12 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
               onMouseDown={e => e.preventDefault()}
               onMouseEnter={() => setMoved(i)}
               onClick={() => choose(option)}
-              className={`w-full cursor-pointer px-3 py-2 text-left text-sm text-ink transition-colors ${option.kind === 'person' ? '' : 'border-t border-border font-medium'} ${i === active ? 'bg-active' : 'hover:bg-active'}`}
+              className={`w-full cursor-pointer px-3 py-2 text-left text-sm text-ink transition-colors ${option.kind === 'person' ? '' : 'border-t border-border font-medium'} ${i === active ? 'bg-active' : 'hover:bg-hover'}`}
             >
               {option.kind === 'person' ? (
                 <>
                   {option.person.name}
-                  {option.person.upi && <span className="ml-2 text-xs text-muted">{option.person.upi}</span>}
+                  {option.person.upi && <span className="ml-2 text-sm text-muted">{option.person.upi}</span>}
                 </>
               ) : (
                 <>+ Create "{query.trim()}"</>

@@ -19,8 +19,8 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'annotate', status: 'running', processed: 40, total: 120 }} />
       </MemoryRouter>
     )
-    const link = screen.getByRole('link', { name: /sorting your payments/i })
-    expect(link).toHaveAttribute('href', '/ledger')
+    const link = screen.getByRole('link', { name: /categorising your transactions/i })
+    expect(link).toHaveAttribute('href', '/transactions')
     expect(screen.getByText('40 of 120')).toBeInTheDocument()
   })
 
@@ -30,7 +30,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'reembed', status: 'running', processed: 544, total: 668 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings/model')
+    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings/categorising')
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
 
@@ -40,7 +40,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'model_download', status: 'running', processed: 1288490189, total: 2899102925 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings/model')
+    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings/categorising')
     expect(screen.getByText('1.2 GB of 2.7 GB')).toBeInTheDocument()
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
@@ -61,7 +61,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'annotate', status: 'running', processed: 40, total: 160 }} />
       </MemoryRouter>
     )
-    const bar = screen.getByRole('progressbar', { name: 'Sorting your payments' })
+    const bar = screen.getByRole('progressbar', { name: 'Categorising your transactions' })
     expect(bar).toHaveAttribute('aria-valuenow', '25')
     expect(bar).toHaveAttribute('aria-valuemin', '0')
     expect(bar).toHaveAttribute('aria-valuemax', '100')
@@ -71,6 +71,18 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'annotate', status: 'queued', processed: 0, total: 0 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('progressbar', { name: 'Sorting your payments' })).not.toHaveAttribute('aria-valuenow')
+    expect(screen.getByRole('progressbar', { name: 'Categorising your transactions' })).not.toHaveAttribute('aria-valuenow')
+  })
+
+  it('on a phone is one line in the flow of the screen, with its count and a progress bar', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <AnnotationProgress slim job={{ status: 'running', processed: 12, total: 40, kind: 'annotate' }} />
+      </MemoryRouter>,
+    )
+    const line = container.querySelector('a')
+    expect(line).toHaveTextContent('Categorising your transactions12 of 40')
+    expect(line.className).not.toMatch(/\bfixed\b/)
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '30')
   })
 })

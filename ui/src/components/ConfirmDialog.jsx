@@ -1,5 +1,7 @@
+import { useEffect } from 'react'
 import Button from './ui/Button.jsx'
 import { Dialog } from './ui/Dialog.jsx'
+import { useToast } from '../contexts/ToastContext.jsx'
 
 // Ask before doing something that cannot be taken back, or that the person might not
 // have meant. Enter confirms; Escape and Cancel call `onCancel`.
@@ -9,6 +11,9 @@ import { Dialog } from './ui/Dialog.jsx'
 // Props: open, title, description, confirmLabel ('Confirm'), onConfirm, onCancel, danger, error
 // (why the action was refused, shown in the dialog, which stays open and keeps its focus).
 export default function ConfirmDialog({ open, title, description, confirmLabel = 'Confirm', onConfirm, onCancel, danger, error }) {
+  // What earlier steps said is done with: it would only cover the question.
+  const toast = useToast()
+  useEffect(() => { if (open) toast?.clear?.() }, [open, toast])
   return (
     <Dialog
       open={open}
