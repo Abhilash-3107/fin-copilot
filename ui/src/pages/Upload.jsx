@@ -421,7 +421,7 @@ export default function Upload() {
       <PageHeader
         title="Statements"
         className="mb-0"
-        actions={<Button as={Link} to="/add" variant="primary" data-add-statement>Add statement</Button>}
+        actions={<Button as={Link} to="/add" variant={chosen ? 'secondary' : 'primary'} data-add-statement>Add statement</Button>}
       />
 
       {lastResult && (

@@ -40,7 +40,7 @@ export function PageHeader({ title, subtitle, actions, documentTitle, className 
         <h1 className="flex min-h-11 items-center text-[1.625rem] font-medium leading-tight tracking-[-0.015em] text-ink max-nav:text-[1.3125rem]">{title}</h1>
         {subtitle && <p className="max-w-prose text-base text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:w-full">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:max-w-full">{actions}</div>}
     </div>
   )
 }

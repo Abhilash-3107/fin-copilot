@@ -1076,7 +1076,7 @@ describe('ReviewQueue unsorted payments', () => {
     jobCtx.startAnnotation.mockResolvedValue({ ai_active: false, rule_matched: 0, low_confidence: 2 })
     await renderQueue()
     expect(screen.getByText(
-      '2 transactions have not been categorised yet. Choose their categories, or categorise them now.'
+      'Categorising has not run on 2 transactions yet. Choose their categories, or categorise them now.'
     )).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Categorise' }))
@@ -1102,7 +1102,7 @@ describe('ReviewQueue unsorted payments', () => {
     stubGet([bare(100, 'SWIGGY')])
     await renderQueue()
     expect(screen.getByText(
-      '1 transaction has not been categorised yet. Choose a category, or categorise them now.'
+      'Categorising has not run on 1 transaction yet. Choose a category, or categorise it now.'
     )).toBeInTheDocument()
   })
 
@@ -1110,7 +1110,7 @@ describe('ReviewQueue unsorted payments', () => {
     aiActive = false
     stubGet([bare(100, 'SWIGGY'), bare(101, 'UBER')])
     await renderQueue()
-    expect(screen.getByText('2 transactions have not been categorised yet. Choose their categories.')).toBeInTheDocument()
+    expect(screen.getByText('Categorising has not run on 2 transactions yet. Choose their categories.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Categorise' })).not.toBeInTheDocument()
   })
 
@@ -1120,7 +1120,7 @@ describe('ReviewQueue unsorted payments', () => {
     await renderQueue()
     fireEvent.click(screen.getByRole('button', { name: 'Categorise' }))
     await act(async () => {})
-    expect(await screen.findByText('2 transactions have not been categorised yet. Choose their categories.')).toBeInTheDocument()
+    expect(await screen.findByText('Categorising has not run on 2 transactions yet. Choose their categories.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Categorise' })).not.toBeInTheDocument()
   })
 
