@@ -4,7 +4,7 @@
 // others (the checkbox, the search box, the menu) are where a person expects them.
 // The checks hold at every width, so they run in every project.
 import { test, expect } from '../fixtures.js'
-import { goTo, open, openMore, sectionOf } from '../lib/ui.js'
+import { fewWaiting, goTo, open, openMore, sectionOf } from '../lib/ui.js'
 
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
@@ -98,8 +98,7 @@ test.describe('J7 narrow screens', () => {
 
   test('This month shows an amount on every row of its lists', async ({ page }) => {
     await open(page, '/month')
-    await expectAmounts(sectionOf(page, /^Spoken for each month/).locator(':scope > ul > li'), 'Spoken for each month')
-    await expectAmounts(sectionOf(page, /^Where it went/).locator(':scope > ul > li'), 'Where it went')
+    await expectAmounts(page.getByRole('region', { name: 'Spent' }).locator('ul > li'), 'Spent')
   })
 
   test('Money Map shows an amount on every row of its lists', async ({ page }) => {
@@ -123,24 +122,23 @@ test.describe('J7 narrow screens', () => {
     expect(await rows.count(), 'the demo ledger has a page of payments').toBeGreaterThan(20)
   })
 
-  test('Check shows the amount of the payment in the card', async ({ page }) => {
+  test('Check shows the amount of the payment in the card', async ({ page, app }) => {
+    await fewWaiting(app)
     await open(page, '/check')
     await expectAmounts(page.getByRole('group', { name: /^Payment (to|from) / }), 'the card')
   })
 
   // An amount in the queue is one line at every width, even a lakh or more: it never breaks at a comma.
   for (const width of [1024, 1440, 390]) {
-    test(`no amount in the Check queue wraps at ${width}`, async ({ page }) => {
+    test(`no amount in the Check queue wraps at ${width}`, async ({ page, app }) => {
+      await fewWaiting(app)
       await page.setViewportSize({ width, height: 900 })
       await open(page, '/check')
       const card = page.getByRole('group', { name: /^Payment (to|from) / })
       await expect(card).toBeVisible()
-      let panel = page.getByRole('complementary', { name: 'Queue' })
-      if (width < 1024) {
-        await page.getByRole('button', { name: 'Queue' }).click()
-        panel = page.getByRole('dialog')
-      }
-      const list = panel.getByRole('list', { name: 'Payments in this session' })
+      await page.getByRole('button', { name: 'Queue', exact: true }).click()
+      const panel = page.getByRole('dialog')
+      const list = panel.getByRole('list', { name: 'Transactions in this session' })
       await expect(list.getByRole('button').first()).toBeVisible()
       const wrapped = await list.getByRole('button').evaluateAll((buttons) => buttons.flatMap((b) => {
         const el = [...b.querySelectorAll('span')].reverse().find((n) => /₹/.test(n.textContent) && !n.querySelector('span'))
@@ -155,10 +153,14 @@ test.describe('J7 narrow screens', () => {
   }
 
   for (const width of [1024, 1100]) {
-    test(`every button of the Check card sits inside the card at ${width}`, async ({ page }) => {
+    test(`every button of the Check card sits inside the card at ${width}`, async ({ page, app }) => {
+      await fewWaiting(app)
       await page.setViewportSize({ width, height: 900 })
       await open(page, '/check')
       const card = page.getByRole('group', { name: /^Payment (to|from) / })
+      // Undo is offered once something was answered or put off.
+      await expect(card).toBeFocused()
+      await page.keyboard.press('s')
       await expect(card.getByRole('button', { name: /^Undo/ })).toBeVisible()
       const outside = await card.evaluate((root) => {
         const frame = root.getBoundingClientRect()
