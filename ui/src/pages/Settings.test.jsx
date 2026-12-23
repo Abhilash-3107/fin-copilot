@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { Routes, Route, Link, useLocation } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
@@ -67,19 +67,55 @@ describe('Settings', () => {
     await screen.findByRole('heading', { name: 'Remembered payees' })
   })
 
+  const exact = () => fireEvent.click(screen.getByRole('button', { name: 'Set the exact level' }))
+  const level = () => screen.getByRole('group', { name: 'When to ask you' })
+  const checked = () => within(level()).queryAllByRole('radio').filter(r => r.checked).map(r => r.closest('label').textContent)
+  const serveThreshold = value => {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (path === '/config' ? Promise.resolve({ dev_mode: false, confidence_threshold: value }) : base(path)))
+  }
+
   it('has which AI, when to ask you and developer mode on Categorising', async () => {
     renderSettings()
     expect(await screen.findByRole('heading', { name: 'Which AI does the categorising' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'When to ask you' })).toBeInTheDocument()
+    expect(within(level()).getAllByRole('radio').map(r => r.closest('label').textContent)).toEqual([
+      'Ask me moreFewer mistakes, more to check.',
+      'BalancedAsks when it is not fairly sure.',
+      'Ask me lessLess to check, a few more mistakes.',
+    ])
+    expect(checked()).toEqual(['BalancedAsks when it is not fairly sure.'])
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    exact()
     expect(screen.getByRole('slider')).toBeInTheDocument()
     expect(screen.getByText('85% sure')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Developer mode' })).toBeInTheDocument()
     expect(screen.getByText(/in Check/)).toBeInTheDocument()
+    expect(mockApi.put).not.toHaveBeenCalled()
+  })
+
+  it('shows a stored level that is none of the three as it is, and writes nothing on opening', async () => {
+    serveThreshold(0.8)
+    renderSettings()
+    expect(await screen.findByRole('slider')).toHaveValue('0.8')
+    expect(screen.getByText('80% sure')).toBeInTheDocument()
+    expect(checked()).toEqual([])
+    expect(mockApi.put).not.toHaveBeenCalled()
+  })
+
+  it('saves one of the three as soon as it is chosen', async () => {
+    mockApi.put.mockResolvedValue({ dev_mode: false, confidence_threshold: 0.95 })
+    renderSettings()
+    await screen.findByRole('heading', { name: 'When to ask you' })
+    await act(async () => { fireEvent.click(within(level()).getByRole('radio', { name: /Ask me more/ })) })
+    expect(mockApi.put).toHaveBeenCalledWith('/config', { confidence_threshold: 0.95 })
+    expect(checked()).toEqual(['Ask me moreFewer mistakes, more to check.'])
   })
 
   it('has no filled button until there is something to save', async () => {
     renderSettings()
     await screen.findByRole('heading', { name: 'Which AI does the categorising' })
+    exact()
     for (const save of screen.getAllByRole('button', { name: 'Save' })) expect(save.className).not.toMatch(/bg-accent/)
     fireEvent.click(screen.getByRole('radio', { name: /^None/ }))
     expect(screen.getAllByRole('button', { name: 'Save' }).filter(b => /bg-accent/.test(b.className))).toHaveLength(1)
@@ -87,7 +123,9 @@ describe('Settings', () => {
 
   it('words the slider and the unsaved hint for a person, with no preview outside developer mode', async () => {
     renderSettings()
-    const slider = await screen.findByRole('slider', { name: 'Ask you about guesses less sure than this' })
+    await screen.findByRole('heading', { name: 'When to ask you' })
+    exact()
+    const slider = screen.getByRole('slider', { name: 'Ask you about guesses less sure than this' })
     fireEvent.change(slider, { target: { value: '0.7' } })
     expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
     expect(screen.queryByText(/Preview below/)).not.toBeInTheDocument()
@@ -95,8 +133,9 @@ describe('Settings', () => {
 
   it('keeps an unsaved slider draft when you look at another view and come back', async () => {
     renderSettings()
-    const slider = await screen.findByRole('slider')
-    fireEvent.change(slider, { target: { value: '0.7' } })
+    await screen.findByRole('heading', { name: 'When to ask you' })
+    exact()
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '0.7' } })
     fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Payees and rules' }))
     await screen.findByRole('heading', { name: 'Remembered payees' })
     fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Categorising' }))

@@ -126,19 +126,31 @@ function RememberedPayees() {
   )
 }
 
-// When Finance Copilot should ask you. The draft lives in Settings, so looking at another
-// view and coming back keeps it.
+// The three usual levels: below this, a guess waits in Check.
+const LEVELS = [
+  { value: 0.95, label: 'Ask me more', hint: 'Fewer mistakes, more to check.' },
+  { value: 0.85, label: 'Balanced', hint: 'Asks when it is not fairly sure.' },
+  { value: 0.7, label: 'Ask me less', hint: 'Less to check, a few more mistakes.' },
+]
+const same = (a, b) => Math.abs(a - b) < 1e-9
+
+// When Finance Copilot should ask you: three usual levels, saved as they are chosen, and
+// the exact level for anyone who wants it. A stored level that is none of the three is
+// shown there as it is; nothing is written until something is chosen. The draft lives in
+// Settings, so looking at another view and coming back keeps it.
 function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
   const toast = useToast()
   const [saving, setSaving] = useState(false)
+  const usual = LEVELS.some(level => same(level.value, threshold))
+  const dirty = !same(value, threshold)
+  const [opened, setOpened] = useState(null)
+  const exact = opened ?? (!usual || dirty)
 
-  const dirty = Math.abs(value - threshold) > 1e-9
-
-  async function save() {
+  async function save(level) {
     setSaving(true)
     try {
-      await onSave(value)
-      toast(`You'll be asked about guesses under ${Math.round(value * 100)}% sure`, 'success')
+      await onSave(level)
+      toast(`You'll be asked about guesses under ${Math.round(level * 100)}% sure`, 'success')
     } catch (e) {
       toast(couldnt('save', e), 'error')
     } finally {
@@ -149,36 +161,66 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
   return (
     <section aria-labelledby="ask-title">
       <h2 id="ask-title" className="mb-1 text-base font-medium text-ink">When to ask you</h2>
-      <p className="mb-4 max-w-xl text-sm text-muted">
-        When a guess is less sure than this, the transaction waits for you in Check.
-        Guesses at or above it are accepted on their own. Raise it to be asked more
-        often, lower it to be asked less.
+      <p className="mb-1 max-w-xl text-sm text-muted">
+        When a guess is not sure enough, the transaction waits for you in Check.
       </p>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <input
-          type="range"
-          min="0.5" max="0.99" step="0.01"
-          value={value}
-          onChange={e => onChange(parseFloat(e.target.value))}
-          aria-label="Ask you about guesses less sure than this"
-          className="min-w-48 flex-1 accent-accent"
-        />
-        <span className="num w-24 text-right text-base font-medium text-ink">
-          {Math.round(value * 100)}% sure
-        </span>
-        <Button variant={dirty ? 'primary' : 'secondary'} onClick={save} disabled={!dirty || saving}>
-          {saving ? 'Saving…' : 'Save'}
-        </Button>
+      <div role="group" aria-labelledby="ask-title">
+        {LEVELS.map(level => (
+          <label
+            key={level.value}
+            className="flex cursor-pointer items-start gap-3 border-b border-rule py-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent pointer-coarse:min-h-11"
+          >
+            <input
+              type="radio"
+              name="when_to_ask"
+              checked={same(level.value, threshold)}
+              // Not disabled while saving: that would drop the focus of someone using the keys.
+              onChange={() => { if (!saving) { onChange(null); save(level.value) } }}
+              className="mt-1 size-4 shrink-0 accent-accent"
+            />
+            <div>
+              <div className="text-base text-ink">{level.label}</div>
+              <div className="mt-0.5 text-sm text-muted">{level.hint}</div>
+            </div>
+          </label>
+        ))}
       </div>
-      {dirty && (
-        <p className="mt-2 text-sm text-warning">
-          {devMode ? `Preview below reflects ${Math.round(value * 100)}% - not saved yet.` : 'Not saved yet.'}
-        </p>
-      )}
-      {!devMode && (
-        <p className="mt-2 max-w-xl text-sm text-muted">
-          Turn on Developer mode below to preview which transactions this setting would ask you about.
-        </p>
+      <Button size="sm" variant="ghost" className="mt-2 -ml-3" aria-expanded={exact} onClick={() => setOpened(!exact)}>
+        Set the exact level
+      </Button>
+      {exact && (
+        <div className="mt-2">
+          <p className="mb-3 max-w-xl text-sm text-muted">
+            Guesses less sure than this wait for you. Guesses at or above it are accepted on
+            their own.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+            <input
+              type="range"
+              min="0.5" max="0.99" step="0.01"
+              value={value}
+              onChange={e => onChange(parseFloat(e.target.value))}
+              aria-label="Ask you about guesses less sure than this"
+              className="min-w-48 flex-1 accent-accent"
+            />
+            <span className="num w-24 text-right text-base font-medium text-ink">
+              {Math.round(value * 100)}% sure
+            </span>
+            <Button variant={dirty ? 'primary' : 'secondary'} onClick={() => save(value)} disabled={!dirty || saving}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+          {dirty && (
+            <p className="mt-2 text-sm text-warning">
+              {devMode ? `Preview below reflects ${Math.round(value * 100)}% - not saved yet.` : 'Not saved yet.'}
+            </p>
+          )}
+          {!devMode && (
+            <p className="mt-2 max-w-xl text-sm text-muted">
+              Turn on Developer mode below to preview which transactions this setting would ask you about.
+            </p>
+          )}
+        </div>
       )}
     </section>
   )

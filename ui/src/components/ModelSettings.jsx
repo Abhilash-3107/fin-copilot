@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, Plug, ChevronDown } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -8,12 +8,19 @@ import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
+// Plain words first. The stored provider is one of four: two of them run on this computer,
+// and which of the two is a choice inside it.
 const PROVIDERS = [
-  { id: 'ollama', label: 'Ollama', hint: 'Models running on your computer through Ollama. Private, no key needed.' },
-  { id: 'local', label: 'On this computer', hint: 'Downloads a model once (~2.7GB), then categorising runs fully offline in the app. Needs the local-llm add-on.' },
-  { id: 'openai', label: 'OpenAI-compatible', hint: 'A model you reach over the internet or your network, such as OpenAI, LM Studio or OpenRouter. Transaction details are sent to it.' },
-  { id: 'none', label: 'None', hint: 'No AI. Only your rules and remembered payees are used.' },
+  { id: 'computer', label: 'On this computer', hint: 'Private. Nothing leaves your computer.' },
+  { id: 'openai', label: 'Online service', hint: 'Often better at guessing. Transaction details are sent to it.' },
+  { id: 'none', label: 'None', hint: 'Only your rules and remembered payees are used.' },
 ]
+const ON_THIS_COMPUTER = [
+  { id: 'ollama', label: 'Ollama', hint: 'Uses a model you run with Ollama.' },
+  { id: 'local', label: 'Built-in download', hint: 'Downloads a model once (about 2.7GB), then works offline in the app.' },
+]
+const runsHere = provider => ON_THIS_COMPUTER.some(p => p.id === provider)
+const OLLAMA_ADDRESS = 'http://localhost:11434'
 
 // How transactions are matched with ones you have already categorised. Developer detail,
 // so it lives under Advanced.
@@ -178,7 +185,7 @@ function AiStatus({ saved, health, localReady }) {
       ? 'Categorising uses the model on this computer.'
       : "The model on this computer isn't ready yet, so only your rules and remembered payees are categorising."
   } else {
-    text = `Categorising uses ${saved.llm_model || 'your model'}${saved.llm_base_url ? ` at ${saved.llm_base_url}` : ''}. Use Test connection to check that it is reachable.`
+    text = `Categorising uses ${saved.llm_model || 'your model'} from an online service. Use Test connection to check that it is reachable.`
   }
   return (
     <p
@@ -272,6 +279,9 @@ export default function ModelSettings() {
   const [health, setHealth] = useState(null)
   const [localReady, setLocalReady] = useState(null)
   const [advanced, setAdvanced] = useState(false)
+  // Which of the two on this computer was last chosen, for going back to it.
+  const lastHere = useRef('ollama')
+  const [addressOpened, setAddressOpened] = useState(false)
   // Missing field (older server) or health not loaded yet: assume available.
   const builtinAvailable = health?.local_embeddings_available !== false
 
@@ -360,6 +370,12 @@ export default function ModelSettings() {
   if (loading || !cfg) return <Skeleton lines={3} />
 
   const provider = cfg.llm_provider
+  if (runsHere(provider)) lastHere.current = provider
+  // The usual Ollama address is nothing to read; another one, or an Ollama that does not
+  // answer, is when the address matters.
+  const showAddress = addressOpened
+    || (!!saved?.ollama_url && saved.ollama_url !== OLLAMA_ADDRESS)
+    || health?.ollama === 'unavailable'
   // One filled button on the screen, and only when there is something to save.
   const dirty = !!cfg.llm_api_key || Object.keys(saved ?? {}).some(key => key !== 'llm_api_key' && cfg[key] !== saved[key])
 
@@ -372,37 +388,62 @@ export default function ModelSettings() {
           one, takes the rest.
         </p>
         {saved && <div className="mb-3"><AiStatus saved={saved} health={health} localReady={localReady} /></div>}
-        <div>
-          {PROVIDERS.map(p => (
-            <ChoiceCard
-              key={p.id}
-              name="provider"
-              checked={provider === p.id}
-              onChange={() => set('llm_provider', p.id)}
-              title={p.label}
-            >
-              {p.hint}
-            </ChoiceCard>
-          ))}
+        <div role="group" aria-labelledby="ai-model-title">
+          {PROVIDERS.map(p => {
+            const here = p.id === 'computer'
+            const checked = here ? runsHere(provider) : provider === p.id
+            return (
+              <Fragment key={p.id}>
+                <ChoiceCard
+                  name="provider"
+                  checked={checked}
+                  onChange={() => set('llm_provider', here ? lastHere.current : p.id)}
+                  title={p.label}
+                >
+                  {p.hint}
+                </ChoiceCard>
+                {here && checked && (
+                  <div className="border-b border-rule pb-3 pl-7">
+                    <div role="group" aria-label="On this computer">
+                      {ON_THIS_COMPUTER.map(kind => (
+                        <ChoiceCard
+                          key={kind.id}
+                          name="on_this_computer"
+                          checked={provider === kind.id}
+                          onChange={() => set('llm_provider', kind.id)}
+                          title={kind.label}
+                        >
+                          {kind.hint}
+                        </ChoiceCard>
+                      ))}
+                    </div>
+                    {provider === 'ollama' && (
+                      <div className="mt-3 max-w-xl space-y-3">
+                        <Field label="Model">
+                          <Input value={cfg.ollama_model ?? ''} onChange={e => set('ollama_model', e.target.value)} placeholder="qwen3.5:4b" />
+                        </Field>
+                        {showAddress ? (
+                          <Field label="Ollama address">
+                            <Input autoFocus={addressOpened} value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder={OLLAMA_ADDRESS} />
+                          </Field>
+                        ) : (
+                          <Button size="sm" variant="ghost" className="-ml-3" onClick={() => setAddressOpened(true)}>Change the Ollama address</Button>
+                        )}
+                      </div>
+                    )}
+                    {provider === 'local' && <div className="mt-3 max-w-xl"><LocalAICard /></div>}
+                  </div>
+                )}
+              </Fragment>
+            )
+          })}
         </div>
       </section>
 
-      {provider === 'ollama' && (
-        <div className="max-w-xl space-y-3">
-          <Field label="Ollama URL">
-            <Input value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder="http://localhost:11434" />
-          </Field>
-          <Field label="Model">
-            <Input value={cfg.ollama_model ?? ''} onChange={e => set('ollama_model', e.target.value)} placeholder="qwen3.5:4b" />
-          </Field>
-        </div>
-      )}
-
-      {provider === 'local' && <div className="max-w-xl"><LocalAICard /></div>}
-
       {provider === 'openai' && (
         <div className="max-w-xl space-y-3">
-          <Field label="Endpoint URL">
+          <p className="text-sm text-muted">Any OpenAI-compatible service, such as OpenAI, LM Studio or OpenRouter.</p>
+          <Field label="Address of the service">
             <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
           </Field>
           <Field label="Model">
