@@ -14,20 +14,20 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
   return (
     <li
       aria-label={group.name}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 md:grid-cols-[minmax(0,1fr)_12rem_auto] md:py-2"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 xl:grid-cols-[minmax(0,1fr)_14rem_auto] xl:py-2"
     >
       <div className="min-w-0">
-        <p className="truncate text-ink" title={group.name}>{group.name}</p>
-        <p className="text-sm text-muted md:truncate" title={group.reason ?? undefined}>
+        <p className="break-words text-ink">{group.name}</p>
+        <p className="text-sm text-muted">
           {group.items.length > 1
             ? <>{count(group.items.length, 'transaction')}, <Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} /></>
             : <><Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} />, {dayjs(first.txn_date).format('D MMM')}</>}
           {group.reason && `. ${group.reason}`}
         </p>
       </div>
-      <p className="flex min-w-0 items-center gap-2 font-medium text-accent max-md:order-last md:justify-end">
+      <p className="flex min-w-0 items-center gap-2 font-medium text-accent max-xl:order-last xl:justify-end">
         {what
-          ? <><CategoryIcon category={group.category} size={18} /><span className="truncate">{what}?</span></>
+          ? <><CategoryIcon category={group.category} size={18} /><span className="min-w-0">{what}?</span></>
           : <span className="text-muted">No category</span>}
       </p>
       <div className="flex shrink-0 items-center gap-1">
