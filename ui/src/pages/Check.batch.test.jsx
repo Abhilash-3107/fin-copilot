@@ -108,7 +108,7 @@ describe('Check with more than five waiting', () => {
       status: 409, body: { code: 'undo_changed', changed: ['t1'] },
     }))
     await act(async () => { toast.mock.calls.at(-1)[2].action.onClick() })
-    await waitFor(() => expect(toast.mock.calls.at(-1)).toEqual(['Nothing was undone: BAKERY changed since.', 'error']))
+    await waitFor(() => expect(toast.mock.calls.at(-1)).toEqual(['Nothing was undone: BAKERY changed since.', 'error', { duration: 0 }]))
   })
 
   it('reads the list again when a guess changed before it was confirmed', async () => {
