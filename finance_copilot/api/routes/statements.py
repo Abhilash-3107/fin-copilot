@@ -299,7 +299,8 @@ def _shared_with_others(conn: sqlite3.Connection) -> dict[str, int]:
     """{statement id: how many of its payments another statement of the account
     also had}. A statement that skipped payments (rows_added below rows_in_file),
     when it was added or when it was moved into the account, left the other
-    statement as their only holder, so deleting that one takes them for good.
+    statement as their only holder, so deleting that one removes them from the ledger
+    too.
     The skipped payments are not stored, so the dates the skipping statement
     covers stand for them: the bank prints every payment of the days it covers."""
     return {

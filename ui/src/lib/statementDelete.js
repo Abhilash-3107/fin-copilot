@@ -10,5 +10,5 @@ export function deleteDescription(statement) {
   const sentence = shared > 0
     ? ` ${shared} of its transactions ${shared === 1 ? 'is' : 'are'} also in another statement, which did not add ${shared === 1 ? 'it' : 'them'} again, so deleting this removes ${shared === 1 ? 'it' : 'them'} as well.`
     : ''
-  return `This removes "${statement.account_label} - ${statementSpan(statement)}" and all its transactions.${sentence} It is kept for 30 days.`
+  return `This removes "${statement.account_label} - ${statementSpan(statement)}" and all its transactions.${sentence} The statement is kept for 30 days.`
 }
