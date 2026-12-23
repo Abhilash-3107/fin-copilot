@@ -1120,3 +1120,22 @@ def summarize_insights(
     }
 
 
+def summarize_days(
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
+) -> dict:
+    """The money figures of any stretch of days (a financial year, a quarter), by the same
+    definitions as a month's: {verdict, categories, breakdown, unexplained}. The figures of
+    consecutive stretches add up to the figures of the whole. There is no comparison, pace or
+    trend: those belong to a month."""
+    cat_offsets, _settled = spend_offsets(conn)
+    windows = [(account_id or ALL_ACCOUNTS, start, end)]
+    verdict = cash_verdict(conn, windows)
+    found = spend_by_category(conn, windows, cat_offsets)
+    return {
+        "verdict": verdict,
+        "categories": sorted(
+            ({"category": name, **data} for name, data in found.items()), key=lambda c: -c["net"]
+        ),
+        "breakdown": out_breakdown(conn, start, end, found, verdict["money_out"], account_id),
+        "unexplained": _unexplained(conn, start, end, account_id),
+    }

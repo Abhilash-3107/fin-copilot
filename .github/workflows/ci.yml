@@ -51,10 +51,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
-      - name: Install the package and pytest
+      - name: Install the package and its test dependencies
         run: |
           uv venv --python ${{ matrix.python }}
-          uv pip install -e . pytest
+          uv pip install -e . --group test
 
       - name: Run tests
         run: .venv/bin/python -m pytest -q
@@ -124,7 +124,7 @@ jobs:
         # lean on the source tree, on every PR instead of on the tag.
         run: |
           uv venv wheel-test-env
-          uv pip install --python wheel-test-env/bin/python dist/*.whl pytest
+          uv pip install --python wheel-test-env/bin/python dist/*.whl --group test
           cp -r finance_copilot/tests "$RUNNER_TEMP/wheel-tests"
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/wheel-test-env/bin/python" -m pytest wheel-tests -q

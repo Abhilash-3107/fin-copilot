@@ -212,11 +212,27 @@ def embed_transactions(
         except Exception:
             logger.warning("embedding batch failed; skipping %d texts", len(batch), exc_info=True)
             continue
-        for txn, text, vec in zip(batch, texts, vectors, strict=True):
-            upsert_embedding(conn, txn["id"], vec, model_version, embed_text_hash(text))
-            embedded += 1
-        conn.commit()
+        embedded += _store_vectors(conn, list(zip(batch, texts, strict=True)), vectors, model_version)
     return embedded
+
+
+def _store_vectors(
+    conn: sqlite3.Connection, batch: list[tuple[dict, str]], vectors: list[list[float]], model: str
+) -> int:
+    """Write one batch of (payment, text) with its vectors, and commit. A payment deleted
+    while the model was working is skipped: its vector has nothing to belong to. Looked up
+    under the write lock, so no delete can land in between. Returns how many were written."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    ids = [txn["id"] for txn, _ in batch]
+    present = {
+        r[0] for r in conn.execute(f"SELECT id FROM transactions WHERE id IN ({','.join('?' * len(ids))})", ids)
+    }
+    for (txn, text), vec in zip(batch, vectors, strict=True):
+        if txn["id"] in present:
+            upsert_embedding(conn, txn["id"], vec, model, embed_text_hash(text))
+    conn.commit()
+    return len(present)
 
 
 def stale_embedding_rows(conn: sqlite3.Connection, statement_id: str | None = None) -> list[tuple[dict, str]]:
@@ -262,10 +278,7 @@ def refresh_embeddings(
     for i in range(0, len(stale), batch_size):
         batch = stale[i : i + batch_size]
         vectors = get_embeddings_batch([text for _txn, text in batch])
-        for (txn, text), vec in zip(batch, vectors, strict=True):
-            upsert_embedding(conn, txn["id"], vec, model, embed_text_hash(text))
-            done += 1
-        conn.commit()
+        done += _store_vectors(conn, batch, vectors, model)
         if progress_cb:
             progress_cb(done, len(stale))
     return {"embedded": done, "model": model}

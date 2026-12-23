@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,6 +25,24 @@ _PRE_TRACKING_MIGRATIONS = frozenset({
 })
 
 
+def fold(value: str | None) -> str | None:
+    """Text as a search compares it: capital and small letters alike in every script, and
+    an accented letter the same whether it was stored as one character or two. SQLite's own
+    LOWER() and LIKE only know a-z."""
+    if value is None:
+        return None
+    text = str(value)
+    if text.isascii():
+        return text.lower()
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+
+
+def _register_functions(conn: sqlite3.Connection) -> None:
+    """The SQL functions the queries use. Every connection gets them, from
+    get_connection or, for one opened elsewhere, from init_db."""
+    conn.create_function("fold", 1, fold, deterministic=True)
+
+
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     """Open a SQLite connection, load sqlite-vec, enable WAL and foreign keys."""
     from finance_copilot.config import settings
@@ -33,6 +52,7 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
 
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    _register_functions(conn)
 
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -110,6 +130,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     recorded, or rolls back and raises. Statements touching the vec_items virtual
     table are skipped when the sqlite-vec extension is unavailable.
     """
+    _register_functions(conn)
     migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
 
     conn.execute(
