@@ -603,6 +603,33 @@ describe('AddStatements', () => {
       expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/categorising')
     })
 
+    it('counts only what was categorised when categorising stops, and ends the reason once', async () => {
+      pollJob.mockImplementation((_id, onProgress) => {
+        onProgress({ status: 'running', processed: 1, total: 8 })
+        return Promise.reject(new Error("Finance Copilot isn't answering."))
+      })
+      const { container } = renderUpload()
+      fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
+      expect(await screen.findByText(
+        "Categorising stopped (Finance Copilot isn't answering). Use Categorise again on Statements.")).toBeInTheDocument()
+      const steps = screen.getByRole('list', { name: 'Steps' })
+      expect(steps).toHaveTextContent('1 of 8 done')
+      expect(steps).not.toHaveTextContent('8 of 8 done')
+    })
+
+    it('lands on the month of the statement after a reload, and claims nothing added', async () => {
+      ledger.txns = { s1: [{ id: 't1', txn_date: '2026-10-03', amount: 40, debit_credit: 'debit', raw_description: 'X', category: 'Food' }] }
+      jobCtx.job = { id: 'j1', kind: 'annotate', statement_id: 's1', status: 'running', processed: 1, total: 8 }
+      const { rerender } = renderUpload()
+      await screen.findByText('1 of 8 done')
+      await settle()
+      jobCtx.job = null
+      rerender(<AddQueueProvider><HashRouter><AddStatements /></HashRouter></AddQueueProvider>)
+      await waitFor(() => expect(window.location.hash).toBe('#/month/2026-10'))
+      expect(period.setMonth).toHaveBeenCalledWith('2026-10')
+      expect(window.history.state?.usr ?? null).toBeNull()
+    })
+
     it('reports a sorting job that failed, and keeps the statement', async () => {
       pollJob.mockRejectedValue(new Error('Went stale without a worker'))
       const { container } = renderUpload()

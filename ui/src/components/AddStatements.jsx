@@ -52,7 +52,11 @@ const categorisedText = (done, left) => `${done} categorised, ${left} ${left ===
 
 function sortLine(entry) {
   if (entry.status === 'sorted') return entry.outcome ? categorisedText(entry.outcome.sorted, entry.outcome.needYou) : 'Categorised'
-  if (entry.status === 'sortFailed') return `Categorising stopped${entry.message ? ` (${entry.message})` : ''}. Use Categorise again on Statements.`
+  if (entry.status === 'sortFailed') {
+    // The reason is a sentence of its own: its full stop goes, so the line has one.
+    const reason = entry.message?.replace(/[.\s]+$/, '')
+    return `Categorising stopped${reason ? ` (${reason})` : ''}. Use Categorise again on Statements.`
+  }
   if (!entry.job) return 'Getting started…'
   if (entry.job.status === 'queued') return 'Waiting to categorise'
   const { processed = 0, total = 0 } = entry.job
@@ -294,11 +298,16 @@ export default function AddStatements() {
   const quiet = settled && refused.length === 0 && !noModel && !modelError && entries.every(e =>
     e.status === 'sorted' && !e.statement.warnings?.length && e.statement.balance_check?.balanced !== false)
 
+  // After a reload the queue is gone: the statement being categorised is all that is known.
+  const resumedStatement = useRef(null)
+
   // The month the statements belong to: the one holding most of what they brought.
   async function monthAdded() {
-    if (resumed) return live.month
+    const reloaded = entries.length === 0 ? resumedStatement.current : null
+    if (reloaded && live.month) return live.month
     try {
-      const lists = await Promise.all(statementIds.map(id => api.get(`/transactions?statement_id=${id}&limit=1000`)))
+      const ids = reloaded ? [reloaded] : statementIds
+      const lists = await Promise.all(ids.map(id => api.get(`/transactions?statement_id=${id}&limit=1000`)))
       const per = new Map()
       for (const row of lists.flat()) per.set(row.txn_date.slice(0, 7), (per.get(row.txn_date.slice(0, 7)) ?? 0) + 1)
       const [best] = [...per].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))
@@ -320,7 +329,8 @@ export default function AddStatements() {
       .find(s => s.account_is_new && !list?.find(a => a.id === s.account_id)?.name)
     navigate(month ? `/month/${month}` : '/month', {
       replace: true,
-      state: resumed ? null : {
+      // Nothing is said to have been added where the files that brought it are not known.
+      state: entries.length === 0 ? null : {
         added: { batch, ...addReport(entries, refused), account: account ? { id: account.account_id, label: account.account_label } : null },
       },
     })
@@ -330,10 +340,9 @@ export default function AddStatements() {
   const watched = useRef(false)
   if (working) watched.current = true
   useEffect(() => { if (quiet && watched.current) goToMonth() }, [quiet]) // eslint-disable-line react-hooks/exhaustive-deps
-  const wasResumed = useRef(false)
   useEffect(() => {
-    if (resumed) { wasResumed.current = true; return }
-    if (wasResumed.current && !job && entries.length === 0) goToMonth()
+    if (resumed) { resumedStatement.current = resumed.statement_id; return }
+    if (resumedStatement.current && !job && entries.length === 0) goToMonth()
   }, [resumed, job]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasData = months.length > 0
@@ -350,7 +359,8 @@ export default function AddStatements() {
   // One count, the job's own, everywhere on this screen.
   const found = resumed ? resumed.total : added.reduce((t, e) => t + (e.statement.rows_added ?? e.statement.transaction_count ?? 0), 0)
   const done = resumed ? resumed.processed : added.reduce((t, e) => t + (
-    e.status === 'sorted' || e.status === 'sortFailed' ? e.statement.rows_added ?? e.statement.transaction_count ?? 0 : e.job?.processed ?? 0), 0)
+    // A run that stopped has done what it had reached, not the whole file.
+    e.status === 'sorted' ? e.statement.rows_added ?? e.statement.transaction_count ?? 0 : e.job?.processed ?? 0), 0)
   const step = statementIds.length === 0 && !resumed ? 0 : 1
   const title = step === 0
     ? 'Add your bank statement'
