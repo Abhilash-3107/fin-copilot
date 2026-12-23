@@ -21,6 +21,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     over whatever the previous ledger had set.
     """
     from finance_copilot.api.routes.annotations import reap_interrupted_jobs
+    from finance_copilot.changes.store import prune as prune_changes
     from finance_copilot.config import Settings, settings
     from finance_copilot.db.queries.app_settings import (
         _LLM_KEYS,
@@ -47,6 +48,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     _fit_vector_table(conn, after_restore=after_restore)
     # Thirty days pass whether or not anything else is deleted meanwhile.
     purge_expired(conn)
+    prune_changes(conn)
     conn.commit()
     if not after_restore:  # a restore has just pruned, sparing the point it came from
         prune_restore_points()

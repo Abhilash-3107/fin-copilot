@@ -46,6 +46,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
+from finance_copilot.changes.store import clear as clear_changes
 from finance_copilot.clock import today as app_today
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_migrated_db
@@ -580,6 +581,7 @@ def wipe(conn) -> int:
     if not conn.execute("SELECT EXISTS (SELECT 1 FROM statements)").fetchone()[0]:
         conn.execute("DELETE FROM feedback_stats")
         conn.execute("DELETE FROM learned_rule_suppressions")
+        clear_changes(conn)
     # A name the user gave a payee that only the sample paid is gone with it, on a
     # mixed ledger too; a payee with a payment left keeps its name.
     conn.execute(

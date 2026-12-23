@@ -69,6 +69,10 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+# Connections making a change (finance_copilot/changes/recorder.py), by id().
+IN_CHANGE: set[int] = set()
+
+
 @contextmanager
 def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     """Hold the write lock from before a check until the write is committed.
@@ -78,7 +82,19 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     BEGIN IMMEDIATE takes the lock first, so the second request waits
     (busy_timeout) and then sees the first one's row. Commits on success and
     rolls back if the block raises (a refused duplicate, say).
+
+    Inside a change, which holds the lock and commits, the block is a savepoint of it.
     """
+    if id(conn) in IN_CHANGE:
+        conn.execute("SAVEPOINT fc_nested")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO fc_nested")
+            conn.execute("RELEASE fc_nested")
+            raise
+        conn.execute("RELEASE fc_nested")
+        return
     if conn.in_transaction:
         conn.commit()  # BEGIN IMMEDIATE has to be the first statement of its transaction
     conn.execute("BEGIN IMMEDIATE")

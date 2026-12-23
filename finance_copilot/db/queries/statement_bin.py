@@ -198,8 +198,14 @@ def _pair_what_is_left(conn: sqlite3.Connection) -> list[dict]:
 
 
 def purge_expired(conn: sqlite3.Connection) -> int:
-    """Drop what has been in the bin too long. Caller commits."""
-    return conn.execute(f"DELETE FROM statement_bin WHERE NOT ({_KEPT})").rowcount
+    """Drop what has been in the bin too long, and what the change log says about it.
+    Caller commits."""
+    from finance_copilot.changes.store import forget_transactions
+
+    expired = conn.execute(f"SELECT contents FROM statement_bin WHERE NOT ({_KEPT})").fetchall()
+    purged = conn.execute(f"DELETE FROM statement_bin WHERE NOT ({_KEPT})").rowcount
+    forget_transactions(conn, [t["id"] for row in expired for t in json.loads(row[0])["transactions"]])
+    return purged
 
 
 def list_bin(conn: sqlite3.Connection) -> list[dict]:
