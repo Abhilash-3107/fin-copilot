@@ -107,7 +107,7 @@ test.describe('J11 close a month', () => {
     await open(page, '/statements')
     const months = page.getByRole('region', { name: 'Months you have added' })
     await expect(months.getByRole('button', { name: /^October/ })).toContainText('Closed')
-    await expect(months.getByRole('button', { name: /^November/ })).not.toContainText('Closed')
+    await expect(months.getByRole('button', { name: /^November(?! \d{4})/ })).not.toContainText('Closed')
 
     // A payment of the closed month cannot change category in the drawer, and the server agrees.
     await open(page, `/transactions?month=${MONTH}`)
