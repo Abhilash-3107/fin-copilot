@@ -4,7 +4,7 @@ import Amount from '../Amount.jsx'
 import SpendBars from '../SpendBars.jsx'
 import { Card } from '../ui'
 import { monthName } from '../../lib/months.js'
-import { spendRows } from '../../lib/spend.js'
+import { shownLeft, spendRows } from '../../lib/spend.js'
 
 // Beside a card: what the month of this transaction adds up to, read again after each
 // answer (`version`) so it moves as the person checks.
@@ -28,7 +28,7 @@ export default function CheckSide({ month, version }) {
       </p>
       <SpendBars rows={spendRows(figures, 5, month)} />
       <dl className="mt-6 space-y-2">
-        {[['Came in', verdict.money_in], ['Saved', verdict.invested], ['Left', verdict.kept]].map(([label, value]) => (
+        {[['Came in', verdict.money_in], ['Saved', verdict.invested], ['Left', shownLeft(verdict)]].map(([label, value]) => (
           <div key={label} className="flex justify-between gap-3">
             <dt className="text-muted">{label}</dt>
             <dd className="text-ink"><Amount value={value ?? 0} decimals={0} /></dd>

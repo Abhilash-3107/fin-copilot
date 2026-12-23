@@ -9,10 +9,19 @@ import { cx } from './ui/cx.js'
 // the figure is always beside it and the page says what it adds up to in words. With
 // `icons`, each row is a way into the rows behind it; without, it is a small picture.
 export default function SpendBars({ rows, icons = false }) {
-  const max = Math.max(1, ...rows.map(r => r.total))
+  const max = Math.max(1, ...rows.map(r => (r.plain ? 0 : r.total)))
   return (
     <ul>
       {rows.map(row => {
+        // Money that came back is said in words and a figure, never drawn like spending.
+        if (row.plain) {
+          return (
+            <li key={row.key} data-row="refunds" className={cx('flex items-baseline justify-between gap-3 py-2 text-sm text-muted', icons && 'border-t border-rule')}>
+              <span>{row.label}</span>
+              <Amount value={row.total} decimals={0} />
+            </li>
+          )
+        }
         const width = Math.max(0, (row.total / max) * 100)
         const sure = row.total > 0 ? 100 - Math.min(100, (row.guess / row.total) * 100) : 100
         const body = (
@@ -31,9 +40,7 @@ export default function SpendBars({ rows, icons = false }) {
                   className="block h-full min-w-[3px] rounded-full"
                   style={{
                     width: `${width}%`,
-                    background: row.rest && !row.guess
-                      ? 'var(--muted)'
-                      : `linear-gradient(90deg, var(--accent) ${sure}%, var(--accent-faded) 0)`,
+                    background: `linear-gradient(90deg, var(--accent) ${sure}%, var(--accent-faded) 0)`,
                   }}
                 />
               </span>

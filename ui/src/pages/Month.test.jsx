@@ -59,7 +59,7 @@ const state = (kind, extra = {}) => ({
   closed_at: kind === 'closed' ? '2026-12-03 20:00:00' : null, events: [], ...extra,
 })
 const CLOSED = state('closed', {
-  summary: { version: 1, month: '2026-10', figures: { ...FIGURES, verdict: { ...VERDICT, kept: 49999 } }, checklist: CHECKLIST_READY, learned: { count: 6, names: ['Swiggy', 'Rent'] } },
+  summary: { version: 1, month: '2026-10', figures: { ...FIGURES, verdict: { ...VERDICT, money_in: 99999, kept: 49999 } }, checklist: CHECKLIST_READY, learned: { count: 6, names: ['Swiggy', 'Rent'] } },
   events: [{ month: '2026-10', event: 'close', at: '2026-12-03 20:00:00' }],
 })
 

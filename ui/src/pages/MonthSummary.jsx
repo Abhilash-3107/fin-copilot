@@ -4,6 +4,7 @@ import { ArrowLeft, Printer } from 'lucide-react'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
 import Amount, { Percent } from '../components/Amount.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
+import { shownLeft } from '../lib/spend.js'
 import { accountWords, categoryLabel, commitments, commitmentStatus, KeptFigure } from '../components/month/parts.jsx'
 import { Button, InlineError, Page, PageHeader, Skeleton } from '../components/ui'
 import { comparisonLabel } from '../lib/period.js'
@@ -117,7 +118,7 @@ export default function MonthSummary() {
               <div className={LINE}>
                 <dt className="font-medium text-ink">Left</dt>
                 <dd className={FIGURE}>
-                  <span className="num text-2xl font-medium text-ink print:text-xl"><KeptFigure value={verdict.kept} closed={closed} /></span>
+                  <span className="num text-2xl font-medium text-ink print:text-xl"><KeptFigure value={shownLeft(verdict)} closed={closed} /></span>
                   <Moved delta={tileDelta(verdict, 'kept')} />
                 </dd>
               </div>
