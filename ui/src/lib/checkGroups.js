@@ -22,7 +22,7 @@ function fairlySure(item) {
 
 // A reason is shown on the list only when it tells the person something: their own earlier
 // answer, a rule, a known payee. What a model says about a payment does not.
-const TELLS = /^(You(r)? |Remembered payee|Similar to .+, which you|Matches |\d+ similar payments? you )/
+const TELLS = /^(You(r)? |Remembered payee|Similar to .+, which you|Matches |\d+ similar transactions? you )/
 
 function reasonOf(item) {
   if (!isRealCategory(item.category)) return null
