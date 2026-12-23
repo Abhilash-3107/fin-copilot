@@ -36,9 +36,9 @@ from finance_copilot.db.queries.coverage import statement_spans
 from finance_copilot.db.queries.habits import month_status
 from finance_copilot.db.queries.insights import (
     OFFSET_TYPES,
-    _guesses,
-    _mark_guesses,
     cash_verdict,
+    guesses_in,
+    mark_guesses,
     summarize_days,
     top_merchants,
 )
@@ -313,8 +313,8 @@ def summarize_year(conn: sqlite3.Connection, year: dict) -> dict:
     """GET /api/years/{key}: the year's figures over all accounts."""
     start, end = year["start"], year["end"]
     days = summarize_days(conn, start, end)
-    guesses, guessed = _guesses(conn, start, end)
-    _mark_guesses(days["categories"], days["breakdown"], guessed)
+    guesses, guessed = guesses_in(conn, start, end)
+    mark_guesses(days["categories"], days["breakdown"], guessed)
     groups = evidence(conn, year)
     to_check = 0
     for group in groups:

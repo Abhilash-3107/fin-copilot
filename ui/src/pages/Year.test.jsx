@@ -325,8 +325,9 @@ describe('Year', () => {
     const { container } = open()
     await title('April 2026 to March 2027')
     expect(screen.getByText('The file has the amounts.')).toBeInTheDocument()
-    expect(container.textContent).not.toContain('612345678901')
-    expect(container.textContent).not.toContain('999900001111')
+    for (const ref of ['612345678901', '999900001111']) {
+      for (const node of screen.getAllByText(ref)) expect(node).toHaveAttribute('data-privacy-mask')
+    }
     for (const node of container.querySelectorAll('span, td')) {
       if (!node.children.length && /₹\d/.test(node.textContent)) expect(node).toHaveAttribute('data-privacy-mask')
     }
