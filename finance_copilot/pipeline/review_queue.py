@@ -12,9 +12,11 @@ def _impact(item: dict) -> float:
     return (1.0 - item["confidence"]) * math.log1p(abs(item["amount"]))
 
 
-def group_review_queue(items: list[dict]) -> list[dict]:
+def group_review_queue(items: list[dict], payees: dict[str, str] | None = None) -> list[dict]:
     """Group queued items by payee and direction (payments and refunds to one
     payee are different questions), adjacent and oldest first within a group.
+    `payees` is each transaction's key (db.queries.payee.payee_groups), matched
+    exactly; without one an item goes by its counterparty_key, else by itself.
 
     Groups rank by their largest item's impact plus ln(group size): a payee
     seen many times rises, but never above a single large unknown just by
@@ -24,10 +26,8 @@ def group_review_queue(items: list[dict]) -> list[dict]:
     """
     groups: dict[str, list[dict]] = {}
     for item in items:
-        key = (
-            f"{item['counterparty_key']}|{item['debit_credit']}"
-            if item["counterparty_key"] else f"txn:{item['transaction_id']}"
-        )
+        payee_key = (payees or {}).get(item["transaction_id"]) or item["counterparty_key"]
+        key = f"{payee_key}|{item['debit_credit']}" if payee_key else f"txn:{item['transaction_id']}"
         groups.setdefault(key, []).append(item)
 
     ordered: list[dict] = []

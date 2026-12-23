@@ -42,7 +42,7 @@ from finance_copilot.db.queries.months import (
     ids_touching_closed,
     refuse_closed_payments,
 )
-from finance_copilot.db.queries.payee import payee_labels, with_payee
+from finance_copilot.db.queries.payee import payee_groups, payee_labels, with_payee
 from finance_copilot.db.queries.review_undo import (
     RETAIN_ANSWERS,
     RETAIN_DAYS,
@@ -1032,10 +1032,15 @@ REVIEW_QUEUE_PAGE = 200
 @router.get("/review-queue")
 def review_queue(conn: sqlite3.Connection = Depends(get_db)):
     dev_mode = get_dev_mode(conn)
+    payees = payee_groups(conn)
     items = take_whole_groups(
-        group_review_queue(list_review_queue(conn, get_confidence_threshold(conn))), REVIEW_QUEUE_PAGE
+        group_review_queue(list_review_queue(conn, get_confidence_threshold(conn)), payees.keys), REVIEW_QUEUE_PAGE
     )
     with_payee(conn, items)
+    # A group with no UPI payee is still called one thing (what "the same for all" names).
+    for item in items:
+        if item["group_size"] > 1 and item["payee_all"] is None:
+            item["payee_all"] = payees.labels[payees.keys[item["transaction_id"]]]
     with_account(conn, items)
     attach_suggestions(conn, items)
     for item in items:

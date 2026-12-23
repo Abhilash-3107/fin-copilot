@@ -35,6 +35,8 @@ import json
 import re
 import sqlite3
 from collections import Counter
+from dataclasses import dataclass
+from functools import lru_cache
 
 from finance_copilot.config import settings
 from finance_copilot.parsers.description import (
@@ -158,6 +160,121 @@ def _merchants_of(conn: sqlite3.Connection, transaction_ids: list[str]) -> dict[
         ):
             merchants[r[0]] = r[1]
     return merchants
+
+
+# Words a bank prints about the way of paying. A line, or a merchant, made of nothing else
+# names nobody, so it groups nothing.
+_WAY_OF_PAYING = frozenset("""
+    ACCOUNT AC ACH ATM AUTO AUTOPAY BACS BANK BANKING BILL BY CARD CASH CHECK CHECKING CHEQUE CHQ CLEARING
+    CONTACTLESS CR CREDIT CURRENT DD DEBIT DEPOSIT DIRECT DR ECOM ECS FASTER FROM IB IMPS INSTANT INTERNAL
+    INWARD MANDATE MASTERCARD MERCHANT MOBILE NA NACH NEFT NETBANKING NONE NULL OF ON ONLINE ORDER OUTWARD OWN
+    PAID PAY PAYMENT PERSON POS PURCHASE RECEIVED RECURRING REF REFERENCE RTGS SALE SAVINGS SELF SENT SEPA
+    STANDING THE TO TRANSACTION TRANSFER TRF TFR TXN UNKNOWN UPI VIA VISA WIRE WITHDRAWAL XFER
+    INDIVIDUAL N/A
+""".split())
+# Cash and cheques have no payee to group by, wherever the machine or the branch is.
+_CASH_OR_CHEQUE = re.compile(
+    r"(?<![A-Z])(ATM|ATW|NWD|CASHPOINT|CASH[ -]?(WITHDRAWAL|WDL|WD|DEPOSIT)|GELDAUTOMAT|BARGELD[A-Z]*|"
+    r"RETRAIT|CAJERO|CHEQUE|CHQ|CHECK\s*#?\s*\d+)(?![A-Z])", re.IGNORECASE)
+_MONTH = (r"(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|"
+          r"OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)")
+_DATES = re.compile(
+    r"\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b|\b\d{1,2}/\d{1,2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b|"
+    rf"\b\d{{1,2}}[ -]?{_MONTH}(?:[ -]?\d{{2,4}})?\b|\b{_MONTH}[ -]?\d{{1,4}}\b", re.IGNORECASE)
+_BETWEEN_WORDS = re.compile(r"[\s/|\\,;:#*_()\[\]-]+")
+
+
+def _names_someone(words: list[str]) -> bool:
+    return any(
+        len(word) > 1 and any(c.isalpha() for c in word) and word.upper().strip(".") not in _WAY_OF_PAYING
+        for word in words
+    )
+
+
+@lru_cache(maxsize=100_000)
+def _printed_line(raw_description: str | None) -> tuple[bool, str | None]:
+    """(whether the line is cash or a cheque, the printed payee without what changes from
+    one payment to the next: dates, and every word with three or more digits in it, which
+    is a reference, a card, account or store number). No name left is None."""
+    if _CASH_OR_CHEQUE.search(raw_description or ""):
+        return True, None
+    text = _DATES.sub(" ", printed_payee(raw_description))
+    words = [
+        w for w in _BETWEEN_WORDS.split(text)
+        if sum(c.isdigit() for c in w) < 3 and w.strip(".Xx") and w.upper() not in ("REF", "REFERENCE", "ID")
+    ]
+    return False, " ".join(words) if _names_someone(words) else None
+
+
+def _merchant_name(merchant: str | None) -> str | None:
+    """A merchant that names somebody, spaces collapsed, else None."""
+    words = (merchant or "").split()
+    return " ".join(words) if _names_someone([p for w in words for p in _BETWEEN_WORDS.split(w)]) else None
+
+
+def _most_common(names: Counter) -> str:
+    """Ties to the first in alphabetical order, so it never flips between loads."""
+    return min(names.items(), key=lambda kv: (-kv[1], kv[0].upper(), kv[0]))[0]
+
+
+@dataclass(frozen=True)
+class PayeeGroups:
+    keys: dict[str, str]  # transaction id -> its payee's key; a row that stands alone has none
+    labels: dict[str, str]  # key -> what the payee is called
+
+    def ids(self, keys: list[str]) -> list[str]:
+        wanted = {k.upper() for k in keys}
+        return [txn for txn, key in self.keys.items() if key.upper() in wanted]
+
+
+def payee_groups(conn: sqlite3.Connection) -> PayeeGroups:
+    """Which transactions went to (or came from) one payee, for reading only: repeating
+    charges, top payees, the Check queue and the Transactions drill. Nothing is stored, and
+    rules, learning and labelling do not read it (they go by counterparty_key alone).
+
+    A row's key is, in this order:
+      1. its counterparty_key (UPI lines);
+      2. the merchant set on any row printed the same way, the most common one, so a payee
+         has one key whether or not each of its rows was given a merchant;
+      3. the printed payee in capitals, without dates and reference numbers.
+    Cash, cheques and lines or merchants naming only a way of paying have no key: such a
+    row stands alone. Worked out over the whole ledger, so a key means the same rows on
+    every screen whatever its filters."""
+    rows = conn.execute(
+        "SELECT t.id, t.counterparty_key, t.raw_description, a.merchant FROM transactions t "
+        "LEFT JOIN annotations a ON a.transaction_id = t.id ORDER BY t.txn_date, t.id"
+    ).fetchall()
+    merchants: dict[str, Counter] = {}
+    for row in rows:
+        if row["counterparty_key"] is None:
+            cash, line = _printed_line(row["raw_description"])
+            if line and (name := _merchant_name(row["merchant"])):
+                merchants.setdefault(line.upper(), Counter())[name] += 1
+    keys: dict[str, str] = {}
+    printed: dict[str, str] = {}  # the latest line's spelling
+    named: dict[str, Counter] = {}
+    for row in rows:
+        key = row["counterparty_key"]  # stored in capitals
+        if key is None:
+            cash, line = _printed_line(row["raw_description"])
+            if cash:
+                continue
+            counts = merchants.get(line.upper()) if line else None
+            name = _most_common(counts) if counts else _merchant_name(row["merchant"])
+            if name:
+                key = name.upper()
+                named.setdefault(key, Counter())[name] += 1
+            elif line:
+                key = line.upper()
+                printed[key] = line
+            else:
+                continue
+        keys[row["id"]] = key
+    labels = {key: _most_common(counts) for key, counts in named.items()}
+    labels = printed | labels
+    # A UPI payee's name, the user's own included, also names what is grouped with it.
+    labels |= payee_labels(conn, [r["counterparty_key"] for r in rows if r["counterparty_key"]])
+    return PayeeGroups(keys, labels)
 
 
 def with_payee(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:

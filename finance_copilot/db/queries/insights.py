@@ -94,7 +94,7 @@ from finance_copilot.db.queries.common import (
     windows_condition_sql,
 )
 from finance_copilot.db.queries.coverage import covered_ranges, month_coverage, statement_spans
-from finance_copilot.db.queries.payee import payee_labels
+from finance_copilot.db.queries.payee import PayeeGroups, payee_groups
 from finance_copilot.db.queries.transactions import payment_months
 
 NON_SPEND_CATEGORIES = ("Self Transfers", "Investments", "Transfers", "Income")
@@ -750,14 +750,34 @@ def out_breakdown(
     return {"total": money_out, "extras": extras}
 
 
-def recurring_charges(
-    conn: sqlite3.Connection, latest_date: str, account_id: str | None = None, month: str | None = None
-) -> list[dict]:
-    """Detect committed money: charges of the same amount from the same
-    counterparty across months (SIPs, subscriptions, rent-like transfers).
+def _alike_amounts(charges: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
+    """One payee's charges cut into units of about the same amount (recurring_charges),
+    each in the order it was given."""
+    cents = [round(c["charged"] * 100) for c in charges]
+    unit_of: dict[int, int] = {}
+    for amount, _count in sorted(Counter(cents).items(), key=lambda kv: (-kv[1], kv[0])):
+        if amount not in unit_of:
+            for other in set(cents):
+                if other not in unit_of and abs(other - amount) * 100 <= abs(amount):
+                    unit_of[other] = amount
+    units: dict[int, list[sqlite3.Row]] = defaultdict(list)
+    for charge, amount in zip(charges, cents, strict=True):
+        units[unit_of[amount]].append(charge)
+    return list(units.values())
 
-    `amount` is the unit's last charge as it was made (the rounding only groups the
-    charges); every screen reads it from here. A (counterparty, rounded amount) unit is recurring when it shows up in 3+
+
+def recurring_charges(
+    conn: sqlite3.Connection, latest_date: str, account_id: str | None = None, month: str | None = None,
+    groups: PayeeGroups | None = None,
+) -> list[dict]:
+    """Detect committed money: charges of about the same amount to the same payee
+    (payee.payee_groups, by any way of paying) across months (SIPs, subscriptions, rent).
+
+    A payee's amounts form units: the amount charged most often takes every amount within
+    1% of it, then the next one left does the same. So a price that wobbles by a cent is one
+    charge, and two plans at clearly different prices stay two.
+    `amount` is the unit's last charge as it was made; every screen reads it from here.
+    A unit is recurring when it shows up in 3+
     months covering at least 60% of its span, or in 2+ months for categories
     that are commitments by definition (Subscriptions, Investments). Units
     charged more than ~1.5 times per active month are habitual spending at a
@@ -771,32 +791,33 @@ def recurring_charges(
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
-        SELECT key, amount, charged, txn_date, month, category
+        SELECT id, charged, txn_date, month, category
         FROM (
-          SELECT t.counterparty_key AS key, CAST(ROUND(t.amount) AS INTEGER) AS amount, t.amount AS charged,
-                 t.txn_date, strftime('%Y-%m', t.txn_date) AS month,
+          SELECT t.id, t.amount AS charged, t.txn_date, strftime('%Y-%m', t.txn_date) AS month,
                  CASE WHEN {waiting_on_pair_sql("a")} THEN '{UNCATEGORIZED}' ELSE a.category END AS category
           FROM transactions t
           LEFT JOIN annotations a ON a.transaction_id = t.id
-          WHERE t.debit_credit = 'debit' AND t.counterparty_key IS NOT NULL{scope}
+          WHERE t.debit_credit = 'debit'{scope}
         )
         WHERE COALESCE(category, '') NOT IN ('Transfers', 'Self Transfers')
         ORDER BY txn_date
         """,
         scope_params,
     ).fetchall()
-    units: dict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
+    groups = groups or payee_groups(conn)
+    payees: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for row in rows:
-        units[(row["key"], row["amount"])].append(row)
+        if key := groups.keys.get(row["id"]):
+            payees[key].append(row)
+    units = [(key, charges) for key, mine in payees.items() for charges in _alike_amounts(mine)]
 
     def month_index(month: str) -> int:
         return int(month[:4]) * 12 + int(month[5:7])
 
+    items = []
     # Labelled by payee, the way the Ledger names it: a rename of one payment
     # changes nothing here, a rename of the payee changes this label and not the row.
-    labels = payee_labels(conn, sorted({key for key, _amount in units}))
-    items = []
-    for (key, _amount), charges in units.items():
+    for key, charges in units:
         months_seen = sorted({c["month"] for c in charges})
         span = month_index(months_seen[-1]) - month_index(months_seen[0]) + 1
         coverage = len(months_seen) / span
@@ -816,7 +837,7 @@ def recurring_charges(
         ]
         last_date = dates[-1]
         items.append({
-            "name": labels[key],
+            "name": groups.labels[key],
             # The grouping key, for the drill to the payments this row adds up.
             "keys": [key],
             "category": category,
@@ -890,7 +911,7 @@ def _cumulative(by_day: dict[int, float], days: int) -> list[float]:
 
 def top_merchants(
     conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None, *,
-    categories: tuple[str, ...] | None = None, by: str = "total", limit: int = 10,
+    categories: tuple[str, ...] | None = None, by: str = "total", limit: int = 10, groups: PayeeGroups | None = None,
 ) -> list[dict]:
     """Top merchants for [start, end] on canonical keys, with count and avg ticket: of all
     spending, or of the payments in `categories`; ranked by `by` ("total" or "count")."""
@@ -900,27 +921,25 @@ def top_merchants(
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
-        SELECT UPPER(COALESCE(t.counterparty_key, a.merchant)) AS key,
-               a.merchant, t.amount, t.counterparty_key AS cpk
+        SELECT t.id, t.amount
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
         WHERE t.debit_credit = 'debit' AND date(t.txn_date) BETWEEN ? AND ?{scope}
           AND {effective_category_sql("a")} {membership} ({placeholders})
-          AND COALESCE(t.counterparty_key, a.merchant) IS NOT NULL
         """,
         (start, end, *scope_params, *names),
     ).fetchall()
-    canonical = _merge_merchant_keys([r["key"] for r in rows])
-    labels = payee_labels(conn, sorted({r["cpk"] for r in rows if r["cpk"]}))
+    groups = groups or payee_groups(conn)
+    paid = [(groups.keys[r["id"]], r["amount"]) for r in rows if r["id"] in groups.keys]
+    canonical = _merge_merchant_keys([key.upper() for key, _amount in paid])
     agg: dict[str, dict] = defaultdict(lambda: {"total": 0.0, "count": 0, "names": Counter(), "keys": set()})
-    for row in rows:
-        entry = agg[canonical[row["key"]]]
-        entry["total"] += row["amount"]
+    for key, amount in paid:
+        entry = agg[canonical[key.upper()]]
+        entry["total"] += amount
         entry["count"] += 1
-        entry["keys"].add(row["key"])
-        # The payee's name as the Ledger shows it; a payment with no payee key
-        # is grouped by its merchant, which is then its name.
-        entry["names"][labels.get(row["cpk"]) or (row["merchant"] or row["key"]).strip()] += 1
+        entry["keys"].add(key.upper())
+        # The payee's name as the Ledger shows it.
+        entry["names"][groups.labels[key]] += 1
     items = [
         {
             "name": min(entry["names"].items(), key=lambda kv: (-kv[1], kv[0]))[0],
@@ -1070,7 +1089,8 @@ def summarize_insights(
         f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params
     ).fetchone()[0]
     verdict = cash_verdict(conn, whole)
-    recurring = recurring_charges(conn, latest_date, account_id, month) if latest_date else []
+    groups = payee_groups(conn)
+    recurring = recurring_charges(conn, latest_date, account_id, month, groups) if latest_date else []
     breakdown = out_breakdown(conn, start, end, current, verdict["money_out"], account_id)
     guesses, guessed = _guesses(conn, start, end, account_id)
     _mark_guesses(categories, breakdown, guessed)
@@ -1093,7 +1113,7 @@ def summarize_insights(
         "guesses": guesses,
         "recurring": recurring,
         "recurring_summary": _recurring_summary(recurring),
-        "merchants": top_merchants(conn, start, end, account_id),
+        "merchants": top_merchants(conn, start, end, account_id, groups=groups),
         "pace": _pace(conn, month, period, previous_windows, account_id),
         "kept_trend": _kept_trend(conn, months, account_id),
         "unexplained": _unexplained(conn, start, end, account_id),
