@@ -112,7 +112,8 @@ export default function MonthColumns({ months, average, category, chosen, onChoo
 
   return (
     <>
-      <div className="relative mb-9 ml-14 mt-6 h-56 sm:h-64">
+      {/* Takes what height a taller panel beside it leaves, up to a point. */}
+      <div className="relative mb-9 ml-14 mt-6 h-56 shrink-0 sm:h-64 lg:max-h-[22rem] lg:grow">
         <div aria-hidden="true">
           {ticks.map(t => (
             <div key={t} className="absolute inset-x-0 border-t border-grid" style={{ bottom: `${pct(t)}%` }}>

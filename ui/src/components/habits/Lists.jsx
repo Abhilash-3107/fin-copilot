@@ -44,10 +44,10 @@ export function Categories({ categories, months, trends, chosen, onChoose }) {
       ? 'Average month, and the last three months against the ones before'
       : 'Average month'
   const grid = pair
-    ? 'grid-cols-[1.25rem_minmax(0,1fr)_auto_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_6rem_6rem_8rem]'
-    : 'grid-cols-[1.25rem_minmax(0,1fr)_4.5rem_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_6.25rem_6rem_8rem]'
+    ? 'grid-cols-[1.25rem_minmax(0,1fr)_5rem_5rem] sm:grid-cols-[1.25rem_minmax(0,1fr)_6rem_6rem_8rem]'
+    : 'grid-cols-[1.25rem_minmax(0,1fr)_4.5rem_5.5rem] sm:grid-cols-[1.25rem_minmax(0,1fr)_6.25rem_6rem_8rem]'
   return (
-    <Section title="Categories" className="h-full">
+    <Section title="Categories">
       <p className="-mt-2 mb-3 text-sm text-muted">{about}</p>
       {pair && (
         <div aria-hidden="true" className={cx('grid gap-x-3 pb-1 text-sm text-muted sm:gap-x-4', grid)}>

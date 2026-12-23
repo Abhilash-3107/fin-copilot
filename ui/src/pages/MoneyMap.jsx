@@ -116,7 +116,8 @@ export default function MoneyMap() {
           <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-6">
             <Section
               title={category ? `${categoryLabel(category.label)} each month` : 'Spending each month'}
-              className="self-start"
+              // Beside a chosen month's long panel it stays in view; otherwise the two end level.
+              className={chosen ? 'lg:sticky lg:top-4 lg:self-start' : 'flex flex-col'}
               actions={category && <Button variant="ghost" size="sm" onClick={() => go({ category: null })}>Show all spending</Button>}
             >
               <MonthColumns months={months} average={data.average} category={category} chosen={chosen} onChoose={month => go({ month })} />

@@ -30,7 +30,7 @@ function words(finding, { latest, invests }) {
 export default function Findings({ findings, latest, invests, onShow }) {
   if (findings.length === 0) return null
   return (
-    <div role="group" aria-label="What stands out" className="grid gap-3 md:grid-flow-col md:auto-cols-fr md:gap-4">
+    <div role="group" aria-label="What stands out" className="grid gap-3 lg:grid-flow-col lg:auto-cols-fr lg:gap-4">
       {findings.map(f => {
         const { title, detail } = words(f, { latest, invests })
         return (
