@@ -726,6 +726,30 @@ describe('undoing a correction and the similar payments it fixed', () => {
     await act(async () => {})
   }
 
+  it('lists a similar payment without a similarity figure, which is for developer mode', async () => {
+    const user = userEvent.setup()
+    stubGet(() => [makeCard(), uber()])
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path === '/annotations/10/similar'
+        ? Promise.resolve([{
+          transaction_id: 200, payee: 'SWIGGY BLR', txn_date: '2026-01-02', amount: 90, debit_credit: 'debit',
+          category: 'Food', differs: true, similarity: 0.9,
+        }])
+        : base(path)
+    ))
+    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [], undo_token: 'tok-ans' })
+    await renderQueue()
+    key('1')
+    await user.keyboard('/trans')
+    await user.keyboard('{Enter}')
+    key('Enter')
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('currently Food')
+    expect(dialog).not.toHaveTextContent('% similar')
+    await act(async () => {})
+  })
+
   it('Z takes back the similar payments first, then the answer, as one step', async () => {
     await correctAndApply()
     expect(lastToast()[2].action.label).toBe('Undo')

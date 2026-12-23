@@ -31,6 +31,7 @@ let _catCache = null
 
 function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
   const { label, items } = propagate
+  const devMode = useDevMode()
   const [selected, setSelected] = useState(() => new Set(items.map(i => i.transaction_id)))
   const canApply = !applying && selected.size > 0
 
@@ -73,7 +74,7 @@ function PropagateDialog({ propagate, onApply, onDismiss, applying }) {
                 <span className="block truncate text-ink">{it.payee}</span>
                 <span className="text-sm text-muted">
                   {dayjs(it.txn_date).format('DD MMM')} · <Amount value={it.amount} debitCredit={it.debit_credit} /> · currently {it.category}
-                  {it.similarity != null && ` · ${Math.round(it.similarity * 100)}% similar`}
+                  {devMode && it.similarity != null && ` · ${Math.round(it.similarity * 100)}% similar`}
                 </span>
               </span>
             )}
