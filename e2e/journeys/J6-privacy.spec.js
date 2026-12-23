@@ -38,19 +38,17 @@ const CONTENT = {
   '/people': (page) => figuresLoaded(page),
   '/people/groups': (page) => figuresLoaded(page),
   '/check': (page) => expect(page.getByRole('region', { name: 'Waiting, by payee' })).toBeVisible(),
-  // A statement row, under the table's header row.
-  '/statements': (page) => expect(page.getByRole('row').nth(1)).toBeVisible(),
+  // A statement of the month on screen.
+  '/statements': (page) => expect(page.getByRole('list', { name: /^Statements in / }).getByRole('listitem').first()).toBeVisible(),
 }
 
 // Every Settings tab, and a line that shows it has loaded.
 const SETTINGS_TABS = {
-  Developer: (page) => expect(page.getByText('Developer mode', { exact: true })).toBeVisible(),
-  Model: (page) => expect(page.getByRole('heading', { name: 'AI model' })).toBeVisible(),
-  Sorting: (page) => expect(page.getByRole('heading', { name: 'When to ask you' })).toBeVisible(),
+  Categorising: (page) => expect(page.getByRole('heading', { name: 'When to ask you' })).toBeVisible(),
   Categories: (page) => expect(page.getByRole('heading', { name: 'Categories', exact: true })).toBeVisible(),
   // The policy row is the only one whose figure is a field.
-  Rules: (page) => expect(page.getByLabel('Amount limit')).toBeVisible(),
-  Data: (page) => expect(page.getByRole('heading', { name: 'Sample data' })).toBeVisible(),
+  'Payees and rules': (page) => expect(page.getByLabel('Amount limit')).toBeVisible(),
+  'Your data': (page) => expect(page.getByRole('heading', { name: 'Sample data' })).toBeVisible(),
 }
 
 test.describe('J6 privacy mode', () => {
@@ -103,8 +101,8 @@ test.describe('J6 privacy mode', () => {
 
   test('every Settings tab shows no amount once hidden, bar the policy limit', async ({ page, app }) => {
     await addPolicy(app)
-    await openSettingsView(page, 'Rules')
-    await SETTINGS_TABS.Rules(page)
+    await openSettingsView(page, 'Payees and rules')
+    await SETTINGS_TABS['Payees and rules'](page)
     // The check reads fields: without the allowance it must see the limit.
     expect(await moneyLeaks(page), 'the policy limit field with amounts shown').not.toEqual([])
     await hideWithButton(page)
@@ -115,7 +113,7 @@ test.describe('J6 privacy mode', () => {
       await expectNoLeaks(page, `Settings > ${tab}`)
     }
     // The limit is still there to read.
-    await openSettingsView(page, 'Rules')
+    await openSettingsView(page, 'Payees and rules')
     await expect(page.getByLabel('Amount limit')).toHaveValue('500')
   })
 
@@ -153,7 +151,7 @@ test.describe('J6 privacy mode', () => {
     await open(page, '/month')
     await hideWithButton(page)
     await page.keyboard.press('ControlOrMeta+k')
-    const search = page.getByPlaceholder(/Search payments/)
+    const search = page.getByPlaceholder(/Search or jump/)
     await search.fill('swiggy')
     await expect(page.getByRole('option', { name: /Swiggy/ }).first()).toBeVisible()
     await expectNoLeaks(page, 'the command palette')
@@ -221,7 +219,7 @@ test.describe('J6 privacy mode', () => {
   // a policy limit, which stays readable. So this is the one toast to trigger.
   test('the toast that confirms a policy limit keeps the limit and adds no other amount', async ({ page, app }) => {
     await addPolicy(app)
-    await openSettingsView(page, 'Rules')
+    await openSettingsView(page, 'Payees and rules')
     await hideWithButton(page)
     const limit = page.getByLabel('Amount limit')
     await limit.fill('700')

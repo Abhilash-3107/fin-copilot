@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, Plug, ChevronDown } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -8,22 +8,29 @@ import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
+// Plain words first. The stored provider is one of four: two of them run on this computer,
+// and which of the two is a choice inside it.
 const PROVIDERS = [
-  { id: 'ollama', label: 'Ollama', hint: 'Models running on your computer through Ollama. Private, no key needed.' },
-  { id: 'local', label: 'On this computer', hint: 'Downloads a model once (~2.7GB), then sorting runs fully offline in the app. Needs the local-llm add-on.' },
-  { id: 'openai', label: 'OpenAI-compatible', hint: 'A model you reach over the internet or your network, such as OpenAI, LM Studio or OpenRouter.' },
-  { id: 'none', label: 'Disabled', hint: 'No AI. Sorting uses your rules and remembered payees only.' },
+  { id: 'computer', label: 'On this computer', hint: 'Private. Nothing leaves your computer.' },
+  { id: 'openai', label: 'Online service', hint: 'Often better at guessing. Transaction details are sent to it.' },
+  { id: 'none', label: 'None', hint: 'Only your rules and remembered payees are used.' },
 ]
+const ON_THIS_COMPUTER = [
+  { id: 'ollama', label: 'Ollama', hint: 'Uses a model you run with Ollama.' },
+  { id: 'local', label: 'Built-in download', hint: 'Downloads a model once (about 2.7GB), then works offline in the app.' },
+]
+const runsHere = provider => ON_THIS_COMPUTER.some(p => p.id === provider)
+const OLLAMA_ADDRESS = 'http://localhost:11434'
 
-// How payments are matched with ones you have already sorted. Developer detail,
+// How transactions are matched with ones you have already categorised. Developer detail,
 // so it lives under Advanced.
 const MATCH_PROVIDERS = [
   { id: 'local', label: 'Built-in', hint: 'Runs inside the app - nothing to install. Downloads a small model (~100MB) the first time.' },
   { id: 'ollama', label: 'Ollama', hint: 'Uses the nomic-embed-text model in your local Ollama.' },
-  { id: 'none', label: 'Off', hint: 'Similar payments are not matched. Your rules still work.' },
+  { id: 'none', label: 'Off', hint: 'Similar transactions are not matched. Your rules still work.' },
 ]
 
-const CODE = 'block overflow-x-auto rounded-control border border-border bg-ground px-3 py-2 font-mono text-xs text-ink'
+const CODE = 'block overflow-x-auto rounded-control border border-border bg-ground px-3 py-2 font-mono text-sm text-ink'
 
 // A choice among a few, drawn as a card with a native radio in it: the whole card is the
 // label, so it is as easy to hit as the radio, and a keyboard user has the radio's own keys.
@@ -31,13 +38,9 @@ function ChoiceCard({ name, checked, disabled = false, onChange, title, children
   return (
     <label
       className={cx(
-        'flex items-start gap-3 rounded-panel border px-4 py-3 transition-colors duration-base',
+        'flex items-start gap-3 border-b border-rule py-3 pointer-coarse:min-h-11',
         'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
-        disabled
-          ? 'cursor-not-allowed border-border'
-          : checked
-            ? 'cursor-pointer border-ink bg-surface'
-            : 'cursor-pointer border-border hover:border-control',
+        disabled ? 'cursor-not-allowed' : 'cursor-pointer',
       )}
     >
       <input
@@ -46,11 +49,11 @@ function ChoiceCard({ name, checked, disabled = false, onChange, title, children
         checked={checked}
         disabled={disabled}
         onChange={onChange}
-        className="mt-0.5 size-4 accent-accent"
+        className="mt-1 size-4 shrink-0 accent-accent"
       />
       <div>
-        <div className="text-sm text-ink">{title}</div>
-        <div className="mt-0.5 text-xs text-muted">{children}</div>
+        <div className="text-base text-ink">{title}</div>
+        <div className="mt-0.5 text-sm text-muted">{children}</div>
       </div>
     </label>
   )
@@ -110,11 +113,11 @@ function LocalAICard() {
   const pct = downloading && job.total ? Math.round((job.processed / job.total) * 100) : 0
 
   return (
-    <div className="space-y-3 rounded-panel bg-surface px-4 py-3">
+    <div className="space-y-3 rounded-control bg-raised px-4 py-3">
       {!status.extra_installed ? (
         <>
           <p className="text-sm text-ink">The local-llm add-on isn't installed.</p>
-          <p className="text-xs text-muted">Restart the app with it included:</p>
+          <p className="text-sm text-muted">Restart the app with it included:</p>
           <code className={CODE}>{status.install_hint.uvx}</code>
         </>
       ) : downloading ? (
@@ -133,27 +136,27 @@ function LocalAICard() {
           >
             <div className="h-full bg-accent transition-[width] duration-slow" style={{ width: `${pct}%` }} />
           </div>
-          <p className="text-xs text-muted">
+          <p className="text-sm text-muted">
             Safe to keep using the app. If the download is interrupted, it resumes where it left off.
           </p>
         </>
       ) : status.model_present ? (
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm text-ink">
-            Model ready <span className="text-xs text-muted">({status.quant}, {(status.size / 1024 ** 3).toFixed(1)}GB on disk)</span>
+            Model ready <span className="text-sm text-muted">({status.quant}, {(status.size / 1024 ** 3).toFixed(1)}GB on disk)</span>
           </p>
           <Button size="sm" variant="ghost" onClick={removeModel}>Remove model</Button>
         </div>
       ) : (
         <>
           {!status.preflight.ok && (
-            <p className="text-xs text-warning">{status.preflight.problems.join(' ')}</p>
+            <p className="text-sm text-warning">{status.preflight.problems.join(' ')}</p>
           )}
           <div className="flex flex-wrap items-center gap-3">
             <Button onClick={startDownload}>
               {status.download_partial ? 'Resume download' : 'Enable local AI'}
             </Button>
-            <span className="text-xs text-muted">
+            <span className="text-sm text-muted">
               Downloads {(status.size / 1024 ** 3).toFixed(1)}GB once, into your app data folder.
             </span>
           </div>
@@ -169,25 +172,25 @@ function AiStatus({ saved, health, localReady }) {
   let ok = false
   let text = null
   if (saved.llm_provider === 'none') {
-    text = health?.ai_message || 'Sorting is using your rules and remembered payees only. Add an AI model to sort the rest.'
+    text = health?.ai_message || 'Only your rules and remembered payees are categorising. Add an AI model for the rest.'
   } else if (saved.llm_provider === 'ollama') {
     if (!health) return null
     ok = health.ollama === 'ok'
     text = ok
-      ? `Sorting uses ${saved.ollama_model || 'your Ollama model'} through Ollama on your computer. It is reachable.`
-      : health.ai_message || "Ollama isn't reachable right now, so sorting is using your rules and remembered payees only."
+      ? `Categorising uses ${saved.ollama_model || 'your Ollama model'} through Ollama on your computer. It is reachable.`
+      : health.ai_message || "Ollama isn't reachable right now, so only your rules and remembered payees are categorising."
   } else if (saved.llm_provider === 'local') {
     ok = localReady === true
     text = ok
-      ? 'Sorting uses the model on this computer.'
-      : "The model on this computer isn't ready yet, so sorting is using your rules and remembered payees only."
+      ? 'Categorising uses the model on this computer.'
+      : "The model on this computer isn't ready yet, so only your rules and remembered payees are categorising."
   } else {
-    text = `Sorting uses ${saved.llm_model || 'your model'}${saved.llm_base_url ? ` at ${saved.llm_base_url}` : ''}. Use Test connection to check that it is reachable.`
+    text = `Categorising uses ${saved.llm_model || 'your model'} from an online service. Use Test connection to check that it is reachable.`
   }
   return (
     <p
       role="status"
-      className="flex items-start gap-2 rounded-panel bg-surface px-4 py-3 text-sm text-ink"
+      className="flex items-start gap-2 rounded-control bg-raised px-4 py-3 text-sm text-ink"
     >
       <span
         aria-hidden="true"
@@ -198,8 +201,8 @@ function AiStatus({ saved, health, localReady }) {
   )
 }
 
-// How many sorted payments are ready to match against, and the one way to get
-// the rest ready. Only sorted payments count: they are the ones that serve as
+// How many categorised transactions are ready to match against, and the one way to get
+// the rest ready. Only categorised ones count: they are the ones that serve as
 // examples. Update now is there only when something is missing, and says why
 // when it can't run (matching off or unreachable, or a job holding the line).
 function MatchingCoverage({ health, reloadKey }) {
@@ -220,7 +223,7 @@ function MatchingCoverage({ health, reloadKey }) {
     setBusy(true)
     try {
       const result = await api.post('/embeddings/generate', {})
-      toast(result.embedded ? `${count(result.embedded, 'more payment')} ready to match` : 'Nothing new to match', 'success')
+      toast(result.embedded ? `${count(result.embedded, 'more transaction')} ready to match` : 'Nothing new to match', 'success')
     } catch (e) {
       toast(couldnt('update matching', e), 'error')
     } finally {
@@ -230,17 +233,17 @@ function MatchingCoverage({ health, reloadKey }) {
   }
 
   if (error) return <InlineError what="the matching status" error={error} onRetry={load} compact />
-  if (coverage == null) return <p className="text-xs text-muted">Loading…</p>
-  if (coverage.total === 0) return <p className="text-xs text-muted">No sorted payments to match yet. Add a statement first.</p>
+  if (coverage == null) return <p className="text-sm text-muted">Loading…</p>
+  if (coverage.total === 0) return <p className="text-sm text-muted">No categorised transactions to match yet. Add a statement first.</p>
 
   const missing = coverage.ready < coverage.total
   const blocked = coverage.unavailable
     || (health?.embeddings === 'unavailable' ? "Ollama isn't reachable right now." : null)
-    || (jobActive ? 'Finance Copilot is busy sorting. Try again when it finishes.' : null)
+    || (jobActive ? 'Finance Copilot is busy categorising. Try again when it finishes.' : null)
   return (
     <div>
       <p className="num text-sm text-ink">
-        {coverage.ready} of {count(coverage.total, 'payment')} ready to match
+        {coverage.ready} of {count(coverage.total, 'transaction')} ready to match
       </p>
       {missing && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -252,14 +255,14 @@ function MatchingCoverage({ health, reloadKey }) {
           >
             {busy ? 'Updating…' : 'Update now'}
           </Button>
-          {blocked && <span id="update-now-reason" className="text-xs text-muted">{blocked}</span>}
+          {blocked && <span id="update-now-reason" className="text-sm text-muted">{blocked}</span>}
         </div>
       )}
     </div>
   )
 }
 
-// Settings › Model: which AI sorts your payments, in plain words first,
+// Settings › Categorising: which AI categorises your transactions, in plain words first,
 // then the provider choice (bring your own model: provider, endpoint, model,
 // key) with a test-connection button. What the machinery does behind it sits
 // under Advanced.
@@ -276,6 +279,9 @@ export default function ModelSettings() {
   const [health, setHealth] = useState(null)
   const [localReady, setLocalReady] = useState(null)
   const [advanced, setAdvanced] = useState(false)
+  // Which of the two on this computer was last chosen, for going back to it.
+  const lastHere = useRef('ollama')
+  const [addressOpened, setAddressOpened] = useState(false)
   // Missing field (older server) or health not loaded yet: assume available.
   const builtinAvailable = health?.local_embeddings_available !== false
 
@@ -321,13 +327,13 @@ export default function ModelSettings() {
       setSaved(updated)
       api.get('/health').then(setHealth).catch(() => {})
       toast('AI settings saved', 'success')
-      // Matching payments a different way means every payment must be
+      // Matching a different way means every transaction must be
       // matched again before matching works. Start it right away, in the
       // background; matching (not the app) is paused while it runs.
       if (updated.embedding_model_changed) {
         try {
           await api.post('/embeddings/reembed')
-          toast('Updating matching in the background. Similar payments can be matched again when it finishes.', 'info', 8000)
+          toast('Updating matching in the background. Similar transactions can be matched again when it finishes.', 'info', 8000)
         } catch (e) {
           toast(couldnt('start updating matching', e), 'error')
         }
@@ -364,47 +370,80 @@ export default function ModelSettings() {
   if (loading || !cfg) return <Skeleton lines={3} />
 
   const provider = cfg.llm_provider
+  if (runsHere(provider)) lastHere.current = provider
+  // The usual Ollama address is nothing to read; another one, or an Ollama that does not
+  // answer, is when the address matters.
+  const showAddress = addressOpened
+    || (!!saved?.ollama_url && saved.ollama_url !== OLLAMA_ADDRESS)
+    || health?.ollama === 'unavailable'
+  // One filled button on the screen, and only when there is something to save.
+  const dirty = !!cfg.llm_api_key || Object.keys(saved ?? {}).some(key => key !== 'llm_api_key' && cfg[key] !== saved[key])
 
   return (
-    <div className="max-w-xl space-y-6">
+    <div className="space-y-6">
       <section aria-labelledby="ai-model-title">
-        <h2 id="ai-model-title" className="mb-1 text-base font-medium text-ink">AI model</h2>
-        <p className="mb-3 text-sm text-muted">
-          Rules and your remembered payees sort what they can. A model, if you connect
-          one, takes the payments they can't resolve on their own.
+        <h2 id="ai-model-title" className="mb-1 text-base font-medium text-ink">Which AI does the categorising</h2>
+        <p className="mb-3 max-w-xl text-sm text-muted">
+          Your rules and remembered payees categorise what they can. A model, if you connect
+          one, takes the rest.
         </p>
         {saved && <div className="mb-3"><AiStatus saved={saved} health={health} localReady={localReady} /></div>}
-        <div className="space-y-2">
-          {PROVIDERS.map(p => (
-            <ChoiceCard
-              key={p.id}
-              name="provider"
-              checked={provider === p.id}
-              onChange={() => set('llm_provider', p.id)}
-              title={p.label}
-            >
-              {p.hint}
-            </ChoiceCard>
-          ))}
+        <div role="group" aria-labelledby="ai-model-title">
+          {PROVIDERS.map(p => {
+            const here = p.id === 'computer'
+            const checked = here ? runsHere(provider) : provider === p.id
+            return (
+              <Fragment key={p.id}>
+                <ChoiceCard
+                  name="provider"
+                  checked={checked}
+                  onChange={() => set('llm_provider', here ? lastHere.current : p.id)}
+                  title={p.label}
+                >
+                  {p.hint}
+                </ChoiceCard>
+                {here && checked && (
+                  <div className="border-b border-rule pb-3 pl-7">
+                    <div role="group" aria-label="On this computer">
+                      {ON_THIS_COMPUTER.map(kind => (
+                        <ChoiceCard
+                          key={kind.id}
+                          name="on_this_computer"
+                          checked={provider === kind.id}
+                          onChange={() => set('llm_provider', kind.id)}
+                          title={kind.label}
+                        >
+                          {kind.hint}
+                        </ChoiceCard>
+                      ))}
+                    </div>
+                    {provider === 'ollama' && (
+                      <div className="mt-3 max-w-xl space-y-3">
+                        <Field label="Model">
+                          <Input value={cfg.ollama_model ?? ''} onChange={e => set('ollama_model', e.target.value)} placeholder="qwen3.5:4b" />
+                        </Field>
+                        {showAddress ? (
+                          <Field label="Ollama address">
+                            <Input autoFocus={addressOpened} value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder={OLLAMA_ADDRESS} />
+                          </Field>
+                        ) : (
+                          <Button size="sm" variant="ghost" className="-ml-3" onClick={() => setAddressOpened(true)}>Change the Ollama address</Button>
+                        )}
+                      </div>
+                    )}
+                    {provider === 'local' && <div className="mt-3 max-w-xl"><LocalAICard /></div>}
+                  </div>
+                )}
+              </Fragment>
+            )
+          })}
         </div>
       </section>
 
-      {provider === 'ollama' && (
-        <div className="space-y-3">
-          <Field label="Ollama URL">
-            <Input value={cfg.ollama_url ?? ''} onChange={e => set('ollama_url', e.target.value)} placeholder="http://localhost:11434" />
-          </Field>
-          <Field label="Model">
-            <Input value={cfg.ollama_model ?? ''} onChange={e => set('ollama_model', e.target.value)} placeholder="qwen3.5:4b" />
-          </Field>
-        </div>
-      )}
-
-      {provider === 'local' && <LocalAICard />}
-
       {provider === 'openai' && (
-        <div className="space-y-3">
-          <Field label="Endpoint URL">
+        <div className="max-w-xl space-y-3">
+          <p className="text-sm text-muted">Any OpenAI-compatible service, such as OpenAI, LM Studio or OpenRouter.</p>
+          <Field label="Address of the service">
             <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
           </Field>
           <Field label="Model">
@@ -436,33 +475,33 @@ export default function ModelSettings() {
         {advanced && (
           <div id="advanced-model-settings" className="space-y-5 border-t border-border px-4 py-4">
             <div>
-              <h3 className="mb-1 text-sm font-medium text-ink">Matching similar payments</h3>
+              <h3 className="mb-1 text-sm font-medium text-ink">Matching similar transactions</h3>
               <p className="text-sm text-muted">
-                Finance Copilot compares a new payment with ones you already sorted, so it
-                can sort similar ones on its own. All of it stays on your computer.
+                Finance Copilot compares a new transaction with ones you already categorised, so it
+                can categorise similar ones on its own. All of it stays on your computer.
               </p>
             </div>
 
             {health && !health.ai_message && health.embeddings === 'unavailable' && (
               <p className="rounded-control border border-border bg-surface px-3 py-2 text-sm text-muted">
                 {health.embedding_provider === 'local'
-                  ? <>Matching similar payments is paused: the built-in matcher isn't available on
+                  ? <>Matching similar transactions is paused: the built-in matcher isn't available on
                       this Python version. Switch to Ollama below, or run{' '}
                       <code className="font-mono text-ink">uvx --python 3.14 finance-copilot</code>.</>
                   : builtinAvailable
-                    ? <>Matching similar payments is paused because Ollama isn't reachable. Switch
+                    ? <>Matching similar transactions is paused because Ollama isn't reachable. Switch
                         to Built-in below to run it inside the app instead.</>
-                    : <>Matching similar payments is paused because Ollama isn't reachable.</>}
+                    : <>Matching similar transactions is paused because Ollama isn't reachable.</>}
               </p>
             )}
 
             <div>
-              <h3 className="mb-1 text-sm font-medium text-ink">How payments are matched</h3>
+              <h3 className="mb-1 text-sm font-medium text-ink">How transactions are matched</h3>
               <p className="mb-2 text-sm text-muted">
-                Changing this updates matching for every payment. It runs in the background
+                Changing this updates matching for every transaction. It runs in the background
                 and matching pauses until it's done.
               </p>
-              <div className="space-y-2">
+              <div>
                 {MATCH_PROVIDERS.map(p => {
                   const disabled = p.id === 'local' && !builtinAvailable
                   return (
@@ -506,7 +545,7 @@ export default function ModelSettings() {
       )}
 
       <div className="flex flex-wrap gap-3 pt-1">
-        <Button variant="primary" onClick={save} loading={saving}>
+        <Button variant={dirty ? 'primary' : 'secondary'} onClick={save} loading={saving}>
           {saving ? 'Saving…' : 'Save'}
         </Button>
         <Button icon={Plug} onClick={test} loading={testing} disabled={provider === 'none'}>

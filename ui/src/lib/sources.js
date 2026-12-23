@@ -15,7 +15,7 @@ const SOURCE_LABEL = {
   manual:       'you',
   imported:     'imported',
   pair:         'paired',
-  pending:      'not sorted',
+  pending:      'not categorised',
 }
 
 export function sourceLabel(src) {

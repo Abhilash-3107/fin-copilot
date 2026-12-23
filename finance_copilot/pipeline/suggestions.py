@@ -99,7 +99,7 @@ def _guess_reason(item: dict) -> str:
         return "Best match for this kind of payment"
     if source == "rag_direct":
         # The number of payments it copied from is only kept in the dev-mode trace.
-        return "Similar to past payments"
+        return "Similar to past transactions"
     if source == "learned_rule":
         return "Remembered payee"
     if source == "policy":
@@ -115,7 +115,7 @@ _WHY_MAX_CHARS = 240
 _WHY_SENTENCES = 2
 _SAYS_ITSELF = frozenset({"learned_rule"})
 _STAGE_WHY = {
-    "learned_rule": "You have sorted this payee this way before.",
+    "learned_rule": "You have categorised this payee this way before.",
     "rule": "Matches one of the built-in payee patterns.",
     "user_rule": "Matches a rule you wrote.",
 }
@@ -199,16 +199,16 @@ def why_from_trace(raw, item: dict) -> str | None:
         and n.get("category") == label[0] and n.get("source") in VERIFIED_SOURCES
     ]
     if donors:
-        noun = "payment" if len(donors) == 1 else "payments"
+        noun = "transaction" if len(donors) == 1 else "transactions"
         sub = label[1] if label[1] and all(n.get("subcategory") == label[1] for n in donors) else None
-        return f"{len(donors)} similar {noun} you sorted went under {_label_text(label[0], sub)}."
+        return f"{len(donors)} similar {noun} you categorised went under {_label_text(label[0], sub)}."
     n = raw.get("counterparty_prior_n")
     if (
         raw.get("counterparty_prior_category") == label[0]
         and isinstance(n, int) and not isinstance(n, bool) and n >= 2
     ):
         payee = item.get("payee_all") or item.get("payee") or "this payee"
-        return f"Your {n} earlier payments to {payee} were mostly {label[0]}."
+        return f"Your {n} earlier transactions to {payee} were mostly {label[0]}."
     stage = raw.get("stage")
     return _STAGE_WHY.get(stage) if isinstance(stage, str) else None
 
@@ -261,9 +261,9 @@ def _similar_labels(conn: sqlite3.Connection, items: list[dict]) -> dict[str, li
             if n is None or n["debit_credit"] != it["debit_credit"]:
                 continue
             label = _label(n["category"], n["subcategory"])
-            payee = parse_description(n["raw_description"]).counterparty or "a past payment"
+            payee = parse_description(n["raw_description"]).counterparty or "a past transaction"
             if label:
-                labels.append((label, f"Similar to {payee}, which you sorted this way"))
+                labels.append((label, f"Similar to {payee}, which you categorised this way"))
         out[it["transaction_id"]] = labels
     return out
 

@@ -145,8 +145,8 @@ test.describe('J3 spreadsheets', () => {
     await dates.getByRole('button', { name: 'Add this statement' }).click()
 
     const alert = fileRow(page, 'copy.csv').getByRole('alert')
-    await expect(alert).toContainText('all 8 of its payments on those days match nothing there')
-    await expect(alert).toContainText('count those payments twice')
+    await expect(alert).toContainText('all 8 of its transactions on those days match nothing there')
+    await expect(alert).toContainText('count those transactions twice')
     // The safe action has focus.
     await expect(fileRow(page, 'copy.csv').getByRole('button', { name: 'Leave it out' })).toBeFocused()
     expect((await app.api.get('/statements')).length).toBe(1)
@@ -199,7 +199,7 @@ test.describe('J3 spreadsheets', () => {
 
     // The same month again as an old .xls: the balances say every payment is already in.
     await page.locator('input[type=file]').setInputFiles(asFile('older.xls', FIXTURE_XLS, 'application/vnd.ms-excel'))
-    await expect(fileRow(page, 'older.xls')).toContainText('Nothing new: all 8 payments in this file are already in Main.')
+    await expect(fileRow(page, 'older.xls')).toContainText('Nothing new: all 8 transactions in this file are already in Main.')
     expect((await app.api.get('/statements')).length).toBe(1)
   })
 })

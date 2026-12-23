@@ -16,18 +16,18 @@ No account, no cloud, no data leaving your computer.
 > On Python 3.15 the app runs with built-in embeddings off, because their runtime has no 3.15 build yet. For the full experience run `uvx --python 3.14 finance-copilot`.
 
 Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, a monthly close, expense groups, people tracking, and insights.
-Add AI when you want it: point Settings › Model at [Ollama](https://ollama.com) or paste any OpenAI-compatible API key.
+Add AI when you want it: open Settings › Categorising and choose [Ollama](https://ollama.com), the built-in download or any OpenAI-compatible service.
 
 ## Highlights
 
 - **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
-- **Your own rules** - Settings > Rules: a word or phrase and a category, with a live preview of what it matches before you save
-- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (Check): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
+- **Your own rules** - Settings > Payees and rules: a word or phrase and a category, with a live preview of what it matches before you save
+- **Human-in-the-loop** - Every transaction that still needs an answer lands in one fast review queue (Check): guesses the AI was unsure about, transactions it could not categorise, and transactions never categorised at all, such as when AI is off
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **A month you can close** - This month shows what came in, went out and was kept, and a checklist of what is left (statements covering the month, balances that check, every payment sorted). When it is ready you close it: the month is kept as a summary you can print, and its payments are locked until you reopen it
+- **A month you can close** - This month shows what came in, went out and was kept, and a checklist of what is left (statements covering the month, balances that check, every transaction categorised). When it is ready you close it: the month is kept as a summary you can print, and its transactions are locked until you reopen it
 - **Money Map** - every category, the top payees, the spending pace against the month before, and Kept in each month, one page of detail behind This month
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
@@ -173,7 +173,7 @@ Everything lives in one SQLite file, `finance.db`, in the app's data folder:
 `~/Library/Application Support/FinanceCopilot` on macOS, `%LOCALAPPDATA%\FinanceCopilot` on Windows, and `~/.local/share/FinanceCopilot` on Linux.
 Pass `--data-dir` to keep it somewhere else.
 
-Settings › Data downloads a backup of the whole ledger.
+Settings › Your data downloads a backup of everything.
 The file leaves out your AI provider's API key, so it is safe to share or attach to a bug report.
 Restore from the same tab: the app checks the file, saves your current data as `pre-restore-<timestamp>.db` next to `finance.db`, then swaps the backup in.
 
@@ -193,10 +193,10 @@ uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
 The demo data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
 - Low-confidence annotations that appear in Check
-- Payments not sorted yet, ready for Sort again (until they are sorted they wait in Check too)
+- Transactions not categorised yet, ready for Categorise again (until then they wait in Check too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
-After seeding, use Sort again on the remaining payments to see the whole sorting process in action.
+After seeding, use Categorise again on the remaining transactions to see the whole process in action.
 
 ## Bank Statement Parsing
 

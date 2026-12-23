@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Zap, Check, AlertTriangle, ArrowRight } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, Lock } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
@@ -8,54 +8,29 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
+import Amount from '../components/Amount.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
+import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import Modal from '../components/Modal.jsx'
-import BooksGrid from '../components/BooksGrid.jsx'
 import NameField, { isFieldEnter } from '../components/NameField.jsx'
-import {
-  Button, Card, CardHeader, DataTable, InlineError, Input, Page, PageHeader, Pill, Skeleton, Tooltip,
-} from '../components/ui'
-import { formatStoredTime, statementSpan } from '../lib/dates.js'
+import { Button, Card, CardHeader, InlineError, Input, Page, PageHeader, Pill, Skeleton } from '../components/ui'
+import { formatStoredTime, statementReach, statementSpan } from '../lib/dates.js'
 import { annotationSummary, summaryDuration } from '../lib/annotationSummary.js'
+import { monthName, monthTitle } from '../lib/months.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { deleteDescription } from '../lib/statementDelete.js'
+import { txnFilterPath } from '../lib/txnLink.js'
+import { UNDATED, monthsWithStatements } from '../lib/statementMonths.js'
 
 // A link inside a sentence: underlined, so it does not lean on colour to be found.
 const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
 
-// Running-balance reconciliation badge (4.20): turns the parser's balance-chain
-// rigor into visible trust. A check when every consecutive pair reconciles, a
-// warning when any break is found; nothing when there's no chain to check. A
-// healthy statement is quiet (neutral), so the one that needs a look stands out.
-function BalancedBadge({ check }) {
-  if (!check || check.checked === 0) return <span className="text-xs text-muted">-</span>
-  const ok = check.balanced
-  return (
-    <Tooltip content={ok
-      ? 'Every running-balance step reconciles with its amount - the parse is internally consistent.'
-      : "Some rows don't reconcile against the running balance; this statement may have been parsed imperfectly."}>
-      <Pill tone={ok ? 'neutral' : 'warning'} icon={ok ? Check : AlertTriangle}>
-        <span className="sr-only">{ok ? 'Balanced' : 'Not balanced'}: </span>
-        {check.consistent}/{check.checked}
-      </Pill>
-    </Tooltip>
-  )
-}
-
-// Coverage badge: how much of the statement is sorted. Full and none are quiet; partial
-// is the one that asks for a look.
-function CoverageBadge({ done, total }) {
-  if (!total) return <span className="text-xs text-muted">-</span>
-  const full = done >= total
-  const none = done === 0
-  const label = full ? 'Full' : none ? 'None' : 'Partial'
-  return (
-    <Pill tone={full || none ? 'neutral' : 'warning'}>
-      {label} · {done}/{total}
-    </Pill>
-  )
+// What the running balances of a statement say, in words. A healthy statement is quiet.
+function balanceWords(check) {
+  if (!check || check.checked === 0) return 'no balances to check'
+  return check.balanced ? 'balance checked' : 'balance does not add up'
 }
 
 // A dialog's text is built while it is closed, when there is no statement yet.
@@ -100,7 +75,7 @@ export default function Upload() {
   const devMode = useDevMode()
   const { refresh: refreshDemoData } = useDemoData()
   // job is non-null while any run is tracked (here, another page, or
-  // re-attached after a reload): one run at a time, so every Sort again waits.
+  // re-attached after a reload): one run at a time, so every Categorise again waits.
   const { job, startAnnotation } = useAnnotationJob()
   // The app-wide accounts and months (the account filter and the period picker read
   // them): told when anything here changes a statement or its account's name.
@@ -109,8 +84,15 @@ export default function Upload() {
   const [accounts, setAccounts] = useState([])
   // The books: accounts by months, and the moves between the user's own accounts.
   const [books, setBooks] = useState({ months: [], accounts: [], transfers: [] })
-  // The cell whose statements the list below is narrowed to: { accountId, month }.
-  const [detail, setDetail] = useState(null)
+  // The month whose statements are shown beside the list; none picked means the newest.
+  const [picked, setPicked] = useState(null)
+  // How many transactions each month holds; null until the server has said.
+  const [monthCounts, setMonthCounts] = useState(null)
+  // The files whose details are open.
+  const [detailed, setDetailed] = useState(() => new Set())
+  const { isClosed } = useMonthStates()
+  const navigate = useNavigate()
+  const detailRef = useRef(null)
   // Until the list answers, "No statements yet" would be a guess; a failure says so with Retry.
   const [listState, setListState] = useState({ loaded: false, error: null })
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -122,6 +104,8 @@ export default function Upload() {
   const [moveTarget, setMoveTarget] = useState(null)
   // Each row's More button, to hand focus back to after a rename.
   const moreButtons = useRef({})
+  // Where focus goes once a deleted file has left the list: its neighbour, else the month.
+  const focusAfterDelete = useRef(null)
   const loadStatements = useCallback(async () => {
     try {
       const data = await api.get('/statements')
@@ -163,6 +147,9 @@ export default function Upload() {
     if (!deleteTarget) return
     try {
       await api.delete(`/statements/${deleteTarget.id}`)
+      const files = chosen?.statements ?? []
+      const at = files.findIndex(s => s.id === deleteTarget.id)
+      focusAfterDelete.current = { gone: deleteTarget.id, next: (files[at + 1] ?? files[at - 1])?.id }
       toast(`Deleted ${deleteTarget.account_label} - ${statementSpan(deleteTarget)}`, 'info')
       setDeleteTarget(null)
       refresh()
@@ -197,7 +184,7 @@ export default function Upload() {
       toast(summary.message, summary.type, summaryDuration(summary))
       loadStatements()
     } catch (e) {
-      toast(couldnt('sort', e), 'error')
+      toast(couldnt('categorise', e), 'error')
     } finally {
       setAnnotatingId(null)
     }
@@ -272,74 +259,93 @@ export default function Upload() {
       kept = `; your categories and notes on ${of} were kept`
     }
     const differed = notCarried > 0
-      ? ` ${count(notCarried, 'payment')} had a different category, note or transfer pair in this account, and the account's own was kept.`
+      ? ` ${count(notCarried, 'transaction')} had a different category, note or transfer pair in this account, and the account's own was kept.`
       : ''
     if (made?.statement_deleted) {
-      const was = already === 1 ? 'the one payment in it was' : `all ${count(already, 'payment')} in it were`
+      const was = already === 1 ? 'the one transaction in it was' : `all ${count(already, 'transaction')} in it were`
       return `${statementSpan(s)} was not moved: ${was} already in ${where}, so it was removed${kept}.${differed}`
     }
-    const dropped = already > 0 ? ` ${count(already, 'payment')} already there, so left out${kept}.` : ''
+    const dropped = already > 0 ? ` ${count(already, 'transaction')} already there, so left out${kept}.` : ''
     const stayed = leftBehind > 0
-      ? ` ${count(leftBehind, 'payment')} in its dates ${leftBehind === 1 ? 'stays' : 'stay'} in ${made.left_behind_account_label ?? s.account_label}, where ${leftBehind === 1 ? 'it was' : 'they were'} already.`
+      ? ` ${count(leftBehind, 'transaction')} in its dates ${leftBehind === 1 ? 'stays' : 'stay'} in ${made.left_behind_account_label ?? s.account_label}, where ${leftBehind === 1 ? 'it was' : 'they were'} already.`
       : ''
     return `Moved ${statementSpan(s)} to ${where}.${dropped}${differed}${stayed}`
   }
 
-  // The grid cell the list is narrowed to, and its statements.
-  const detailAccount = detail && books.accounts.find(a => a.id === detail.accountId)
-  const detailIds = detailAccount?.cells[detail.month]?.statement_ids
-  const shownCell = detailIds ? { label: detailAccount.account_label, month: detail.month } : null
-  const shownStatements = detailIds ? statements.filter(s => detailIds.includes(s.id)) : statements
+  // Newest first, with the months in between that have no statement at all.
+  const months = useMemo(() => monthsWithStatements(statements), [statements])
+  const withFiles = months.filter(m => m.statements.length > 0)
+  const chosen = withFiles.find(m => m.month === picked) ?? withFiles[0] ?? null
 
-  const statementColumns = [
-    {
-      key: 'account',
-      header: 'Account',
-      stackRole: 'title',
-      className: 'min-w-36',
-      cell: s => (editingId === s.id ? (
-        <NameField
-          initial={s.account_label}
-          onSave={name => saveEditName(s, name)}
-          onCancel={() => endEditName(s.id)}
-        />
-      ) : s.account_label),
-    },
-    { key: 'period', header: 'Period', className: 'whitespace-nowrap text-muted', cell: s => statementSpan(s) },
-    { key: 'balanced', header: 'Balanced', cell: s => <BalancedBadge check={s.balance_check} /> },
-    {
-      key: 'sorted',
-      header: 'Sorted',
-      cell: s => (
-        <Tooltip content="Payments sorted without needing you. The rest are waiting for you in Check.">
-          <CoverageBadge done={s.sorted_count} total={s.txn_count} />
-        </Tooltip>
-      ),
-    },
-    { key: 'added', header: 'Added', className: 'whitespace-nowrap text-muted', cell: s => formatStoredTime(s.uploaded_at) },
-    {
-      // The second slot of a phone's stacked row, beside the account.
-      key: 'actions',
-      header: 'Actions',
-      align: 'right',
-      stackRole: 'end',
-      cell: s => (
-        <div className="flex items-center justify-end gap-2">
-          <Tooltip content="Sort this statement again, for example after connecting a model">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={Zap}
-              onClick={() => autoAnnotate(s)}
-              disabled={annotatingId === s.id || job != null}
-            >
-              {annotatingId === s.id ? 'Sorting…' : 'Sort again'}
-            </Button>
-          </Tooltip>
+  // One answer for every month: a statement can run over several, so the files cannot say.
+  // A deleted or moved statement changes the counts without changing the months.
+  const holds = statements.map(s => `${s.id}:${s.txn_count}`).join(',')
+  useEffect(() => {
+    if (!holds) return undefined
+    let current = true
+    api.get('/transactions/month-counts').then(res => {
+      if (current && res?.counts) setMonthCounts(res.counts)
+    }).catch(() => {})
+    return () => { current = false }
+  }, [holds])
+  const countOf = month => (monthCounts && month !== UNDATED ? monthCounts[month] ?? 0 : null)
+
+  // The deleted file's button went with it: focus must not fall to the page.
+  useEffect(() => {
+    const target = focusAfterDelete.current
+    if (!target || statements.some(s => s.id === target.gone)) return
+    focusAfterDelete.current = null
+    const next = moreButtons.current[target.next]
+    ;(next?.isConnected ? next : document.querySelector('[data-month-button][aria-pressed="true"], [data-add-statement]'))?.focus()
+  }, [statements, chosen])
+
+  const thisYear = String(new Date().getFullYear())
+  const titleOf = month => (month === UNDATED ? 'Date unknown' : monthTitle(month))
+  const shortTitle = month => (month.startsWith(thisYear) ? monthName(month) : titleOf(month))
+
+  function pick(month) {
+    setPicked(month)
+    // Under the list on a narrow window: bring the month's files into view.
+    if (window.matchMedia?.('(max-width: 1023px)').matches) {
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }))
+    }
+  }
+
+  function statementItem(s) {
+    const account = accounts.find(a => a.id === s.account_id)
+    // The account's latest balance, said once, in the month it is from.
+    const balanceHere = account?.balance != null && String(account.balance_as_of).slice(0, 7) === chosen.month
+      && chosen.statements.find(x => x.account_id === s.account_id) === s
+    const waiting = s.txn_count - s.sorted_count
+    const already = s.rows_in_file != null && s.rows_added != null ? s.rows_in_file - s.rows_added : 0
+    const unbalanced = s.balance_check?.checked > 0 && !s.balance_check.balanced
+    const label = `${s.account_label} - ${statementSpan(s)}`
+    const reach = statementReach(s, chosen.month)
+    const open = detailed.has(s.id)
+    const toggle = () => setDetailed(prev => {
+      const next = new Set(prev)
+      if (!next.delete(s.id)) next.add(s.id)
+      return next
+    })
+    return (
+      <li key={s.id} className="border-t border-rule py-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            {editingId === s.id ? (
+              <NameField
+                initial={s.account_label}
+                onSave={name => saveEditName(s, name)}
+                onCancel={() => endEditName(s.id)}
+              />
+            ) : <h3 className="break-words text-base text-ink">{s.account_label}</h3>}
+            <p className="text-sm text-muted">{statementSpan(s)}{reach && `, ${reach}`}</p>
+          </div>
           <ActionMenu
-            label={`More for ${s.account_label} - ${statementSpan(s)}`}
+            label={`More for ${label}`}
             triggerRef={node => { moreButtons.current[s.id] = node }}
             items={[
+              { label: 'See transactions', onSelect: () => navigate(txnFilterPath({ month: chosen.month === UNDATED ? 'all' : chosen.month, account: s.account_id })) },
+              { label: 'Categorise again', onSelect: () => autoAnnotate(s), disabled: annotatingId === s.id || job != null },
               { label: 'Name this account', onSelect: () => setEditingId(s.id) },
               // Only when there is somewhere else to put it.
               ...(canMove(s)
@@ -350,9 +356,39 @@ export default function Upload() {
             ]}
           />
         </div>
-      ),
-    },
-  ]
+        <p className="mt-1 text-sm text-muted">
+          {count(s.txn_count, 'transaction')},{' '}
+          <span className={unbalanced ? 'text-warning' : undefined}>{balanceWords(s.balance_check)}</span>
+        </p>
+        {unbalanced && (
+          <p className="text-sm text-warning">
+            {s.balance_check.checked - s.balance_check.consistent} of {count(s.balance_check.checked, 'balance step')} do not follow. The statement may have been read wrong.
+          </p>
+        )}
+        {s.txn_count > 0 && (
+          <p className="text-sm text-muted">
+            {annotatingId === s.id ? 'Categorising…' : waiting > 0 ? `${waiting} waiting in Check` : 'All categorised'}
+          </p>
+        )}
+        <Button size="sm" variant="ghost" className="-ml-3" aria-expanded={open} onClick={toggle}>Details</Button>
+        {open && (
+          <div className="text-sm text-muted">
+            {already > 0 && (
+              <p>{count(already, 'transaction')} in the file {already === 1 ? 'was' : 'were'} already there</p>
+            )}
+            {balanceHere && (
+              <p>
+                Balance <Amount value={account.balance} tone="neutral" className="text-ink" /> on {dayjs(account.balance_as_of).format('D MMM YYYY')}
+              </p>
+            )}
+            <p>Added {formatStoredTime(s.uploaded_at)}</p>
+          </div>
+        )}
+      </li>
+    )
+  }
+
+  const transfers = chosen ? books.transfers.filter(t => t.txn_date.startsWith(chosen.month)) : []
 
   // What sorting did, in the words of the server's counts. Only the ones that ask for the
   // person's attention get a tone; the rest are neutral, so the row reads as a list and not a rainbow.
@@ -375,24 +411,22 @@ export default function Upload() {
     { label: 'Already done', value: lastResult.already_annotated },
   ] : [
     { label: 'Processed', value: lastResult.total_processed },
-    { label: 'Sorted', value: sortedByRun },
+    { label: 'Categorised', value: sortedByRun },
     { label: 'Waiting for you', value: (lastResult.llm_failed ?? 0) + (lastResult.low_confidence ?? 0), warn: true },
     { label: 'Already done', value: lastResult.already_annotated },
   ])
 
   return (
-    <Page className="space-y-6">
+    <Page className="space-y-4">
       <PageHeader
         title="Statements"
-        subtitle="The bank statements you have added."
         className="mb-0"
-        actions={<Button as={Link} to="/add" variant="primary">Add statement</Button>}
+        actions={<Button as={Link} to="/add" variant="primary" data-add-statement>Add statement</Button>}
       />
 
-      {/* Pipeline result */}
       {lastResult && (
         <Card>
-          <CardHeader title="Sort results" />
+          <CardHeader title="Categorising results" />
           <div className="flex flex-wrap gap-2">
             {resultPills.map(({ label, value, warn }) => (
               <Pill key={label} tone={warn && value > 0 ? 'warning' : 'neutral'}>
@@ -401,67 +435,107 @@ export default function Upload() {
             ))}
           </div>
           {lastResult.llm_error && (
-            <p className="mt-3 text-xs text-warning">
+            <p className="mt-3 text-sm text-warning">
               Your AI model stopped answering, so this run stopped using it.
               Check it in{' '}
-              <Link to="/settings/model" className={LINK}>Settings › Model</Link>{' '}
-              and use Sort again for what&apos;s left.
+              <Link to="/settings/categorising" className={LINK}>Settings › Categorising</Link>{' '}
+              and use Categorise again for what&apos;s left.
             </p>
           )}
           {lastResult.ai_active === false && (
-            <p className="mt-3 text-xs text-muted">
+            <p className="mt-3 text-sm text-muted">
               No AI model is connected, so only your rules and remembered payees did the work above. Connect one in{' '}
-              <Link to="/settings/model" className={LINK}>Settings › Model</Link>{' '}
-              to sort the rest automatically.
+              <Link to="/settings/categorising" className={LINK}>Settings › Categorising</Link>{' '}
+              to categorise the rest automatically.
             </p>
           )}
         </Card>
       )}
 
-      <BooksGrid
-        books={books}
-        selected={detail}
-        onShowStatements={(accountId, month) => {
-          setDetail(d => (d?.accountId === accountId && d?.month === month ? null : { accountId, month }))
-        }}
-        onRename={nameAccount}
-      />
+      {listState.error ? (
+        <InlineError what="your statements" error={listState.error} onRetry={loadStatements} />
+      ) : !listState.loaded ? (
+        <Card><Skeleton lines={4} label="Loading your statements" /></Card>
+      ) : !chosen ? (
+        <Card>
+          <p className="text-base text-ink">No statements yet</p>
+          <p className="mt-1 text-sm text-muted">Add a statement to get started.</p>
+        </Card>
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+          <Card as="section" aria-labelledby="months-title">
+            <CardHeader id="months-title" title="Months you have added" />
+            <ul>
+              {months.map(({ month, statements: files }) => (
+                <li key={month} className="border-t border-rule">
+                  {files.length > 0 ? (
+                    <button
+                      type="button"
+                      data-month-button
+                      aria-pressed={month === chosen.month}
+                      onClick={() => pick(month)}
+                      className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-control py-2 text-left"
+                    >
+                      <span>
+                        <span className="block text-base text-ink group-hover:underline group-aria-pressed:text-accent">{shortTitle(month)}</span>
+                        <span className="block text-sm text-muted">{count(files.length, 'statement')}</span>
+                      </span>
+                      <span className="text-right text-base text-muted">
+                        {countOf(month) != null && <span className="num block">{count(countOf(month), 'transaction')}</span>}
+                        {isClosed(month) && (
+                          <span className="inline-flex items-center gap-1 text-sm"><Lock size={14} aria-hidden="true" />Closed</span>
+                        )}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center justify-between gap-4 py-2">
+                      <div>
+                        <p className="text-base text-muted">{shortTitle(month)}</p>
+                        <p className="text-sm text-muted">No statements for this month</p>
+                      </div>
+                      <Button as={Link} to="/add" aria-label={`Add a statement for ${monthTitle(month)}`}>Add</Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Card>
 
-      {/* Statement history */}
-      <Card as="section" aria-labelledby="statements-title" padded={false} className="overflow-hidden">
-        <div className="px-5 pt-4">
-          <CardHeader id="statements-title" title="Your statements" />
-        </div>
-        {shownCell && (
-          <p className="flex flex-wrap items-center gap-x-3 border-b border-border px-5 pb-3 text-sm text-muted">
-            <span>Showing the statements in {shownCell.label}, {dayjs(shownCell.month).format('MMMM YYYY')}</span>
-            <Button size="sm" variant="ghost" onClick={() => setDetail(null)}>Show all</Button>
-          </p>
-        )}
-        {listState.error ? (
-          <InlineError what="your statements" error={listState.error} onRetry={loadStatements} className="m-3" />
-        ) : !listState.loaded ? (
-          <div className="px-5 pb-5"><Skeleton lines={3} label="Loading your statements" /></div>
-        ) : (
-          // The table's cells carry 12px of their own, so 8px here lines the header
-          // cells up with the card heading (20px) and the books grid above.
-          <div className="px-2">
-            <DataTable
-              caption="Statements"
-              columns={statementColumns}
-              rows={shownStatements}
-              rowKey={s => s.id}
-              stackBelow
-              empty={(
-                <div className="px-3 pb-6 pt-2 text-center">
-                  <p className="text-sm font-medium text-ink">No statements yet</p>
-                  <p className="mt-1 text-sm text-muted">Add a statement to get started.</p>
-                </div>
-              )}
-            />
+          <div ref={detailRef} className="min-w-0 scroll-mt-4 lg:sticky lg:top-4">
+          <Card as="section" aria-labelledby="month-title">
+            <h2 id="month-title" className="text-base font-medium text-ink">{titleOf(chosen.month)}</h2>
+            {countOf(chosen.month) != null && (
+              <p className="text-base text-muted">{count(countOf(chosen.month), 'transaction')}</p>
+            )}
+            {isClosed(chosen.month) && (
+              <p className="mt-1 text-sm text-muted">
+                This month is closed. <Link to={`/month/${chosen.month}`} className={LINK}>Reopen it on its month page</Link> to change it.
+              </p>
+            )}
+            <ul aria-label={chosen.month === UNDATED ? 'Statements with no date' : `Statements in ${monthTitle(chosen.month)}`} className="mt-3">
+              {chosen.statements.map(statementItem)}
+            </ul>
+            {transfers.length > 0 && (
+              <div className="border-t border-rule pt-3">
+                <h3 className="mb-1 text-sm font-medium text-ink">Moved between your accounts</h3>
+                <ul className="space-y-1 text-sm text-muted">
+                  {transfers.map(t => (
+                    <li key={t.transaction_id}>
+                      <Amount value={t.amount} decimals={0} className="text-ink" /> from {t.from_label} to {t.to_label} on {dayjs(t.txn_date).format('D MMM')}, not counted
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {chosen.month !== UNDATED && (
+              <div className="border-t border-rule pt-4">
+                <Button as={Link} to={txnFilterPath({ month: chosen.month })}>See transactions</Button>
+              </div>
+            )}
+          </Card>
           </div>
-        )}
-      </Card>
+        </div>
+      )}
 
       <Modal open={!!moveTarget} title="Move to account" onClose={() => setMoveTarget(null)}>
         <p className="mb-4 text-sm text-muted">
@@ -485,7 +559,7 @@ export default function Upload() {
       <ConfirmDialog
         open={!!resetTarget}
         title="Start over with this statement?"
-        description={`This removes every category and tag on "${resetTarget?.account_label} - ${spanOf(resetTarget)}". Your payments stay, and you can sort them again any time. This can't be undone.`}
+        description={`This removes every category and tag on "${resetTarget?.account_label} - ${spanOf(resetTarget)}". Your transactions stay, and you can categorise them again any time. This can't be undone.`}
         confirmLabel="Start over"
         onConfirm={resetStatementData}
         onCancel={() => setResetTarget(null)}

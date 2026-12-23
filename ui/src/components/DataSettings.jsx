@@ -49,7 +49,7 @@ export default function DataSettings() {
       // Hard reload so every page drops caches from the replaced ledger; the
       // message is shown by the reloaded app.
       reloadWithToast(
-        `Restored ${count(r.transactions, 'payment')} from ${file.name}. `
+        `Restored ${count(r.transactions, 'transaction')} from ${file.name}. `
           + `Your previous data was saved as ${r.safety_copy}.`,
         'success',
       )
@@ -79,9 +79,9 @@ export default function DataSettings() {
           <h2 id="sample-title" className="mb-1 text-base font-medium text-ink">Sample data</h2>
           <p className="mb-3 max-w-xl text-sm text-muted">
             {mixed
-              ? 'Your ledger still holds the bundled sample payments next to your own statements. '
-              : 'Your ledger holds the bundled sample data, not your own. '}
-            Removing it deletes the sample payments, people, groups and rule and
+              ? 'The bundled sample transactions are still here next to your own statements. '
+              : 'You are looking at the bundled sample data, not your own. '}
+            Removing it deletes the sample transactions, people, groups and rule and
             nothing else.
           </p>
           <RemoveSampleData />
@@ -91,7 +91,7 @@ export default function DataSettings() {
       <section aria-labelledby="export-title">
         <h2 id="export-title" className="mb-1 text-base font-medium text-ink">Export</h2>
         <p className="mb-3 max-w-xl text-sm text-muted">
-          Download your payments with their current categories as a CSV or JSON file -
+          Download your transactions with their current categories as a CSV or JSON file -
           your data stays yours and portable.
         </p>
         <div className="flex flex-wrap gap-3">
@@ -109,7 +109,7 @@ export default function DataSettings() {
       <section aria-labelledby="backup-title">
         <h2 id="backup-title" className="mb-1 text-base font-medium text-ink">Backup</h2>
         <p className="mb-3 max-w-xl text-sm text-muted">
-          Download a complete snapshot of your database - payments, categories,
+          Download a complete snapshot of your database - transactions, categories,
           remembered payees, and settings - as a single file you can keep or restore. Your AI
           provider's API key is left out, so the file is safe to share.
         </p>
@@ -135,7 +135,7 @@ export default function DataSettings() {
       <section aria-labelledby="delete-title">
         <h2 id="delete-title" className="mb-1 text-base font-medium text-ink">Delete everything</h2>
         <p className="mb-3 max-w-xl text-sm text-muted">
-          Permanently remove all statements, payments, categories you've assigned,
+          Permanently remove all statements, transactions, categories you've assigned,
           people, groups, remembered payees, and your settings (AI model and API key, when
           to ask you, developer mode, your rules and dismissed ones). The category list itself is kept. This cannot be
           undone - back up first if you're unsure.
@@ -149,7 +149,7 @@ export default function DataSettings() {
         open={restoreFile !== null}
         danger
         title="Restore from this backup?"
-        description={`Everything in the app now - statements, payments, categories, people, groups, remembered payees, and settings - will be replaced with the contents of ${restoreFile?.name ?? 'the backup'}. Your current data is first saved as a pre-restore file in the app's data folder, and your AI provider's API key is kept.`}
+        description={`Everything in the app now - statements, transactions, categories, people, groups, remembered payees, and settings - will be replaced with the contents of ${restoreFile?.name ?? 'the backup'}. Your current data is first saved as a pre-restore file in the app's data folder, and your AI provider's API key is kept.`}
         confirmLabel="Replace and restore"
         onConfirm={restore}
         onCancel={() => setRestoreFile(null)}
@@ -159,7 +159,7 @@ export default function DataSettings() {
         open={confirmDelete}
         danger
         title="Delete all data?"
-        description="This permanently removes every statement, payment, category assignment, person, group, and all remembered payees, plus your settings: AI model and API key, when to ask you, developer mode, your rules, and dismissed rules. Your category list is kept. This cannot be undone."
+        description="This permanently removes every statement, transaction, category assignment, person, group, and all remembered payees, plus your settings: AI model and API key, when to ask you, developer mode, your rules, and dismissed rules. Your category list is kept. This cannot be undone."
         confirmLabel="Delete everything"
         onConfirm={deleteEverything}
         onCancel={() => setConfirmDelete(false)}

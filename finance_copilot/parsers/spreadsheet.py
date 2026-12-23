@@ -1,6 +1,6 @@
 """Statements as spreadsheets: CSV, XLSX, XLS, and the HTML tables banks save as .xls.
 
-A spreadsheet is a table, and a table of payments is what the generic PDF parser
+A spreadsheet is a table, and a table of transactions is what the generic PDF parser
 already turns into verified rows (parsers/generic.py). This module only gets a
 sheet to that point: it says what kind of file it is (by content, never by name),
 reads it into rows of text, finds where the table starts, says which column is
@@ -184,7 +184,7 @@ def _csv_rows(contents: bytes) -> list[list[str]]:
                 raise _too_many_rows()
     except csv.Error as exc:
         raise SpreadsheetError(
-            "This file couldn't be read as a table of payments. Export it again as CSV."
+            "This file couldn't be read as a table of transactions. Export it again as CSV."
         ) from exc
     return rows
 
@@ -266,7 +266,7 @@ def _xlsx_sheets(contents: bytes) -> list[list[list[str]]]:
         raise
     except Exception as exc:
         raise SpreadsheetError(
-            "This workbook couldn't be read. It may be damaged or not a table of payments."
+            "This workbook couldn't be read. It may be damaged or not a table of transactions."
         ) from exc
     finally:
         book.close()
@@ -313,7 +313,7 @@ def _xls_sheets(contents: bytes) -> list[list[list[str]]]:
         raise
     except Exception as exc:
         raise SpreadsheetError(
-            "This workbook couldn't be read. It may be damaged or not a table of payments."
+            "This workbook couldn't be read. It may be damaged or not a table of transactions."
         ) from exc
     finally:
         book.release_resources()
@@ -808,7 +808,7 @@ def parse_table(table: Table, mapping: dict[str, int], date_order: str | None = 
         if result.skipped_unknown_direction:
             raise SpreadsheetError(_no_direction(result.skipped_unknown_direction))
         raise SpreadsheetError(
-            "No payments were found in this file. Check that the Date, Description and amount "
+            "No transactions were found in this file. Check that the Date, Description and amount "
             "columns are the right ones."
         )
     if result.skipped_unknown_direction:
@@ -818,7 +818,7 @@ def parse_table(table: Table, mapping: dict[str, int], date_order: str | None = 
         where = f"row {b.row}" if b.row else "one row"
         raise SpreadsheetError(
             f"The running balance doesn't add up at {where} ({_day(b.txn_date)}, {rupees(b.amount)}): "
-            f"after this payment it should be {rupees(b.expected)}, and the file says {rupees(b.printed)}. "
+            f"after this transaction it should be {rupees(b.expected)}, and the file says {rupees(b.printed)}. "
             "Check that the Balance column is the right one, or that no rows are missing."
         )
     return Parsed(
@@ -831,7 +831,7 @@ def parse_table(table: Table, mapping: dict[str, int], date_order: str | None = 
 
 
 def _no_direction(count: int) -> str:
-    what = "One payment has" if count == 1 else f"{count} payments have"
+    what = "One transaction has" if count == 1 else f"{count} transactions have"
     return (
         f"{what} an amount and nothing that says whether it was money in or money out. "
         "Choose a Debit or credit marker column, use separate Paid out and Paid in columns, "

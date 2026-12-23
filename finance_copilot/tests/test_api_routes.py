@@ -91,7 +91,7 @@ class TestHealthSaysWhatSortingUses:
         client, _, _ = client_conn
         monkeypatch.setattr(settings, "llm_provider", "none")
         message = client.get("/api/health").json()["ai_message"]
-        assert message.startswith("Sorting is using your rules and remembered payees only")
+        assert message.startswith("Only your rules and remembered payees are categorising")
 
     def test_an_unreachable_ollama_says_the_same(self, client_conn, monkeypatch):
         from finance_copilot.config import settings
@@ -101,7 +101,7 @@ class TestHealthSaysWhatSortingUses:
         with patch("finance_copilot.main.httpx.get", side_effect=OSError("refused")):
             message = client.get("/api/health").json()["ai_message"]
         assert "Ollama isn't reachable" in message
-        assert "rules and remembered payees only" in message
+        assert "rules and remembered payees" in message
 
 
 class TestApiTokenGate:
@@ -1799,7 +1799,7 @@ class TestOneGroupPerPayment:
         assert client.post(f"/api/groups/{a}/members", json={"transaction_id": "t1"}).status_code == 201
         refused = client.post(f"/api/groups/{b}/members", json={"transaction_id": "t1"})
         assert refused.status_code == 409
-        assert refused.json()["detail"] == "That payment is already in Stay. Remove it there first."
+        assert refused.json()["detail"] == "That transaction is already in Stay. Remove it there first."
         assert conn.execute("SELECT COUNT(*) FROM transaction_group_members").fetchone()[0] == 1
         # Adding it again to the same group stays harmless.
         assert client.post(f"/api/groups/{a}/members", json={"transaction_id": "t1"}).status_code == 201
@@ -1994,7 +1994,7 @@ class TestUploadStartsSorting:
         )
         assert resp.status_code == 422
         assert "needs" not in resp.json()
-        assert "No table of payments" in resp.json()["detail"]
+        assert "No table of transactions" in resp.json()["detail"]
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
 
     def test_a_second_upload_while_a_job_runs_queues_behind_it(self, file_db_client):

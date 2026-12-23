@@ -82,12 +82,19 @@ function renderPage(initialEntries = ['/transactions'], { devMode = false } = {}
 async function rowsSettled() {
   await waitFor(() => expect(callsTo('/transactions?')).toHaveLength(1))
   await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
-  return screen.findAllByLabelText('Select payment')
+  return screen.findAllByLabelText('Select transaction')
 }
 
 const callsTo = prefix => mockApi.get.mock.calls.map(c => c[0]).filter(p => p.startsWith(prefix))
 
 let accountsServed
+
+// The filters are behind one button: this opens them (once) and looks inside.
+function inFilter() {
+  if (!screen.queryByRole('dialog', { name: 'Filter' })) fireEvent.click(screen.getByRole('button', { name: /^Filter(,|$)/ }))
+  return within(screen.getByRole('dialog', { name: 'Filter' }))
+}
+const accountSelect = () => inFilter().getByRole('combobox', { name: 'Account' })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -110,13 +117,13 @@ describe('Transactions', () => {
   it('summarises exactly the filtered rows in one line', async () => {
     renderPage()
     expect(await screen.findByText(
-      (_, el) => el.tagName === 'SPAN' && el.textContent === '2 payments · ₹300 out · ₹250 in'
+      (_, el) => el.tagName === 'SPAN' && el.textContent === '2 transactions · ₹300 out · ₹250 in'
     )).toBeInTheDocument()
   })
 
   it('asks for the summary with the same filters as the list', async () => {
     renderPage(['/transactions?category=Uncategorized&month=2026-11'])
-    await screen.findByText(/2 payments/)
+    await screen.findByText(/2 transactions/)
     const list = new URLSearchParams(callsTo('/transactions?').at(-1).split('?')[1])
     const summary = new URLSearchParams(callsTo('/transactions/summary').at(-1).split('?')[1])
     expect(summary.get('category')).toBe('Uncategorized')
@@ -130,9 +137,9 @@ describe('Transactions', () => {
 
   it('has no account filter and no statement picker with a single account', async () => {
     renderPage()
-    await screen.findAllByLabelText('Select payment')
-    expect(screen.queryByRole('combobox', { name: 'Account' })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('combobox')).toHaveLength(1) // the period
+    await screen.findAllByLabelText('Select transaction')
+    expect(inFilter().queryByRole('combobox', { name: 'Account' })).not.toBeInTheDocument()
+    expect(inFilter().queryAllByRole('combobox')).toEqual([])
     expect(screen.queryByRole('button', { name: /Sort again/ })).not.toBeInTheDocument()
   })
 
@@ -154,7 +161,7 @@ describe('Transactions', () => {
       localStorage.setItem('fc_period_month', 'all')
       const release = holdAccounts()
       renderPage()
-      const periodSelect = await screen.findByRole('combobox')
+      const periodSelect = await screen.findByRole('combobox', { name: 'Period' })
       expect(periodSelect).toHaveValue('all')
       // The list waits for the ledger, so its first request already has its final scope.
       expect(callsTo('/transactions?')).toEqual([])
@@ -172,7 +179,7 @@ describe('Transactions', () => {
       localStorage.setItem('fc_period_month', '2026-10')
       const release = holdAccounts()
       renderPage()
-      await screen.findByRole('combobox')
+      await screen.findByRole('button', { name: 'Filter' })
       expect(callsTo('/transactions?')).toEqual([])
 
       await act(async () => { release() })
@@ -180,14 +187,15 @@ describe('Transactions', () => {
       await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
 
       expect(callsTo('/transactions?')).toHaveLength(1)
-      expect(screen.getByRole('combobox')).toHaveValue('2026-10')
+      expect(screen.getByRole('combobox', { name: 'Period' })).toHaveValue('2026-10')
     })
   })
 
   it('offers every account and All accounts when there are two, named as the server words them', async () => {
     accountsServed = TWO_ACCOUNTS
     renderPage()
-    const filter = await screen.findByRole('combobox', { name: 'Account' })
+    await rowsSettled()
+    const filter = accountSelect()
     expect([...filter.options].map(o => o.textContent)).toEqual(['All accounts', 'Kotak savings', 'SBI savings'])
     expect(filter).toHaveValue('')
   })
@@ -195,8 +203,8 @@ describe('Transactions', () => {
   it('choosing an account asks again for that account, with the summary and the options alike', async () => {
     accountsServed = TWO_ACCOUNTS
     renderPage()
-    await screen.findAllByLabelText('Select payment')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Account' }), { target: { value: 'acc_s' } })
+    await screen.findAllByLabelText('Select transaction')
+    fireEvent.change(accountSelect(), { target: { value: 'acc_s' } })
     await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/account_id=acc_s/))
     await waitFor(() => expect(callsTo('/transactions/summary').at(-1)).toMatch(/account_id=acc_s/))
     await waitFor(() => expect(callsTo('/transactions/facets').at(-1)).toMatch(/account_id=acc_s/))
@@ -208,17 +216,17 @@ describe('Transactions', () => {
     accountsServed = TWO_ACCOUNTS
     localStorage.setItem('fc_account_id', 'acc_k')
     renderPage()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/account_id=acc_k/)
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('acc_k')
+    expect(accountSelect()).toHaveValue('acc_k')
   })
 
   it('forgets a remembered account that is gone, and shows every account', async () => {
     accountsServed = TWO_ACCOUNTS
     localStorage.setItem('fc_account_id', 'acc_gone')
     renderPage()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).not.toMatch(/account_id=/)
   })
@@ -226,35 +234,32 @@ describe('Transactions', () => {
   it('ignores a remembered account when only one account is left', async () => {
     localStorage.setItem('fc_account_id', 'acc_k')
     renderPage()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     expect(callsTo('/transactions?')[0]).not.toMatch(/account_id=/)
   })
 
-  it('names the account on each row when several are shown, and hides the balance column', async () => {
+  it('names the account on each row when several are shown', async () => {
     accountsServed = TWO_ACCOUNTS
     renderPage()
-    await screen.findAllByLabelText('Select payment')
-    const headers = screen.getAllByRole('columnheader').map(h => h.textContent)
-    expect(headers).toContain('Account')
-    expect(headers).not.toContain('Balance')
-    expect(screen.getAllByText('SBI savings').length).toBeGreaterThan(1) // the option and a row
+    await screen.findAllByLabelText('Select transaction')
+    expect(within(screen.getByRole('row', { name: /Refund/ })).getByText('SBI savings')).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).not.toContain('Balance')
   })
 
-  it('shows the running balance, and no account column, for one selected account', async () => {
+  it('leaves the account off the rows when one account is selected', async () => {
     accountsServed = TWO_ACCOUNTS
     localStorage.setItem('fc_account_id', 'acc_k')
     renderPage()
-    await screen.findAllByLabelText('Select payment')
-    const headers = screen.getAllByRole('columnheader').map(h => h.textContent)
-    expect(headers).toContain('Balance')
-    expect(headers).not.toContain('Account')
-    expect(screen.getByText('₹1,700.00')).toBeInTheDocument()
+    await screen.findAllByLabelText('Select transaction')
+    expect(within(screen.getByRole('row', { name: /Mystery/ })).queryByText('Kotak savings')).not.toBeInTheDocument()
   })
 
-  it('shows the running balance when the ledger holds a single account', async () => {
+  it('shows the balance after a transaction, and its account, on its panel', async () => {
     renderPage()
-    await screen.findAllByLabelText('Select payment')
-    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toContain('Balance')
+    await userEvent.setup().click((await screen.findAllByText('Mystery'))[0])
+    const panel = within(await screen.findByRole('dialog'))
+    expect(panel.getByText('Balance after this').nextElementSibling).toHaveTextContent('₹1,700.00')
+    expect(panel.getByText('Account').nextElementSibling).toHaveTextContent('Kotak savings')
   })
 
   it('All time drops the month and keeps the account', async () => {
@@ -262,7 +267,7 @@ describe('Transactions', () => {
     localStorage.setItem('fc_period_month', 'all')
     localStorage.setItem('fc_account_id', 'acc_s')
     renderPage()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     const last = callsTo('/transactions?').at(-1)
     expect(last).toMatch(/account_id=acc_s/)
     expect(last).not.toMatch(/month=/)
@@ -271,7 +276,7 @@ describe('Transactions', () => {
   it('shows each payment by its payee with the note and channel beneath, not the bank line', async () => {
     renderPage()
     expect((await screen.findAllByText('Mystery')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('lunch · UPI').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('lunch').length).toBeGreaterThan(0)
     expect(screen.queryByText(/UPI\/MYSTERY/)).not.toBeInTheDocument()
   })
 
@@ -283,7 +288,7 @@ describe('Transactions', () => {
       if (path.startsWith('/transactions/summary')) return Promise.resolve({ count: 3, money_out: 600, money_in: 250 })
       if (path.startsWith('/transactions/facets')) return Promise.resolve({ categories: [], sources: [] })
       if (/^\/transactions\/t\d/.test(path)) return Promise.resolve(TXNS.find(t => path.endsWith(t.id)))
-      // Every payment to the payee, as the server names them after the rename.
+      // Every transaction with the payee, as the server names them after the rename.
       if (path.includes('payee_key=MYSTERY')) {
         return Promise.resolve([{ ...TXNS[0], payee: 'Rent', payee_all: 'Rent' }, { ...sameKey, payee: 'Rent', payee_all: 'Rent' }])
       }
@@ -320,7 +325,7 @@ describe('Transactions', () => {
     await user.click((await screen.findAllByText('Mystery'))[0])
     await screen.findByText('As printed on the statement')
     await user.click(screen.getByRole('button', { name: 'Rename' }))
-    await user.click(screen.getByRole('radio', { name: 'Just this payment' }))
+    await user.click(screen.getByRole('radio', { name: 'Just this transaction' }))
     await user.clear(screen.getByRole('textbox', { name: 'Name' }))
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Deposit')
     await user.click(screen.getByRole('button', { name: 'Save name' }))
@@ -345,8 +350,8 @@ describe('Transactions', () => {
     await user.type(input, 'team lunch{Enter}')
 
     expect(mockApi.put).toHaveBeenCalledWith('/transactions/t1/note', { note: 'team lunch' })
-    await waitFor(() => expect(screen.getAllByText('team lunch · UPI').length).toBeGreaterThan(0)) // the row
-    expect(screen.queryByText('lunch · UPI')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('team lunch').length).toBeGreaterThan(0)) // the row
+    expect(screen.queryByText('lunch')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Edit note' })).toBeInTheDocument()
     expect(lists()).toBe(before)
     expect(screen.getByText('As printed on the statement')).toBeInTheDocument()
@@ -354,7 +359,7 @@ describe('Transactions', () => {
 
   it('drills by payee key: the list and the summary both get it, and the chip is named', async () => {
     renderPage(['/transactions?payee_key=AMIT.LANDLORD%40OKSBI&payee_key=OTHER'])
-    await screen.findByText(/2 payments/)
+    await screen.findByText(/2 transactions/)
     const list = new URLSearchParams(callsTo('/transactions?').at(-1).split('?')[1])
     const summary = new URLSearchParams(callsTo('/transactions/summary').at(-1).split('?')[1])
     expect(list.getAll('payee_key')).toEqual(['AMIT.LANDLORD@OKSBI', 'OTHER'])
@@ -363,19 +368,17 @@ describe('Transactions', () => {
     expect(await screen.findByRole('button', { name: /Payee: Mystery/ })).toBeInTheDocument()
   })
 
-  it('has a search box wide enough to read its prompt', async () => {
+  it('has a search box that names itself', async () => {
     renderPage()
     await screen.findAllByText('Mystery') // let the page settle before the test ends
     const box = screen.getByRole('searchbox')
-    // Short enough to read whole beside the Filters button on a phone.
-    expect(box).toHaveAttribute('placeholder', 'Search this list')
-    // The kit's search box fills its container, so the container carries the width.
-    expect(box.parentElement.parentElement.className).toMatch(/\bsm:w-(64|72|80)\b/)
+    expect(box).toHaveAttribute('placeholder', 'Search transactions')
+    expect(box).toHaveAccessibleName('Search transactions')
   })
 })
 
 describe('Transactions with amounts hidden', () => {
-  const range = () => [screen.getAllByLabelText('Minimum amount')[0], screen.getAllByLabelText('Maximum amount')[0]]
+  const range = () => [inFilter().getByLabelText('Minimum amount'), inFilter().getByLabelText('Maximum amount')]
 
   it('blurs the amount range fields, which stay editable and keep their value', async () => {
     localStorage.setItem('fc_privacy_hidden', '1')
@@ -408,14 +411,14 @@ describe('Transactions when the API fails', () => {
   const down = () => Promise.reject(new TypeError('Failed to fetch'))
   const routed = () => mockApi.get.getMockImplementation()
 
-  it('says the list could not load, never "No payments", and recovers on Retry', async () => {
+  it('says the list could not load, never "No transactions", and recovers on Retry', async () => {
     const base = routed()
     let failing = true
     mockApi.get.mockImplementation(path => (failing && path.startsWith('/transactions?') ? down() : base(path)))
     renderPage()
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't load your payments.")
-    expect(screen.queryByText('No payments')).not.toBeInTheDocument()
+    expect(alert).toHaveTextContent("Couldn't load your transactions.")
+    expect(screen.queryByText('No transactions')).not.toBeInTheDocument()
     expect(screen.queryByText(/Upload a statement to get started/)).not.toBeInTheDocument()
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -435,7 +438,7 @@ describe('Transactions when the API fails', () => {
     renderPage()
     fireEvent.click(await screen.findByText('Load more'))
     const alert = await screen.findByRole('alert') 
-    expect(alert).toHaveTextContent("Couldn't load more payments.")
+    expect(alert).toHaveTextContent("Couldn't load more transactions.")
     expect(screen.getAllByText('Mystery').length).toBeGreaterThanOrEqual(CAP)
     failMore = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
@@ -479,16 +482,16 @@ describe('Transactions when the API fails', () => {
     renderPage()
     await user.click((await screen.findAllByText('Mystery'))[0])
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't load this payment's details.")
+    expect(alert).toHaveTextContent("Couldn't load this transaction's details.")
     // A failed payment never poses as one to sort: no such header, no save button.
-    expect(screen.getByRole('heading', { name: "Couldn't load this payment" })).toBeInTheDocument()
-    expect(screen.queryByText('Sort this payment')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: "Couldn't load this transaction" })).toBeInTheDocument()
+    expect(screen.queryByText('Categorise this transaction')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^(Save|Update)$/ })).not.toBeInTheDocument()
     failing = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
-    expect(screen.getByRole('heading', { name: 'Sort this payment' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Categorise this transaction' })).toBeInTheDocument()
   })
 })
 
@@ -513,27 +516,27 @@ describe('A link that names an account and a month', () => {
     )
   }
 
-  it('drops account= and month= from the address once the filters have taken them', async () => {
+  it('drops month= from the address once the period has taken it, and account= follows the filter', async () => {
     accountsServed = TWO_ACCOUNTS
     renderAt('/transactions?month=2026-10&account=acc_s')
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''))
-    await screen.findAllByLabelText('Select payment')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?account=acc_s'))
+    await screen.findAllByLabelText('Select transaction')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('acc_s')
+    expect(accountSelect()).toHaveValue('acc_s')
     expect(callsTo('/transactions?')).toHaveLength(1)
     // A later change of the filter is not undone by the old address.
-    fireEvent.change(screen.getByRole('combobox', { name: 'Account' }), { target: { value: 'acc_k' } })
+    fireEvent.change(accountSelect(), { target: { value: 'acc_k' } })
     await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/account_id=acc_k/))
-    expect(screen.getByTestId('where').textContent).not.toMatch(/account=/)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?account=acc_k'))
   })
 
   it('says so when the account is not one of yours, rather than quietly showing every account', async () => {
     accountsServed = TWO_ACCOUNTS
     renderAt('/transactions?month=2026-11&account=acc_gone')
-    expect(await screen.findByText("That account isn't in your ledger, so this shows every account.")).toBeInTheDocument()
-    await screen.findAllByLabelText('Select payment')
+    expect(await screen.findByText("That account isn't in your statements, so this shows every account.")).toBeInTheDocument()
+    await screen.findAllByLabelText('Select transaction')
     expect(callsTo('/transactions?').every(path => !/account_id=/.test(path))).toBe(true)
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('')
+    expect(accountSelect()).toHaveValue('')
     expect(localStorage.getItem('fc_account_id')).toBeNull()
     expect(screen.getByTestId('where').textContent).not.toMatch(/account=/)
   })
@@ -541,8 +544,8 @@ describe('A link that names an account and a month', () => {
   it('has no such message for an account it has', async () => {
     accountsServed = TWO_ACCOUNTS
     renderAt('/transactions?account=acc_s')
-    await screen.findAllByLabelText('Select payment')
-    expect(screen.queryByText(/isn't in your ledger/)).not.toBeInTheDocument()
+    await screen.findAllByLabelText('Select transaction')
+    expect(screen.queryByText(/isn't in your statements/)).not.toBeInTheDocument()
   })
 })
 
@@ -619,7 +622,8 @@ describe('Transactions opened for one payment', () => {
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/month=2026-10/)
     expect(callsTo('/transactions?')[0]).not.toMatch(/account_id=/)
-    expect(callsTo('/transactions/summary')).toHaveLength(1)
+    // One summary for the list, one for the count of best guesses.
+    expect(callsTo('/transactions/summary')).toHaveLength(2)
   })
 
   it('still asks once when the payment is not found', async () => {
@@ -630,7 +634,7 @@ describe('Transactions opened for one payment', () => {
         : base(path)
     ))
     renderPage(['/transactions?txn=missing'])
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't find that payment.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't find that transaction.")
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
     expect(callsTo('/transactions?')).toHaveLength(1)
   })
@@ -643,7 +647,7 @@ describe('Transactions opened for one payment', () => {
         : base(path)
     ))
     renderPage(['/transactions?txn=missing'])
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't find that payment.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't find that transaction.")
     expect((await screen.findAllByText('Mystery')).length).toBeGreaterThan(0)
   })
 })
@@ -659,12 +663,12 @@ describe('Transactions opened for one payment that fails to load', () => {
     })
     renderPage(['/transactions?txn=t9'])
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't open this payment.")
+    expect(alert).toHaveTextContent("Couldn't open this transaction.")
     expect(alert).not.toHaveTextContent('removed')
     failing = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('UPI/OLDSHOP/509/q')).toBeInTheDocument()
-    expect(screen.queryByText(/Couldn't open this payment/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Couldn't open this transaction/)).not.toBeInTheDocument()
   })
 })
 
@@ -708,7 +712,8 @@ describe('Transactions opened for one payment while one account is selected', ()
       expect(last).toMatch(/month=2026-10/)
       expect(last).not.toMatch(/account_id=/)
     })
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(accountSelect()).toHaveValue('')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
   })
 
@@ -717,7 +722,8 @@ describe('Transactions opened for one payment while one account is selected', ()
     renderPage(['/transactions?txn=t9'])
     expect(await screen.findByText('UPI/OLDSHOP/509/q')).toBeInTheDocument()
     await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/account_id=acc_s/))
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('acc_s')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(accountSelect()).toHaveValue('acc_s')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
   })
 })
@@ -725,18 +731,19 @@ describe('Transactions opened for one payment while one account is selected', ()
 describe('Transactions on open', () => {
   it('asks for the list once, with the scope it will show', async () => {
     renderPage()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
     // Not once with a remembered scope and again when the statements and months arrive.
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/month=2026-11/)
-    expect(callsTo('/transactions/summary')).toHaveLength(1)
+    // One summary for the list, one for the count of best guesses.
+    expect(callsTo('/transactions/summary')).toHaveLength(2)
   })
 
   it('asks once with a remembered month too', async () => {
     localStorage.setItem('fc_period_month', '2026-10')
     renderPage()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/month=2026-10/)
   })
@@ -747,26 +754,28 @@ describe('Transactions on open', () => {
     accountsServed = TWO_ACCOUNTS
     localStorage.setItem('fc_account_id', 'acc_k')
     renderPage(['/transactions?category=Uncategorized'])
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/category=Uncategorized/)
     // A link that names no account means every account: the remembered filter it clears is not in the one ask either.
     expect(callsTo('/transactions?')[0]).not.toMatch(/account_id=/)
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('')
-    expect(callsTo('/transactions/summary')).toHaveLength(1)
+    expect(accountSelect()).toHaveValue('')
+    // One summary for the list, one for the count of best guesses.
+    expect(callsTo('/transactions/summary')).toHaveLength(2)
   })
 
   it('asks once for a drill-through that names its account, and the filter becomes that account', async () => {
     accountsServed = TWO_ACCOUNTS
     localStorage.setItem('fc_period_month', '2026-11')
     renderPage(['/transactions?category=Food%20%26%20Dining&month=2026-11&account=acc_s'])
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/account_id=acc_s/)
-    expect(callsTo('/transactions/summary')).toHaveLength(1)
-    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('acc_s')
+    // One summary for the list, one for the count of best guesses.
+    expect(callsTo('/transactions/summary')).toHaveLength(2)
+    expect(accountSelect()).toHaveValue('acc_s')
   })
 
   it('asks once for a jump from another page to a search link', async () => {
@@ -796,7 +805,7 @@ describe('Transactions on open', () => {
     // The accounts and months are in, as after a visit to another page.
     await waitFor(() => expect(callsTo('/transactions/months').length).toBeGreaterThan(0))
     await act(async () => { go('/transactions?q=UPI') })
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
     expect(callsTo('/transactions?')).toHaveLength(1)
     expect(callsTo('/transactions?')[0]).toMatch(/q=UPI/)
@@ -808,11 +817,11 @@ describe('Transactions on open', () => {
     mockApi.get.mockImplementation(path => (path === '/accounts' ? new Promise(r => { release = () => r(ONE_ACCOUNT) }) : base(path)))
     renderPage()
     expect(await screen.findByText('Loading…')).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('Loading payments') // a placeholder where the rows will be, announced once
+    expect(screen.getByRole('status')).toHaveTextContent('Loading transactions') // a placeholder where the rows will be, announced once
     expect(screen.queryByText('Add a statement to get started.')).not.toBeInTheDocument()
     expect(callsTo('/transactions?')).toHaveLength(0)
     release()
-    await screen.findAllByLabelText('Select payment')
+    await screen.findAllByLabelText('Select transaction')
     expect(callsTo('/transactions?')).toHaveLength(1)
   })
 })
@@ -849,24 +858,24 @@ describe('Transactions unpairing a transfer', () => {
 
   it('says it is paired on the row and in the panel, and Unpair takes both away', async () => {
     renderPage(['/transactions?txn=p1'])
-    expect(await screen.findByText(/Paired with the payment on 3 Nov in SBI savings/)).toBeInTheDocument()
+    expect(await screen.findByText(/Paired with the transaction on 3 Nov in SBI savings/)).toBeInTheDocument()
     expect(screen.getByText('Moved to SBI savings')).toBeInTheDocument() // the row; the panel line carries its full stop
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Unpair' }))
-    await waitFor(() => expect(screen.queryByText(/Paired with the payment/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/Paired with the transaction/)).not.toBeInTheDocument())
     expect(mockApi.post).toHaveBeenCalledWith('/transfers/unpair', { transaction_id: 'p1' })
     // The row does not say it is moved any more, and the open panel offers to sort it.
     expect(screen.queryByText('Moved to SBI savings')).not.toBeInTheDocument()
-    expect(await screen.findByText('Sort this payment')).toBeInTheDocument()
+    expect(await screen.findByText('Categorise this transaction')).toBeInTheDocument()
     const [message, type, options] = toastSpy.mock.calls.at(-1)
-    expect(message).toBe('Unpaired. Both payments are waiting in Check.')
+    expect(message).toBe('Unpaired. Both transactions are waiting in Check.')
     expect(type).toBe('success')
     expect(options.action.label).toBe('Undo')
   })
 
   it.each([
-    ['one side the user had labelled keeps its label', ['p2'], 'Unpaired. The SBI savings payment is waiting in Check.'],
-    ['the clicked side is the one waiting', ['p1'], 'Unpaired. The Kotak savings payment is waiting in Check.'],
+    ['one side the user had labelled keeps its label', ['p2'], 'Unpaired. The SBI savings transaction is waiting in Check.'],
+    ['the clicked side is the one waiting', ['p1'], 'Unpaired. The Kotak savings transaction is waiting in Check.'],
     ['neither is waiting', [], 'Unpaired.'],
   ])('the toast says what is waiting in Check when %s', async (_name, toSort, expected) => {
     unpairBody = { ...unpairBody, to_sort: toSort }
@@ -882,7 +891,7 @@ describe('Transactions unpairing a transfer', () => {
     })
     const user = userEvent.setup()
     renderPage(['/transactions?txn=p1'])
-    await screen.findByText(/Paired with the payment on 3 Nov/)
+    await screen.findByText(/Paired with the transaction on 3 Nov/)
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Category' }), 'Food & Dining')
     mockApi.get.mockClear()
     await user.click(screen.getByRole('button', { name: 'Update' }))
@@ -892,11 +901,11 @@ describe('Transactions unpairing a transfer', () => {
   it('Undo from the toast pairs them again and the row says so again', async () => {
     renderPage(['/transactions?txn=p1'])
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Unpair' }))
-    await screen.findByText('Sort this payment')
+    await screen.findByText('Categorise this transaction')
     const { action } = toastSpy.mock.calls.at(-1)[2]
     await act(async () => action.onClick())
     expect(mockApi.post).toHaveBeenLastCalledWith('/annotations/review-queue/undo', { token: 'tok' })
-    expect(await screen.findByText(/Paired with the payment on 3 Nov in SBI savings/)).toBeInTheDocument()
+    expect(await screen.findByText(/Paired with the transaction on 3 Nov in SBI savings/)).toBeInTheDocument()
     expect(toastSpy.mock.calls.at(-1)[0]).toBe('Paired again')
   })
 
@@ -905,7 +914,7 @@ describe('Transactions unpairing a transfer', () => {
     renderPage(['/transactions?txn=p1'])
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Unpair' }))
     await waitFor(() => expect(toastSpy.mock.calls.at(-1)[1]).toBe('error'))
-    expect(screen.getByText(/Paired with the payment on 3 Nov/)).toBeInTheDocument()
+    expect(screen.getByText(/Paired with the transaction on 3 Nov/)).toBeInTheDocument()
   })
 })
 
@@ -930,15 +939,92 @@ describe('Transactions layout and filter sheet', () => {
     const user = userEvent.setup()
     renderPage()
     await rowsSettled()
-    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Filters' }))
-    const sheet = screen.getByRole('dialog', { name: 'Filters' })
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    const sheet = screen.getByRole('dialog', { name: 'Filter' })
     expect(within(sheet).getByRole('group', { name: 'Amount' })).toBeInTheDocument()
     await user.type(within(sheet).getByRole('spinbutton', { name: 'Minimum amount' }), '200')
     await user.click(within(sheet).getByRole('button', { name: 'Done' }))
-    expect(screen.queryByRole('dialog', { name: 'Filters' })).not.toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Filters (1)' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Filter' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Filter, 1' })).toBeInTheDocument()
     await waitFor(() => expect(new URLSearchParams(callsTo('/transactions?').at(-1).split('?')[1]).get('min_amount')).toBe('200'))
+  })
+
+  it('names every filter in use on the page, and each can be removed there', async () => {
+    accountsServed = TWO_ACCOUNTS
+    localStorage.setItem('fc_account_id', 'acc_k')
+    const user = userEvent.setup()
+    renderPage(['/transactions?category=Uncategorized'])
+    await rowsSettled()
+    const inUse = () => within(screen.getByRole('list', { name: 'Filters in use' }))
+    // The month has its own select: it is not a chip.
+    expect(inUse().queryByRole('button', { name: /November 2026/ })).not.toBeInTheDocument()
+    // A visible edge, so a chip reads as something to press.
+    expect(inUse().getByRole('button', { name: /Not categorised/ })).toHaveClass('border-control!')
+    await user.click(inUse().getByRole('button', { name: /Not categorised.*remove filter/ }))
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).not.toMatch(/category=/))
+    expect(screen.queryByRole('list', { name: 'Filters in use' })).not.toBeInTheDocument()
+    // Its button left with it: focus must not fall to the page.
+    expect(screen.getByRole('searchbox', { name: 'Search transactions' })).toHaveFocus()
+  })
+
+  it('puts focus on the chip that takes the place of a removed one', async () => {
+    const user = userEvent.setup()
+    renderPage(['/transactions?category=Uncategorized&merchant=Cafe'])
+    await rowsSettled()
+    const inUse = () => within(screen.getByRole('list', { name: 'Filters in use' }))
+    await user.click(inUse().getByRole('button', { name: /Not categorised/ }))
+    expect(inUse().getByRole('button', { name: /Cafe/ })).toHaveFocus()
+  })
+
+  it('changes the month from a select beside the search, in one choice', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await rowsSettled()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Period' }), '2026-10')
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/month=2026-10/))
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(within(screen.getByRole('dialog', { name: 'Filter' })).queryByRole('combobox', { name: 'Period' })).not.toBeInTheDocument()
+  })
+
+  it('calls the missing category Not categorised in the sheet', async () => {
+    renderPage()
+    await rowsSettled()
+    expect(inFilter().getByRole('checkbox', { name: 'Not categorised' })).toBeInTheDocument()
+  })
+
+  it('keeps the account and the category in the address, and no amount', async () => {
+    accountsServed = TWO_ACCOUNTS
+    const user = userEvent.setup()
+    let address = ''
+    function Address() { address = useLocation().search; return null }
+    render(
+      <MemoryRouter initialEntries={['/transactions']}>
+        <PrivacyProvider><LedgerProvider><PeriodProvider><AnnotationJobProvider>
+          <Transactions /><Address />
+        </AnnotationJobProvider></PeriodProvider></LedgerProvider></PrivacyProvider>
+      </MemoryRouter>,
+    )
+    await rowsSettled()
+    await user.selectOptions(accountSelect(), 'acc_s')
+    await user.click(inFilter().getByRole('checkbox', { name: 'Not categorised' }))
+    await user.type(inFilter().getByRole('spinbutton', { name: 'Minimum amount' }), '200')
+    await waitFor(() => expect(new URLSearchParams(address).get('account')).toBe('acc_s'))
+    expect(new URLSearchParams(address).get('category')).toBe('Uncategorized')
+    expect(address).not.toMatch(/200|amount/)
+  })
+
+  it('offers an order in the filter sheet on a phone, where the headings are not there to press', async () => {
+    const real = window.matchMedia
+    window.matchMedia = query => ({ matches: /max-width: (639|1023)px/.test(query), media: query, addEventListener() {}, removeEventListener() {} })
+    try {
+      const user = userEvent.setup()
+      renderPage()
+      await rowsSettled()
+      await user.selectOptions(inFilter().getByRole('combobox', { name: 'Sort by' }), 'amount asc')
+      await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/sort=amount&order=asc/))
+    } finally {
+      window.matchMedia = real
+    }
   })
 
   it('lists the sources in the sheet as checkboxes and clears every filter from it', async () => {
@@ -949,46 +1035,26 @@ describe('Transactions layout and filter sheet', () => {
     ))
     renderPage(['/transactions'], { devMode: true })
     await rowsSettled()
-    await user.click(screen.getByRole('button', { name: 'Filters' }))
-    const sheet = screen.getByRole('dialog', { name: 'Filters' })
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    const sheet = screen.getByRole('dialog', { name: 'Filter' })
     const sources = within(sheet).getByRole('group', { name: /Source/ })
     expect(within(sources).getAllByRole('checkbox').map(c => c.closest('label').textContent)).toEqual(['you', 'from history'])
     await user.click(within(sources).getByRole('checkbox', { name: 'from history' }))
-    expect(screen.getByRole('button', { name: 'Filters (1)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filter, 1' })).toBeInTheDocument()
     await user.click(within(sheet).getByRole('button', { name: 'Clear filters' }))
-    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
   })
 
-  it('the Source filter on a wide screen opens a checklist that Escape closes, and clears from its own button', async () => {
-    const user = userEvent.setup()
-    const base = mockApi.get.getMockImplementation()
-    mockApi.get.mockImplementation(path => (
-      path.startsWith('/transactions/facets') ? Promise.resolve({ categories: [], sources: ['manual'] }) : base(path)
-    ))
-    renderPage(['/transactions'], { devMode: true })
-    await rowsSettled()
-    const trigger = screen.getByRole('button', { name: 'Source' })
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    await user.click(trigger)
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await user.click(screen.getByRole('checkbox', { name: 'you' }))
-    expect(screen.getByRole('button', { name: 'Source (1)' })).toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    expect(screen.queryByRole('checkbox', { name: 'you' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Clear source filter' }))
-    expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument()
-  })
-
-  it('has no Source filter with dev mode off, and a ?source= link shows the whole ledger', async () => {
+  it('has no Source filter with dev mode off, and a ?source= link shows every transaction', async () => {
     const base = mockApi.get.getMockImplementation()
     mockApi.get.mockImplementation(path => (
       path.startsWith('/transactions/facets') ? Promise.resolve({ categories: ['Food'], sources: ['manual', 'llm'] }) : base(path)
     ))
     renderPage(['/transactions?source=llm'])
     await rowsSettled()
-    expect(screen.queryByRole('button', { name: /^Source/ })).not.toBeInTheDocument()
+    expect(inFilter().queryByRole('group', { name: /Source/ })).not.toBeInTheDocument()
     for (const call of callsTo('/transactions')) expect(call).not.toContain('source=')
-    expect(screen.queryByRole('button', { name: /Filters \(/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Filter, / })).not.toBeInTheDocument()
   })
 
   it('keeps a ?source= link and filters by it once dev mode is on', async () => {
@@ -1026,7 +1092,9 @@ describe('Transactions layout and filter sheet', () => {
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-category', {
       transaction_ids: ['t1'], category: 'Food & Dining', subcategory: 'Food Delivery',
     })
-    expect(toastSpy).toHaveBeenCalledWith('Sorted 1 payment', 'success')
+    expect(toastSpy).toHaveBeenCalledWith('Categorised 1 transaction', 'success')
+    // The count of best guesses is asked again: these may have been some of them.
+    await waitFor(() => expect(callsTo('/transactions/summary').filter(p => p.includes('guess=true')).length).toBeGreaterThan(1))
     await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument())
     expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveFocus()
   })
@@ -1037,5 +1105,108 @@ describe('Transactions layout and filter sheet', () => {
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveFocus()
+  })
+})
+
+describe('Transactions best guesses', () => {
+  const GUESS = { ...TXNS[0], annotation_id: 'a1', category: 'Health', subcategory: null, source: 'llm', confidence: 0.4, tags: [], guess: true }
+
+  function serve({ count = 1 } = {}) {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => {
+      if (path.startsWith('/transactions/summary') && path.includes('guess=true')) return Promise.resolve({ count, money_out: 300, money_in: 0 })
+      if (path === '/transactions/t1') return Promise.resolve(GUESS)
+      if (path.startsWith('/transactions?')) return Promise.resolve([GUESS])
+      return base(path)
+    })
+  }
+
+  it('says how many there are and shows only those, then all again', async () => {
+    serve()
+    const user = userEvent.setup()
+    renderPage()
+    await rowsSettled()
+    const button = await screen.findByRole('button', { name: 'Best guesses, 1' })
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/guess=true/))
+    await user.click(button)
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).not.toMatch(/guess=/))
+  })
+
+  it('has no button when nothing is a guess', async () => {
+    serve({ count: 0 })
+    renderPage()
+    await rowsSettled()
+    expect(screen.queryByRole('button', { name: /Best guesses/ })).not.toBeInTheDocument()
+  })
+
+  it('opens on the guesses from a ?guess=true link', async () => {
+    serve()
+    renderPage(['/transactions?guess=true'])
+    await rowsSettled()
+    expect(callsTo('/transactions?')[0]).toMatch(/guess=true/)
+    expect(await screen.findByRole('button', { name: 'Best guesses, 1' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('takes the question mark off a transaction once a person has answered, and counts again', async () => {
+    serve()
+    mockApi.patch.mockResolvedValue({ id: 'a1', category: 'Health', subcategory: null, merchant: null, tags: [], confidence: 1, source: 'manual' })
+    const user = userEvent.setup()
+    renderPage()
+    await rowsSettled()
+    expect(await screen.findByText(', best guess')).toBeInTheDocument()
+    await user.click(screen.getByText('Mystery'))
+    await screen.findByText('As printed on the statement')
+    const counted = () => callsTo('/transactions/summary').filter(p => p.includes('guess=true')).length
+    const before = counted()
+    // Another category is the form's answer, saved as any other.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Category' }), 'Food & Dining')
+    await user.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(screen.queryByText(', best guess')).not.toBeInTheDocument())
+    await waitFor(() => expect(counted()).toBeGreaterThan(before))
+  })
+
+  it('confirms a guess from its panel, with an Undo that brings it back', async () => {
+    serve()
+    let confirmed = false
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path === '/transactions/t1' ? Promise.resolve(confirmed ? { ...GUESS, source: 'manual', confidence: 1, guess: false } : GUESS) : base(path)
+    ))
+    mockApi.post.mockImplementation(path => {
+      confirmed = path.endsWith('/confirm')
+      return Promise.resolve({ undo_token: 'u1', reevaluated: [] })
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await rowsSettled()
+    await user.click(screen.getByText('Mystery'))
+    await user.click(await screen.findByRole('button', { name: "Yes, that's right" }))
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/a1/confirm', { category: 'Health' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(', best guess')).not.toBeInTheDocument())
+    const [message, , options] = toastSpy.mock.calls.at(-1)
+    expect(message).toBe('Confirmed as Health')
+    await act(async () => { await options.action.onClick() })
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/undo', { token: 'u1' })
+    expect(await screen.findByText(', best guess')).toBeInTheDocument()
+  })
+})
+
+describe('Transactions not yet categorised in a month', () => {
+  it('points to the month that answers a transfer question this month waits on', async () => {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (
+      path === '/months/2026-11'
+        ? Promise.resolve({ checklist: { uncategorised: { count: 1, other_months: ['2026-10'] } } })
+        : base(path)
+    ))
+    const user = userEvent.setup()
+    renderPage(['/transactions?category=Uncategorized'])
+    await user.click(await screen.findByRole('button', { name: 'See October 2026' }))
+    await waitFor(() => expect(callsTo('/transactions?').at(-1)).toMatch(/month=2026-10/))
+    expect(screen.getByRole('combobox', { name: 'Period' })).toHaveFocus()
   })
 })

@@ -1,4 +1,4 @@
-"""Settings > Model > Advanced: how many payments are ready to match, and
+"""Settings > Categorising > Advanced: how many payments are ready to match, and
 the one "Update now" action that gets the rest ready.
 
 Coverage counts SORTED payments (the same definition Teach Me uses), because
@@ -114,7 +114,7 @@ class TestUpdateNow:
         ), patch("finance_copilot.api.routes.embeddings.refresh_embeddings") as refresh:
             r = client.post("/api/embeddings/generate", json={})
         assert r.status_code == 409
-        assert r.json()["detail"] == "Finance Copilot is busy sorting. Try again when it finishes."
+        assert r.json()["detail"] == "Finance Copilot is busy categorising. Try again when it finishes."
         refresh.assert_not_called()
 
     def test_an_unreachable_provider_is_a_plain_409_not_a_crash(self, client_conn):

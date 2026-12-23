@@ -217,13 +217,13 @@ def health():
     provider = settings.llm_provider
     if provider == "none":
         ai_message = (
-            "Sorting is using your rules and remembered payees only. "
-            "Add an AI model to sort the rest."
+            "Only your rules and remembered payees are categorising. "
+            "Add an AI model for the rest."
         )
     elif provider == "ollama" and not ollama_ok:
         ai_message = (
-            "Ollama isn't reachable right now, so sorting is using your rules "
-            "and remembered payees only."
+            "Ollama isn't reachable right now, so only your rules "
+            "and remembered payees are categorising."
         )
     else:
         ai_message = ""

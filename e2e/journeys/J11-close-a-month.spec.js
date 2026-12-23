@@ -103,10 +103,11 @@ test.describe('J11 close a month', () => {
     await expect(page.getByText(/^Closed\s\d+\s\w+\s2026/).first()).toBeVisible()
     await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed\s\d+\s\w+\s2026/)
 
-    // The statements grid marks the closed month.
+    // Statements marks the closed month.
     await open(page, '/statements')
-    await expect(page.getByRole('columnheader', { name: /Oct 2026\s*Closed/ })).toBeVisible()
-    await expect(page.getByRole('columnheader', { name: /Nov 2026/ })).not.toContainText('Closed')
+    const months = page.getByRole('region', { name: 'Months you have added' })
+    await expect(months.getByRole('button', { name: /^October/ })).toContainText('Closed')
+    await expect(months.getByRole('button', { name: /^November/ })).not.toContainText('Closed')
 
     // A payment of the closed month cannot change category in the drawer, and the server agrees.
     await open(page, `/transactions?month=${MONTH}`)

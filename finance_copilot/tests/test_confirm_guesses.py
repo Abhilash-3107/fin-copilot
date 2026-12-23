@@ -394,7 +394,7 @@ def test_a_refused_undo_names_what_changed(client, conn):
     resp = _undo(client, token)
     assert resp.status_code == 409
     assert (resp.json()["code"], resp.json()["changed"]) == ("undo_changed", ["t2"])
-    assert resp.json()["detail"].startswith("Those payments have changed since")
+    assert resp.json()["detail"].startswith("Those transactions have changed since")
     assert _undo(client, "nope").json() == {"detail": "That answer can no longer be undone."}
 
 

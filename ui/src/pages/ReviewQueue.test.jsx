@@ -1755,7 +1755,7 @@ describe('going back and forward', () => {
     stubGet(three())
     await renderQueue()
     key('?')
-    expect(await screen.findByText('Go to the previous or next payment without answering')).toBeInTheDocument()
+    expect(await screen.findByText('Go to the previous or next transaction without answering')).toBeInTheDocument()
   })
 
   it('the keys are text inside a field, not navigation', async () => {

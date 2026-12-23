@@ -80,6 +80,7 @@ test.describe('J4 toast over a dialog', () => {
         : route.fallback(),
     )
     await open(page, '/people')
+    await page.getByRole('button', { name: 'Open Toast Test' }).click()
     await page.getByRole('button', { name: 'Delete Toast Test' }).click()
     const dialog = page.getByRole('dialog', { name: 'Delete person?' })
     await dialog.getByRole('button', { name: 'Delete' }).click()

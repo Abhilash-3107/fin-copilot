@@ -155,7 +155,7 @@ describe('AnnotationPanel naming', () => {
     expect(input).toHaveValue('Swiggy')
     await user.clear(input)
     await user.type(input, 'Rent')
-    expect(screen.getByRole('radio', { name: 'Every payment to Swiggy' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Every transaction with Swiggy' })).toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Save name' }))
 
     expect(mockApi.put).toHaveBeenCalledWith('/transactions/100/payee-name', { name: 'Rent' })
@@ -169,7 +169,7 @@ describe('AnnotationPanel naming', () => {
     renderPanel({ annotation: null })
 
     await user.click(screen.getByRole('button', { name: 'Rename' }))
-    await user.click(screen.getByRole('radio', { name: 'Just this payment' }))
+    await user.click(screen.getByRole('radio', { name: 'Just this transaction' }))
     const input = screen.getByRole('textbox', { name: 'Name' })
     await user.clear(input)
     await user.type(input, 'Deposit')
@@ -183,7 +183,7 @@ describe('AnnotationPanel naming', () => {
     renderPanel({ annotation: null, txn: { ...TXN, counterparty_key: null, payee_all: null, payee: 'ATM WITHDRAWAL' } })
     await user.click(screen.getByRole('button', { name: 'Rename' }))
     expect(screen.queryByRole('radio', { name: /Every payment/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: 'Just this payment' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Just this transaction' })).toBeChecked()
   })
 
   it('says the note is the user\'s own for money out and just a note for money in', async () => {
@@ -204,8 +204,8 @@ describe('AnnotationPanel naming', () => {
 
     await user.click(screen.getByRole('button', { name: 'Rename' }))
     expect(screen.queryByText(/keeps its own name/)).not.toBeInTheDocument() // the payment scope is the default
-    await user.click(screen.getByRole('radio', { name: 'Every payment to Swiggy' }))
-    expect(screen.getByText('This payment keeps its own name, Deposit')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Every transaction with Swiggy' }))
+    expect(screen.getByText('This transaction keeps its own name, Deposit')).toBeInTheDocument()
     // The name field offers the payee's name, not this payment's own.
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Swiggy')
 
@@ -548,17 +548,17 @@ describe('AnnotationPanel payment waiting on a pair', () => {
   const settled = () => waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
   const ANN = { id: 'a1', category: 'Investments', subcategory: 'Mutual Funds', source: 'llm', confidence: 0.97, tags: [] }
 
-  it('says it is not sorted and what the guess was', async () => {
+  it('says it is not categorised and what the guess was', async () => {
     renderPanel({ txn: { ...TXN, waiting_on_pair: true }, annotation: ANN })
     await settled()
-    expect(screen.getByText(/Not sorted - maybe a move between your accounts\./)).toBeInTheDocument()
+    expect(screen.getByText(/Not categorised - maybe a move between your accounts\./)).toBeInTheDocument()
     expect(screen.getByText(/The guess was Investments › Mutual Funds\./)).toBeInTheDocument()
   })
 
-  it('shows it as not sorted, with no source or confidence of the guess', async () => {
+  it('shows it as not categorised, with no source or confidence of the guess', async () => {
     renderPanel({ txn: { ...TXN, waiting_on_pair: true }, annotation: ANN })
     await settled()
-    expect(screen.getByText('not sorted')).toBeInTheDocument()
+    expect(screen.getByText('not categorised')).toBeInTheDocument()
     expect(screen.queryByText('llm')).not.toBeInTheDocument()
     expect(screen.queryByText('97%')).not.toBeInTheDocument()
   })
@@ -566,7 +566,7 @@ describe('AnnotationPanel payment waiting on a pair', () => {
   it('says nothing on a payment that is not waiting', async () => {
     renderPanel({ txn: { ...TXN, waiting_on_pair: false }, annotation: ANN })
     await settled()
-    expect(screen.queryByText(/Not sorted/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Not categorised/)).not.toBeInTheDocument()
   })
 })
 
@@ -584,7 +584,7 @@ describe('AnnotationPanel paired transfer', () => {
     renderPanel({ txn: PAIRED, annotation: PAIR_ANN, onUnpair: vi.fn() })
     await settled()
     expect(screen.getByText(/Moved to SBI savings\./)).toBeInTheDocument()
-    expect(screen.getByText(/Paired with the payment on 28 Oct in SBI savings\. Not counted as spending or income\./)).toBeInTheDocument()
+    expect(screen.getByText(/Paired with the transaction on 28 Oct in SBI savings\. Not counted as spending or income\./)).toBeInTheDocument()
     expect(screen.getByText('paired')).toBeInTheDocument()
   })
 
@@ -624,7 +624,7 @@ describe('AnnotationPanel as a drawer', () => {
     const onClose = vi.fn()
     renderPanel({ annotation: null, onClose })
     await act(async () => {})
-    expect(screen.getByRole('dialog', { name: 'Sort this payment' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Categorise this transaction' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledTimes(1)
     await user.keyboard('{Escape}')
@@ -674,7 +674,7 @@ describe('a payment in a closed month', () => {
         </MonthStatesProvider>
       </PrivacyProvider>,
     )
-    await screen.findByText('Edit this payment')
+    await screen.findByText('Edit this transaction')
   }
 
   it('says the month is closed, locks the category, tags and Update, and keeps the name and note', async () => {
@@ -702,5 +702,42 @@ describe('a payment in a closed month', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Category' })).toBeEnabled())
     expect(screen.queryByText(/is closed/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled()
+  })
+})
+
+describe('AnnotationPanel for a best guess', () => {
+  const guessTxn = { ...TXN, guess: true }
+  const guessed = { id: 7, category: 'Food', subcategory: null, tags: [], confidence: 0.4, source: 'llm' }
+  const offered = (extra) => mockApi.get.mockImplementation(path => (
+    path === '/categories' ? Promise.resolve(CATEGORIES)
+      : path === '/annotations/review-queue' ? Promise.resolve([{ transaction_id: 100, suggestions: [{ category: 'Food', subcategory: null, ...extra }] }])
+        : Promise.resolve([])
+  ))
+
+  it('says it is a guess and why, and confirms it with one button', async () => {
+    offered({ reason: 'A weak guess', why: 'You categorised Swiggy as Food before' })
+    const onConfirm = vi.fn().mockResolvedValue()
+    renderPanel({ txn: guessTxn, annotation: guessed, onConfirm, devMode: false })
+    expect(screen.getByText('Best guess, not confirmed yet')).toBeInTheDocument()
+    expect(await screen.findByText('You categorised Swiggy as Food before')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: "Yes, that's right" }))
+    expect(onConfirm).toHaveBeenCalledWith(guessTxn, guessed)
+    expect(mockApi.patch).not.toHaveBeenCalled()
+    await act(async () => {})
+  })
+
+  it('leaves out a reason that only says it is a guess', async () => {
+    offered({ reason: 'A weak guess' })
+    renderPanel({ txn: guessTxn, annotation: guessed, onConfirm: vi.fn(), devMode: false })
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/annotations/review-queue'))
+    await act(async () => {})
+    expect(screen.queryByText('A weak guess')).not.toBeInTheDocument()
+  })
+
+  it('says nothing of a guess for a confirmed category', async () => {
+    renderPanel({ txn: TXN, annotation: { ...guessed, source: 'manual' }, onConfirm: vi.fn(), devMode: false })
+    expect(screen.queryByText(/Best guess/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument()
+    await act(async () => {})
   })
 })

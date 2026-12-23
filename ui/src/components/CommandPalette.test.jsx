@@ -43,16 +43,16 @@ describe('CommandPalette', () => {
 
   it('is hidden until Cmd-K is pressed', () => {
     renderPalette()
-    expect(screen.queryByPlaceholderText(/Search payments/)).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/Search or jump/)).not.toBeInTheDocument()
     openPalette()
-    expect(screen.getByPlaceholderText(/Search payments/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/Search or jump/)).toBeInTheDocument()
   })
 
   it('shows jump-to-page results with no query', () => {
     renderPalette()
     openPalette()
     expect(screen.getByText('Go to')).toBeInTheDocument()
-    for (const name of ['This month', 'Money Map', 'Check', 'Transactions', 'People', 'Statements', 'Settings']) {
+    for (const name of ['This month', 'Money Map', 'Check', 'Transactions', 'People', 'Statements', 'Add statement', 'Settings']) {
       expect(screen.getByText(name)).toBeInTheDocument()
     }
     expect(screen.queryByText('Dashboard')).not.toBeInTheDocument()
@@ -62,8 +62,8 @@ describe('CommandPalette', () => {
   it('still finds a screen by the name it had', () => {
     renderPalette()
     openPalette()
-    const field = screen.getByPlaceholderText(/Search payments/)
-    for (const [typed, found] of [['dashboard', 'This month'], ['insights', 'Money Map'], ['teach', 'Check'], ['transactions', 'Transactions'], ['upload', 'Statements'], ['add statement', 'Statements']]) {
+    const field = screen.getByPlaceholderText(/Search or jump/)
+    for (const [typed, found] of [['dashboard', 'This month'], ['insights', 'Money Map'], ['teach', 'Check'], ['transactions', 'Transactions'], ['upload', 'Add statement'], ['add statement', 'Add statement']]) {
       fireEvent.change(field, { target: { value: typed } })
       expect(screen.getByRole('option', { name: new RegExp(found) })).toBeInTheDocument()
     }
@@ -72,8 +72,8 @@ describe('CommandPalette', () => {
   it('searches across transactions, people and groups', async () => {
     renderPalette()
     openPalette()
-    fireEvent.change(screen.getByPlaceholderText(/Search payments/), { target: { value: 'swiggy' } })
-    await waitFor(() => expect(screen.getByText('Payments')).toBeInTheDocument())
+    fireEvent.change(screen.getByPlaceholderText(/Search or jump/), { target: { value: 'swiggy' } })
+    await waitFor(() => expect(screen.getByText('Transactions')).toBeInTheDocument())
     expect(screen.getByText('Swiggy')).toBeInTheDocument()
     expect(screen.getByText('Karabi')).toBeInTheDocument()
     expect(screen.getByText('Goa Trip')).toBeInTheDocument()
@@ -93,7 +93,7 @@ describe('CommandPalette', () => {
     // Opened from a control (the top bar's search field), so there is an opener whose focus a remount could restore.
     screen.getByRole('button', { name: 'Search' }).focus()
     openPalette()
-    const input = screen.getByPlaceholderText(/Search payments/)
+    const input = screen.getByPlaceholderText(/Search or jump/)
     expect(input).toHaveFocus()
     fireEvent.change(input, { target: { value: 'swiggy' } })
     expect(await screen.findByText('Karabi')).toBeInTheDocument()
@@ -102,15 +102,15 @@ describe('CommandPalette', () => {
   it('closes on Escape', () => {
     renderPalette()
     openPalette()
-    fireEvent.keyDown(screen.getByPlaceholderText(/Search payments/), { key: 'Escape' })
-    expect(screen.queryByPlaceholderText(/Search payments/)).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search or jump/), { key: 'Escape' })
+    expect(screen.queryByPlaceholderText(/Search or jump/)).not.toBeInTheDocument()
   })
 })
 
 describe('CommandPalette and privacy mode', () => {
   function search() {
     fireEvent.keyDown(window, { key: 'k', metaKey: true })
-    fireEvent.change(screen.getByPlaceholderText(/Search payments/), { target: { value: 'swiggy' } })
+    fireEvent.change(screen.getByPlaceholderText(/Search or jump/), { target: { value: 'swiggy' } })
   }
 
   beforeEach(() => {
@@ -201,11 +201,14 @@ describe('CommandPalette results', () => {
     expect(await screen.findByRole('dialog', { name: 'Search' })).toBeInTheDocument()
   })
 
-  it.each(['model', 'sorting', 'categories', 'rules', 'data', 'developer'])('finds the Settings view %s by name and opens it', async (view) => {
+  it.each([
+    ['model', 'Categorising', 'categorising'], ['sorting', 'Categorising', 'categorising'], ['developer', 'Categorising', 'categorising'],
+    ['categories', 'Categories', 'categories'], ['rules', 'Payees and rules', 'rules'], ['backup', 'Your data', 'data'],
+  ])('finds Settings by the word %s and opens %s', async (word, label, view) => {
     renderWithLocation()
     fireEvent.keyDown(window, { key: 'k', metaKey: true })
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: view } })
-    fireEvent.click(await screen.findByRole('option', { name: new RegExp(`Settings.*${view}`, 'i') }))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: word } })
+    fireEvent.click(await screen.findByRole('option', { name: `Settings - ${label}` }))
     expect(screen.getByTestId('where').textContent).toBe(`/settings/${view}`)
   })
 
@@ -226,7 +229,7 @@ describe('CommandPalette results', () => {
   it('shows repeated payees once, as a result that filters to the payee across all months', async () => {
     renderWithLocation()
     await search('swiggy')
-    const payee = screen.getByRole('option', { name: /Swiggy - all payments/ })
+    const payee = screen.getByRole('option', { name: /Swiggy - all transactions/ })
     fireEvent.click(payee)
     const where = screen.getByTestId('where').textContent
     expect(where).toMatch(/^\/transactions\?/)
@@ -298,7 +301,7 @@ describe('CommandPalette results', () => {
         </PrivacyProvider>
       )
       openPalette()
-      fireEvent.change(screen.getByPlaceholderText(/Search payments/), { target: { value: 'swiggy' } })
+      fireEvent.change(screen.getByPlaceholderText(/Search or jump/), { target: { value: 'swiggy' } })
       await screen.findByText('Swiggy')
     }
     serve([{ id: 'a1', account_label: 'Kotak savings' }, { id: 'a2', account_label: 'SBI savings' }])
@@ -321,7 +324,7 @@ describe('CommandPalette results', () => {
       </PrivacyProvider>
     )
     openPalette()
-    fireEvent.change(screen.getByPlaceholderText(/Search payments/), { target: { value: 'swiggy' } })
+    fireEvent.change(screen.getByPlaceholderText(/Search or jump/), { target: { value: 'swiggy' } })
     await screen.findByText('Swiggy')
     await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/accounts'))
     await new Promise(r => setTimeout(r, 30))

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { HashRouter } from '../test/router.jsx'
 
 const { mockApi } = vi.hoisted(() => ({
@@ -70,6 +70,12 @@ const renderUpload = ({ devMode = false } = {}) => render(
 
 
 
+const categoriseAgain = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
+  // In act: the run the choice starts answers before the test looks again.
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Categorise again' })) })
+}
+
 describe('Upload', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -82,16 +88,16 @@ describe('Upload', () => {
     mockApi.upload.mockResolvedValue(uploaded('s1'))
   })
 
-  it("Sort again runs through the job flow and shows that run's result", async () => {
+  it("Categorise again runs through the job flow and shows that run's result", async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, rag_direct_annotated: 1, llm_annotated: 2,
       llm_failed: 0, low_confidence: 0, already_annotated: 2, ai_active: true, llm_error: null,
     })
     renderUpload()
-    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
+    await categoriseAgain()
     await waitFor(() => expect(jobCtx.startAnnotation).toHaveBeenCalledWith({ statement_id: 's1' }))
-    expect(await screen.findByText('Sorted: 8')).toBeInTheDocument()
+    expect(await screen.findByText('Categorised: 8')).toBeInTheDocument()
     expect(screen.queryByText(/Figured out by AI|Matched by rules|Matched from history/)).not.toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalledWith('/annotations/auto-annotate', expect.anything())
   })
@@ -103,22 +109,25 @@ describe('Upload', () => {
       llm_failed: 0, low_confidence: 0, already_annotated: 2, ai_active: true, llm_error: null,
     })
     renderUpload({ devMode: true })
-    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
+    await categoriseAgain()
     expect(await screen.findByText('Figured out by AI: 2')).toBeInTheDocument()
     expect(screen.getByText('Matched by rules: 5')).toBeInTheDocument()
   })
 
-  it('counts a statement as sorted by what Check is not waiting on', async () => {
+  it('counts as waiting what Check is waiting on', async () => {
     ledger.statements = [{ ...stmt, sorted_count: 6 }]
     renderUpload()
-    expect(await screen.findByText(/Partial · 6\/10/)).toBeInTheDocument()
+    expect(await screen.findByText('4 waiting in Check')).toBeInTheDocument()
   })
 
-  it('every Sort again waits while another run is tracked', async () => {
+  it('every Categorise again waits while another run is tracked', async () => {
     ledger.statements = [stmt]
     jobCtx.job = { status: 'running', kind: 'reembed' }
     renderUpload()
-    expect(await screen.findByRole('button', { name: /sort again/i })).toBeDisabled()
+    await categoriseAgain()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Categorise again' })).toHaveAttribute('aria-disabled', 'true')
+    expect(jobCtx.startAnnotation).not.toHaveBeenCalled()
   })
 
   it('shows the provider error in the results panel', async () => {
@@ -128,7 +137,7 @@ describe('Upload', () => {
       ai_active: true, llm_error: 'provider refused the request (HTTP 404)',
     })
     renderUpload()
-    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
+    await categoriseAgain()
     expect(await screen.findByText(/Your AI model stopped answering, so this run stopped using it/))
       .toBeInTheDocument()
     // The provider's own words are for Test connection, not for this panel.
@@ -137,28 +146,28 @@ describe('Upload', () => {
 
   // The page lives under a HashRouter, so a plain href="/settings" opens the
   // dashboard; the links must go through the router and name the tab.
-  it('links to the Model view of Settings through the router', async () => {
+  it('links to the Categorising view of Settings through the router', async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, llm_annotated: 0, llm_failed: 3,
       ai_active: true, llm_error: 'provider refused the request (HTTP 404)',
     })
     renderUpload()
-    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
-    const link = await screen.findByRole('link', { name: /Settings › Model/ })
-    expect(link.getAttribute('href')).toBe('#/settings/model')
+    await categoriseAgain()
+    const link = await screen.findByRole('link', { name: /Settings › Categorising/ })
+    expect(link.getAttribute('href')).toBe('#/settings/categorising')
   })
 
-  it('links to the Model view when AI is off', async () => {
+  it('links to the Categorising view when AI is off', async () => {
     ledger.statements = [stmt]
     jobCtx.startAnnotation.mockResolvedValue({
       total_processed: 8, rule_matched: 5, llm_annotated: 0, llm_failed: 3,
       ai_active: false, llm_error: null,
     })
     renderUpload()
-    fireEvent.click(await screen.findByRole('button', { name: /sort again/i }))
-    const link = await screen.findByRole('link', { name: /Settings › Model/ })
-    expect(link.getAttribute('href')).toBe('#/settings/model')
+    await categoriseAgain()
+    const link = await screen.findByRole('link', { name: /Settings › Categorising/ })
+    expect(link.getAttribute('href')).toBe('#/settings/categorising')
   })
 
   it('shows no sample-data notice on a ledger without it', async () => {
@@ -200,22 +209,134 @@ describe('Upload', () => {
     await waitFor(() => expect(demoCtx.refresh).toHaveBeenCalledTimes(1))
   })
 
-  it('the statements list says what to look at in words, with the quiet states quiet', async () => {
+  it('says what to look at in words, with only the trouble in the warning tone', async () => {
     ledger.statements = [
       { ...stmt, id: 's1', balance_check: { checked: 7, consistent: 7, balanced: true }, txn_count: 10, sorted_count: 10 },
       { ...stmt, id: 's2', account_label: 'HDFC credit card', balance_check: { checked: 7, consistent: 5, balanced: false }, txn_count: 10, sorted_count: 4 },
     ]
     renderUpload()
-    await screen.findByText('Kotak savings')
-    const rows = screen.getAllByRole('row').filter(row => within(row).queryByRole('button', { name: /^More for / }))
-    // The same words for a screen reader whatever the colour: balanced or not, and how much is sorted.
-    expect(within(rows[0]).getByText('Balanced:')).toBeInTheDocument()
-    expect(within(rows[0]).getByText('Full · 10/10')).toBeInTheDocument()
-    expect(within(rows[1]).getByText('Not balanced:')).toBeInTheDocument()
-    expect(within(rows[1]).getByText('Partial · 4/10')).toBeInTheDocument()
-    // A healthy statement is neutral; only the one that needs a look takes the warning tone.
-    expect(within(rows[0]).getByText('Full · 10/10').className).not.toMatch(/text-warning/)
-    expect(within(rows[1]).getByText('Partial · 4/10').className).toMatch(/text-warning/)
+    const items = within(await screen.findByRole('list', { name: 'Statements in July 2026' })).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('10 transactions, balance checked')
+    expect(within(items[0]).getByText('balance checked').className).not.toMatch(/text-warning/)
+    expect(within(items[0]).getByText('All categorised')).toBeInTheDocument()
+    expect(within(items[1]).getByText('balance does not add up')).toHaveClass('text-warning')
+    expect(items[1]).toHaveTextContent('2 of 7 balance steps do not follow')
+    expect(within(items[1]).getByText('6 waiting in Check')).toBeInTheDocument()
+  })
+
+  describe('the months', () => {
+    const september = { ...stmt, id: 's0', statement_month: '2026-09' }
+
+    it('lists them newest first and offers to add the one between two that has none', async () => {
+      ledger.statements = [stmt, september]
+      renderUpload()
+      const months = (await screen.findByRole('heading', { name: 'Months you have added' })).closest('section')
+      const rows = within(months).getAllByRole('listitem')
+      expect(rows).toHaveLength(3)
+      expect(rows[0]).toHaveTextContent('September')
+      expect(rows[1]).toHaveTextContent('August')
+      expect(rows[1]).toHaveTextContent('No statements for this month')
+      expect(within(rows[1]).getByRole('link', { name: 'Add a statement for August 2026' }).getAttribute('href')).toBe('#/add')
+      expect(rows[2]).toHaveTextContent('July')
+    })
+
+    it('shows the files of the month picked, the newest to begin with', async () => {
+      ledger.statements = [stmt, september]
+      renderUpload()
+      expect(await screen.findByRole('list', { name: 'Statements in September 2026' })).toBeInTheDocument()
+      const july = screen.getByRole('button', { name: /^July/ })
+      expect(july).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(july)
+      expect(july).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('list', { name: 'Statements in July 2026' })).toBeInTheDocument()
+    })
+
+    it('counts the transactions of each month as the server does', async () => {
+      ledger.statements = [stmt]
+      mockApi.get.mockImplementation(path => Promise.resolve(
+        path === '/transactions/month-counts' ? { counts: { '2026-07': 7 } }
+          : path === '/accounts/books' ? ledger.books : path === '/accounts' ? ledger.accounts : ledger.statements,
+      ))
+      renderUpload()
+      await waitFor(() => expect(screen.getAllByText('7 transactions')).toHaveLength(2))
+      expect(mockApi.get.mock.calls.filter(([path]) => path.startsWith('/transactions/'))).toEqual([['/transactions/month-counts']])
+    })
+
+    it('links to the transactions of the month, and of one account from its file', async () => {
+      ledger.statements = [stmt]
+      renderUpload()
+      const see = await screen.findByRole('link', { name: 'See transactions' })
+      expect(see.getAttribute('href')).toBe('#/transactions?month=2026-07')
+      fireEvent.click(screen.getByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'See transactions' }))
+      expect(window.location.hash).toBe('#/transactions?month=2026-07&account=a1')
+      window.location.hash = ''
+    })
+
+    it('gives a statement without dates a row of its own, and no month to be missing', async () => {
+      ledger.statements = [stmt, { ...stmt, id: 's9', account_label: 'Old export', statement_month: '' }]
+      renderUpload()
+      const months = (await screen.findByRole('heading', { name: 'Months you have added' })).closest('section')
+      expect(within(months).getAllByRole('listitem')).toHaveLength(2)
+      fireEvent.click(within(months).getByRole('button', { name: /^Date unknown/ }))
+      const files = screen.getByRole('list', { name: 'Statements with no date' })
+      expect(files).toHaveTextContent('Old export')
+      expect(files).toHaveTextContent('Date unknown')
+      // There is no month to link to: the file's own menu still reaches its transactions.
+      expect(screen.queryByRole('link', { name: 'See transactions' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'More for Old export - Date unknown' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'See transactions' }))
+      expect(window.location.hash).toBe('#/transactions?month=all&account=a1')
+      window.location.hash = ''
+    })
+
+    it('says up to which day a statement goes when it stops before its month does', async () => {
+      ledger.statements = [
+        { ...stmt, id: 's1', statement_month: '2026-11', period_start: '2026-11-01', period_end: '2026-11-15' },
+        { ...stmt, id: 's2', account_label: 'HDFC', statement_month: '2026-11', period_start: '2026-11-02', period_end: '2026-11-30' },
+      ]
+      renderUpload()
+      const items = within(await screen.findByRole('list', { name: 'Statements in November 2026' })).getAllByRole('listitem')
+      expect(items[0]).toHaveTextContent('Nov 2026, up to 15 November')
+      expect(items[1]).not.toHaveTextContent('up to')
+    })
+
+    it('moves focus to the next file when one is deleted', async () => {
+      const other = { ...stmt, id: 's2', account_label: 'HDFC' }
+      ledger.statements = [stmt, other]
+      mockApi.delete.mockImplementation(() => { ledger.statements = [other]; return Promise.resolve({}) })
+      renderUpload()
+      fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'More for HDFC - Jul 2026' })).toHaveFocus())
+    })
+
+    it('keeps what was already there under Details, with when the file was added', async () => {
+      ledger.statements = [{ ...stmt, rows_in_file: 13, rows_added: 10 }]
+      renderUpload()
+      const details = await screen.findByRole('button', { name: 'Details' })
+      expect(screen.queryByText(/already there|^Added /)).not.toBeInTheDocument()
+      fireEvent.click(details)
+      expect(details).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText(/^Added /)).toBeInTheDocument()
+      expect(await screen.findByText('3 transactions in the file were already there')).toBeInTheDocument()
+    })
+
+    it('lists the moves between your own accounts of the month shown', async () => {
+      ledger.statements = [stmt]
+      ledger.books = {
+        months: ['2026-07'], accounts: [],
+        transfers: [
+          { transaction_id: 't1', txn_date: '2026-07-04', amount: 500, from_label: 'Kotak savings', to_label: 'HDFC' },
+          { transaction_id: 't0', txn_date: '2026-06-04', amount: 900, from_label: 'HDFC', to_label: 'Kotak savings' },
+        ],
+      }
+      renderUpload()
+      const moved = (await screen.findByRole('heading', { name: 'Moved between your accounts' })).parentElement
+      expect(within(moved).getAllByRole('listitem')).toHaveLength(1)
+      expect(moved).toHaveTextContent('from Kotak savings to HDFC on 4 Jul, not counted')
+    })
   })
 
   describe('naming an account from the menu', () => {
@@ -294,22 +415,13 @@ describe('Upload', () => {
       statement_count: 1, first_date: '2026-07-01', last_date: '2026-07-31', balance: null, balance_as_of: null,
     }
 
-    // The books of a ledger with these accounts: the account column carries the label and the
-    // latest balance with its date; the cells are tested with the grid itself.
-    const booksOf = (...list) => ({ months: ['2026-07'], accounts: list.map(a => ({ ...a, cells: {} })), transfers: [] })
-
-    it('shows each account in the books with its latest balance and date', async () => {
+    it('says the latest balance of an account in the month it is from', async () => {
       ledger.statements = [stmt]
       ledger.accounts = [kotak, hdfc]
-      ledger.books = booksOf(kotak, hdfc)
       renderUpload()
-      const grid = (await screen.findByText('Your books')).closest('section')
-      expect(within(grid).getByText('Kotak savings')).toBeInTheDocument()
-      expect(within(grid).getByText('₹1,23,456')).toBeInTheDocument()
-      expect(within(grid).getByText(/as of 31 Jul 2026/)).toBeInTheDocument()
-      // An account with no balance on record shows none.
-      expect(within(grid).getByText('HDFC ··5678')).toBeInTheDocument()
-      expect(within(grid).getAllByText(/as of/)).toHaveLength(1)
+      const files = await screen.findByRole('list', { name: 'Statements in July 2026' })
+      fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+      await waitFor(() => expect(files).toHaveTextContent('Balance ₹1,23,456.00 on 31 Jul 2026'))
     })
 
     it('hides the balance in privacy mode', async () => {
@@ -317,46 +429,14 @@ describe('Upload', () => {
       try {
         ledger.statements = [stmt]
         ledger.accounts = [kotak]
-        ledger.books = booksOf(kotak)
         renderUpload()
-        const grid = (await screen.findByText('Your books')).closest('section')
-        // The figure is masked in place and read out as hidden.
-        expect(grid.querySelector('[data-privacy-mask]')).toHaveTextContent('₹1,23,456')
-        expect(within(grid).getByText('Amount hidden')).toBeInTheDocument()
+        const files = await screen.findByRole('list', { name: 'Statements in July 2026' })
+        fireEvent.click(within(files).getByRole('button', { name: 'Details' }))
+        await waitFor(() => expect(files.querySelector('[data-privacy-mask]')).toHaveTextContent('₹1,23,456'))
+        expect(within(files).getByText('Amount hidden')).toBeInTheDocument()
       } finally {
         privacy.hidden = false
       }
-    })
-
-    it('narrows the statements below to those of the cell picked, and Show all brings the rest back', async () => {
-      const other = { ...stmt, id: 's2', statement_month: '2026-06', account_label: 'Kotak savings' }
-      ledger.statements = [stmt, other]
-      ledger.accounts = [kotak, hdfc]
-      ledger.books = {
-        months: ['2026-06', '2026-07'],
-        accounts: [{
-          ...kotak,
-          cells: {
-            '2026-06': { gap: false, payments: 3, statement_ids: ['s2'], covered: [['2026-06-01', '2026-06-30']], full: true, balance_check: { checked: 0, consistent: 0 } },
-            '2026-07': { gap: false, payments: 5, statement_ids: ['s1'], covered: [['2026-07-01', '2026-07-31']], full: true, balance_check: { checked: 0, consistent: 0 } },
-          },
-        }],
-        transfers: [],
-      }
-      renderUpload()
-      const table = (await screen.findByRole('heading', { name: 'Your statements' })).closest('section')
-      await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3))
-      fireEvent.click(screen.getByRole('button', { name: 'Statements in Kotak savings, June 2026' }))
-      expect(within(table).getAllByRole('row')).toHaveLength(2)
-      expect(within(table).getByText(/Showing the statements in Kotak savings, June 2026/)).toBeInTheDocument()
-      fireEvent.click(within(table).getByRole('button', { name: 'Show all' }))
-      expect(within(table).getAllByRole('row')).toHaveLength(3)
-    })
-
-    it('shows no books before there is an account', async () => {
-      renderUpload()
-      await screen.findByText(/No statements yet/)
-      expect(screen.queryByText('Your books')).not.toBeInTheDocument()
     })
 
     it('offers Move to account only when there is another account or something to split out', async () => {
@@ -374,7 +454,7 @@ describe('Upload', () => {
       renderUpload()
       fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
       expect(screen.getAllByRole('menuitem').map(i => i.textContent))
-        .toEqual(['Name this account', 'Move to account…', 'Start over', 'Delete'])
+        .toEqual(['See transactions', 'Categorise again', 'Name this account', 'Move to account…', 'Start over', 'Delete'])
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
 
       const dialog = screen.getByRole('dialog', { name: 'Move to account' })
@@ -474,15 +554,13 @@ describe('Upload', () => {
 
   describe('overlapping statements', () => {
 
-    it('lists a statement by the days it covers when that is not one calendar month', async () => {
+    it('names a statement by the days it covers, in every month it covers', async () => {
       ledger.statements = [
         { ...stmt, id: 's1', statement_month: '2026-10', period_start: '2026-10-05', period_end: '2026-11-15', printed_start: '2026-10-05', printed_end: '2026-11-15' },
-        { ...stmt, id: 's2', statement_month: '2026-09', period_start: '2026-09-02', period_end: '2026-09-28', printed_start: '2026-09-01', printed_end: '2026-09-30' },
       ]
       renderUpload()
-      const rows = await screen.findAllByRole('row')
-      expect(within(rows[1]).getByText('5 Oct to 15 Nov')).toBeInTheDocument()
-      expect(within(rows[2]).getByText('Sep 2026')).toBeInTheDocument()
+      expect(await screen.findByRole('list', { name: 'Statements in November 2026' })).toHaveTextContent('5 Oct to 15 Nov')
+      expect(screen.getByRole('button', { name: /^October/ })).toHaveTextContent('1 statement')
     })
 
     it('shows when a statement was added in local time, though the ledger stores UTC', async () => {
@@ -490,7 +568,8 @@ describe('Upload', () => {
       renderUpload()
       const local = new Date(Date.UTC(2026, 6, 1, 10, 0, 0))
       const pad = n => String(n).padStart(2, '0')
-      expect(await screen.findByText(`01 Jul 2026 ${pad(local.getHours())}:${pad(local.getMinutes())}`)).toBeInTheDocument()
+      fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+      expect(await screen.findByText(`Added 01 Jul 2026 ${pad(local.getHours())}:${pad(local.getMinutes())}`)).toBeInTheDocument()
     })
 
     it('says in the delete confirmation that payments another statement skipped go for good, only when it applies', async () => {
@@ -499,7 +578,7 @@ describe('Upload', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
       expect(screen.getByRole('dialog')).toHaveTextContent(
-        '3 of its payments are also in another statement, which did not add them again, so deleting this removes them from your ledger.',
+        '3 of its transactions are also in another statement, which did not add them again, so deleting this removes them for good.',
       )
     })
 
@@ -509,7 +588,7 @@ describe('Upload', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
       expect(screen.getByRole('dialog')).toHaveTextContent(
-        '1 of its payments is also in another statement, which did not add it again, so deleting this removes it from your ledger.',
+        '1 of its transactions is also in another statement, which did not add it again, so deleting this removes it for good.',
       )
     })
 
@@ -529,7 +608,7 @@ describe('Upload', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
-      await waitFor(() => expect(toast).toHaveBeenCalledWith('Moved Jul 2026 to HDFC ··5678. 4 payments already there, so left out.', 'info'))
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('Moved Jul 2026 to HDFC ··5678. 4 transactions already there, so left out.', 'info'))
     })
 
     it('says the work kept on the payments left out, when there was some', async () => {
@@ -541,7 +620,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 2 payments already there, so left out; your categories and notes on them were kept.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 2 transactions already there, so left out; your categories and notes on them were kept.', 'info',
       ))
     })
 
@@ -554,7 +633,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out; your categories and notes on 1 of them were kept.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 3 transactions already there, so left out; your categories and notes on 1 of them were kept.', 'info',
       ))
     })
 
@@ -567,7 +646,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        "Moved Jul 2026 to HDFC ··5678. 3 payments already there, so left out. 1 payment had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
+        "Moved Jul 2026 to HDFC ··5678. 3 transactions already there, so left out. 1 transaction had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
       ))
     })
 
@@ -580,7 +659,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        "Jul 2026 was not moved: all 8 payments in it were already in HDFC ··5678, so it was removed. 2 payments had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
+        "Jul 2026 was not moved: all 8 transactions in it were already in HDFC ··5678, so it was removed. 2 transactions had a different category, note or transfer pair in this account, and the account's own was kept.", 'info',
       ))
     })
 
@@ -596,7 +675,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 5 payments in its dates stay in Kotak savings, where they were already.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 5 transactions in its dates stay in Kotak savings, where they were already.', 'info',
       ))
     })
 
@@ -612,7 +691,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Moved Jul 2026 to HDFC ··5678. 1 payment in its dates stays in Kotak savings, where it was already.', 'info',
+        'Moved Jul 2026 to HDFC ··5678. 1 transaction in its dates stays in Kotak savings, where it was already.', 'info',
       ))
     })
 
@@ -625,7 +704,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Jul 2026 was not moved: the one payment in it was already in HDFC ··5678, so it was removed; your categories and notes on it were kept.', 'info',
+        'Jul 2026 was not moved: the one transaction in it was already in HDFC ··5678, so it was removed; your categories and notes on it were kept.', 'info',
       ))
     })
 
@@ -638,7 +717,7 @@ describe('Upload', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to account…' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'HDFC ··5678' }))
       await waitFor(() => expect(toast).toHaveBeenCalledWith(
-        'Jul 2026 was not moved: all 8 payments in it were already in HDFC ··5678, so it was removed.', 'info',
+        'Jul 2026 was not moved: all 8 transactions in it were already in HDFC ··5678, so it was removed.', 'info',
       ))
     })
   })
@@ -655,16 +734,14 @@ describe('Upload', () => {
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/statements/s1/data'))
   })
 
-  it('keeps only Sort again on the row, with naming, start over and delete in a menu, and no memory controls', async () => {
+  it('keeps a file\'s actions in one menu, with no memory controls', async () => {
     ledger.statements = [stmt]
     renderUpload()
     await screen.findByText('Kotak savings')
-    expect(screen.getByRole('button', { name: /sort again/i })).toBeInTheDocument()
     expect(screen.queryByText(/memory|build|rebuild/i)).not.toBeInTheDocument()
-    expect(screen.getAllByRole('columnheader').map(h => h.textContent.trim()))
-      .toEqual(['Account', 'Period', 'Balanced', 'Sorted', 'Added', 'Actions'])
     fireEvent.click(screen.getByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
-    expect(screen.getAllByRole('menuitem').map(i => i.textContent)).toEqual(['Name this account', 'Start over', 'Delete'])
+    expect(screen.getAllByRole('menuitem').map(i => i.textContent))
+      .toEqual(['See transactions', 'Categorise again', 'Name this account', 'Start over', 'Delete'])
   })
 
   describe('before the first upload', () => {
