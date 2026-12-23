@@ -21,7 +21,7 @@ function PreviewSummary({ preview }) {
   }
   const parts = [
     preview.relabel && `${preview.relabel} would change category`,
-    preview.unlabeled && `${preview.unlabeled} not categorised yet`,
+    preview.unlabeled && `${preview.unlabeled} with no category`,
     preview.unchanged && `${preview.unchanged} already match`,
     preview.protected && `${preview.protected} you categorised yourself (kept)`,
   ].filter(Boolean)
@@ -36,7 +36,7 @@ function PreviewSummary({ preview }) {
             <span className="num w-20 shrink-0 text-muted">{dayjs(t.txn_date).format('DD MMM YY')}</span>
             <span className="min-w-0 flex-1 truncate text-ink">{t.raw_description}</span>
             <span className="max-w-[45%] shrink-0 truncate text-muted">
-              {t.category ? `${t.category}${t.subcategory ? ` › ${t.subcategory}` : ''}` : 'not categorised'}
+              {t.category ? `${t.category}${t.subcategory ? ` › ${t.subcategory}` : ''}` : 'no category'}
             </span>
             <span className="num w-24 shrink-0 text-right">
               <Amount value={t.amount} debitCredit={t.debit_credit} />

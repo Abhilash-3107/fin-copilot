@@ -444,14 +444,14 @@ export default function AddStatements() {
             {modelError && (
               <p className="text-warning">
                 Your AI model stopped answering, so what it had not reached was left for you. Check it in{' '}
-                <Link to="/settings/model" className={LINK}>Settings › Categorising</Link>, then use Categorise again on Statements.
+                <Link to="/settings/categorising" className={LINK}>Settings › Categorising</Link>, then use Categorise again on Statements.
               </p>
             )}
             {noModel && (
               <p className="text-muted">
                 No model is connected, so only your rules and remembered payees were used.{' '}
                 {needYou === 1 ? '1 transaction is' : `${needYou} transactions are`} left for you to categorise. You can connect one in{' '}
-                <Link to="/settings/model" className={LINK}>Settings › Categorising</Link>.
+                <Link to="/settings/categorising" className={LINK}>Settings › Categorising</Link>.
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">

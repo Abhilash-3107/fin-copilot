@@ -548,17 +548,17 @@ describe('AnnotationPanel payment waiting on a pair', () => {
   const settled = () => waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
   const ANN = { id: 'a1', category: 'Investments', subcategory: 'Mutual Funds', source: 'llm', confidence: 0.97, tags: [] }
 
-  it('says it is not categorised and what the guess was', async () => {
+  it('says it has no category and what the guess was', async () => {
     renderPanel({ txn: { ...TXN, waiting_on_pair: true }, annotation: ANN })
     await settled()
-    expect(screen.getByText(/Not categorised - maybe a move between your accounts\./)).toBeInTheDocument()
+    expect(screen.getByText(/No category - maybe a move between your accounts\./)).toBeInTheDocument()
     expect(screen.getByText(/The guess was Investments › Mutual Funds\./)).toBeInTheDocument()
   })
 
-  it('shows it as not categorised, with no source or confidence of the guess', async () => {
+  it('shows it with no category, with no source or confidence of the guess', async () => {
     renderPanel({ txn: { ...TXN, waiting_on_pair: true }, annotation: ANN })
     await settled()
-    expect(screen.getByText('not categorised')).toBeInTheDocument()
+    expect(screen.getByText('no category')).toBeInTheDocument()
     expect(screen.queryByText('llm')).not.toBeInTheDocument()
     expect(screen.queryByText('97%')).not.toBeInTheDocument()
   })
@@ -566,7 +566,7 @@ describe('AnnotationPanel payment waiting on a pair', () => {
   it('says nothing on a payment that is not waiting', async () => {
     renderPanel({ txn: { ...TXN, waiting_on_pair: false }, annotation: ANN })
     await settled()
-    expect(screen.queryByText(/Not categorised/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No category/)).not.toBeInTheDocument()
   })
 })
 

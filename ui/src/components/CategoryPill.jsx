@@ -5,7 +5,7 @@ import CategoryIcon from './CategoryIcon.jsx'
 // holding back (waiting_on_pair: it could be a move between your own accounts, so the
 // money figures count it as not categorised) says so in plain words, with the old guess
 // as small text, so a row never claims a category the figures do not use.
-export const WAITING_WORDS = 'Not categorised - maybe a move between your accounts'
+export const WAITING_WORDS = 'No category - maybe a move between your accounts'
 
 export function categoryText(ann) {
   return ann.subcategory ? `${ann.category} › ${ann.subcategory}` : ann.category
@@ -26,7 +26,7 @@ export default function CategoryPill({ txn, ann }) {
     <span data-guess={guess || undefined} className={`inline-flex min-w-0 items-start gap-2 text-sm ${tone}`}>
       <CategoryIcon category={category ?? 'Uncategorized'} size={16} className="mt-0.5" />
       <span className="min-w-0">
-        {category ?? 'Not categorised'}
+        {category ?? 'No category'}
         {guess && <span aria-hidden="true">?</span>}
       </span>
       {guess && <span className="sr-only">, best guess</span>}

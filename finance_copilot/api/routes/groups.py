@@ -163,7 +163,7 @@ def patch_member(
     if not get_group(conn, group_id):
         raise HTTPException(status_code=404, detail="Group not found")
     if body.txn_type is not None:
-        refuse_closed_payments(conn, [transaction_id], action="change this payment's type")
+        refuse_closed_payments(conn, [transaction_id], action="change this transaction's type")
     update_member(conn, group_id, transaction_id, body.people, body.labels, body.txn_type, body.role)
     conn.commit()
     return {"group_id": group_id, "transaction_id": transaction_id, "people": body.people, "labels": body.labels, "txn_type": body.txn_type, "role": body.role}

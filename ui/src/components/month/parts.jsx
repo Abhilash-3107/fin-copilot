@@ -10,7 +10,7 @@ export function KeptFigure({ value, closed }) {
     : figure
 }
 
-const NOT_SORTED = 'Not sorted yet'
+const NOT_SORTED = 'No category'
 export const categoryLabel = name => (name === 'Uncategorized' ? NOT_SORTED : name)
 
 function ordinal(n) {

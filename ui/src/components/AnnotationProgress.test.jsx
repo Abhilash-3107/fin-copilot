@@ -30,7 +30,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'reembed', status: 'running', processed: 544, total: 668 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings/model')
+    expect(screen.getByRole('link', { name: /updating matching/i })).toHaveAttribute('href', '/settings/categorising')
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
 
@@ -40,7 +40,7 @@ describe('AnnotationProgress', () => {
         <AnnotationProgress job={{ kind: 'model_download', status: 'running', processed: 1288490189, total: 2899102925 }} />
       </MemoryRouter>
     )
-    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings/model')
+    expect(screen.getByRole('link', { name: /downloading the ai model/i })).toHaveAttribute('href', '/settings/categorising')
     expect(screen.getByText('1.2 GB of 2.7 GB')).toBeInTheDocument()
     expect(screen.queryByText(/sorting/i)).not.toBeInTheDocument()
   })
