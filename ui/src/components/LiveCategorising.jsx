@@ -68,7 +68,7 @@ export default function LiveCategorising({ statementIds, progress, onCounts }) {
               <Amount value={row.amount} debitCredit={row.debit_credit === 'credit' ? 'credit' : undefined} className="text-muted max-sm:hidden" />
               <span className={cx('flex w-40 min-w-0 shrink-0 items-center gap-2 font-medium max-nav:w-32', row.guess ? 'text-accent' : 'text-ink')}>
                 <CategoryIcon category={row.category} size={18} />
-                <span className="truncate">{row.category}{row.guess ? '?' : ''}</span>
+                <span className="min-w-0 break-words leading-tight max-nav:text-sm">{row.category}{row.guess ? '?' : ''}</span>
               </span>
             </li>
           ))}
