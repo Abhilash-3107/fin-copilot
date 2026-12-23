@@ -13,11 +13,9 @@ const HATCH = 'repeating-linear-gradient(135deg, var(--accent) 0 2px, transparen
 // Under the year page's chart, whose title says which months have no statement: there is no
 // average there, so nothing is left out of one.
 function YearNote({ months, columns }) {
-  const below = months.filter(m => m.status !== 'missing' && m.money_out < 0)
   return (
     <p className="mt-3 text-sm text-muted">
       {columns && months.some(m => m.status === 'partial') && 'A striped month is not a whole one. '}
-      {below.length > 0 && `More came back than was spent in ${joinWords(below.map(m => monthWords(m.month)))}. `}
       {columns && <span className="print:hidden">Choose a month to see it on Money Map.</span>}
     </p>
   )

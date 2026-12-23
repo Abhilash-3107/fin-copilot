@@ -42,7 +42,7 @@ from finance_copilot.db.queries.insights import (
     summarize_days,
     top_merchants,
 )
-from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL, month_bounds
+from finance_copilot.db.queries.months import month_bounds
 from finance_copilot.db.queries.payee import with_payee
 from finance_copilot.db.queries.transactions import payment_months
 
@@ -139,11 +139,11 @@ def _wanted(conn: sqlite3.Connection) -> list[tuple[str, str, str, str, set[str]
 
 def _transactions(conn: sqlite3.Connection, year: dict) -> dict[str, dict]:
     """Every transaction of the year by id, oldest first, as evidence reads one."""
-    # guess_condition is the queue's, so it leaves out closed months, where nothing can be
-    # answered. A close checks nothing, so evidence asks it as if no month were closed
-    # (`guess`) and keeps its own answer beside that (`checkable`).
-    can_check, guess_params = guess_condition(get_confidence_threshold(conn))
-    is_guess = can_check.replace(OUTSIDE_CLOSED_MONTHS_SQL, "1")
+    # A close checks nothing, so `guess` takes in closed months. `checkable` is the queue's
+    # own answer, which leaves them out: nothing there can be answered.
+    threshold = get_confidence_threshold(conn)
+    is_guess, guess_params = guess_condition(threshold, closed_months=True)
+    can_check, check_params = guess_condition(threshold)
     return {r["id"]: dict(r) for r in conn.execute(
         f"""
         SELECT t.id, date(t.txn_date) AS date, t.amount, t.debit_credit, t.raw_description,
@@ -157,7 +157,7 @@ def _transactions(conn: sqlite3.Connection, year: dict) -> dict[str, dict]:
         WHERE date(t.txn_date) BETWEEN ? AND ?
         ORDER BY t.txn_date, t.rowid
         """,
-        (*guess_params, *guess_params, year["start"], year["end"]),
+        (*guess_params, *check_params, year["start"], year["end"]),
     )}
 
 
