@@ -70,7 +70,7 @@ export default function CategorySettings() {
       const { moved } = await api.post(`/categories/subcategories/${sourceId}/merge`, { target_id: targetId })
       setMerging(null)
       await load()
-      toast(`Merged - ${count(moved, 'payment')} moved`, 'info')
+      toast(`Merged - ${count(moved, 'transaction')} moved`, 'info')
     } catch (e) {
       toast(couldnt('merge', e), 'error')
     }
@@ -84,9 +84,9 @@ export default function CategorySettings() {
       <div>
         <h2 className="mb-1 text-base font-medium text-ink">Categories</h2>
         <p className="max-w-xl text-sm text-muted">
-          Refine the subcategories your payments are sorted into. Rename one and
-          the change follows every payment already using it; merge two to fold their
-          payments together.
+          Refine the subcategories of your categories. Rename one and
+          the change follows every transaction already using it; merge two to fold their
+          transactions together.
         </p>
       </div>
 

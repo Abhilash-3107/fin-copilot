@@ -136,8 +136,8 @@ STALE_JOB_MINUTES = 10
 # A sort the app was closed in the middle of is put back in line once; the
 # second interruption ends it (migration 040 counts the starts).
 MAX_SORT_ATTEMPTS = 2
-CHANGED_ELSEWHERE = "That payment's category changed elsewhere. Reload and try again."
-GAVE_UP_SORTING = "Stopped: the app closed twice while sorting this statement. Use Sort again."
+CHANGED_ELSEWHERE = "That transaction's category changed elsewhere. Reload and try again."
+GAVE_UP_SORTING = "Stopped: the app closed twice while categorising this statement. Use Categorise again."
 
 
 def _reap_stale_jobs(conn: sqlite3.Connection) -> int:
@@ -168,7 +168,7 @@ def _reap_stale_jobs(conn: sqlite3.Connection) -> int:
         return 0
     cur = conn.execute(
         "UPDATE annotation_jobs SET status='failed', "
-        f"error='Stopped: sorting did not finish. Use Sort again.', updated_at=datetime('now') {stale_where}",
+        f"error='Stopped: categorising did not finish. Use Categorise again.', updated_at=datetime('now') {stale_where}",
         live,
     )
     return cur.rowcount
@@ -445,7 +445,7 @@ def create_annotation(
         # edited via PATCH so its original_source/reasoning history survives.
         raise HTTPException(
             status_code=409,
-            detail="This payment was just sorted. Reopen it to change its category.",
+            detail="This transaction was just categorised. Reopen it to change its category.",
         )
     conn.commit()
     # Embed immediately so this annotation can serve as a RAG donor (best-effort)
@@ -571,7 +571,7 @@ def confirm_annotation(
         if existing is None:
             raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
         if existing["category"] != body.category:
-            raise HTTPException(status_code=409, detail=f"This payment is now sorted as {existing['category']}")
+            raise HTTPException(status_code=409, detail=f"This transaction is now categorised as {existing['category']}")
         taught = [existing["transaction_id"]]
         capture = UndoCapture(conn, taught)
         _apply_confirmation(conn, existing, capture)
@@ -845,7 +845,7 @@ def similar_candidates(
         "SELECT * FROM transactions WHERE id = ?", (ann["transaction_id"],)
     ).fetchone()
     if txn_row is None:
-        raise HTTPException(status_code=404, detail="Payment not found")
+        raise HTTPException(status_code=404, detail="Transaction not found")
     txn = dict(txn_row)
 
     candidate_ids: dict[str, float | None] = {}  # transaction_id → similarity
@@ -1095,7 +1095,7 @@ def skip_review_item(body: SkipRequest, conn: sqlite3.Connection = Depends(get_d
     payment with no annotation can be set aside too. Returns an undo_token."""
     capture = UndoCapture(conn, [body.transaction_id])
     if not snooze_transaction(conn, body.transaction_id):
-        raise HTTPException(status_code=404, detail=f"Payment {body.transaction_id} not found")
+        raise HTTPException(status_code=404, detail=f"Transaction {body.transaction_id} not found")
     conn.commit()
     return {"snoozed": True, "undo_token": capture.finish(conn)}
 

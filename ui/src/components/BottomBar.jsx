@@ -9,8 +9,8 @@ import { BAR, MORE, currentIn } from '../lib/navigation.js'
 // smaller, so all four still fit on one line at 320px.
 const ITEM = 'flex min-h-11 min-w-11 flex-auto items-center justify-center rounded-control px-1 text-center text-sm max-[22.5rem]:text-xs '
   + 'text-muted aria-[current]:bg-active aria-[current]:text-ink'
-const ROW = 'flex min-h-12 w-full shrink-0 items-center rounded-control px-3 text-left text-ink transition-colors duration-base '
-  + 'hover:bg-hover aria-[current]:bg-active'
+const ROW = 'flex min-h-12 w-full shrink-0 items-center rounded-control px-3 text-left text-muted transition-colors duration-base '
+  + 'hover:text-ink aria-[current]:bg-active aria-[current]:text-ink'
 
 // The menu of a narrow window: four places along the bottom, where a thumb reaches. The
 // last, More, is a sheet over the screen, so the screen keeps its filters and its place.

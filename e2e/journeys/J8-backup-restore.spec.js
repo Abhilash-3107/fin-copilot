@@ -4,7 +4,7 @@ import { derivedFigures, storedFacts } from '../lib/snapshot.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { figureNear, open, openSettingsView } from '../lib/ui.js'
 
-const openDataSettings = (page) => openSettingsView(page, 'Data')
+const openDataSettings = (page) => openSettingsView(page, 'Your data')
 
 /**
  * A ledger with a little of everything, built the way a user builds one: a real
@@ -80,7 +80,7 @@ test('a backup restores the ledger exactly after everything is deleted', async (
   await page.getByRole('button', { name: 'Replace and restore' }).click()
   expect((await restored).ok(), 'restore request succeeded').toBe(true)
   // The app reloads after a restore and says what it did once it is back.
-  await expect(page.getByText(/^Restored \d+ payments? from/)).toBeVisible()
+  await expect(page.getByText(/^Restored \d+ transactions? from/)).toBeVisible()
 
   expect(await storedFacts(app.api)).toEqual(original)
   expect(await derivedFigures(app.api)).toEqual(originalFigures)

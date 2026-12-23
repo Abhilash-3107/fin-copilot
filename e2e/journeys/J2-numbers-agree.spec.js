@@ -143,7 +143,7 @@ test.describe('J2 numbers agree', () => {
     await waitForRows(page)
     const listed = await visibleSpend(page)
     // The Transactions summary line states money out when the page has one.
-    const summary = page.getByText(/payments? · ₹[\d,]+ out/)
+    const summary = page.getByText(/transactions? · ₹[\d,]+ out/)
     const summaryOut = (await summary.count()) > 0 ? rupeeFigures(await summary.first().innerText())[0] : listed
 
     expect({ api: unexplained, month: row.amount, summaryOut }).toEqual({ api: listed, month: listed, summaryOut: listed })
@@ -289,7 +289,7 @@ test.describe('J2 numbers agree over a year on Money Map', () => {
     await payee.click()
     await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
-    await expect(page.getByText(/payments? · ₹[\d,]+ out/).first()).toContainText(listed.toLocaleString('en-IN'))
+    await expect(page.getByText(/transactions? · ₹[\d,]+ out/).first()).toContainText(listed.toLocaleString('en-IN'))
 
     await open(page, '/money-map?category=Nothing')
     await expect(page.getByRole('region', { name: 'An average month' })).toBeVisible()
@@ -336,7 +336,7 @@ test.describe('J2 numbers agree', () => {
 
   test('People says what each per-person figure counts and over what period', async ({ page }) => {
     await open(page, '/people')
-    await expect(page.getByRole('row').nth(1)).toBeVisible()
+    await expect(page.getByRole('list', { name: 'People' }).getByRole('listitem').first()).toBeVisible()
     await expect(page.getByRole('main')).toContainText(PERIOD_WORDS, { useInnerText: true })
   })
 
@@ -379,7 +379,7 @@ test.describe('J2 numbers agree', () => {
     for (const g of groups) {
       await open(page, `/people/groups?group=${g.id}`)
       const card = page.locator(`[data-group-id="${g.id}"]`)
-      await expect(card.getByRole('heading', { name: 'Settle up' }).or(card.getByText('No payments yet'))).toBeVisible()
+      await expect(card.getByRole('heading', { name: 'Settle up' }).or(card.getByText('No transactions yet'))).toBeVisible()
       for (const chip of await card.getByRole('listitem').filter({ hasText: /in this group/ }).all()) {
         const text = await chip.innerText()
         const name = text.split('\n')[0].trim()
@@ -388,13 +388,14 @@ test.describe('J2 numbers agree', () => {
     }
     for (const p of people) {
       await open(page, '/people')
-      const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: p.name }) })
-      const listed = signed(await row.getByText(/owes you|You owe/).first().innerText())
-      await row.getByRole('button', { name: `Open ${p.name}` }).click()
-      const dialog = page.getByRole('dialog', { name: p.name })
-      await expect(dialog.getByRole('listitem').first()).toBeVisible()
-      const viewed = signed(await dialog.locator('p').first().innerText())
-      const parts = sum((await dialog.locator('li').allInnerTexts()).map(signed))
+      const opener = page.getByRole('button', { name: `Open ${p.name}` })
+      const listed = signed(await opener.getByText(/owes you|you owe/i).innerText())
+      await opener.click()
+      // Beside the list on a wide window, over it on a narrow one.
+      const detail = page.getByRole(page.viewportSize().width >= 1024 ? 'region' : 'dialog', { name: p.name })
+      await expect(detail.getByRole('listitem').first()).toBeVisible()
+      const viewed = signed(await detail.locator('p').first().innerText())
+      const parts = sum((await detail.locator('li').allInnerTexts()).map(signed))
       expect({ listed, viewed, parts, cards: fromCards[p.name] }).toEqual({ listed: p.balance, viewed: p.balance, parts: p.balance, cards: p.balance })
     }
   })
@@ -422,16 +423,17 @@ test.describe('J2 renaming', () => {
 
     await open(page, '/transactions')
     await waitForRows(page)
-    // Two lines: the payee, then the note and the channel. The bank line is not on the row.
+    // Two lines: the payee, then the note. How it was paid and the bank line are not on the row.
     const row = page.getByRole('row', { name: /Amit Kumar/ }).first()
-    await expect(row).toContainText(/November rent\s*·\s*UPI/)
+    await expect(row).toContainText('November rent')
+    await expect(row).not.toContainText(/·\s*UPI/)
     await expect(row).not.toContainText('AMIT.LANDLORD@OKSBI')
 
     await row.click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await expect(page.getByText(/UPI\/AMIT\.LANDLORD@OKSBI\//)).toBeVisible()
     await page.getByRole('button', { name: 'Rename' }).click()
-    await expect(page.getByRole('radio', { name: 'Every payment to Amit Kumar' })).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'Every transaction with Amit Kumar' })).toBeChecked()
     await page.getByRole('textbox', { name: 'Name' }).fill('Rent')
     await page.getByRole('button', { name: 'Save name' }).click()
     await expect(page.getByRole('heading', { name: 'Rent' })).toBeVisible()
@@ -492,7 +494,7 @@ test.describe('J2 renaming', () => {
     expect(swiggy.length).toBeGreaterThan(2)
 
     await startRename(page, /Swiggy/)
-    await page.getByRole('radio', { name: 'Just this payment' }).check()
+    await page.getByRole('radio', { name: 'Just this transaction' }).check()
     await page.getByRole('textbox', { name: 'Name' }).fill('Office lunch')
     await page.getByRole('button', { name: 'Save name' }).click()
     await expect(page.getByRole('heading', { name: 'Office lunch' })).toBeVisible()
@@ -529,7 +531,7 @@ test.describe('J2 renaming', () => {
     const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Your noteZebra crossing party')
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
+    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party/ })).toHaveCount(1)
 
     // The line as printed, the key and the figures are as they were.
     const noted = await app.api.get(`/transactions/${swiggy.id}`)
@@ -586,7 +588,7 @@ for (const [title, side] of WHICH) {
         await row.item.getByRole('link').click()
         await expect(page).toHaveURL(/#\/transactions/)
         await waitForRows(page)
-        const summary = page.getByText(/payments? · ₹[\d,]+ out/)
+        const summary = page.getByText(/transactions? · ₹[\d,]+ out/)
         await expect(summary).toBeVisible()
         behind = rupeeFigures(await summary.first().innerText())[0]
       }
@@ -666,9 +668,13 @@ for (const [title, side] of WHICH) {
       expect((await app.api.get('/transactions/facets?month=2026-10')).categories, 'a filter offers only what it can return').not.toContain('Transfers')
       await open(page, '/transactions?month=2026-10&category=Uncategorized')
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
-      const waiting = page.getByRole('row').filter({ hasText: 'Not sorted - maybe a move between your accounts' })
+      const waiting = page.getByRole('row').filter({ hasText: 'Not categorised - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)
-      await expect(waiting.filter({ hasText: 'Guess was Transfers › Peer Transfer' })).toHaveCount(2)
+      // The guess that is held back is on the transaction's own panel, not on the row.
+      await waiting.first().click()
+      await expect(page.getByRole('dialog').getByText('The guess was Transfers › Peer Transfer.', { exact: false })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
 
       // That link cleared the account filter: look at the account this run is about from here on,
       // from a page whose address no longer names a slice (a reload would read the link again).

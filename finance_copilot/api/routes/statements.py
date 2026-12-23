@@ -89,16 +89,16 @@ def _read_upload(file: UploadFile) -> tuple[bytes, str]:
 def _held_body(held: OverlapNeedsConfirmation, conn: sqlite3.Connection) -> dict:
     n, total = held.unmatched, held.rows_in_overlap
     if total == 1:
-        first = "its one payment on those days matches nothing there"
+        first = "its one transaction on those days matches nothing there"
     elif n == total:
-        first = f"all {total} of its payments on those days match nothing there"
+        first = f"all {total} of its transactions on those days match nothing there"
     else:
-        first = f"{n} of its {total} payments on those days match nothing there"
+        first = f"{n} of its {total} transactions on those days match nothing there"
     return {
         "detail": (
             f"This file covers days {held.account_label} already has, and {first}. "
             "It may be a statement you already added, printed another way, "
-            "and adding it would count those payments twice. Add it only if it is not, "
+            "and adding it would count those transactions twice. Add it only if it is not, "
             "or say it is another account."
         ),
         "needs": ["overlap"],
@@ -141,7 +141,7 @@ def upload_statement(
     if has_demo_data(conn):
         raise HTTPException(
             status_code=409,
-            detail="Your ledger still has sample data. Remove it first (Settings > Data), "
+            detail="The sample data is still here. Remove it first (Settings > Your data), "
             "then add your statement so the two don't mix.",
         )
     contents, kind = _read_upload(file)
@@ -345,7 +345,7 @@ def _refuse_while_sorting(conn: sqlite3.Connection, statement_id: str, action: s
     if sorting:
         raise HTTPException(
             status_code=409,
-            detail=f"This statement is being sorted right now. {action} once sorting finishes.",
+            detail=f"This statement is being categorised right now. {action} once categorising finishes.",
         )
 
 

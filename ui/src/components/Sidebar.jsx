@@ -3,7 +3,8 @@ import ShellActions from './ShellActions.jsx'
 import { MENU, currentIn } from '../lib/navigation.js'
 
 const ROW = 'flex min-h-11 shrink-0 items-center rounded-control px-3 text-left transition-colors duration-base '
-  + 'text-muted hover:bg-hover aria-[current]:bg-active aria-[current]:text-ink'
+  // Hover only turns the words to ink: the fill belongs to the selected item.
+  + 'text-muted hover:text-ink aria-[current]:bg-active aria-[current]:text-ink'
 
 // The menu of a wide window: the name, the screens as text, and the app-wide actions at
 // its foot. A narrow window has BottomBar in its place (Layout chooses).

@@ -21,7 +21,7 @@ export default function TagInput({ tags = [], onChange, placeholder = 'type and 
       {tags.map(tag => (
         <span
           key={tag}
-          className="inline-flex h-6 items-center gap-0.5 rounded-full border border-border bg-raised pl-2 pr-0.5 text-xs font-medium text-ink"
+          className="inline-flex h-7 items-center gap-0.5 rounded-full border border-border bg-raised pl-2 pr-0.5 text-sm font-medium text-ink"
         >
           {tag}
           <button

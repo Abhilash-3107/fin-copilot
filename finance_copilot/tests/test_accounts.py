@@ -827,7 +827,7 @@ class TestAccountRoutes:
         conn.commit()
         r = client.patch(f"/api/statements/{k1.id}", json={"account_id": h1.account_id})
         assert r.status_code == 409
-        assert "being sorted" in r.json()["detail"]
+        assert "being categorised" in r.json()["detail"]
         assert conn.execute("SELECT account_id FROM statements WHERE id = ?", (k1.id,)).fetchone()[0] == k1.account_id
 
     def test_the_old_bank_name_edit_is_gone(self, api):

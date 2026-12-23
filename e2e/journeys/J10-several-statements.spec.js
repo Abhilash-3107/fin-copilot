@@ -1,7 +1,7 @@
 // J10 - Several statements in one month. Three files are dropped together: two accounts
 // at two different banks, and a second export of the first that overlaps it. They land in
 // their accounts, the overlap adds only what is new, the transfer between the two accounts
-// is paired and counted in no In or Out figure, the books show both accounts and the month,
+// is paired and counted in no In or Out figure, the month shows every file,
 // and the account filter shows each account's figures, which add up to All accounts.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
@@ -97,43 +97,36 @@ test.describe('J10 several statements in one month', () => {
     expect(parts.reduce((s, p) => s + p.verdict.kept, 0)).toBeCloseTo(everyone.verdict.kept, 2)
   })
 
-  test('the books show both accounts and the month, and list the move between them as not counted', async ({ page }) => {
+  test('the month shows every file with its account, and the move between them as not counted', async ({ page }) => {
     await open(page, '/statements')
-    await expect(page.getByRole('rowheader', { name: new RegExp(FIRST) })).toBeVisible()
-    await expect(page.getByRole('rowheader', { name: new RegExp(SECOND) })).toBeVisible()
-    const grid = page.getByRole('region', { name: 'Your books' })
-    await expect(grid.getByRole('columnheader')).toHaveText(['Account', 'Oct 2026'])
-    // One cell for each account, and the first account's cell holds its two statements.
-    const first = grid.getByRole('link', { name: new RegExp(`^${FIRST}, October 2026, `) })
-    const second = grid.getByRole('link', { name: new RegExp(`^${SECOND}, October 2026, `) })
-    await expect(first).toHaveCount(1)
-    await expect(second).toHaveCount(1)
-    await expect(first).toHaveAttribute('aria-label', /, 7 payments, /)
-    // The cell reads one word; its name words each statement's check on its own, never added up.
-    await expect(first).toHaveAttribute('aria-label', /, Oct 2026 statement: 5 of 5 balances check out; 14 to 31 Oct statement: 3 of 3 balances check out$/)
-    await expect(first).toContainText('Balanced')
-    await expect(first).not.toContainText(/\d+\/\d+/)
-    await expect(second).toHaveAttribute('aria-label', /, 5 payments, /)
-    await expect(grid.getByRole('img', { name: /no statement/ })).toHaveCount(0)
-    await expect(page.getByText(new RegExp(`Moved ₹12,000 from ${FIRST} to ${SECOND} on 14 Oct, not counted`))).toBeVisible()
+    const month = page.getByRole('region', { name: 'October 2026' })
+    const files = month.getByRole('list', { name: 'Statements in October 2026' }).getByRole('listitem')
+    await expect(files).toHaveCount(3)
+    await expect(files.filter({ hasText: FIRST })).toHaveCount(2)
+    await expect(files.filter({ hasText: SECOND })).toHaveCount(1)
+    // Each file words its own check, never added up.
+    await expect(files.filter({ hasText: '14 Oct to 31 Oct' })).toContainText('1 transaction, balance checked')
+    await expect(files.filter({ hasText: SECOND })).toContainText('5 transactions, balance checked')
+    await expect(page.getByText(new RegExp(`₹12,000 from ${FIRST} to ${SECOND} on 14 Oct, not counted`))).toBeVisible()
+    await expect(page.getByText('No statements for this month')).toHaveCount(0)
   })
 
   test('the account filter shows each account, and the lists add up to all of them', async ({ page, app }) => {
     await open(page, '/transactions')
     await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Account' }).locator('option')).toHaveText(['All accounts', FIRST, SECOND]))
     const chooseAccount = (label) => withFilters(page, (where) => where.getByRole('combobox', { name: 'Account' }).selectOption({ label }))
-    const summary = page.getByText(/^\d+ payments? · /).first()
+    const summary = page.getByText(/^\d+ transactions? · /).first()
 
     /** The one-line summary of the list as the page shows it: count, out, in. */
     const read = async () => {
       const text = await summary.innerText()
-      const [, count, out, inn] = text.match(/^(\d+) payments? · ₹([\d,.]+) out · ₹([\d,.]+) in/)
+      const [, count, out, inn] = text.match(/^(\d+) transactions? · ₹([\d,.]+) out · ₹([\d,.]+) in/)
       return { count: Number(count), out: Number(out.replaceAll(',', '')), in: Number(inn.replaceAll(',', '')) }
     }
     const seen = {}
     for (const [label, expectedCount] of [['All accounts', 12], [FIRST, 7], [SECOND, 5]]) {
       await chooseAccount(label)
-      await expect(summary).toContainText(`${expectedCount} payments`)
+      await expect(summary).toContainText(`${expectedCount} transactions`)
       seen[label] = await read()
     }
     expect(seen[FIRST].count + seen[SECOND].count).toBe(seen['All accounts'].count)

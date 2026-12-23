@@ -70,8 +70,8 @@ test.describe('J9 failure states', () => {
       if (/\/api\/transactions\?/.test(request.url())) lists.push(request.url())
     })
     await page.goto('/#/transactions')
-    await expect(alertWith(page, "Couldn't load your payments.")).toBeVisible()
-    await expect(page.getByText('No payments')).toHaveCount(0)
+    await expect(alertWith(page, "Couldn't load your transactions.")).toBeVisible()
+    await expect(page.getByText('No transactions')).toHaveCount(0)
     // One failed ask, not one before the accounts arrived and another after.
     expect(lists).toHaveLength(1)
 
@@ -101,7 +101,7 @@ test.describe('J9 failure states', () => {
   for (const [name, route, text, pattern, period] of [
     ['This month', '/#/month', "Couldn't load your month.", /\/api\/insights/, 'month='],
     ['Money Map', '/#/money-map', "Couldn't load your money map.", /\/api\/insights/, 'months=12'],
-    ['Transactions', '/#/transactions', "Couldn't load your payments.", /\/api\/transactions(\?|$)/, 'month='],
+    ['Transactions', '/#/transactions', "Couldn't load your transactions.", /\/api\/transactions(\?|$)/, 'month='],
   ]) {
     test(`${name} asks once, so a slow account list never replaces its error`, async ({ page, tolerate }) => {
       const asked = []
@@ -135,7 +135,7 @@ test.describe('J9 failure states', () => {
 
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByText('Neha Gupta')).toBeVisible()
+    await expect(page.getByText('Neha Gupta').first()).toBeVisible()
     await expect(failures(page)).toHaveCount(0)
   })
 
@@ -162,15 +162,14 @@ test.describe('J9 failure states', () => {
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
     await expect(failures(page)).toHaveCount(0)
-    // The statements list, not the books above it.
-    await expect(page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Balanced' }) })).toBeVisible()
+    await expect(page.getByRole('list', { name: /^Statements in / }).getByRole('listitem').first()).toBeVisible()
   })
 
   test('Settings says a tab could not load its rules, never "No rules yet", and recovers', async ({ page, tolerate, app }) => {
     // A rule of the user's own, so that the recovered list differs from the empty one.
     await app.api.post('/rules', { pattern: 'bookstore', category: 'Shopping', subcategory: 'General Retail' })
     const api = await breakApi(page, tolerate, /\/api\/rules(\?|$)/)
-    await openSettingsView(page, 'Rules')
+    await openSettingsView(page, 'Payees and rules')
     await expect(alertWith(page, "Couldn't load your rules.")).toBeVisible()
     await expect(page.getByText(/No rules yet/)).toHaveCount(0)
 
@@ -181,14 +180,15 @@ test.describe('J9 failure states', () => {
   })
 
   test('Settings does not show default values when the settings could not load', async ({ page, tolerate }) => {
+    const developer = page.getByRole('switch', { name: 'Developer mode' })
     const api = await breakApi(page, tolerate, /\/api\/config$/)
-    await page.goto('/#/settings/developer')
+    await page.goto('/#/settings/categorising')
     await expect(alertWith(page, "Couldn't load your settings.")).toBeVisible()
-    await expect(page.getByText('Developer mode')).toHaveCount(0)
+    await expect(developer).toHaveCount(0)
 
     api.heal()
     await failures(page).getByRole('button', { name: 'Retry' }).click()
-    await expect(page.getByText('Developer mode')).toBeVisible()
+    await expect(developer).toBeAttached()
   })
 
   test('the search says it could not search, quietly, and Retry works', async ({ page, tolerate }) => {

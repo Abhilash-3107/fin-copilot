@@ -48,7 +48,7 @@ function statementDays(statement) {
 // otherwise the range, "1 Oct to 15 Nov".
 export function statementSpan(statement) {
   const days = statementDays(statement)
-  if (!days) return formatMonth(statement.statement_month)
+  if (!days) return /^\d{4}-\d{2}/.test(statement.statement_month) ? formatMonth(statement.statement_month) : 'Date unknown'
   const { start, end, printed } = days
   const sameMonth = start.isSame(end, 'month')
   if (sameMonth && (!printed || (start.date() === 1 && end.isSame(end.endOf('month'), 'day')))) {
@@ -57,6 +57,14 @@ export function statementSpan(statement) {
   const crossesYears = !start.isSame(end, 'year')
   const show = d => d.format(crossesYears ? 'D MMM YYYY' : 'D MMM')
   return `${show(start)} to ${show(end)}`
+}
+
+// How far into the month a statement goes, when it stops before the month does and its
+// span does not already say so: "up to 15 November". Null otherwise.
+export function statementReach(statement, month) {
+  const days = statementDays(statement)
+  if (!days || days.end.format('YYYY-MM') !== month || days.end.date() === days.end.daysInMonth()) return null
+  return statementSpan(statement) === formatMonth(days.start) ? `up to ${days.end.format('D MMMM')}` : null
 }
 
 // Whether the statement has payments of its own in the month ("2026-10"). A

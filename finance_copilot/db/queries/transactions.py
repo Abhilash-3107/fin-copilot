@@ -262,6 +262,13 @@ def payment_months(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
+def month_transaction_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many transactions each month holds, oldest first."""
+    return dict(
+        conn.execute("SELECT strftime('%Y-%m', txn_date), COUNT(*) FROM transactions GROUP BY 1 ORDER BY 1")
+    )
+
+
 def insert_transaction(conn: sqlite3.Connection, txn: Transaction) -> None:
     """Insert a transaction row. txn.statement_id must be set before calling."""
     if txn.statement_id is None:

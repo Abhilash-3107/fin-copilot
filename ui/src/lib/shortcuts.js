@@ -50,7 +50,7 @@ export function shortcutScopes() {
     {
       scope: 'Everywhere',
       items: [
-        { keys: [mod, keyLabel(PALETTE_KEY)], label: 'Search payments, people and groups, or jump to a page' },
+        { keys: [mod, keyLabel(PALETTE_KEY)], label: 'Search transactions, people and groups, or jump to a page' },
         { keys: ['Shift', keyLabel(PRIVACY_KEY)], label: 'Hide or show amounts' },
         { keys: [keyLabel(SHORTCUTS_KEY)], label: 'Show this list' },
       ],
@@ -69,16 +69,16 @@ export function shortcutScopes() {
         { keys: t.choose.map(keyLabel), label: 'Choose a suggested category' },
         { keys: [keyLabel(t.confirm)], label: 'Confirm the highlighted category' },
         { keys: [keyLabel(t.another)], label: 'Type to find another category' },
-        { keys: [keyLabel(t.skip)], label: 'Skip this payment' },
+        { keys: [keyLabel(t.skip)], label: 'Skip this transaction' },
         { keys: [keyLabel(t.undo)], label: 'Undo the last answer' },
-        { keys: [keyLabel(t.group)], label: 'Apply to every payment from this payee' },
-        { keys: [keyLabel(t.previous), keyLabel(t.next)], label: 'Go to the previous or next payment without answering' },
+        { keys: [keyLabel(t.group)], label: 'Apply to every transaction from this payee' },
+        { keys: [keyLabel(t.previous), keyLabel(t.next)], label: 'Go to the previous or next transaction without answering' },
       ],
     },
     {
       scope: 'Transactions',
       items: [
-        { keys: [keyLabel(TRANSACTION_KEYS.closePanel)], label: 'Close the open payment' },
+        { keys: [keyLabel(TRANSACTION_KEYS.closePanel)], label: 'Close the open transaction' },
       ],
     },
   ]

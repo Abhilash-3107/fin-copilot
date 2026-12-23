@@ -80,11 +80,11 @@ export async function open(page, route) {
 }
 
 /**
- * Sum what a Transactions list shows: debits count as money out, credits
- * reduce it, so the total is the net spend the figure a user clicked claims.
+ * Sum what a Transactions list shows: money out is the bare figure, money in carries
+ * a plus and takes from it, so the total is the net spend the figure a user clicked claims.
  */
 export async function visibleSpend(page) {
-  const amounts = await page.getByRole('row').locator('td').filter({ hasText: /^[−+]₹/ }).allInnerTexts()
+  const amounts = await page.getByRole('row').locator('td[data-label="Amount"]').allInnerTexts()
   let out = 0
   for (const text of amounts) {
     const value = Math.abs(firstRupees(text))
@@ -117,7 +117,7 @@ export const PERIOD_WORDS = new RegExp(
 
 /** Settings views, by the name the list shows: the path of each. */
 export const SETTINGS_VIEW = {
-  Model: 'model', Sorting: 'sorting', Categories: 'categories', Rules: 'rules', Data: 'data', Developer: 'developer',
+  Categorising: 'categorising', Categories: 'categories', 'Payees and rules': 'rules', 'Your data': 'data',
 }
 
 /** Open Settings on one of its views, by following its link in the Settings list (a name matches whole). */
@@ -296,17 +296,12 @@ export async function pressShellButton(page, name) {
 }
 
 /**
- * Run `fn` with the Transactions filters in reach, and give it where to look for them. From
- * 1280px they sit in the bar above the list, so `fn` gets the page. Below that they sit in the
- * Filters sheet (the search, account and period stay on the bar from 1024px, and the sheet holds
- * every filter too), so the sheet is opened for `fn` and closed again after it: the page behind an
- * open sheet is inert, and a journey goes on to read the list.
+ * Run `fn` with the Transactions filters in reach, and give it where to look for them: the sheet
+ * the Filter button opens, closed again afterwards, because the page behind an open sheet is inert.
  */
 export async function withFilters(page, fn) {
-  const trigger = page.getByRole('button', { name: /^Filters/ })
-  if (!(await trigger.isVisible())) return fn(page)
-  await trigger.click()
-  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  await page.getByRole('button', { name: /^Filter(,|$)/ }).click()
+  const sheet = page.getByRole('dialog', { name: 'Filter' })
   await expect(sheet).toBeVisible()
   try {
     return await fn(sheet)
