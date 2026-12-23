@@ -150,7 +150,7 @@ describe('ActionMenu', () => {
     await user.click(button())
     for (const item of screen.getAllByRole('menuitem')) {
       expect(item.className).toContain('hover:bg-')
-      expect(item.className).toContain('focus:outline-hue')
+      expect(item.className).toContain('focus:outline-accent')
     }
   })
 

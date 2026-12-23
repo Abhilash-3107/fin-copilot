@@ -152,7 +152,7 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
       <section aria-labelledby="ask-title">
         <h2 id="ask-title" className="mb-1 text-base font-medium text-ink">When to ask you</h2>
         <p className="mb-4 max-w-xl text-sm text-muted">
-          When a guess is less sure than this, the payment waits for you in To sort.
+          When a guess is less sure than this, the payment waits for you in Check.
           Guesses at or above it are accepted on their own. Raise it to be asked more
           often, lower it to be asked less.
         </p>
@@ -164,7 +164,7 @@ function WhenToAskYou({ devMode, threshold, value, onChange, onSave }) {
               value={value}
               onChange={e => onChange(parseFloat(e.target.value))}
               aria-label="Ask you about guesses less sure than this"
-              className="min-w-48 flex-1 accent-primary"
+              className="min-w-48 flex-1 accent-accent"
             />
             <span className="num w-24 text-right text-base font-medium text-ink">
               {Math.round(value * 100)}% sure

@@ -17,7 +17,7 @@ export default function TagInput({ tags = [], onChange, placeholder = 'type and 
   }
 
   return (
-    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-control border border-control bg-surface px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-hue">
+    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-control border border-control bg-surface px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
       {tags.map(tag => (
         <span
           key={tag}

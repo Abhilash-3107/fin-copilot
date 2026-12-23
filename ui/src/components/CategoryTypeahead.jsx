@@ -128,7 +128,7 @@ export default function CategoryTypeahead({
         // Keep the input focused through the click, so a pick does not blur it first.
         onMouseDown={e => e.preventDefault()}
         onClick={() => choose(choice)}
-        className={`flex min-h-9 cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm text-ink pointer-coarse:min-h-11 ${sub ? 'pl-7' : 'pl-3'} ${i === current ? 'bg-active' : 'hover:bg-active'} ${pick && !sub ? 'font-medium' : ''} ${pick ? '' : 'font-medium'}`}
+        className={`flex min-h-9 cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm text-ink pointer-coarse:min-h-11 ${sub ? 'pl-7' : 'pl-3'} ${i === current ? 'bg-active' : 'hover:bg-hover'} ${pick && !sub ? 'font-medium' : ''} ${pick ? '' : 'font-medium'}`}
       >
         <span className="min-w-0 flex-1">{sub ? choice.option.subcategory : choice.label}</span>
         {chosen && <Check size={14} aria-hidden="true" className="shrink-0 text-muted" />}
@@ -187,7 +187,7 @@ export default function CategoryTypeahead({
           id={listId}
           role="listbox"
           aria-label={grouped ? 'All categories' : 'Matching categories'}
-          className="absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
+          className="absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-surface py-1 shadow-popover"
         >
           {groups
             ? groups.map(group => (

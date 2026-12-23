@@ -19,7 +19,7 @@ import { cx } from './cx.js'
  *   negative coloured when it went the bad way, muted when it did not move. The
  *   direction is also written in words, so colour is never the only signal.
  * - sub: a note under the figure ("not part of Out").
- * - bare: no border, radius or background of its own, for a tile that is one cell of a
+ * - bare: no radius or background of its own, for a tile that is one cell of a
  *   container that draws them (a strip of tiles divided by hairlines). The container,
  *   or a className such as bg-surface, then supplies the ground the figure sits on.
  * - as: the element, 'div' by default; pass a router Link (with `to`) or 'a' to make
@@ -30,10 +30,10 @@ export default function Stat({
 }) {
   return createElement(
     as,
-    { ...rest, className: cx('block min-w-0 p-4', !bare && 'rounded-panel border border-border bg-surface', className) },
+    { ...rest, className: cx('block min-w-0 p-4', !bare && 'rounded-panel bg-surface', className) },
     <dl>
       <dt className="text-sm text-muted">{label}</dt>
-      <dd className={cx('num mt-1 text-ink', lead ? 'text-[2rem] font-bold leading-10' : 'text-2xl font-medium leading-8')}>{value}</dd>
+      <dd className={cx('num mt-1 text-ink', lead ? 'text-[2rem] font-medium leading-10 tracking-[-0.02em]' : 'text-2xl font-medium leading-8')}>{value}</dd>
       {delta != null && deltaLabel && <Move delta={delta} label={deltaLabel} goodWhen={goodWhen} />}
       {sub && <dd className="mt-1 text-xs text-muted">{sub}</dd>}
     </dl>,

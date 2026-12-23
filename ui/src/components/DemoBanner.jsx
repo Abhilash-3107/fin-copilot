@@ -3,7 +3,7 @@ import { useDemoData } from '../contexts/DemoDataContext.jsx'
 import { Button } from './ui'
 import RemoveSampleData from './RemoveSampleData.jsx'
 
-const strip = 'flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-border bg-raised px-4 py-2 text-sm text-ink'
+const strip = 'flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-rule bg-surface px-4 py-2 text-sm text-ink'
 
 // The persistent strip above every page while the ledger holds sample data.
 // On the hosted demo instance it is the local-first promise stated plainly:
@@ -35,7 +35,7 @@ export default function DemoBanner() {
     <div className={strip}>
       <Sparkles size={14} aria-hidden="true" className="shrink-0 text-muted" />
       <span>{mixed ? 'Sample data is mixed in with your statements.' : "You're looking at sample data."}</span>
-      <RemoveSampleData className="inline-flex h-7 shrink-0 items-center rounded-control border border-control bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-base hover:bg-raised disabled:cursor-not-allowed disabled:text-muted pointer-coarse:min-h-11" />
+      <RemoveSampleData className="inline-flex h-8 shrink-0 items-center rounded-control bg-raised px-3 text-sm font-medium text-ink transition-colors duration-base hover:bg-hover disabled:cursor-not-allowed disabled:text-muted pointer-coarse:min-h-11" />
     </div>
   )
 }

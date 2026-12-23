@@ -103,7 +103,7 @@ export default function ReviewPolicies() {
       setPolicies(ps => ps.filter(x => x.id !== p.id))
       toast(
         back
-          ? `Policy removed. ${count(back, 'payment')} it sorted ${back === 1 ? 'is' : 'are'} back in To sort.`
+          ? `Policy removed. ${count(back, 'payment')} it sorted ${back === 1 ? 'is' : 'are'} back in Check.`
           : 'Policy removed.',
         'info',
       )
@@ -122,7 +122,7 @@ export default function ReviewPolicies() {
         differently before are never affected.
       </p>
 
-      <form onSubmit={save} className="mb-4 space-y-4 rounded-panel border border-border bg-surface p-4">
+      <form onSubmit={save} className="mb-4 space-y-4 rounded-panel bg-surface p-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Payments to people up to (₹)" required className="content-start">
             <Input

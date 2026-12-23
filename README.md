@@ -23,7 +23,7 @@ Add AI when you want it: point Settings › Model at [Ollama](https://ollama.com
 - **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
 - **Your own rules** - Settings > Rules: a word or phrase and a category, with a live preview of what it matches before you save
-- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (To sort): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
+- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (Check): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
@@ -56,7 +56,7 @@ Transaction
 [Stage 4: Plain LLM]      - Cold LLM call without examples
     |  confidence: dynamic    llm_conf × calibrated dampening (base 0.85, adapts with feedback)
     v
- Annotation saved → below threshold (0.85), or Uncategorized? → To sort
+ Annotation saved → below threshold (0.85), or Uncategorized? → Check
 ```
 
 Confidence dampening for Stages 3 and 4 uses Bayesian calibration, starting from static base values but dynamically adjusting per `(source, category)` as human feedback (confirmations, corrections) accumulates.
@@ -69,7 +69,7 @@ See [`docs/annotation-pipeline.md`](https://github.com/Abhilash-3107/fin-copilot
 |-------|-----------|
 | Backend | FastAPI (async Python), Pydantic v2 |
 | Frontend | React 18, React Router, Vite |
-| Styling | Tailwind CSS, Lucide React icons, Geist typeface (self-hosted) |
+| Styling | Tailwind CSS, Lucide React icons, Instrument Sans typeface (self-hosted) |
 | Database | SQLite + sqlite-vec (vectors in the same DB file) |
 | LLM | Ollama (qwen3.5:4b), any OpenAI-compatible API, or a built-in local model via llama.cpp (`finance-copilot[local-llm]`) |
 | Embeddings | Ollama (nomic-embed-text) or built-in fastembed (BAAI/bge-small-en-v1.5) |
@@ -157,7 +157,7 @@ finance_copilot/
 
 ui/
 ├── src/
-│   ├── pages/           # Month (This month), MoneyMap, MonthSummary, ReviewQueue (To sort), Transactions (Ledger), Upload (Statements), People, Groups, Settings
+│   ├── pages/           # Month (This month), MoneyMap, MonthSummary, ReviewQueue (Check), Transactions, Upload (Statements), People, Groups, Settings
 │   ├── components/      # AnnotationPanel, CategoryPicker, TransactionTable, TagInput, ...
 │   ├── contexts/        # StatementContext, ToastContext
 │   └── lib/api.js       # HTTP client wrapper
@@ -192,8 +192,8 @@ uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
 
 The demo data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
-- Low-confidence annotations that appear in To sort
-- Payments not sorted yet, ready for Sort again (until they are sorted they wait in To sort too)
+- Low-confidence annotations that appear in Check
+- Payments not sorted yet, ready for Sort again (until they are sorted they wait in Check too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
 After seeding, use Sort again on the remaining payments to see the whole sorting process in action.

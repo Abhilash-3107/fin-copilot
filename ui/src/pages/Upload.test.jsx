@@ -150,7 +150,7 @@ describe('Upload', () => {
     expect(screen.getByText('Matched by rules: 5')).toBeInTheDocument()
   })
 
-  it('counts a statement as sorted by what To sort is not waiting on', async () => {
+  it('counts a statement as sorted by what Check is not waiting on', async () => {
     ledger.statements = [{ ...stmt, sorted_count: 6 }]
     renderUpload()
     expect(await screen.findByText(/Partial · 6\/10/)).toBeInTheDocument()
@@ -283,18 +283,18 @@ describe('Upload', () => {
     expect(within(rows[1]).getByText('Partial · 4/10').className).toMatch(/text-warning/)
   })
 
-  it('has one primary action at a time: adding what is waiting, then the way on to To sort', async () => {
+  it('has one primary action at a time: adding what is waiting, then the way on to Check', async () => {
     ledger.statements = ledgerRows(['s1', 8, 7])
     mockApi.upload.mockResolvedValue(uploaded('s1'))
     pollJob.mockResolvedValueOnce(SORTED)
     const { container } = renderUpload()
     fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
     const add = screen.getByRole('button', { name: 'Add statement' })
-    expect(add.className).toMatch(/bg-primary/)
+    expect(add.className).toMatch(/bg-accent/)
     fireEvent.click(add)
     const summary = (await screen.findByText(/^Finished:/)).closest('[role=status]')
     const next = await within(summary).findByRole('link', { name: /Sort the rest|See your payments/ })
-    expect(next.className).toMatch(/bg-primary/)
+    expect(next.className).toMatch(/bg-accent/)
     expect(screen.queryByRole('button', { name: /^Add statement$/ })).not.toBeInTheDocument()
   })
 
@@ -988,7 +988,7 @@ describe('Upload', () => {
       expect(screen.getAllByText(/Balance checks out/)).toHaveLength(2)
       // One account of the whole drop, with the way on.
       expect(screen.getByRole('status')).toHaveTextContent('Finished: 15 sorted, 1 needs you')
-      expect(screen.getByRole('link', { name: /Sort the rest/ }).getAttribute('href')).toBe('#/sort')
+      expect(screen.getByRole('link', { name: /Sort the rest/ }).getAttribute('href')).toBe('#/check')
     })
 
     it('keeps a drop in progress when more files are picked mid-drop', async () => {
@@ -1091,7 +1091,7 @@ describe('Upload', () => {
 
   describe('sorting starts by itself', () => {
     it('reports what the statements table says, not the job counters', async () => {
-      // The job counted 7 of 8 as decided, but by the review bar To sort uses
+      // The job counted 7 of 8 as decided, but by the review bar Check uses
       // only 5 are sorted: the page must agree with the table and the queue.
       ledger.statements = ledgerRows(['s1', 8, 5])
       const { container } = renderUpload()

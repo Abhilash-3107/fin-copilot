@@ -29,26 +29,28 @@ function renderAt(entry) {
 describe('old routes', () => {
   it.each([
     ['/dashboard', '/month'],
-    ['/review', '/sort'],
-    ['/transactions', '/ledger'],
+    ['/review', '/check'],
+    ['/sort', '/check'],
+    ['/ledger', '/transactions'],
     ['/upload', '/statements'],
+    ['/more', '/month'],
   ])('%s opens %s', (from, to) => {
     renderAt(from)
     expect(screen.getByTestId('where')).toHaveTextContent(`${to}`)
   })
 
   it('names exactly the screens that were renamed or folded', () => {
-    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'review', 'transactions', 'upload'])
+    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'ledger', 'more', 'review', 'sort', 'upload'])
   })
 
   it('keeps the query string, so a deep link lands filtered', () => {
-    renderAt('/transactions?category=Food&month=2026-10&txn=abc')
-    expect(screen.getByTestId('where').textContent).toBe('/ledger?category=Food&month=2026-10&txn=abc')
+    renderAt('/ledger?category=Food&month=2026-10&txn=abc')
+    expect(screen.getByTestId('where').textContent).toBe('/transactions?category=Food&month=2026-10&txn=abc')
   })
 
   it('keeps the hash', () => {
     renderAt('/review?x=1#top')
-    expect(screen.getByTestId('where').textContent).toBe('/sort?x=1#top')
+    expect(screen.getByTestId('where').textContent).toBe('/check?x=1#top')
   })
 
   it('replaces the history entry, so Back does not bounce', () => {
