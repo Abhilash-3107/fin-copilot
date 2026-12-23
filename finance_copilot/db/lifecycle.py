@@ -29,7 +29,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
         ensure_llm_provider_default,
     )
     from finance_copilot.db.queries.statement_bin import purge_expired
-    from finance_copilot.db.restore_points import prune_restore_points
+    from finance_copilot.db.restore_points import finish_pending_cleanup, prune_restore_points
 
     init_db(conn)
     if after_restore:
@@ -52,6 +52,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     conn.commit()
     if not after_restore:  # a restore has just pruned, sparing the point it came from
         prune_restore_points()
+        finish_pending_cleanup(conn)
     # Jobs still marked in-flight were orphaned by a previous process, or were
     # in flight when a restored snapshot was taken; either way nothing is
     # working on them. A re-embed or a download fails (it would block the

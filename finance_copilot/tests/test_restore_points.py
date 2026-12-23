@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import time
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +12,7 @@ from test_data_routes import CANARY, _restore, _seed_txn, _txn_ids, file_db  # n
 
 from finance_copilot.db import restore_points
 from finance_copilot.db.connection import get_connection
+from finance_copilot.db.lifecycle import reconcile_database
 
 
 def _points(client) -> list[dict]:
@@ -257,14 +260,71 @@ class TestRetention:
         assert "notes" not in {p["id"] for p in restore_points.list_restore_points()}
 
     def test_startup_cleans_up(self, file_db, monkeypatch):  # noqa: F811
-        from finance_copilot.db.lifecycle import reconcile_database
-
         _, conn, _ = file_db
         self._make(monkeypatch, conn, [20, 19, 18, 17])
         later = datetime.now(timezone.utc) + timedelta(days=60)
         monkeypatch.setattr(restore_points, "_now", lambda: later)
         reconcile_database(conn)
         assert len(restore_points.list_restore_points()) == 3
+
+
+class TestDeletingTheSavedCopies:
+    def _with_copies(self, client, tmp):
+        first = client.post("/api/data/delete-all").json()["restore_point"]
+        _go_back(client, first["id"])
+        for name in ("pre-restore-20260101-000000.db", "pre-restore-20260101-000000.db-wal",
+                     "pre-restore-notes.db", "mine.db"):
+            (tmp / name).write_bytes(b"x")
+        (restore_points.folder() / "holiday.db").write_bytes(b"x")
+
+    def test_unticked_keeps_every_copy_and_adds_one(self, file_db):  # noqa: F811
+        client, _, tmp = file_db
+        self._with_copies(client, tmp)
+        before = len(_points(client))
+        done = client.post("/api/data/delete-all", json={}).json()
+        assert done["restore_point"] and done["copies_left"] == []
+        assert len(_points(client)) == before + 1
+        assert (tmp / "pre-restore-20260101-000000.db").exists()
+
+    def test_ticked_leaves_no_copy_and_only_the_apps_own_files_go(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        self._with_copies(client, tmp)
+        assert _txn_ids(conn) == {"t1"}
+        done = client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        assert done.status_code == 200
+        assert done.json()["restore_point"] is None and done.json()["copies_left"] == []
+        assert _points(client) == [] and client.get("/api/statements").json() == []
+        assert _txn_ids(conn) == set()
+        assert {p.name for p in restore_points.folder().iterdir()} == {"holiday.db"}
+        assert not list(tmp.glob("pre-restore-2*"))
+        assert (tmp / "pre-restore-notes.db").exists() and (tmp / "mine.db").exists()
+
+    def test_no_file_still_holds_a_payment(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1", desc="UPI/CANARY-PAYEE/8812")
+        text = b"CANARY-PAYEE"
+        self._with_copies(client, tmp)
+        holds = lambda: [p.name for p in tmp.rglob("*") if p.is_file() and text in p.read_bytes()]  # noqa: E731
+        assert holds()
+        client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        assert holds() == []
+
+    def test_a_refused_wipe_keeps_the_copies(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        self._with_copies(client, tmp)
+        before = _points(client)
+        conn.execute("INSERT INTO annotation_jobs (id, status) VALUES ('j', 'running')")
+        conn.commit()
+        assert client.post("/api/data/delete-all", json={"delete_saved_copies": True}).status_code == 409
+        assert _points(client) == before
+
+    def test_a_copy_that_will_not_go_is_named(self, file_db, monkeypatch):  # noqa: F811
+        client, _, tmp = file_db
+        self._with_copies(client, tmp)
+        monkeypatch.setattr(restore_points, "_remove", lambda path: None)
+        left = client.post("/api/data/delete-all", json={"delete_saved_copies": True}).json()["copies_left"]
+        assert "pre-restore-20260101-000000.db" in left and len(left) >= 3
 
 
 class TestMatchingMemory:
@@ -351,3 +411,189 @@ class TestMatchingMemory:
 
         monkeypatch.setattr(embed, "get_embeddings_batch", vectors)
         assert embed.refresh_embeddings(conn)["embedded"] == 1
+
+
+CANARY_PAYEE, CANARY_KEY = b"CANARY-PAYEE", b"sk-CANARY-KEY"
+
+
+@contextmanager
+def _another_program(conn, tmp, holding: str):
+    """A second connection that keeps the cleanup from finishing: "writer" takes the
+    write lock as VACUUM starts, "reader" holds a read from before the delete."""
+    other = sqlite3.connect(tmp / "finance.db", check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout=50")
+    if holding == "reader":
+        other.execute("BEGIN")
+        other.execute("SELECT COUNT(*) FROM transactions").fetchone()
+    else:
+        def lock_at_vacuum(sql):
+            if sql == "VACUUM" and not other.in_transaction:
+                other.execute("BEGIN IMMEDIATE")
+
+        conn.set_trace_callback(lock_at_vacuum)
+    try:
+        yield other
+    finally:
+        conn.set_trace_callback(None)
+        other.close()
+
+
+def _delete_everything(client, *, copies: bool = True):
+    done = client.post("/api/data/delete-all", json={"delete_saved_copies": copies})
+    assert done.status_code == 200, done.text
+    return done.json()
+
+
+def _marker(tmp):
+    return tmp / restore_points.CLEANUP_MARKER
+
+
+def _startup(tmp) -> None:
+    with closing(get_connection(str(tmp / "finance.db"))) as conn:
+        reconcile_database(conn)
+
+
+def _holding(tmp) -> dict[str, list[str]]:
+    return {
+        text.decode(): [p.name for p in tmp.rglob("*") if p.is_file() and text in p.read_bytes()]
+        for text in (CANARY_PAYEE, CANARY_KEY)
+    }
+
+
+NOWHERE = {CANARY_PAYEE.decode(): [], CANARY_KEY.decode(): []}
+
+
+class TestAWipeThatCannotCleanUp:
+    """Once the wipe has committed, the answer stays a success whatever the cleanup
+    meets, and what it could not clear is cleared at the next start."""
+
+    @pytest.mark.parametrize("holding", ["writer", "reader"])
+    def test_it_answers_says_so_and_leaves_a_note_for_the_next_start(self, file_db, holding):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        _delete_everything(client, copies=False)  # leaves a copy to remove
+        _seed_txn(conn, "t2", desc="UPI/CANARY-PAYEE/1")
+        with _another_program(conn, tmp, holding):
+            done = _delete_everything(client)
+        assert done["traces_left"] is True and done["copies_left"] == []
+        assert _txn_ids(conn) == set() and _points(client) == []
+        assert _marker(tmp).read_bytes() == b""  # nothing personal in the note
+
+    def test_a_clean_delete_says_nothing_is_left_and_drops_an_old_note(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        assert _delete_everything(client)["traces_left"] is False
+        assert not _marker(tmp).exists()
+        _marker(tmp).touch()
+        assert _delete_everything(client, copies=False)["traces_left"] is False
+        assert not _marker(tmp).exists()
+
+    def test_with_the_copies_kept_there_is_nothing_to_promise(self, file_db):  # noqa: F811
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        with _another_program(conn, tmp, "writer"):
+            done = _delete_everything(client, copies=False)
+        assert done["traces_left"] is False and not _marker(tmp).exists()
+
+    @pytest.mark.parametrize("holding", ["writer", "reader"])
+    def test_after_the_next_start_no_file_holds_the_payee_or_the_key(self, file_db, holding):  # noqa: F811
+        client, conn, tmp = file_db
+        client.put("/api/config/llm", json={"llm_api_key": CANARY_KEY.decode()})
+        for i in range(400):  # enough for the ledger's pages to have moved about
+            _seed_txn(conn, f"t{i}", desc=f"UPI/CANARY-PAYEE/{i:04d}/payment to a shop with a longish name")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        assert all(_holding(tmp).values())
+        with _another_program(conn, tmp, holding):
+            assert _delete_everything(client)["traces_left"] is True
+        conn.close()
+        _startup(tmp)
+        assert _holding(tmp) == NOWHERE
+        assert not _marker(tmp).exists()
+
+    @pytest.mark.parametrize("lock", ["BEGIN IMMEDIATE", "BEGIN"])
+    def test_while_the_other_program_is_still_there_the_note_stays_and_start_goes_on(self, file_db, lock):  # noqa: F811
+        _, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        _marker(tmp).touch()
+        with closing(sqlite3.connect(tmp / "finance.db")) as other:
+            other.execute(lock)
+            other.execute("SELECT COUNT(*) FROM transactions").fetchone()
+            if lock == "BEGIN":
+                _seed_txn(conn, "t2")  # the reader is now behind, so the log cannot be emptied
+            waited = time.monotonic()
+            restore_points.finish_pending_cleanup(conn)
+            assert time.monotonic() - waited < 3
+        assert _marker(tmp).exists()
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        restore_points.finish_pending_cleanup(conn)
+        assert not _marker(tmp).exists()
+
+    def test_a_restore_does_not_run_the_start_up_cleanup(self, file_db):  # noqa: F811
+        _, conn, tmp = file_db
+        _marker(tmp).touch()
+        reconcile_database(conn, after_restore=True)
+        assert _marker(tmp).exists()
+
+class TestARestoreAndADeleteTogether:
+    LEFT_BY_A_KILLED_RESTORE = ("", "-wal", "-shm", "-journal")
+
+    def test_an_upload_left_behind_goes_with_the_saved_copies(self, file_db):  # noqa: F811
+        client, _, tmp = file_db
+        left = [tmp / f"restore-upload-k3j9.db{suffix}" for suffix in self.LEFT_BY_A_KILLED_RESTORE]
+        for path in (*left, tmp / "restore-mine.db"):
+            path.write_bytes(b"x")
+        client.post("/api/data/delete-all")
+        assert all(p.exists() for p in left)
+        done = client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+        assert done.json()["copies_left"] == []
+        assert not any(p.exists() for p in left)
+        assert (tmp / "restore-mine.db").exists()
+
+    @pytest.mark.parametrize("source", ["backup", "restore point"])
+    def test_delete_all_waits_its_turn(self, file_db, monkeypatch, source):  # noqa: F811
+        """A delete that removed the file a restore is reading would leave the restore
+        copying an empty database over the ledger."""
+        from finance_copilot.api.routes import data
+
+        client, conn, tmp = file_db
+        _seed_txn(conn, "t1")
+        backup = client.get("/api/data/backup").content
+        point = client.post("/api/data/delete-all").json()["restore_point"]
+        validate, seen = data._validate_backup, []
+
+        def delete_meanwhile(path):
+            validate(path)
+            refused = client.post("/api/data/delete-all", json={"delete_saved_copies": True})
+            seen.append((refused.status_code, refused.json().get("detail"), path))
+
+        monkeypatch.setattr(data, "_validate_backup", delete_meanwhile)
+        done = _restore(client, backup) if source == "backup" else _go_back(client, point["id"])
+        assert done.status_code == 200, done.text
+        assert _txn_ids(conn) == {"t1"}
+        status, detail, path = seen[0]
+        assert (status, detail) == (409, data.BUSY_REPLACING)
+        if source == "backup":
+            assert path.rsplit("/", 1)[1].startswith("restore-upload-")
+        # And the lock is given back.
+        monkeypatch.setattr(data, "_validate_backup", validate)
+        assert client.post("/api/data/delete-all").status_code == 200
+
+    @pytest.mark.parametrize("route", ["delete-all", "restore", "restore point"])
+    def test_each_is_refused_while_another_runs(self, file_db, route):  # noqa: F811
+        from finance_copilot.api.routes import data
+
+        client, conn, _ = file_db
+        _seed_txn(conn, "t1")
+        backup = client.get("/api/data/backup").content
+        point = client.post("/api/data/delete-all").json()["restore_point"]
+        _seed_txn(conn, "now")
+        send = {
+            "delete-all": lambda: client.post("/api/data/delete-all"),
+            "restore": lambda: _restore(client, backup),
+            "restore point": lambda: _go_back(client, point["id"]),
+        }[route]
+        with data._one_replacement_at_a_time():
+            refused = send()
+        assert (refused.status_code, refused.json()["detail"]) == (409, data.BUSY_REPLACING)
+        assert _txn_ids(conn) == {"now"} and len(_points(client)) == 1
+        assert send().status_code == 200
