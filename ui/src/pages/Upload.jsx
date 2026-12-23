@@ -6,7 +6,6 @@ import { api } from '../lib/api.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
-import AddStatements from '../components/AddStatements.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
@@ -134,9 +133,6 @@ export default function Upload() {
   const [moveTarget, setMoveTarget] = useState(null)
   // Each row's More button, to hand focus back to after a rename.
   const moreButtons = useRef({})
-  // The adding flow above the list: told when a statement of its drop is moved.
-  const adding = useRef(null)
-
   const loadStatements = useCallback(async () => {
     try {
       const data = await api.get('/statements')
@@ -264,7 +260,6 @@ export default function Upload() {
         target.id ? { account_id: target.id } : { new_account: true, name: target.name },
       )
       toast(moveMessage(s, made, target), 'info')
-      adding.current?.statementMoved(s.id, made)
       refresh()
     } catch (e) {
       toast(couldnt('move this statement', e), 'error')
@@ -398,14 +393,11 @@ export default function Upload() {
 
   return (
     <Page className="space-y-6">
-      <PageHeader title="Statements" subtitle="Add your bank statements to your ledger." className="mb-0" />
-
-      <AddStatements
-        ref={adding}
-        accounts={accounts}
-        onNameAccount={nameAccount}
-        onChanged={refresh}
-        loadStatements={loadStatements}
+      <PageHeader
+        title="Statements"
+        subtitle="The bank statements you have added."
+        className="mb-0"
+        actions={<Button as={Link} to="/add" variant="primary">Add statement</Button>}
       />
 
       {/* Pipeline result */}
@@ -474,7 +466,7 @@ export default function Upload() {
               empty={(
                 <div className="px-3 pb-6 pt-2 text-center">
                   <p className="text-sm font-medium text-ink">No statements yet</p>
-                  <p className="mt-1 text-sm text-muted">Drop one above to get started.</p>
+                  <p className="mt-1 text-sm text-muted">Add a statement to get started.</p>
                 </div>
               )}
             />
