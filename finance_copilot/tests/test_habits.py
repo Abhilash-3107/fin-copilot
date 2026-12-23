@@ -3,6 +3,7 @@ insights, on the sample ledger and on the ledgers that are awkward."""
 from __future__ import annotations
 
 import calendar
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +12,7 @@ from test_month_state import statement
 
 from finance_copilot.clock import today
 from finance_copilot.db.connection import get_connection, init_db
-from finance_copilot.db.queries.habits import habits
+from finance_copilot.db.queries.habits import _reasons, habits
 from finance_copilot.db.queries.insights import summarize_insights
 from finance_copilot.demo_seed import seed as seed_demo
 
@@ -109,13 +110,16 @@ def test_a_gap_month_and_an_unfinished_one(conn):
     assert result["unusual"] == []
 
 
-def test_a_month_no_account_reaches_the_end_of_is_partial(conn):
+def test_a_month_an_account_does_not_reach_the_end_of_is_partial(conn):
     acct = account(conn)
     statement(conn, acct, "a10", "2026-10-01", "2026-10-20")
     seed(conn, "a10", "2026-10-02", 100, "debit", category="Shopping")
     assert habits(conn)["months"][0]["status"] == "partial"
-    other = account(conn, "b", "sbi", "SBI", months=[10])
-    assert other and habits(conn)["months"][0]["status"] == "complete"
+    account(conn, "b", "sbi", "SBI", months=[10])
+    month = habits(conn)["months"][0]
+    # One account covering the month is not enough: the other one's share of it is missing.
+    assert month["status"] == "partial"
+    assert month["short"] == [{"name": "Kotak", "from": "2026-10-01", "through": "2026-10-20"}]
 
 
 def test_the_current_month_is_partial_however_far_the_statement_reaches(conn):
@@ -144,7 +148,7 @@ def test_refunds_landing_in_a_later_month_a_month_of_zero_income_and_uneven_aver
     assert result["average"]["money_out"] == 133.34
     transfers = next(c for c in result["categories"] if c["key"] == "transfers")
     assert transfers["payees"][0]["keys"] == ["RAVI"]
-    assert [p["keys"] for p in result["frequent"]] == [["AMAZON"]]
+    assert result["frequent"] == []  # nowhere gone to three times
 
 
 def test_two_accounts_and_the_account_filter(conn):
@@ -429,9 +433,17 @@ def test_yearly_is_for_active_monthly_charges_at_the_amount_last_charged(conn):
 
 def test_frequent_is_ranked_by_how_often(conn):
     months_of(conn, {"Shopping": [1000]}, first=10)
+    for name, visits in (("chai", 4), ("tea", 3), ("twice", 2)):
+        for day in range(4, 4 + visits):
+            seed(conn, "a2026-10", f"2026-10-0{day}", 2, "debit", category="Food & Dining", counterparty=name)
+    assert [(p["keys"], p["count"]) for p in habits(conn)["frequent"]] == [(["CHAI"], 4), (["TEA"], 3)]
+
+
+def test_one_place_gone_to_often_is_no_list(conn):
+    months_of(conn, {"Shopping": [1000]}, first=10)
     for day in (4, 5, 6):
         seed(conn, "a2026-10", f"2026-10-0{day}", 2, "debit", category="Food & Dining", counterparty="chai")
-    assert [(p["keys"], p["count"]) for p in habits(conn)["frequent"]] == [(["CHAI"], 3), (["SHOPPING"], 1)]
+    assert habits(conn)["frequent"] == []
 
 
 def test_payees_and_recurring_follow_the_account(conn):
@@ -465,7 +477,7 @@ def test_the_share_not_spent_is_of_money_in(conn):
     ([("2026-09-01", "2026-09-15"), ("2026-09-16", "2026-09-30")], "complete"),
     ([("2026-09-01", "2026-09-10"), ("2026-09-20", "2026-09-30")], "partial"),    # a hole
 ])
-def test_a_month_is_complete_when_one_account_covers_all_of_it(conn, spans, status):
+def test_a_month_is_complete_when_its_statements_reach_from_end_to_end(conn, spans, status):
     acct = add_account(conn, "a", name="Kotak")
     for n, (start, end) in enumerate(spans):
         statement(conn, acct, f"s{n}", start, end)
@@ -558,7 +570,7 @@ def test_an_account_added_lately_is_not_reported_as_a_habit(conn):
         result = habits(conn, months=window)
         check(conn, result)
         assert result["compared"] is None
-        assert result["accounts_changed"] == {"month": "2026-10", "added": ["B"], "without": []}
+        assert result["accounts_changed"] == changed(month="2026-10", added=[{"name": "B", "month": "2026-10"}])
         assert all(c["change"] is None and c["moved"] is None for c in result["categories"])
         assert finding(result, "rising") is None and finding(result, "unusual_month") is None
         assert "2026-10" not in [u["month"] for u in result["unusual"]]
@@ -568,7 +580,7 @@ def test_an_account_added_lately_is_not_reported_as_a_habit(conn):
 def test_an_account_with_no_statement_lately_is_named(conn):
     months_of(conn, {"Shopping": [100] * 5}, first=6)
     months_of(conn, {"Travel": [900] * 4}, first=6, key="b")
-    assert habits(conn)["accounts_changed"] == {"month": "2026-10", "added": [], "without": ["B"]}
+    assert habits(conn)["accounts_changed"] == changed(month="2026-10", without=["B"])
 
 
 def test_with_one_account_chosen_its_months_are_all_comparable(conn):
@@ -616,7 +628,119 @@ def test_repeating_charges_are_not_places_you_go(conn):
     for month in range(5, 11):
         seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-07", 199, "debit",
              category="Subscriptions", counterparty="bazaar")
-    seed(conn, "a2026-10", "2026-10-20", 30, "debit", category="Food & Dining", counterparty="chai")
+    for day in (20, 21, 22):
+        seed(conn, "a2026-10", f"2026-10-{day}", 30, "debit", category="Food & Dining", counterparty="chai")
     keys = [p["keys"][0] for p in habits(conn)["frequent"]]
     assert "Housing" not in keys and "HOUSING" not in keys and "SHOPPING" not in keys
     assert keys == ["BAZAAR", "CHAI"]
+
+
+def changed(month, added=(), returned=(), without=(), missed=()):
+    return {"month": month, "added": list(added), "returned": list(returned), "without": list(without), "missed": list(missed)}
+
+
+def test_accounts_that_leave_a_month_out_are_named_while_others_are_compared(conn):
+    months_of(conn, {"Shopping": [100] * 8}, first=3)
+    months_of(conn, {"Travel": [900] * 2}, first=9, key="b")
+    result = habits(conn)
+    assert result["compared"] == {"recent": ["2026-10"], "earlier": ["2026-09"]}
+    assert result["accounts_changed"] == changed(month="2026-09", added=[{"name": "B", "month": "2026-09"}])
+
+
+def test_an_account_that_has_statements_again_is_not_called_added(conn):
+    months_of(conn, {"Shopping": [100] * 6}, first=5)
+    other = months_of(conn, {"Travel": [900] * 2}, first=5, key="b")
+    for m in (9, 10):
+        statement(conn, other, f"again{m}", f"2026-{m:02d}-01", f"2026-{m:02d}-30")
+    statement(conn, other, "again31", "2026-10-31", "2026-10-31")
+    assert habits(conn)["accounts_changed"] == changed(month="2026-09", returned=["B"])
+
+
+def test_an_account_with_statements_again_later_is_not_said_to_have_none_since(conn):
+    months_of(conn, {"Shopping": [100] * 6}, first=5)
+    other = months_of(conn, {"Travel": [900] * 4}, first=5, key="b")
+    statement(conn, other, "nov", "2026-11-01", "2026-11-10")
+    assert habits(conn)["accounts_changed"] == changed(month="2026-09", missed=["B"])
+
+
+def card(conn, months, day, amount=600):
+    """A card whose statements run from `day` of each of `months` to the day before it in the
+    next, with a payment every third day: perfectly even spending."""
+    acct = add_account(conn, "c", "icici", name="Card")
+    for month in months:
+        start, end = date(2026, month, day), date(2026, month + 1, day - 1)
+        statement(conn, acct, f"c{month}", start.isoformat(), end.isoformat())
+        paid = start
+        while paid <= end:
+            seed(conn, f"c{month}", paid.isoformat(), amount, "debit", category="Shopping", counterparty="market")
+            paid += timedelta(days=3)
+    return acct
+
+
+def test_a_card_billed_from_the_28th_makes_no_habit_of_its_first_month(conn):
+    months_of(conn, {"Housing": [22000] * 4}, first=7)
+    card(conn, (7, 8, 9), 28)
+    result = habits(conn)
+    check(conn, result)
+    assert [(m["month"], m["status"]) for m in result["months"]] == [
+        ("2026-07", "partial"), ("2026-08", "complete"), ("2026-09", "complete"), ("2026-10", "partial")]
+    assert result["months"][0]["short"] == [{"name": "Card", "from": "2026-07-28", "through": "2026-07-31"}]
+    assert result["months"][3]["short"] == [{"name": "Card", "from": "2026-10-01", "through": "2026-10-27"}]
+    assert result["compared"] == {"recent": ["2026-09"], "earlier": ["2026-08"]}
+    assert finding(result, "rising") is None and result["unusual"] == []
+
+
+def test_a_card_billed_from_the_5th_does_not_make_the_latest_month_look_cheap(conn):
+    months_of(conn, {"Housing": [22000] * 7}, first=4)
+    card(conn, range(4, 10), 5)
+    result = habits(conn)
+    check(conn, result)
+    october = result["months"][-1]
+    assert october["status"] == "partial"
+    assert october["short"] == [{"name": "Card", "from": "2026-10-01", "through": "2026-10-04"}]
+    assert [u["month"] for u in result["unusual"]] == ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09"]
+    assert finding(result, "unusual_month") is None
+
+
+def test_a_month_not_over_and_a_complete_one_name_no_account_as_short(conn):
+    account(conn, months=[10])
+    statement(conn, conn.execute("SELECT id FROM accounts").fetchone()[0], "a11", "2026-11-01", "2026-11-10")
+    seed(conn, "a10", "2026-10-02", 100, "debit", category="Shopping")
+    seed(conn, "a11", "2026-11-02", 100, "debit", category="Shopping")
+    assert [m["short"] for m in habits(conn)["months"]] == [[], []]
+
+
+def test_the_month_that_stood_out_is_the_highest_of_all_those_drawn(conn):
+    months_of(conn, {"Food & Dining": [2500, 14000, 2500, 11000, 100, 10000]})
+    food = by_key(habits(conn))["Food & Dining"]
+    assert food["change"] > 0 and food["sustained"] is False
+    assert food["stood_out"] == {"month": "2026-06", "total": 14000.0}
+
+
+def row(key, difference, total, kind="category"):
+    return {"key": key, "kind": kind, "difference": difference, "total": total}
+
+
+def test_a_month_is_put_down_only_to_rows_with_spending_in_it():
+    assert [r["key"] for r in _reasons([row("Health", 500, 0), row("Travel", 400, 400), row("Fuel", 300, -20)])] == ["Travel"]
+
+
+def test_a_month_that_refunds_moved_most_is_put_down_to_nothing():
+    assert _reasons([row("paid_back", 900, -100, "extra"), row("Travel", 400, 400)]) == []
+    assert [r["key"] for r in _reasons([row("Travel", 400, 400), row("paid_back", 300, -100, "extra")])] == ["Travel"]
+
+
+def test_a_payee_paid_one_and_a_half_times_as_often_as_it_repeats_is_not_a_place(conn):
+    months_of(conn, {"Housing": [20000] * 6})
+    for name, extra in (("atmost", 3), ("beyond", 4)):
+        for month in range(5, 11):
+            seed(conn, f"a2026-{month:02d}", f"2026-{month:02d}-07", 199, "debit",
+                 category="Subscriptions", counterparty=name)
+        for n in range(extra):
+            seed(conn, f"a2026-{5 + n:02d}", f"2026-{5 + n:02d}-2{n}", 40 + n * 71, "debit",
+                 category="Shopping", counterparty=name)
+    for name in ("chai", "tea"):
+        for day in (20, 21, 22):
+            seed(conn, "a2026-10", f"2026-10-{day}", 30, "debit", category="Food & Dining", counterparty=name)
+    keys = [p["keys"][0] for p in habits(conn)["frequent"]]
+    assert "BEYOND" in keys and "ATMOST" not in keys
