@@ -591,7 +591,7 @@ describe('AddStatements', () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       expect(await screen.findByText(/No model is connected/)).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/model')
+      expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/categorising')
     })
 
     it('says when the model stopped answering partway, with the way to Settings', async () => {
@@ -600,7 +600,7 @@ describe('AddStatements', () => {
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       expect(await screen.findByText(/Your AI model stopped answering/)).toBeInTheDocument()
       expect(screen.queryByText(/connection refused/)).not.toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/model')
+      expect(screen.getByRole('link', { name: /Settings › Categorising/ }).getAttribute('href')).toBe('#/settings/categorising')
     })
 
     it('reports a sorting job that failed, and keeps the statement', async () => {
