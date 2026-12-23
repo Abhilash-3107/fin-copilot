@@ -20,7 +20,7 @@ export function spendRows(figures, limit, month) {
   const rest = Math.round(verdict.money_out) - rows.reduce((t, r) => t + r.total, 0)
   if (rest !== 0) {
     const unlisted = (guesses?.money_out ?? 0) - rows.reduce((t, r) => t + r.guess, 0)
-    rows.push({ key: 'rest', label: REST, rest: true, category: null, total: rest, guess: Math.max(0, Math.min(rest, unlisted)), to: '/money-map' })
+    rows.push({ key: 'rest', label: REST, rest: true, category: null, total: rest, guess: Math.max(0, Math.min(rest, unlisted)), to: `/money-map/${month}?open=categories` })
   }
   return rows
 }

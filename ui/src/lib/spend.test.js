@@ -34,7 +34,7 @@ describe('spendRows', () => {
     expect(rows.map(r => r.guess)).toEqual([40, 0, 20])
   })
 
-  it('opens Money Map on a category, a transfer row too, and plain Money Map for the rest', () => {
+  it('opens Money Map on a category, a transfer row too, and every category of the month for the rest', () => {
     const rows = spendRows(figures(
       [['Food & Dining', 30], ['Uncategorized', 20], ['B', 1]], [['transfers', 'Transfers and cash', 25]], 76,
     ), 3, '2026-10')
@@ -42,7 +42,7 @@ describe('spendRows', () => {
       '/money-map?category=Food+%26+Dining',
       '/money-map?category=transfers',
       '/transactions?category=Uncategorized&month=2026-10',
-      '/money-map',
+      '/money-map/2026-10?open=categories',
     ])
     expect(rows[2].label).toBe('No category')
   })
