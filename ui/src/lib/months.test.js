@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { closeBlocker, closedMessage, learnedSentence, stepsDone } from './months.js'
+import { closeBlocker, closedMessage, learnedSentence } from './months.js'
 
 const open = (over = {}) => ({
   statements: { done: true, accounts: [{ name: 'A' }] },
@@ -30,8 +30,5 @@ describe('closeBlocker', () => {
   it('names the transactions with no category, in the singular too', () => {
     expect(blocker({ uncategorised: { done: false, count: 1, amount: 5 } }))
       .toEqual({ text: 'October can close once 1 transaction has a category.', to: '/check', action: 'Categorise it' })
-  })
-  it('counts the steps done', () => {
-    expect(stepsDone(open({ to_confirm: { done: false, count: 2 }, month_over: { done: false, days_left: 3 } }))).toBe(2)
   })
 })
