@@ -11,15 +11,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from finance_copilot.changes.rules import CLOCK_COLUMNS, KEYS, TRACKED
-from finance_copilot.db.connection import IN_CHANGE
+from finance_copilot.changes.rules import CLOCK_COLUMNS, KEYS, ROWID_KEPT, TRACKED
+from finance_copilot.db.connection import IN_CHANGE, RECORDING
 
 _FUNCTION = "fc_record"
 _OPS = ("insert", "update", "delete")
+_ENDED = "a change cannot begin, commit or roll back the transaction it is made in"
 
 
 class RecorderError(RuntimeError):
@@ -38,7 +40,8 @@ class Row:
     @property
     def changed(self) -> set[str]:
         before, after = self.before or {}, self.after or {}
-        return {c for c in before.keys() | after.keys() if not same(before.get(c), after.get(c))}
+        # The rowid is only kept from before, to put a removed row back in its place.
+        return {c for c in before.keys() | after.keys() if c != "rowid" and not same(before.get(c), after.get(c))}
 
 
 def same(a, b) -> bool:
@@ -79,6 +82,8 @@ class Recording:
     def note(self, table: str, op: str, *values) -> None:
         """Called by the triggers: the old row, then the new key."""
         columns, key = self._shapes[table]
+        if table in ROWID_KEPT:
+            columns = [*columns, "rowid"]
         if op != "insert":
             old = dict(zip(columns, values[: len(columns)], strict=True))
             self._touch(table, {c: old[c] for c in key}, old)
@@ -92,7 +97,7 @@ class Recording:
     def triggers(self) -> Iterator[tuple[str, str]]:
         """(name, CREATE statement) of every trigger the recording needs."""
         for table, (columns, key) in self._shapes.items():
-            old = [f'OLD."{c}"' for c in columns]
+            old = [f'OLD."{c}"' for c in columns] + (["OLD.rowid"] if table in ROWID_KEPT else [])
             new = [f'NEW."{c}"' for c in key]
             for op in _OPS:
                 values = (old if op != "insert" else []) + (new if op != "delete" else [])
@@ -121,7 +126,7 @@ def recording(conn: sqlite3.Connection) -> Iterator[Recording]:
         raise RecorderError("a change is already being recorded on this connection")
     record = Recording(conn)
     triggers = list(record.triggers())
-    conn.create_function(_FUNCTION, -1, record.note)
+    RECORDING[id(conn)] = record.note
     # Without it, the rows INSERT OR REPLACE removes fire no delete trigger.
     recursive = conn.execute("PRAGMA recursive_triggers").fetchone()[0]
     conn.execute("PRAGMA recursive_triggers=ON")
@@ -134,21 +139,38 @@ def recording(conn: sqlite3.Connection) -> Iterator[Recording]:
     finally:
         for name, _ in triggers:
             conn.execute(f"DROP TRIGGER IF EXISTS temp.{name}")
+        RECORDING.pop(id(conn), None)
         conn.execute(f"PRAGMA recursive_triggers={int(recursive)}")
 
 
 @contextmanager
 def held(conn: sqlite3.Connection) -> Iterator[None]:
     """A savepoint inside which write_transaction joins the transaction instead of
-    committing it. A commit that happens anyway is an error."""
+    committing it. Anything else that would begin or end a transaction is refused before
+    it happens, so a change is never half saved."""
     if id(conn) in IN_CHANGE:
         raise RecorderError("a change is already being made on this connection")
+    refused: list[str] = []
+
+    def authorize(action: int, operation: str | None, *_) -> int:
+        if action == sqlite3.SQLITE_TRANSACTION:
+            refused.append(operation or "")
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
     conn.execute("SAVEPOINT fc_change")
     IN_CHANGE.add(id(conn))
+    conn.set_authorizer(authorize)
     try:
-        yield
-        if not conn.in_transaction:
-            raise RecorderError("the change committed its own transaction")
+        try:
+            yield
+        except BaseException as error:
+            if refused:
+                raise RecorderError(_ENDED) from error
+            raise
+        # The refusal is an ordinary database error, which the block may have swallowed.
+        if refused or not conn.in_transaction:
+            raise RecorderError(_ENDED)
         conn.execute("RELEASE fc_change")
     except BaseException:
         if conn.in_transaction:
@@ -156,4 +178,12 @@ def held(conn: sqlite3.Connection) -> Iterator[None]:
             conn.execute("RELEASE fc_change")
         raise
     finally:
+        _allow_everything(conn)
         IN_CHANGE.discard(id(conn))
+
+
+def _allow_everything(conn: sqlite3.Connection) -> None:
+    if sys.version_info >= (3, 11):
+        conn.set_authorizer(None)
+    else:  # 3.10 cannot clear one: None would deny everything
+        conn.set_authorizer(lambda *_: sqlite3.SQLITE_OK)

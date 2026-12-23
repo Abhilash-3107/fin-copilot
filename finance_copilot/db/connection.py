@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -41,6 +41,10 @@ def _register_functions(conn: sqlite3.Connection) -> None:
     """The SQL functions the queries use. Every connection gets them, from
     get_connection or, for one opened elsewhere, from init_db."""
     conn.create_function("fold", 1, fold, deterministic=True)
+    # What the change recorder's triggers call. Registered once, here, because SQLite
+    # refuses to register a function while the connection has a query still open.
+    key = id(conn)
+    conn.create_function("fc_record", -1, lambda *values: RECORDING[key](*values))
 
 
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
@@ -68,6 +72,9 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
 
     return conn
 
+
+# Where each connection's recorded rows go while a change is being recorded, by id().
+RECORDING: dict[int, Callable[..., None]] = {}
 
 # Connections making a change (finance_copilot/changes/recorder.py), by id().
 IN_CHANGE: set[int] = set()

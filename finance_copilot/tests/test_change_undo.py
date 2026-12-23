@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import random
+import sqlite3
 
 import pytest
 from changes_helpers import (  # noqa: F401
     category_id,
     dump,
     edit,
+    followed,
     label,
     ledger,
     one,
@@ -17,7 +19,12 @@ from changes_helpers import (  # noqa: F401
 
 from finance_copilot import changes
 from finance_copilot.actions.errors import ActionError
+from finance_copilot.changes.rules import TRACKED
 from finance_copilot.db.connection import write_transaction
+from finance_copilot.db.queries.categories import CategoryError, add_category, rename_subcategory
+from finance_copilot.db.queries.taxonomy import dismiss_duplicate
+from finance_copilot.db.queries.transactions import delete_payments
+from finance_copilot.db.queries.transfers import link_pair, unpair, unpair_if_relabelled
 
 pytestmark = pytest.mark.usefixtures("test_actions")
 
@@ -49,7 +56,7 @@ def test_undo_puts_the_rows_back_and_says_how_many():
     change = edit(conn, sql("UPDATE transactions SET user_note = 'a' WHERE id IN ('t1', 't2')",
                             label("t1", "Shopping")))
     done = changes.undo(conn, change)
-    assert (done.restored, done.left, sorted(done.transactions)) == (3, [], ["t1", "t2"])
+    assert (done.restored, done.left, sorted(done.transactions)) == (2, [], ["t1", "t2"])
     assert dump(conn) == before
     assert one(conn, "SELECT status FROM change_sets WHERE id = ?", change) == "reverted"
 
@@ -238,7 +245,7 @@ def test_rows_that_depend_on_each_other_go_back_in_any_order():
         "INSERT INTO transaction_group_members (group_id, transaction_id) VALUES ('g', 't1')",
         "INSERT INTO categories (id, name) VALUES ('c', 'Boats')",
         "INSERT INTO categories (id, name, parent_id) VALUES ('c1', 'Oars', 'c')",
-        label("t1", "Boats", source="manual", category_id="c", subcategory_id="c1"),
+        label("t1", "Boats", source="manual", category_id="c", subcategory_id="c1", subcategory="Oars"),
     ))
     after = dump(conn)
     assert changes.undo(conn, change).left == []
@@ -248,7 +255,7 @@ def test_rows_that_depend_on_each_other_go_back_in_any_order():
         "INSERT INTO transaction_group_members (group_id, transaction_id) VALUES ('g', 't1')",
         "INSERT INTO categories (id, name) VALUES ('c', 'Boats')",
         "INSERT INTO categories (id, name, parent_id) VALUES ('c1', 'Oars', 'c')",
-        label("t1", "Boats", source="manual", category_id="c", subcategory_id="c1"),
+        label("t1", "Boats", source="manual", category_id="c", subcategory_id="c1", subcategory="Oars"),
     )(c))
     assert dump(conn) == after
     removed = edit(conn, sql("DELETE FROM annotations", "DELETE FROM transaction_groups",
@@ -328,9 +335,9 @@ def test_counters_stay_when_nothing_else_can_be_put_back():
 
 def decide(conn, tid, category, source="learned_rule"):
     """A change that carries a machine's decision, as an answer's follow-up does."""
-    return edit(conn, sql((
+    return followed(conn, edit(conn, sql((
         "UPDATE annotations SET category = ?, source = ?, confidence = 0.8 WHERE transaction_id = ?",
-        (category, source, tid))))
+        (category, source, tid)))))
 
 
 @pytest.mark.parametrize("order", [(0, 1), (1, 0)])
@@ -378,8 +385,11 @@ def test_decisions_after_an_undo_are_carried_into_the_live_changes():
 # --- everything, in any order of edits ----------------------------------------------------
 
 
+_REFUSED = (sqlite3.IntegrityError, CategoryError)  # steps the app would refuse too
+
+
 def _random_step(rng: random.Random, n: int):
-    """One edit of the kinds the app makes."""
+    """One edit of the kinds the app makes, over every table a change records."""
     tid = rng.choice(["t1", "t2", "t3", "u1", "u2"])
     text = rng.choice(["a", "b", None, "O'Brien \U0001F355"])
 
@@ -387,13 +397,42 @@ def _random_step(rng: random.Random, n: int):
         conn.execute("UPDATE transactions SET user_note = ? WHERE id = ?", (text, tid))
 
     def relabel(conn):
+        category = rng.choice(["Shopping", "Travel"])
+        unpair_if_relabelled(conn, tid, category)
         conn.execute(
             "INSERT INTO annotations (id, transaction_id, category, source, confidence) VALUES (?, ?, ?, 'manual', 1.0) "
-            "ON CONFLICT(transaction_id) DO UPDATE SET category = excluded.category, source = excluded.source",
-            (f"n{n}", tid, rng.choice(["Shopping", "Travel"])))
+            "ON CONFLICT(transaction_id) DO UPDATE SET category = excluded.category, subcategory = NULL, "
+            "subcategory_id = NULL, source = excluded.source",
+            (f"n{n}", tid, category))
+
+    def subcategorise(conn):
+        row = conn.execute(
+            "SELECT c.id, c.name, p.name AS parent, p.id AS parent_id FROM categories c "
+            "JOIN categories p ON p.id = c.parent_id ORDER BY c.id LIMIT 1 OFFSET ?", (rng.randrange(3),)).fetchone()
+        unpair_if_relabelled(conn, tid, row["parent"])
+        conn.execute(
+            "INSERT INTO annotations (id, transaction_id, category, category_id, subcategory, subcategory_id, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'manual') ON CONFLICT(transaction_id) DO UPDATE SET "
+            "category = excluded.category, category_id = excluded.category_id, subcategory = excluded.subcategory, "
+            "subcategory_id = excluded.subcategory_id, source = excluded.source",
+            (f"n{n}", tid, row["parent"], row["parent_id"], row["name"], row["id"]))
+
+    def rename_sub(conn):
+        row = conn.execute(
+            "SELECT id FROM categories WHERE parent_id IS NOT NULL ORDER BY id LIMIT 1 OFFSET ?",
+            (rng.randrange(3),)).fetchone()
+        rename_subcategory(conn, row["id"], f"Sub {n}")
+
+    def category(conn):
+        add_category(conn, f"Cat {n}")
+
+    def lookalike(conn):
+        a, b = sorted(r[0] for r in conn.execute("SELECT id FROM categories ORDER BY id LIMIT 2 OFFSET ?",
+                                                  (rng.randrange(4),)))
+        dismiss_duplicate(conn, a, b)
 
     def unlabel(conn):
-        conn.execute("DELETE FROM annotations WHERE transaction_id = ?", (tid,))
+        conn.execute("DELETE FROM annotations WHERE transaction_id = ? AND source != 'pair'", (tid,))
 
     def tag(conn):
         conn.execute("UPDATE annotations SET tags = ? WHERE transaction_id = ?", (f'["{n}"]', tid))
@@ -406,42 +445,91 @@ def _random_step(rng: random.Random, n: int):
     def drop_group(conn):
         conn.execute("DELETE FROM transaction_groups WHERE id = (SELECT MIN(id) FROM transaction_groups)")
 
-    def link(conn):
+    def pair(conn):
         if not conn.execute("SELECT 1 FROM transaction_links").fetchone():
-            conn.execute("INSERT INTO transaction_links (id, txn_a, txn_b, link_type) VALUES (?, 't2', 'u1', 'transfer')", (f"l{n}",))
+            link_pair(conn, "t2", "u1")
 
-    def unlink(conn):
-        conn.execute("DELETE FROM transaction_links")
+    def part(conn):
+        unpair(conn, "t2", remember=True)
+
+    def remove(conn):
+        delete_payments(conn, ["t3" if rng.random() < 0.5 else "u2"])
 
     def person(conn):
         conn.execute("INSERT INTO people (id, name) VALUES (?, ?)", (f"p{n}", f"P{n}"))
+
+    def payee(conn):
+        conn.execute("INSERT OR REPLACE INTO payee_names (counterparty_key, name) VALUES (?, ?)",
+                     (rng.choice(["ASHA", "DEEPA"]), f"Name {n}"))
+
+    def forget(conn):
+        key = (rng.choice(["ASHA", "DEEPA"]), "debit")
+        if not conn.execute("DELETE FROM learned_rule_suppressions WHERE counterparty_key = ? AND direction = ?",
+                            key).rowcount:
+            conn.execute("INSERT INTO learned_rule_suppressions (counterparty_key, direction) VALUES (?, ?)", key)
+
+    def rule(conn):
+        if not conn.execute("UPDATE user_rules SET enabled = 1 - enabled").rowcount or rng.random() < 0.3:
+            conn.execute("INSERT INTO user_rules (id, pattern, category_id) VALUES (?, ?, ?)",
+                         (f"r{n}", f"P{n}", category_id(conn, "Shopping")))
+
+    def policy(conn):
+        if not conn.execute("UPDATE review_policies SET max_amount = max_amount + 1").rowcount:
+            conn.execute("INSERT INTO review_policies (id, kind, max_amount, category_id) "
+                         "VALUES (?, 'small_personal_payment', 100, ?)", (f"q{n}", category_id(conn, "Shopping")))
+
+    def account(conn):
+        conn.execute("UPDATE accounts SET name = ? WHERE id = ?", (f"Account {n}", rng.choice(["a1", "a2"])))
+
+    def statement(conn):
+        conn.execute("INSERT INTO accounts (id, bank_name) VALUES (?, 'axis')", (f"a{n + 10}",))
+        conn.execute("UPDATE statements SET account_id = ? WHERE id = ?", (f"a{n + 10}", rng.choice(["s1", "s2"])))
+
+    def layout(conn):
+        conn.execute("INSERT OR REPLACE INTO import_layouts (signature, mapping) VALUES (?, ?)",
+                     (rng.choice(["x", "y"]), str(n)))
+
+    def close(conn):
+        if not conn.execute("DELETE FROM month_closes").rowcount:
+            conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-11', '{}')")
 
     def count(conn):
         conn.execute(COUNT)
         note(conn)
 
-    return rng.choice([note, relabel, relabel, unlabel, tag, join, drop_group, link, unlink, person, count])
+    return rng.choice([
+        note, relabel, relabel, subcategorise, subcategorise, rename_sub, category, lookalike, unlabel, tag, join,
+        drop_group, pair, pair, part, remove, person, payee, forget, rule, policy, account, statement, layout, close,
+        count,
+    ])
 
 
-@pytest.mark.parametrize("seed", range(60))
-def test_undoing_everything_in_reverse_gives_the_ledger_back(seed):
-    rng = random.Random(seed)
-    conn = ledger()
-    states, made = [dump(conn)], []
-    for n in range(14):
-        change = edit(conn, _random_step(rng, n))
-        if change is None:
-            continue
-        made.append(change)
-        states.append(dump(conn))
-        if rng.random() < 0.2:  # undo the latest, and carry on from there
-            changes.undo(conn, made.pop())
+def test_undoing_everything_in_reverse_gives_the_ledger_back():
+    touched: set[str] = set()
+    for seed in range(150):
+        rng = random.Random(seed)
+        conn = ledger()
+        states, made = [dump(conn)], []
+        for n in range(16):
+            try:
+                change = edit(conn, _random_step(rng, n))
+            except _REFUSED:
+                continue
+            if change is None:
+                continue
+            touched |= {r[0] for r in conn.execute(
+                "SELECT table_name FROM change_log WHERE change_set_id = ?", (change,))}
+            made.append(change)
+            states.append(dump(conn))
+            if rng.random() < 0.2:  # undo the latest, and carry on from there
+                changes.undo(conn, made.pop())
+                states.pop()
+                assert dump(conn) == states[-1], f"seed {seed}"
+        while made:
+            assert changes.undo(conn, made.pop()).left == [], f"seed {seed}"
             states.pop()
-            assert dump(conn) == states[-1]
-    while made:
-        assert changes.undo(conn, made.pop()).left == []
-        states.pop()
-        assert dump(conn) == states[-1]
+            assert dump(conn) == states[-1], f"seed {seed}"
+    assert touched == set(TRACKED)
 
 
 def test_a_machines_write_is_not_carried_into_a_change_of_other_columns():

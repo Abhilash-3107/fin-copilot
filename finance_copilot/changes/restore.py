@@ -5,8 +5,10 @@ transactions are one, and any other row is its own. A unit goes back whole or is
 whole, in its own savepoint. Units are tried until none more goes back, so a row that others
 depend on follows them whatever the order. Counters are subtracted, never compared.
 
-A label a change left, which the machine then decided again in a later change, is handed
-on: that later change takes over this one's `before`, so undoing it puts the first label back.
+A later edit always stays, even one that chose the same value again. A label a change left,
+which the machine then decided again, is handed on instead: that later change takes over
+this one's `before`, and the transfer records of the unit, so undoing it puts the first
+label back. A subcategory's name is never put back by itself: it follows its id.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.groups import find_group_by_name
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.people import find_duplicate_person
+from finance_copilot.db.queries.transfers import PAIR_SOURCE, SELF_CATEGORY
 from finance_copilot.pipeline.sources import MACHINE_SOURCES
 
 logger = logging.getLogger(__name__)
@@ -33,8 +36,9 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class Undone:
-    """What an undo did. `restored` counts rows put back and `handed_on` labels a later
-    change took over; `left` is what stayed, each {transaction_id, name, why}.
+    """What an undo did. `restored` counts the things put back (each transaction once, then
+    each other thing) and `handed_on` the labels a later change took over; `left` is what
+    stayed, each {transaction_id, name, why}.
     `taught` is [(transaction, category)]: the person's own labels the undo took away, given
     at `since`. `extra` is for an action with its own undo."""
 
@@ -69,6 +73,7 @@ class Record:
 
 
 _USED = "used since"
+_CONFLICT = "conflicts with a later change"
 
 
 class _Blocked(Exception):
@@ -162,7 +167,8 @@ def _after_undo(conn: sqlite3.Connection, found: Action, done: Undone) -> None:
 def _restore(conn: sqlite3.Connection, record: Record, *, whole: bool) -> Undone:
     entries = store.entries_of(conn, record.id)
     counters = [e for e in entries if e.table in COUNTERS]
-    units = _units(conn, [e for e in entries if e.table not in COUNTERS])
+    renamed = [e for e in entries if e.name_only]
+    units = _units(conn, [e for e in entries if e.table not in COUNTERS and not e.name_only])
     references = _references(conn)
     depth = _depths(conn, references)
 
@@ -192,24 +198,30 @@ def _restore(conn: sqlite3.Connection, record: Record, *, whole: bool) -> Undone
         raise ActionError(
             "conflict", "Some of this has changed since, so it can't be undone.", left=done.left)
     if units and len(pending) == len(units):
-        used = all(blocked.why == _USED for blocked in why.values())
-        raise ActionError(
-            "conflict",
-            "What this added is used now, so it can't be undone." if used
-            else "What this changed has been edited since, so there is nothing to undo.",
-            left=done.left)
+        reasons = {blocked.why for blocked in why.values()}
+        if reasons == {_USED}:
+            message = "What this added is used now, so it can't be undone."
+        elif reasons == {_CONFLICT}:
+            message = "What this changed conflicts with a later change, so there is nothing to undo."
+        else:
+            message = "What this changed has been edited since, so there is nothing to undo."
+        raise ActionError("conflict", message, left=done.left)
 
+    left = [e for members in pending.values() for e in members]
     for entry in counters:
-        _subtract(conn, entry)
+        _subtract(conn, entry, left)
+    followed = _names_follow_ids(conn, restored, renamed)
     for entry in restored:
         if entry.table == "month_closes":
             conn.execute(
                 "INSERT INTO month_events (month, event) VALUES (?, ?)",
                 (entry.key["month"], "reopen" if entry.before is None else "close"))
 
-    done.restored = len(restored) + len(counters)
     done.handed_on = len(handed)
-    done.transactions = sorted({tid for e in restored for tid in e.transaction_ids()})
+    done.transactions = sorted({tid for e in restored for tid in e.transaction_ids()} | followed)
+    others = {(e.table, key_json(e.key)) for e in restored
+              if not e.transaction_ids() and e.table != "import_layouts"}
+    done.restored = len(done.transactions) + len(others)
     done.taught = _taught(restored + handed)
     return done
 
@@ -224,6 +236,8 @@ def _units(conn: sqlite3.Connection, entries: list[Entry]) -> dict:
 
     for entry in entries:
         ids = entry.transaction_ids()
+        if ids:
+            find(ids[0])
         for other in ids[1:]:
             root[find(other)] = find(ids[0])
     # A pair the change did not touch still joins the two payments it changed.
@@ -248,15 +262,21 @@ def _restore_unit(
     nothing of the unit has been written."""
     conn.execute("SAVEPOINT fc_unit")
     try:
-        plan, passed = [], []
+        plan, passed, heirs = [], [], set()
         for entry in members:
             current = read_row(conn, entry.table, entry.key)
-            if entry.as_left(current):
+            if entry.as_left(current) and not _edited_later(conn, record.id, entry):
                 plan.append(entry)
-            elif entry.table == "annotations" and _hand_on(conn, record.id, entry, current):
-                passed.append(entry)
-            else:
+                continue
+            heir = None
+            if entry.table == "annotations" and not entry.as_left(current):
+                heir = _hand_on(conn, record.id, entry, current)
+            if heir is None:
                 raise _Blocked("edited since")
+            passed.append(entry)
+            heirs.add(heir)
+        if heirs:
+            _pass_on_transfer(conn, plan, heirs)
         # Removals first, referring tables before the ones referred to; then changes; then
         # rows coming back, the other way round.
         plan.sort(key=lambda e: (0, -depth[e.table]) if e.before is None
@@ -269,16 +289,41 @@ def _restore_unit(
         except sqlite3.IntegrityError as error:
             if str(error) == "month_closed":
                 raise _Blocked("in a closed month", month_closed=True) from error
-            raise _Blocked("conflicts with a later change") from error
+            raise _Blocked(_CONFLICT) from error
         for entry in plan:
-            if entry.before is not None:
-                _refuse_state(conn, entry)
+            _refuse_state(conn, entry)
     except BaseException:
         conn.execute("ROLLBACK TO fc_unit")
         conn.execute("RELEASE fc_unit")
         raise
     conn.execute("RELEASE fc_unit")
     return plan, passed
+
+
+def _edited_later(conn: sqlite3.Connection, change_id: str, entry: Entry) -> bool:
+    """Did a later change, still applied, write the same columns of the row? Its value may
+    be the very one this change left; it is the later choice all the same. A machine's
+    decision made by follow-up work is not a choice."""
+    return any(
+        other.watched & entry.watched and not other.name_only
+        for other in store.entries(
+            conn, "s.status = 'applied' AND l.followed = 0 AND l.change_set_id != ? AND l.table_name = ? "
+            "AND l.row_id = ? AND l.id > ?", (change_id, entry.table, key_json(entry.key), entry.id))
+    )
+
+
+def _pass_on_transfer(conn: sqlite3.Connection, plan: list[Entry], heirs: set[str]) -> None:
+    """A unit moves as one: when its labels are handed on, so are its transfer link and
+    its kept-apart record, to the same change."""
+    paired = [e for e in plan if e.table in ("transaction_links", "transfer_unpaired")]
+    if not paired:
+        return
+    if len(heirs) > 1:
+        raise _Blocked("edited since")
+    heir = heirs.pop()
+    for entry in paired:
+        plan.remove(entry)
+        conn.execute("UPDATE change_log SET change_set_id = ? WHERE id = ?", (heir, entry.id))
 
 
 def _write(conn: sqlite3.Connection, entry: Entry) -> None:
@@ -289,6 +334,11 @@ def _write(conn: sqlite3.Connection, entry: Entry) -> None:
         conn.execute(f'DELETE FROM "{entry.table}" WHERE {where}', list(entry.key.values()))
     elif entry.after is None:
         names = [c for c in columns if c in entry.before]
+        place = entry.before.get("rowid")
+        if place is not None and conn.execute(
+            f'SELECT 1 FROM "{entry.table}" WHERE rowid = ?', (place,)
+        ).fetchone() is None:
+            names.append("rowid")
         quoted = ", ".join(f'"{c}"' for c in names)
         conn.execute(
             f'INSERT INTO "{entry.table}" ({quoted}) VALUES ({", ".join("?" * len(names))})',
@@ -339,6 +389,11 @@ def _refuse_if_used(conn: sqlite3.Connection, entry: Entry, references: list) ->
         value = row[to or shape(conn, parent)[1][0]]
         if conn.execute(f'SELECT 1 FROM "{child}" WHERE "{column}" = ? LIMIT 1', (value,)).fetchone():
             raise _Blocked(_USED)
+    # A statement in the bin still needs these to be put back.
+    if entry.table in ("categories", "accounts", "transaction_groups") and conn.execute(
+        "SELECT 1 FROM statement_bin b, json_tree(b.contents) j WHERE j.atom = ? LIMIT 1", (row["id"],)
+    ).fetchone():
+        raise _Blocked(_USED)
     # People are tagged on group members by id, in a list: no foreign key says so.
     if entry.table == "people" and any(
         row["id"] in parse_string_list(r[0])
@@ -354,10 +409,33 @@ def _one_account(conn: sqlite3.Connection, a: str, b: str) -> bool:
     ).fetchone()[0] == 1
 
 
+def _transfer_of(conn: sqlite3.Connection, transaction_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM transaction_links WHERE link_type = 'transfer' AND (txn_a = ? OR txn_b = ?)",
+        (transaction_id, transaction_id),
+    ).fetchone()
+
+
+def _label_of(conn: sqlite3.Connection, transaction_id: str) -> tuple[str, str] | None:
+    """(category, source)."""
+    row = conn.execute(
+        "SELECT category, source FROM annotations WHERE transaction_id = ?", (transaction_id,)).fetchone()
+    return None if row is None else (row["category"], row["source"])
+
+
 def _refuse_state(conn: sqlite3.Connection, entry: Entry) -> None:
-    """Refuse a restored row that makes something the app itself refuses to make. The
-    database does not check any of these."""
+    """Refuse an undo that makes something the app itself refuses to make, once the unit
+    is written. The database does not check any of these."""
     row = read_row(conn, entry.table, entry.key)
+    if entry.table == "annotations":
+        # A transfer's two labels are Self Transfers, and a pairing's label has its link.
+        tid = entry.key["transaction_id"]
+        label = _label_of(conn, tid)
+        linked = _transfer_of(conn, tid) is not None
+        if "category" in entry.watched and linked and (label is None or label[0] != SELF_CATEGORY):
+            raise _Blocked("in a transfer now")
+        if row is not None and row["source"] == PAIR_SOURCE and not linked:
+            raise _Blocked("its transfer is gone")
     if row is None:
         return
     if entry.table == "transaction_group_members":
@@ -379,6 +457,10 @@ def _refuse_state(conn: sqlite3.Connection, entry: Entry) -> None:
                 raise _Blocked("paired with another transaction now")
         if _one_account(conn, row["txn_a"], row["txn_b"]):
             raise _Blocked("both sides are in one account now")
+        for end in (row["txn_a"], row["txn_b"]):
+            label = _label_of(conn, end)
+            if label is None or label[0] != SELF_CATEGORY:
+                raise _Blocked("labelled as something else now")
     elif entry.table == "statements":
         for link in conn.execute(
             "SELECT l.txn_a, l.txn_b FROM transaction_links l JOIN transactions t ON t.id IN (l.txn_a, l.txn_b) "
@@ -397,12 +479,12 @@ def _refuse_state(conn: sqlite3.Connection, entry: Entry) -> None:
         raise _Blocked("another category has that name now")
 
 
-def _hand_on(conn: sqlite3.Connection, change_id: str, entry: Entry, current: dict | None) -> bool:
+def _hand_on(conn: sqlite3.Connection, change_id: str, entry: Entry, current: dict | None) -> str | None:
     """When later changes' machine decisions lead from what this change left to what is
-    there now, give the first of them this change's `before`. Only for a label the machine
-    decided, or removed: the person's own is never decided again."""
+    there now, give the first of them this change's `before` and say which it is. Only for a
+    label the machine decided, or removed: the person's own is never decided again."""
     if entry.full_after is not None and entry.full_after["source"] not in MACHINE_SOURCES:
-        return False
+        return None
     others = store.entries(
         conn, "s.status = 'applied' AND s.id != ? AND l.table_name = 'annotations' AND l.row_id = ?",
         (change_id, key_json(entry.key)))
@@ -413,13 +495,13 @@ def _hand_on(conn: sqlite3.Connection, change_id: str, entry: Entry, current: di
             None,
         )
         if step is None:
-            return False
+            return None
         others.remove(step)
         first, state = first or step, step
         if step.as_left(current):
             break
     else:
-        return False
+        return None
 
     before = entry.before
     if before is None:
@@ -428,35 +510,71 @@ def _hand_on(conn: sqlite3.Connection, change_id: str, entry: Entry, current: di
         if first.before is None or any(
             not same(first.before.get(c), v) for c, v in left.items() if c not in CLOCK_COLUMNS
         ):
-            return False
+            return None
     elif first.before is not None:
         before = {**first.before, **{c: before[c] for c in entry.watched | (CLOCK_COLUMNS & set(before))
                                      if c in before}}
     store.save_entry(conn, first, before, first.full_after)
-    return True
+    return first.change_set_id
 
 
-def _subtract(conn: sqlite3.Connection, entry: Entry) -> None:
-    """Take a change's share back out of one counter row, leaving what others added. The
-    row goes when nothing is left on it."""
+def _names_follow_ids(conn: sqlite3.Connection, restored: list[Entry], renamed: list[Entry]) -> set[str]:
+    """Write every subcategory's name as it is now onto the labels an undo put back, and
+    onto those of a subcategory it renamed back. The transactions whose text changed."""
+    ids = {e.key["id"] for e in restored if e.table == "categories"}
+    ids |= {e.before["subcategory_id"] for e in restored if e.table == "annotations" and e.before}
+    changed: set[str] = set()
+    for category_id in ids - {None}:
+        where = ("FROM categories c WHERE c.id = annotations.subcategory_id AND c.parent_id IS NOT NULL "
+                 "AND c.name IS NOT annotations.subcategory")
+        found = [r[0] for r in conn.execute(
+            f"SELECT transaction_id FROM annotations WHERE subcategory_id = ? AND EXISTS (SELECT 1 {where})",
+            (category_id,))]
+        if found:
+            conn.execute(
+                "UPDATE annotations SET subcategory = (SELECT name FROM categories WHERE id = ?) "
+                "WHERE subcategory_id = ?", (category_id, category_id))
+            changed.update(found)
+    # A rename's own entries count as put back when the name they held is gone.
+    for entry in renamed:
+        row = read_row(conn, "annotations", entry.key)
+        if row is not None and row["subcategory"] == entry.before["subcategory"]:
+            changed.add(entry.key["transaction_id"])
+    return changed
+
+
+def _subtract(conn: sqlite3.Connection, entry: Entry, left: list[Entry]) -> None:
+    """Take a change's share back out of one counter row, leaving what others added and
+    what was counted for the labels that stay. The row goes when nothing is left on it."""
     columns = COUNTERS[entry.table]
     before, after = entry.before or {}, entry.full_after or {}
     added = {c: after.get(c, 0) - before.get(c, 0) for c in columns}
+    # An answer counts under the label it answered: one that stays keeps its count.
+    kept = sum(
+        1 for e in left if e.table == "annotations" and e.before
+        and (e.before["source"], e.before["category"]) == (entry.key["source"], entry.key["category"]))
+    for column in columns:
+        take = min(max(added[column], 0), kept)
+        added[column] -= take
+        kept -= take
+    if not any(added.values()):
+        return
     current = read_row(conn, entry.table, entry.key)
     where = " AND ".join(f'"{c}" IS ?' for c in entry.key)
     if current is None:
         if any(v < 0 for v in added.values()):
             _write(conn, Entry(entry.table, entry.key, entry.before, None))
         return
-    left = {c: max(current[c] - added[c], 0) for c in columns}
-    if not any(left.values()):
+    remaining = {c: max(current[c] - added[c], 0) for c in columns}
+    if not any(remaining.values()):
         conn.execute(f'DELETE FROM "{entry.table}" WHERE {where}', list(entry.key.values()))
         return
     if before and current["updated_at"] == after.get("updated_at"):
-        left["updated_at"] = before["updated_at"]
-    assignments = ", ".join(f'"{c}" = ?' for c in left)
+        remaining["updated_at"] = before["updated_at"]
+    assignments = ", ".join(f'"{c}" = ?' for c in remaining)
     conn.execute(
-        f'UPDATE "{entry.table}" SET {assignments} WHERE {where}', list(left.values()) + list(entry.key.values()))
+        f'UPDATE "{entry.table}" SET {assignments} WHERE {where}',
+        list(remaining.values()) + list(entry.key.values()))
 
 
 def _taught(entries: list[Entry]) -> list[tuple[str, str]]:
@@ -478,17 +596,18 @@ def _left(conn: sqlite3.Connection, members: list[Entry], why: str) -> list[dict
 
 
 def _closed_refusal(conn: sqlite3.Connection, entries: list[Entry]) -> ActionError:
-    ids = sorted({tid for e in entries for tid in e.transaction_ids()})
-    marks = ",".join("?" * len(ids))
+    # One JSON list, not one variable each: a change can be about every transaction.
+    ids = json.dumps(sorted({tid for e in entries for tid in e.transaction_ids()}))
+    listed = "(SELECT value FROM json_each(?))"
     found = conn.execute(
         "SELECT MIN(m.month) FROM month_closes m JOIN transactions t ON substr(t.txn_date, 1, 7) = m.month "
-        f"WHERE t.id IN ({marks}) OR t.id IN (SELECT o.id FROM transaction_links l JOIN transactions o "
-        f"ON o.id IN (l.txn_a, l.txn_b) WHERE l.txn_a IN ({marks}) OR l.txn_b IN ({marks}))", ids * 3
+        f"WHERE t.id IN {listed} OR t.id IN (SELECT o.id FROM transaction_links l JOIN transactions o "
+        f"ON o.id IN (l.txn_a, l.txn_b) WHERE l.txn_a IN {listed} OR l.txn_b IN {listed})", (ids, ids, ids)
     ).fetchone()[0]
     if found is None:  # a link coming back into a closed month, not there now
         found = conn.execute(
             "SELECT MIN(month) FROM month_closes WHERE month IN "
-            f"(SELECT substr(txn_date, 1, 7) FROM transactions WHERE id IN ({marks}))", ids
+            f"(SELECT substr(txn_date, 1, 7) FROM transactions WHERE id IN {listed})", (ids,)
         ).fetchone()[0]
     named = month_label(found) if found else "A month"
     return ActionError("conflict", f"{named} is closed. Reopen it to undo this.", month=found)
