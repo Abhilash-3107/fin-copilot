@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, FileText, FileUp, X } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, pollAnnotationJob } from '../lib/api.js'
+import { api } from '../lib/api.js'
+import { IN_FLIGHT, addReport, useAddQueue } from '../contexts/AddQueueContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
@@ -17,20 +18,18 @@ import { cx } from './ui/cx.js'
 import { statementSpan } from '../lib/dates.js'
 import { monthName } from '../lib/months.js'
 import { count } from '../lib/plural.js'
-import { couldnt, errorReason } from '../lib/errors.js'
+import { couldnt } from '../lib/errors.js'
 
 // Adding statements, the first two of the three steps: choose or drop the files, which are
 // sent one by one, watch each transaction get its category, and land on the month.
 // Anything the person has to hear first (a warning, a file left out, no model) keeps them
 // here, with the way on.
 
+// How long without a transaction being decided before the screen says it is still at work.
+const STILL_WORKING_MS = 20_000
+
 // A link inside a sentence: underlined, so it does not lean on colour to be found.
 const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
-
-// What can be added. The server decides by what is in the file; this only keeps
-// an obvious mistake (a photo, a text note) from being sent at all.
-const isStatementFile = f => f.type === 'application/pdf' || /\.(pdf|csv|xlsx|xls)$/i.test(f.name)
-const NOT_A_STATEMENT = "isn't a PDF, CSV, XLSX or XLS file. Only those can be added."
 
 // One line per file in a drop: what went in, then how categorising is going. The
 // states are ready (chosen, not sent), uploading, sorting, sorted, needs (the file
@@ -113,15 +112,6 @@ function AccountLine({ statement, label, onName, accountNamed }) {
   )
 }
 
-// What the person has answered so far, with the newest on top. An account chosen
-// replaces a new account named, and the other way round: a file goes to one.
-function mergeAnswer(before, next) {
-  const merged = { ...(before ?? {}), ...(next ?? {}) }
-  if (next?.account_id) delete merged.new_account_name
-  if (next?.new_account_name) delete merged.account_id
-  return merged
-}
-
 function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, onAnswer, rowRef }) {
   const { file, status, statement } = entry
   const added = statement && (
@@ -185,21 +175,18 @@ export default function AddStatements() {
   const toast = useToast()
   const navigate = useNavigate()
   const { removable, hosted, refresh: refreshDemoData } = useDemoData()
-  const { watchJobs } = useAnnotationJob()
+  const { job } = useAnnotationJob()
   const { setMonth } = usePeriod()
   const { reload: reloadMonths } = useMonthStates()
   // The app-wide accounts and months: told when a statement lands or an account is named.
   const { months = [], reload: reloadLedger } = useLedger()
+  // The files of this drop, one entry each, and the ones refused up front. They are sent
+  // by the queue, which outlives this page.
+  const { entries, refused, password, batch, setPassword, addFiles, removeEntry: dropEntry, retry, sendEntry, markSeen, tidy } = useAddQueue()
   const [accounts, setAccounts] = useState([])
-  // The files of this drop, one entry each, and the ones refused up front.
-  const [entries, setEntries] = useState([])
-  const [refused, setRefused] = useState([])
-  const [password, setPassword] = useState('')
   const [dragOver, setDragOver] = useState(false)
-  const [sent, setSent] = useState(0)
   const [seeding, setSeeding] = useState(false)
   const [live, setLive] = useState({ month: null, found: 0, done: 0 })
-  const nextId = useRef(0)
   const mounted = useRef(true)
   // Where focus goes when a file row is taken away (Escape on its form, Leave it out,
   // Remove): the next row, or the drop zone's file picker. Never the page.
@@ -207,16 +194,20 @@ export default function AddStatements() {
   const rowRefs = useRef({})
   const focusAfterRemoval = useRef(null)
 
+  // A visit starts without what an earlier one already showed; what this one shows is
+  // marked as seen when it ends.
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
+    tidy()
+    return () => { mounted.current = false; markSeen() }
+  }, [tidy, markSeen])
 
   // A quiet read: the labels only say where each file went.
   const loadAccounts = useCallback(async () => {
     try { setAccounts(await api.get('/accounts') ?? []) } catch { /* the label from the upload stays */ }
   }, [])
-  useEffect(() => { loadAccounts() }, [loadAccounts])
+  const addedCount = entries.filter(e => e.statement).length
+  useEffect(() => { loadAccounts() }, [loadAccounts, addedCount])
 
   async function nameAccount(accountId, name) {
     try {
@@ -230,15 +221,11 @@ export default function AddStatements() {
     }
   }
 
-  const patchEntry = useCallback((id, patch) => {
-    setEntries(list => list.map(e => (e.id === id ? { ...e, ...patch } : e)))
-  }, [])
-
   function removeEntry(id) {
     const at = entries.findIndex(e => e.id === id)
     const next = entries[at + 1] ?? entries[at - 1]
     focusAfterRemoval.current = next ? next.id : 'drop'
-    setEntries(list => list.filter(e => e.id !== id))
+    dropEntry(id)
   }
 
   useEffect(() => {
@@ -247,20 +234,6 @@ export default function AddStatements() {
     focusAfterRemoval.current = null
     ;(target === 'drop' ? dropRef.current : rowRefs.current[target])?.focus()
   }, [entries])
-
-  // Take the statement files, say which of the others were left out. Only files that are
-  // finished make way for the new ones: a file still being read or categorised belongs to
-  // a drop in progress and must stay on the page.
-  function addFiles(files) {
-    const picked = Array.from(files)
-    const ours = picked.filter(isStatementFile)
-    setRefused(picked.filter(f => !isStatementFile(f)).map(f => `${f.name} ${NOT_A_STATEMENT}`))
-    if (ours.length === 0) return
-    setEntries(list => [
-      ...list.filter(e => e.status !== 'sorted'),
-      ...ours.map(file => ({ id: nextId.current++, file, status: 'ready' })),
-    ])
-  }
 
   function onDrop(e) {
     e.preventDefault()
@@ -275,57 +248,6 @@ export default function AddStatements() {
     e.target.value = ''
   }
 
-  // When the job ends, what to tell the person comes from the same place as the
-  // statements table and Check: the server's own count for this statement.
-  function trackSorting(id, statementId, jobId) {
-    pollAnnotationJob(jobId, j => patchEntry(id, { job: j }))
-      .then(async result => {
-        const row = (await api.get('/statements').catch(() => null))?.find(r => r.id === statementId)
-        const outcome = row ? { sorted: row.sorted_count, needYou: row.txn_count - row.sorted_count } : null
-        patchEntry(id, { status: 'sorted', result, outcome })
-      })
-      .catch(e => patchEntry(id, { status: 'sortFailed', message: errorReason(e) }))
-  }
-
-  // Send one file. `answer` is what a spreadsheet's form collected (the columns,
-  // the account, or "add it anyway"); the same file goes again with it. A file
-  // the server cannot place yet comes back as a question (a 422 with `needs`),
-  // which the row asks in place; anything else it says is the reason it failed.
-  async function sendEntry(entry, answer = null) {
-    // Every answer given for this file goes with each try: "Add it anyway" after the
-    // column form still carries the columns and the account.
-    const given = answer ? mergeAnswer(entry.answer, answer) : null
-    patchEntry(entry.id, { status: 'uploading', message: null, answer: given })
-    try {
-      const form = new FormData()
-      form.append('file', entry.file)
-      if (password) form.append('password', password)
-      for (const [key, value] of Object.entries(given ?? {})) form.append(key, String(value))
-      const result = await api.upload('/statements/upload', form)
-      if (result.sorting_job_id) {
-        patchEntry(entry.id, { status: 'sorting', statement: result, job: null, ask: null, answer: null })
-        watchJobs()
-        trackSorting(entry.id, result.id, result.sorting_job_id)
-      } else {
-        patchEntry(entry.id, { status: 'sortFailed', statement: result, message: "it couldn't be queued", ask: null, answer: null })
-      }
-      loadAccounts()
-      reloadLedger()
-    } catch (e) {
-      if (e?.status === 422 && e.body?.needs) {
-        // Asked again after an answer: the earlier one keeps what the person chose.
-        patchEntry(entry.id, { status: 'needs', ask: e.body, message: null })
-      } else if (answer && entry.ask && e?.status === 422) {
-        // The answer was not enough (the columns do not read, the name is taken):
-        // the form stays open with the reason.
-        patchEntry(entry.id, { status: 'needs', message: errorReason(e) })
-      } else {
-        // A refusal with a reason of its own ("Nothing new: ...", "already added") reads as it is.
-        patchEntry(entry.id, { status: 'failed', ask: null, answer: null, message: e?.status === 409 ? e.message : couldnt('read this file', e) })
-      }
-    }
-  }
-
   // The form on a file's row: null means the person left the file out.
   async function answerEntry(entry, answer) {
     if (answer === null) {
@@ -335,20 +257,7 @@ export default function AddStatements() {
     await sendEntry(entry, answer)
   }
 
-  // Files go in by themselves, one after another, so a bad one does not lose the others.
-  // The server starts categorising a statement the moment it lands.
-  const sending = useRef(false)
   const waiting = entries.find(e => e.status === 'ready')
-  useEffect(() => {
-    if (!waiting || sending.current) return
-    sending.current = true
-    // `sent` starts the next one once this one is done.
-    sendEntry(waiting).finally(() => { sending.current = false; setSent(n => n + 1) })
-  }, [waiting?.id, sent]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  function retry() {
-    setEntries(list => list.map(e => (e.status === 'failed' ? { ...e, status: 'ready' } : e)))
-  }
 
   async function loadDemoData() {
     setSeeding(true)
@@ -366,14 +275,17 @@ export default function AddStatements() {
     }
   }
 
+  // Reached again after a reload: the queue is gone, the server is still categorising.
+  const resumed = entries.length === 0 && job?.kind === 'annotate' && job.statement_id ? job : null
+
   const accountLabels = new Map(accounts.map(a => [a.id, a.account_label]))
   const namedAccounts = new Set(accounts.filter(a => a.name).map(a => a.id))
 
   const added = entries.filter(e => e.statement)
   const statementIds = added.map(e => e.statement.id)
   const asking = entries.some(e => e.ask)
-  const working = !asking && entries.some(e => ['ready', 'uploading', 'sorting'].includes(e.status))
-  const settled = entries.length > 0 && !entries.some(e => ['ready', 'uploading', 'sorting', 'needs'].includes(e.status))
+  const working = resumed ? true : !asking && entries.some(e => ['ready', 'uploading', 'sorting'].includes(e.status))
+  const settled = entries.length > 0 && !entries.some(e => IN_FLIGHT.includes(e.status))
   const sortedEntries = entries.filter(e => e.status === 'sorted')
   const needYou = sortedEntries.reduce((t, e) => t + (e.outcome?.needYou ?? 0), 0)
   const noModel = needYou > 0 && sortedEntries.some(e => e.result.ai_active === false)
@@ -384,6 +296,7 @@ export default function AddStatements() {
 
   // The month the statements belong to: the one holding most of what they brought.
   async function monthAdded() {
+    if (resumed) return live.month
     try {
       const lists = await Promise.all(statementIds.map(id => api.get(`/transactions?statement_id=${id}&limit=1000`)))
       const per = new Map()
@@ -407,38 +320,54 @@ export default function AddStatements() {
       .find(s => s.account_is_new && !list?.find(a => a.id === s.account_id)?.name)
     navigate(month ? `/month/${month}` : '/month', {
       replace: true,
-      state: {
-        added: {
-          transactions: added.reduce((t, e) => t + (e.statement.rows_added ?? e.statement.transaction_count ?? 0), 0),
-          transfers: added.reduce((t, e) => t + (e.statement.transfers_paired ?? 0), 0),
-          already: added.reduce((t, e) => t + (e.statement.rows_already_in ?? 0), 0),
-          unchecked: added.some(e => !e.statement.balance_check?.checked),
-          account: account ? { id: account.account_id, label: account.account_label } : null,
-        },
+      state: resumed ? null : {
+        added: { batch, ...addReport(entries, refused), account: account ? { id: account.account_id, label: account.account_label } : null },
       },
     })
   }
-  useEffect(() => { if (quiet) goToMonth() }, [quiet]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A drop that ends with nothing to say goes to its month by itself, on the visit that
+  // watched it work.
+  const watched = useRef(false)
+  if (working) watched.current = true
+  useEffect(() => { if (quiet && watched.current) goToMonth() }, [quiet]) // eslint-disable-line react-hooks/exhaustive-deps
+  const wasResumed = useRef(false)
+  useEffect(() => {
+    if (resumed) { wasResumed.current = true; return }
+    if (wasResumed.current && !job && entries.length === 0) goToMonth()
+  }, [resumed, job]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasData = months.length > 0
-  // Moves whenever a job says it has got further, so the rows are read again.
-  const progress = entries.reduce((t, e) => t + (e.job?.processed ?? 0) + (e.status === 'sorted' ? 1 : 0), 0)
-  const step = statementIds.length === 0 ? 0 : 1
+  // Changes whenever a job says it has got further, so the rows are read again.
+  const progress = resumed ? `${resumed.processed}` : entries.map(e => `${e.status}:${e.job?.processed ?? 0}`).join()
+  // Nothing has moved for a while: a model can be slow, and the screen should say so.
+  const [stalled, setStalled] = useState(false)
+  useEffect(() => {
+    setStalled(false)
+    if (!working) return undefined
+    const timer = setTimeout(() => setStalled(true), STILL_WORKING_MS)
+    return () => clearTimeout(timer)
+  }, [working, progress])
+  // One count, the job's own, everywhere on this screen.
+  const found = resumed ? resumed.total : added.reduce((t, e) => t + (e.statement.rows_added ?? e.statement.transaction_count ?? 0), 0)
+  const done = resumed ? resumed.processed : added.reduce((t, e) => t + (
+    e.status === 'sorted' || e.status === 'sortFailed' ? e.statement.rows_added ?? e.statement.transaction_count ?? 0 : e.job?.processed ?? 0), 0)
+  const step = statementIds.length === 0 && !resumed ? 0 : 1
   const title = step === 0
     ? 'Add your bank statement'
     : working ? `Categorising${live.month ? ` ${monthName(live.month)}` : ''}` : 'Statement added'
   const notes = step === 0
     ? ['PDF, CSV or Excel, the whole month', 'Every transaction gets a category', 'Whenever you like']
-    : [live.found ? `${count(live.found, 'transaction')} found` : 'Added', live.found ? `${live.done} of ${live.found} done` : '', 'Whenever you like']
-  const empty = entries.length === 0
+    : [found ? `${count(found, 'transaction')} found` : 'Added', found ? `${done} of ${found} done` : '', 'Whenever you like']
+  const empty = entries.length === 0 && !resumed
   const failed = entries.filter(e => e.status === 'failed')
-  const lockable = failed.some(e => /\.pdf$/i.test(e.file.name))
+  const retryable = failed.filter(e => e.retry)
+  const lockable = retryable.some(e => /\.pdf$/i.test(e.file.name))
 
   return (
     <Page>
       <PageHeader
         title={title}
-        actions={working && statementIds.length > 0
+        actions={working && (statementIds.length > 0 || resumed)
           ? <Button variant="ghost" onClick={goToMonth}>Go to the month now</Button>
           : hasData && empty && <Button as={Link} to="/month">Cancel</Button>}
       />
@@ -464,11 +393,14 @@ export default function AddStatements() {
           </div>
         )}
 
-        {working && statementIds.length > 0 && (
-          <LiveCategorising statementIds={statementIds} progress={progress} onCounts={setLive} />
+        {working && (statementIds.length > 0 || resumed) && (
+          <LiveCategorising statementIds={resumed ? [resumed.statement_id] : statementIds} progress={progress} onCounts={setLive} />
+        )}
+        {working && stalled && (
+          <p role="status" className="text-muted">Still working. A model can take a while over each transaction.</p>
         )}
 
-        {!empty && (
+        {entries.length > 0 && (
           <Card padded={false} className="overflow-hidden">
             <ul className="divide-y divide-rule">
               {entries.map(entry => (
@@ -489,7 +421,7 @@ export default function AddStatements() {
           </Card>
         )}
 
-        {failed.length > 0 && (
+        {retryable.length > 0 && (
           <div className="flex flex-wrap items-center gap-3">
             {lockable && (
               <div className="w-72 max-w-full">
@@ -512,14 +444,14 @@ export default function AddStatements() {
             {modelError && (
               <p className="text-warning">
                 Your AI model stopped answering, so what it had not reached was left for you. Check it in{' '}
-                <Link to="/settings/model" className={LINK}>Settings › Model</Link>, then use Categorise again on Statements.
+                <Link to="/settings/model" className={LINK}>Settings › Categorising</Link>, then use Categorise again on Statements.
               </p>
             )}
             {noModel && (
               <p className="text-muted">
                 No model is connected, so only your rules and remembered payees were used.{' '}
                 {needYou === 1 ? '1 transaction is' : `${needYou} transactions are`} left for you to categorise. You can connect one in{' '}
-                <Link to="/settings/model" className={LINK}>Settings › Model</Link>.
+                <Link to="/settings/model" className={LINK}>Settings › Categorising</Link>.
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">

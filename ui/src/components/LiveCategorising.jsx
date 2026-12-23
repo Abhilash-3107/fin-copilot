@@ -20,7 +20,7 @@ const hasCategory = row => Boolean(row.category) && row.category !== 'Uncategori
 
 // Each transaction of the statements being added, as it gets its category, and what the
 // month adds up to so far. Nothing is staged: the rows are read again each time a job
-// says it has got further (`progress`), and a row appears once the server has a category
+// says it has got further (`progress`, any value that changes), and a row appears once the server has a category
 // for it.
 export default function LiveCategorising({ statementIds, progress, onCounts }) {
   const [rows, setRows] = useState([])
