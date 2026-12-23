@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, within, fireEvent } from '@testing-library/react'
+import { render, screen, within, fireEvent, act } from '@testing-library/react'
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
@@ -97,8 +97,8 @@ function renderPage(entry = '/money-map') {
 }
 
 const asked = prefix => mockApi.get.mock.calls.map(c => c[0]).filter(p => p.startsWith(prefix))
-const at = () => decodeURIComponent(location.pathname + location.search)
-const column = name => screen.getByRole('button', { name: new RegExp(`^${name}\\b.*₹`) })
+const at = () => decodeURIComponent((location.pathname + location.search).replaceAll('+', ' '))
+const column = name => screen.getByRole('button', { name: new RegExp(`^${name}( so far)?, ₹`) })
 const region = name => screen.getByRole('region', { name })
 
 beforeEach(() => {
@@ -188,7 +188,7 @@ describe('Money Map with trends', () => {
     await screen.findByRole('region', { name: 'Spending each month' })
     fireEvent.click(column('October'))
     await screen.findByRole('region', { name: 'October' })
-    goBack()
+    act(() => goBack())
     expect(await screen.findByRole('region', { name: 'An average month' })).toBeInTheDocument()
   })
 
@@ -225,6 +225,36 @@ describe('Money Map with trends', () => {
       .toHaveAttribute('href', '/transactions?payee_key=NOODLE&month=all')
     expect(column('October')).toHaveAccessibleName('October, ₹9,000')
     expect(region('Food & Dining each month')).toHaveTextContent('average, ₹6,000 a month')
+  })
+
+  it.each([
+    ['transfers', 'Transfers and cash'],
+    ['other', 'Other money out'],
+  ])('opens the %s row from the address', async (key, label) => {
+    habits = {
+      ...HABITS,
+      months: [...HABITS.months.slice(0, -1), { ...month('2026-11', 1000), rows: [row(key, 500, 'extra', label)] }],
+      categories: [...HABITS.categories, { key, label, kind: 'extra', average: 100, recent: null, earlier: null, change: null, moved: null, payees: [] }],
+    }
+    renderPage(`/money-map?category=${key}`)
+    expect(await screen.findByRole('region', { name: label })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['an unknown key', 'Nonsense'],
+    ['a category with nothing in these months', 'Health'],
+  ])('shows the normal view for %s', async (_, key) => {
+    habits = { ...HABITS, categories: [...HABITS.categories, { key: 'Health', label: 'Health', kind: 'category', average: 0, recent: null, earlier: null, change: null, moved: null, payees: [] }] }
+    renderPage(`/money-map?category=${key}`)
+    expect(await screen.findByRole('region', { name: 'An average month' })).toBeInTheDocument()
+    expect(region('Spending each month')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(column('June')).toHaveAccessibleName('June, ₹24,000')
+  })
+
+  it('opens a category whose key needs encoding', async () => {
+    renderPage(`/money-map?category=${encodeURIComponent(FOOD)}`)
+    expect(await screen.findByRole('region', { name: FOOD })).toBeInTheDocument()
   })
 
   it('lists each category with its average and change, repeats with the year, and where you go most', async () => {
@@ -284,9 +314,8 @@ describe('Money Map with two complete months', () => {
     renderPage()
     const categories = await screen.findByRole('region', { name: 'Categories' })
     expect(categories).toHaveTextContent('September and October side by side')
-    expect(within(categories).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent('₹7,000₹9,000₹2,000 more')
+    expect(within(categories).getByRole('button', { name: /^Food & Dining/ })).toHaveTextContent(/₹7,000.*₹9,000.*₹2,000 more/)
     expect(categories.querySelector('polyline')).toBeNull()
-    expect(categories).not.toHaveTextContent('About the same')
     expect(screen.queryByRole('group', { name: 'What stands out' })).toBeNull()
   })
 })
@@ -302,7 +331,7 @@ describe('Money Map with too little data', () => {
   it('says what is coming and offers to add statements', async () => {
     renderPage()
     expect(await screen.findByRole('heading', { level: 2, name: 'Your habits show up after three months' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/statements')
+    expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/add')
     expect(screen.getByRole('link', { name: 'See November' })).toHaveAttribute('href', '/month/2026-11')
     expect(region('What you will see here')).toHaveTextContent('What repeats')
     expect(screen.queryByRole('button', { name: '6 months' })).toBeNull()

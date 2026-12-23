@@ -1,0 +1,175 @@
+import dayjs from 'dayjs'
+import Amount, { formatRupees, useMoney } from '../Amount.jsx'
+import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
+import { cx } from '../ui/cx.js'
+import { joinWords } from '../../lib/plural.js'
+import { monthName, monthTitle } from '../../lib/months.js'
+import { axisTicks, categoryLabel, monthValue, stillRunning } from './words.js'
+
+const HATCH = 'repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 6px)'
+
+// The words under the chart: what the dashed line is, and what it leaves out and why.
+function Note({ months, average }) {
+  const running = months.filter(m => m.status === 'partial' && stillRunning(m.month))
+  const part = months.filter(m => m.status === 'partial' && !stillRunning(m.month))
+  const missing = months.filter(m => m.status === 'missing')
+  const names = list => joinWords(list.map(m => monthName(m.month)))
+  return (
+    <p className="mt-3 text-sm text-muted">
+      {average != null && <>Dashed line: average, <Amount value={average} decimals={0} /> a month. </>}
+      {running.length > 0 && `${names(running)} is not over yet, so it is left out. `}
+      {part.length > 0 && `Statements cover only part of ${names(part)}, so ${part.length === 1 ? 'it is' : 'they are'} left out. `}
+      {missing.length > 0 && `No statement for ${names(missing)}, so ${missing.length === 1 ? 'it is a gap' : 'they are gaps'}.`}
+    </p>
+  )
+}
+
+function MonthLabel({ month, chosen }) {
+  return (
+    <span aria-hidden="true" className={cx('absolute top-full mt-2 text-sm', chosen ? 'font-semibold text-ink' : 'text-muted')}>
+      <span className="max-sm:hidden">{dayjs(`${month}-01`).format('MMM')}</span>
+      <span className="sm:hidden">{dayjs(`${month}-01`).format('MMM')[0]}</span>
+    </span>
+  )
+}
+
+// A tooltip sits above its column, and inside the chart at both ends.
+function Tip({ first, last, height, children }) {
+  return (
+    <span
+      data-tip
+      className={cx(
+        'pointer-events-none absolute z-tooltip hidden whitespace-nowrap rounded-control bg-ink px-2.5 py-1 text-sm text-ground group-hover:block group-focus-visible:block',
+        first ? 'left-0' : last ? 'right-0' : 'left-1/2 -translate-x-1/2',
+      )}
+      style={{ bottom: `calc(${height}% + 8px)` }}
+    >
+      {children}
+    </span>
+  )
+}
+
+// Every number the chart can show, for a screen reader.
+function Figures({ months, average }) {
+  const keys = new Map(months.flatMap(m => m.rows.map(r => [r.key, categoryLabel(r.label)])))
+  const usual = key => average?.rows.find(r => r.key === key)?.total ?? 0
+  const cell = value => <td key={value.key}><Amount value={value.amount} decimals={0} /></td>
+  return (
+    // overflow does not clip a table box, so the hiding class goes on a div round it.
+    <div className="sr-only">
+      <table>
+        <caption>Money in each month</caption>
+        <thead>
+          <tr>
+            {['Month', 'Statements', 'Spent', 'Came in', 'Invested', ...keys.values()].map(h => <th key={h} scope="col">{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {months.map(m => (
+            <tr key={m.month}>
+              <th scope="row">{monthTitle(m.month)}</th>
+              {m.status === 'missing' ? <td colSpan={4 + keys.size}>No statement</td> : (
+                <>
+                  <td>{m.status === 'complete' ? 'Whole month' : 'Part of the month'}</td>
+                  {[
+                    { key: 'out', amount: m.money_out }, { key: 'in', amount: m.money_in }, { key: 'invested', amount: m.invested },
+                    ...[...keys.keys()].map(key => ({ key: `row ${key}`, amount: monthValue(m, key) })),
+                  ].map(cell)}
+                </>
+              )}
+            </tr>
+          ))}
+          {average && (
+            <tr>
+              <th scope="row">Average</th>
+              <td />
+              <td><Amount value={average.money_out} decimals={0} /></td>
+              <td><Amount value={average.money_in} decimals={0} /></td>
+              <td />
+              {[...keys.keys()].map(key => ({ key, amount: usual(key) })).map(cell)}
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// Spending (or one category) in each month, on one axis from zero. A month the statements do
+// not cover whole is hatched, a month without statements is a gap, and the dashed line is the
+// average of the whole months. Each column chooses its month.
+export default function MonthColumns({ months, average, category, chosen, onChoose }) {
+  const { hidden } = usePrivacy()
+  const { compact } = useMoney()
+  const line = category ? category.average : average?.money_out ?? null
+  const values = months.map(m => Math.max(0, monthValue(m, category?.key)))
+  const ticks = axisTicks(Math.max(...values, line ?? 0))
+  const top = ticks.at(-1) || 1
+  const pct = value => (Math.max(0, value) / top) * 100
+  const whole = months.filter(m => m.status === 'complete')
+  const highest = whole.reduce((best, m) => (!best || monthValue(m, category?.key) > monthValue(best, category?.key) ? m : best), null)
+  const dim = months.some(m => m.month === chosen)
+
+  return (
+    <>
+      <div className="relative mb-9 ml-14 mt-6 h-56 sm:h-64">
+        <div aria-hidden="true">
+          {ticks.map(t => (
+            <div key={t} className="absolute inset-x-0 border-t border-grid" style={{ bottom: `${pct(t)}%` }}>
+              <span className={cx('num absolute -top-2.5 right-full mr-2 whitespace-nowrap text-sm text-axis', hidden && 'select-none')}>{compact(t)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="absolute inset-0 flex">
+          {months.map((m, i) => {
+            const first = i === 0
+            const last = i === months.length - 1
+            if (m.status === 'missing') {
+              return (
+                <div key={m.month} data-gap className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end">
+                  <Tip first={first} last={last} height={0}>{monthName(m.month)}: no statement</Tip>
+                  <MonthLabel month={m.month} />
+                </div>
+              )
+            }
+            const value = monthValue(m, category?.key)
+            const partial = m.status === 'partial'
+            const isChosen = m.month === chosen
+            const soFar = partial && stillRunning(m.month) ? ' so far' : partial ? ', part of the month' : ''
+            return (
+              <button
+                key={m.month}
+                type="button"
+                aria-pressed={isChosen}
+                aria-label={`${monthName(m.month)}${soFar}, ${hidden ? 'amount hidden' : formatRupees(value, { decimals: 0 })}`}
+                onClick={() => onChoose(isChosen ? null : m.month)}
+                className="group relative flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end rounded-t-control"
+              >
+                {(isChosen || m === highest) && (
+                  <span className="mb-1 whitespace-nowrap text-sm text-ink"><Amount value={value} decimals={0} /></span>
+                )}
+                <span
+                  data-bar={partial ? 'partial' : 'complete'}
+                  className={cx(
+                    'w-[min(1.5rem,70%)] shrink-0 rounded-t-[4px] group-hover:brightness-110',
+                    !partial && (dim && !isChosen ? 'bg-accent-faded' : 'bg-accent'),
+                  )}
+                  style={{ height: `${pct(value)}%`, backgroundImage: partial ? HATCH : undefined }}
+                />
+                <Tip first={first} last={last} height={pct(value)}>
+                  <Amount value={value} decimals={0} /> {monthName(m.month)}{soFar}
+                </Tip>
+                <MonthLabel month={m.month} chosen={isChosen} />
+              </button>
+            )
+          })}
+          {line != null && (
+            <div aria-hidden="true" data-average className="pointer-events-none absolute inset-x-0 border-t border-dashed border-muted" style={{ bottom: `${pct(line)}%` }} />
+          )}
+        </div>
+      </div>
+      <Note months={months} average={line} />
+      <Figures months={months} average={average} />
+    </>
+  )
+}
