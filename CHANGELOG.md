@@ -17,6 +17,8 @@ Run it on a copy of your ledger for a few days before 0.6.0.
   Chosen files are sent wherever you go in the meantime.
 - Check asks about one payee at a time when there is a lot, and one card at a time when there is little.
   You can answer from the keyboard, and choosing a category is the answer.
+  One payee is one question however you paid: card, direct debit, standing order, bank transfer or UPI.
+  Answers are still remembered for the next statement only for UPI payees, and Check says it will remember only when that is so.
   Undo now takes back only what rested on that answer, in any order.
 - A best guess is a category the app chose and you have not checked.
   It counts in your figures and says it is a guess.
@@ -26,6 +28,7 @@ Run it on a copy of your ledger for a few days before 0.6.0.
 - Money Map shows spending month by month over 6 or 12 months, and says in plain figures what stands out: a category that keeps rising, a month unlike the others, and what repeats every month.
   Pick a month or a category to see what it is made of.
   A month is only compared with months that have the same accounts, and the page says which month or account is left out and why.
+  It does not call a category up or down where transactions with no category could account for the difference.
 - What you had on Money Map before is now inside a month: Where it went, Top payees, Day by day (the pace against the month before) and Repeating payments.
   "Kept in each month" is gone; the month columns take its place.
 - Transactions is two lines a row, with the month beside the search and everything else behind one Filter button.
@@ -47,6 +50,12 @@ Coming from 0.3.0, the one from 0.5.0 (the month close) runs on first start, so 
 Your transactions, amounts, categories, people, groups, rules and every month's money in, spent, invested and left are the same.
 
 - A repeating payment shows the amount of its last charge to the paisa or cent, the same on every screen.
+- Repeating payments are now found however you pay, not only by UPI: a loan taken by direct debit, rent by standing order or a subscription on a card are listed.
+  What repeats every month, and what is committed each month, can be higher than before for that reason.
+  Charges of one payee within 1% of each other count as one payment, so a price that moves by a few cents stays in the list and two plans at different prices stay apart.
+- Top payees include those paid by card, direct debit and the like, under the name the bank line prints.
+  Cash withdrawals, cheques and lines that name nobody are left out.
+  Months closed before the upgrade keep the summary written when they were closed.
 - A month counts as complete on Money Map only when every account in view covers it.
 - Coming from 0.3.0, read the 0.4.0 and 0.5.0 sections below as well: a person's "net" is replaced by their balance, and a month's top payees are ten where there were eight.
 
