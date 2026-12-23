@@ -4,6 +4,11 @@
 // that is ever shown as missing: nothing is assumed about which accounts a person has.
 import dayjs from 'dayjs'
 
+// A date a century out (a year read wrongly) must not fill the list: a month is called
+// missing only within five years of the newest, and no one statement runs longer than that.
+const LOOKBACK = 60
+const monthsBefore = (month, n) => dayjs(`${month}-01`).subtract(n, 'month').format('YYYY-MM')
+
 function between(first, last) {
   const months = []
   for (let m = dayjs(`${first}-01`); months.at(-1) !== last && months.length < 1200; m = m.add(1, 'month')) {
@@ -18,7 +23,8 @@ export function statementMonthsOf(statement) {
   if (!starts.length || !ends.length) return /^\d{4}-\d{2}$/.test(statement.statement_month) ? [statement.statement_month] : []
   const first = String(starts[0]).slice(0, 7)
   const last = String(ends.at(-1)).slice(0, 7)
-  return first <= last ? between(first, last) : [first]
+  if (first > last) return [first]
+  return first < monthsBefore(last, LOOKBACK) ? [first, last] : between(first, last)
 }
 
 // The row for the statements that have no date to go under.
@@ -40,8 +46,12 @@ export function monthsWithStatements(statements) {
     }
   }
   const held = [...byMonth.keys()].sort()
-  const months = held.length
-    ? between(held[0], held.at(-1)).reverse().map(month => ({ month, statements: byMonth.get(month) ?? [] }))
-    : []
+  const months = []
+  if (held.length) {
+    const floor = monthsBefore(held.at(-1), LOOKBACK)
+    const older = held.filter(month => month < floor)
+    const recent = between(held[0] < floor ? floor : held[0], held.at(-1))
+    for (const month of [...older, ...recent].reverse()) months.push({ month, statements: byMonth.get(month) ?? [] })
+  }
   return undated.length ? [...months, { month: UNDATED, statements: undated }] : months
 }
