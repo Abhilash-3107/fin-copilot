@@ -10,13 +10,12 @@ Evidence is what was paid (or came in) under a few categories, gross: each item 
 statement, and a group's total is the plain sum of its items, which is what the Transactions
 page totals for the same days and categories. Nothing is netted: money that went the other way
 is said beside the total as `came_back`, never taken off it. That is the opposite direction
-under the same category, and any credit typed refund, reimbursement or split that pays back a
-payment of the group, whatever its own category and whenever the payment was made: through a
-link to the payment, or through an expense group whose every debit is in that one evidence
-group (in a mixed one nothing says which payment the money is for). Each transaction is once
-in a group, in the year of its own date. A payment waiting on a transfer
-question counts as not sorted (common.effective_category_sql), so its category puts it in no
-group.
+under the same category, and the credits claimed as paying a payment of the group back
+(_claimed_credits): typed refund, reimbursement or split, through a link or an expense group,
+whatever their own category and whenever the payment was made. A transaction is in the year of
+its own date and in one evidence group at most: its category puts it in one, or else it can be
+claimed by one. A payment waiting on a transfer question counts as not sorted
+(common.effective_category_sql), so its category puts it in no group.
 """
 from __future__ import annotations
 
@@ -156,46 +155,76 @@ def _transactions(conn: sqlite3.Connection, year: dict) -> dict[str, dict]:
     )}
 
 
-def _linked_credits(conn: sqlite3.Connection, year: dict) -> list[sqlite3.Row]:
-    """(credit_id, category, subcategory) for each credit of the year linked as paying back a
-    payment, with that payment's category. The payment may be of any year."""
+def _paybacks(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every (credit, payment it is typed as paying back) of the ledger: a link to the payment,
+    or an expense group, where a credit so typed pays back all the group's debits together.
+    Oldest credit first, and each credit's payments oldest first."""
     marks = ",".join("?" * len(OFFSET_TYPES))
     return conn.execute(
         f"""
-        SELECT c.id AS credit_id, {effective_category_sql("a")} AS category,
-               {effective_subcategory_sql("a")} AS subcategory
-        FROM transaction_links l
-        JOIN transactions c ON c.id IN (l.txn_a, l.txn_b) AND c.debit_credit = 'credit'
-        JOIN transactions t ON t.id IN (l.txn_a, l.txn_b) AND t.debit_credit = 'debit'
-        LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE l.link_type IN ({marks}) AND date(c.txn_date) BETWEEN ? AND ?
+        WITH pays (credit_id, debit_id) AS (
+          SELECT txn_a, txn_b FROM transaction_links WHERE link_type IN ({marks})
+          UNION
+          SELECT txn_b, txn_a FROM transaction_links WHERE link_type IN ({marks})
+          UNION
+          SELECT p.transaction_id, m.transaction_id
+          FROM transaction_group_members p
+          JOIN transaction_group_members m ON m.group_id = p.group_id
+          WHERE p.txn_type IN ({marks})
+        )
+        SELECT cr.id AS credit_id, cr.amount AS credit_amount,
+               {effective_category_sql("cra", "cr")} AS credit_category,
+               {effective_subcategory_sql("cra", "cr")} AS credit_subcategory,
+               pd.id AS debit_id, pd.amount AS debit_amount,
+               {effective_category_sql("pda", "pd")} AS category,
+               {effective_subcategory_sql("pda", "pd")} AS subcategory
+        FROM pays
+        JOIN transactions cr ON cr.id = pays.credit_id AND cr.debit_credit = 'credit'
+        JOIN transactions pd ON pd.id = pays.debit_id AND pd.debit_credit = 'debit'
+        LEFT JOIN annotations cra ON cra.transaction_id = cr.id
+        LEFT JOIN annotations pda ON pda.transaction_id = pd.id
+        ORDER BY cr.txn_date, cr.rowid, pd.txn_date, pd.rowid
         """,
-        (*OFFSET_TYPES, year["start"], year["end"]),
+        OFFSET_TYPES * 3,
     ).fetchall()
 
 
-def _expense_group_members(conn: sqlite3.Connection, year: dict) -> dict[str, list[sqlite3.Row]]:
-    """By expense group, every member of those that have a credit of the year typed as paying
-    back: (id, debit_credit, txn_type, in_year, category, subcategory)."""
-    marks = ",".join("?" * len(OFFSET_TYPES))
-    found: dict[str, list[sqlite3.Row]] = {}
-    for row in conn.execute(
-        f"""
-        SELECT m.group_id, m.txn_type, t.id, t.debit_credit, date(t.txn_date) BETWEEN ? AND ? AS in_year,
-               {effective_category_sql("a")} AS category, {effective_subcategory_sql("a")} AS subcategory
-        FROM transaction_group_members m
-        JOIN transactions t ON t.id = m.transaction_id
-        LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE m.group_id IN (
-          SELECT p.group_id FROM transaction_group_members p
-          JOIN transactions c ON c.id = p.transaction_id
-          WHERE c.debit_credit = 'credit' AND p.txn_type IN ({marks}) AND date(c.txn_date) BETWEEN ? AND ?
-        )
-        """,
-        (year["start"], year["end"], *OFFSET_TYPES, year["start"], year["end"]),
-    ):
-        found.setdefault(row["group_id"], []).append(row)
-    return found
+def _claimed_credits(conn: sqlite3.Connection, group_of) -> dict[str, str]:
+    """{credit id: evidence group key} for the credits, of any year, that a link or an expense
+    group makes money back on a group's payments. A credit is claimed only when
+      - every payment it pays back is in that one group (else nothing says which it is for),
+      - its own category puts it in no group (it is listed there, and nowhere else),
+      - it is no larger than what is left of those payments, after the credits under the
+        group's own category and then the older claimed ones."""
+    credits: dict[str, list[sqlite3.Row]] = {}
+    for row in _paybacks(conn):
+        credits.setdefault(row["credit_id"], []).append(row)
+
+    candidates = []
+    for credit_id, payments in credits.items():
+        kinds = {group_of(p["category"], p["subcategory"]) for p in payments}
+        if len(kinds) != 1 or not (kind := kinds.pop()) or kind[1] != "debit":
+            continue
+        own = group_of(payments[0]["credit_category"], payments[0]["credit_subcategory"])
+        if own is None or own[0] == kind[0]:
+            candidates.append((own is None, credit_id, kind[0], payments))
+    # Stable, so each half stays oldest first: the certain ones use the payments up first.
+    candidates.sort(key=lambda c: c[0])
+
+    claimed: dict[str, str] = {}
+    left: dict[str, int] = {}  # paise of each payment not yet paid back
+    for by_link_only, credit_id, key, payments in candidates:
+        amount = round(payments[0]["credit_amount"] * 100)
+        open_ = {p["debit_id"]: left.get(p["debit_id"], round(p["debit_amount"] * 100)) for p in payments}
+        if by_link_only:
+            if amount > sum(open_.values()):
+                continue
+            claimed[credit_id] = key
+        for debit_id, room in open_.items():
+            used = min(amount, room)
+            left[debit_id] = room - used
+            amount -= used
+    return claimed
 
 
 def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
@@ -204,30 +233,22 @@ def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
     payload leaves out."""
     wanted = _wanted(conn)
 
-    def group_of(row) -> tuple[str, str] | None:
-        """(key, direction) of the group a transaction's category puts it in."""
-        for key, _label, direction, category, subcategory in wanted:
+    def group_of(category: str, subcategory: str | None) -> tuple[str, str] | None:
+        """(key, direction) of the group a category puts a transaction in."""
+        for key, _label, direction, name, sub in wanted:
             # One with no subcategory is filed as Other, as the breakdown and the Ledger do.
-            if row["category"] == category and subcategory in (None, row["subcategory"] or "Other"):
+            if category == name and sub in (None, subcategory or "Other"):
                 return key, direction
         return None
 
     rows = _transactions(conn, year)
     members: dict[str, set[str]] = {}
     for row in rows.values():
-        if found := group_of(row):
+        if found := group_of(row["category"], row["subcategory"]):
             members.setdefault(found[0], set()).add(row["id"])
-    for link in _linked_credits(conn, year):
-        # A linked credit pays back a payment, so it says nothing about a group of money in.
-        if (found := group_of(link)) and found[1] == "debit":
-            members.setdefault(found[0], set()).add(link["credit_id"])
-    for shared in _expense_group_members(conn, year).values():
-        paid = {group_of(m) for m in shared if m["debit_credit"] == "debit"}
-        if len(paid) == 1 and (found := paid.pop()) and found[1] == "debit":
-            members.setdefault(found[0], set()).update(
-                m["id"] for m in shared
-                if m["debit_credit"] == "credit" and m["in_year"] and m["txn_type"] in OFFSET_TYPES
-            )
+    for credit_id, key in _claimed_credits(conn, group_of).items():
+        if credit_id in rows:
+            members.setdefault(key, set()).add(credit_id)
     listed = set().union(*members.values())
     with_account(conn, with_payee(conn, [r for i, r in rows.items() if i in listed]))
 
