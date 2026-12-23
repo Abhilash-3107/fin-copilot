@@ -594,6 +594,51 @@ def test_a_credit_that_does_not_say_a_fee_came_back(conn, line):
     assert fees(conn)["total"] == 17.7
 
 
+def without(conn, key, *missing):
+    for month in missing:
+        conn.execute("DELETE FROM statements WHERE id = ?", (f"{key}{month}",))
+
+
+def new_names(conn):
+    return {c["name"] for month in months("2026-02", "2026-10") for c in of_type(month_changes(conn, month), "new")}
+
+
+def test_a_charge_found_again_after_a_hole_is_not_new(conn):
+    account(conn)
+    without(conn, "a", "2026-04", "2026-05", "2026-06")
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "rent", 20000, "2026-07", "2026-10")
+    assert new_names(conn) == set()
+
+
+def test_a_hole_of_one_day_breaks_the_stretch(conn):
+    account(conn, m202606=29)
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "rent", 20000, "2026-07", "2026-10")
+    assert new_names(conn) == set()
+
+
+def test_a_charge_that_began_long_after_a_hole_is_new(conn):
+    account(conn)
+    without(conn, "a", "2026-04", "2026-05", "2026-06")
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "gym", 1500, "2026-08", "2026-10")
+    assert new_names(conn) == {"gym"}
+
+
+def test_each_accounts_own_holes_count(conn):
+    account(conn)
+    account(conn, "b")
+    without(conn, "a", "2026-04")
+    without(conn, "b", "2026-02")
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "rent", 20000, "2026-05", "2026-10")
+    monthly(conn, "net", 649, "2026-07", "2026-10")
+    monthly(conn, "club", 900, "2026-03", "2026-10", acct="b")
+    monthly(conn, "gym", 1500, "2026-05", "2026-10", acct="b")
+    assert new_names(conn) == {"net", "gym"}
+
+
 # --- possibly paid twice ------------------------------------------------------------------
 
 
