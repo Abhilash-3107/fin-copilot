@@ -57,6 +57,17 @@ async function renderCheck() {
 const row = name => screen.getByRole('listitem', { name })
 
 describe('Check with more than five waiting', () => {
+  it.each([['SHOP', true], [null, false]])('promises to remember only after answering a payee it can (key %s)', async (key, promised) => {
+    queue = sixAndMore().map(item => ({ ...item, counterparty_key: key }))
+    await renderCheck()
+    const promise = () => screen.queryByText(/Payees you answer here are remembered/)
+    expect(promise()).toBeNull()
+    queue = queue.slice(2)
+    await act(async () => { fireEvent.click(within(row('BAKERY')).getByRole('button', { name: 'Yes' })) })
+    expect(Boolean(promise())).toBe(promised)
+    expect(screen.getByText(/You can stop at any time\./)).toBeInTheDocument()
+  })
+
   it('groups by payee, with the number, the total and the reason', async () => {
     await renderCheck()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('6 transactions to check')
