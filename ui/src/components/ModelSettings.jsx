@@ -434,7 +434,7 @@ export default function ModelSettings() {
         {advanced && (
           <div id="advanced-model-settings" className="space-y-5 border-t border-border px-4 py-4">
             <div>
-              <h3 className="mb-1 text-sm font-medium text-ink">Matching similar payments</h3>
+              <h3 className="mb-1 text-sm font-medium text-ink">Matching similar transactions</h3>
               <p className="text-sm text-muted">
                 Finance Copilot compares a new transaction with ones you already categorised, so it
                 can categorise similar ones on its own. All of it stays on your computer.
@@ -444,13 +444,13 @@ export default function ModelSettings() {
             {health && !health.ai_message && health.embeddings === 'unavailable' && (
               <p className="rounded-control border border-border bg-surface px-3 py-2 text-sm text-muted">
                 {health.embedding_provider === 'local'
-                  ? <>Matching similar payments is paused: the built-in matcher isn't available on
+                  ? <>Matching similar transactions is paused: the built-in matcher isn't available on
                       this Python version. Switch to Ollama below, or run{' '}
                       <code className="font-mono text-ink">uvx --python 3.14 finance-copilot</code>.</>
                   : builtinAvailable
-                    ? <>Matching similar payments is paused because Ollama isn't reachable. Switch
+                    ? <>Matching similar transactions is paused because Ollama isn't reachable. Switch
                         to Built-in below to run it inside the app instead.</>
-                    : <>Matching similar payments is paused because Ollama isn't reachable.</>}
+                    : <>Matching similar transactions is paused because Ollama isn't reachable.</>}
               </p>
             )}
 

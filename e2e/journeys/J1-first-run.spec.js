@@ -217,11 +217,11 @@ test.describe('J1 first run', () => {
     await openSettingsView(page, 'Categorising')
     // Plain status first, in the app's own words.
     await expect(page.getByRole('status').filter({ hasText: /Categorising uses/ })).toContainText(/through Ollama on your computer/)
-    await expect(page.getByRole('heading', { name: 'Matching similar payments' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Matching similar transactions' })).toHaveCount(0)
     const advanced = page.getByRole('button', { name: 'Advanced' })
     await expect(advanced).toHaveAttribute('aria-expanded', 'false')
     await advanced.click()
-    await expect(page.getByRole('heading', { name: 'Matching similar payments' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Matching similar transactions' })).toBeVisible()
   })
 
   test('Advanced says how many payments are ready to match, and Update now gets the rest ready', async ({ page, app }) => {

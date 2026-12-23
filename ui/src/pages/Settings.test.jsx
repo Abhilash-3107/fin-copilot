@@ -130,9 +130,9 @@ describe('Settings', () => {
     await screen.findByRole('heading', { name: 'Which AI does the categorising' })
     // The machinery sits behind Advanced: Ollama is only the AI provider until it opens.
     expect(screen.getAllByText('Ollama')).toHaveLength(1)
-    expect(screen.queryByText('Matching similar payments')).not.toBeInTheDocument()
+    expect(screen.queryByText('Matching similar transactions')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
-    expect(await screen.findByText('Matching similar payments')).toBeInTheDocument()
+    expect(await screen.findByText('Matching similar transactions')).toBeInTheDocument()
     await screen.findByText('36 of 44 transactions ready to match')
     // "Ollama" now also appears as the matching provider.
     expect(screen.getAllByText('Ollama')).toHaveLength(2)
