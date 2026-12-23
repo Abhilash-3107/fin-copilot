@@ -1203,7 +1203,7 @@ export default function ReviewQueue() {
             <p className="min-w-48 flex-1 text-ink">
               {job != null || sorting
                 ? 'Categorising is running. What it settles leaves this list.'
-                : `${unannotatedLeft} ${unannotatedLeft === 1 ? 'transaction has' : 'transactions have'} not been categorised yet. Choose ${unannotatedLeft === 1 ? 'a category' : 'their categories'}${canSort ? ', or categorise them now.' : '.'}`}
+                : `Categorising has not run on ${unannotatedLeft} ${unannotatedLeft === 1 ? 'transaction' : 'transactions'} yet. Choose ${unannotatedLeft === 1 ? 'a category' : 'their categories'}${canSort ? `, or categorise ${unannotatedLeft === 1 ? 'it' : 'them'} now.` : '.'}`}
             </p>
             {canSort && job == null && !sorting && (
               <Button icon={Sparkles} onClick={sortAutomatically}>Categorise</Button>

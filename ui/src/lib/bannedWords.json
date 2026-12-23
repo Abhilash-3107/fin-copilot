@@ -25,7 +25,7 @@
     { "pattern": "\\bReset\\b", "flags": "", "use": "Start over" },
     { "pattern": "\\bTeach Me\\b", "flags": "i", "use": "Check" },
     { "pattern": "\\b(re-?)?sort(s|ed|ing)?\\b(?! by)", "flags": "i", "use": "categorise (\"sort by\" is for ordering a list)" },
-    { "pattern": "\\bnot (yet )?(categorised|sorted)\\b|\\buncategorised\\b", "flags": "i", "use": "\"No category\"" },
+    { "pattern": "\\bnot (yet |been )?(categorised|sorted)\\b|\\buncategorised\\b", "flags": "i", "use": "\"No category\"" },
     { "pattern": "\\bLedger\\b", "flags": "", "use": "Transactions" },
     { "pattern": "\\bDashboard\\b", "flags": "i", "use": "This month" },
     { "pattern": "\\bAdd Statement\\b", "flags": "", "use": "Statements (the screen) or \"Add statement\" (the action)" },

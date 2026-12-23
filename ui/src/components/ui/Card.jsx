@@ -26,7 +26,7 @@ export function Card({ as = 'div', padded = true, className, children, ...rest }
 export function CardHeader({ title, level = 2, meta, actions, id, className }) {
   return (
     <header className={cx('mb-3 flex items-start justify-between gap-3', className)}>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 self-center">
         {createElement(`h${level}`, { id, className: 'text-base font-medium text-ink' }, title)}
         {meta && <span className="text-sm text-muted">{meta}</span>}
       </div>
