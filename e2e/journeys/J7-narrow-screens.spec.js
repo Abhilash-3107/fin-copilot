@@ -4,7 +4,7 @@
 // others (the checkbox, the search box, the menu) are where a person expects them.
 // The checks hold at every width, so they run in every project.
 import { test, expect } from '../fixtures.js'
-import { fewWaiting, goTo, open, openMore, sectionOf } from '../lib/ui.js'
+import { fewWaiting, goTo, open, openEveryTotal, openMore, sectionOf } from '../lib/ui.js'
 import { loadLongLedger } from '../lib/longLedger.js'
 
 /** The main screens, each with the route that opens it. */
@@ -122,6 +122,29 @@ test.describe('J7 narrow screens', () => {
     await open(page, `/month/${month}/summary`)
     await expectAmounts(sectionOf(page, /^Where it went/).locator('ul > li'), 'Where it went')
     await expectAmounts(sectionOf(page, /^Spoken for each month/).locator('ul > li'), 'Spoken for each month')
+  })
+
+  test('the changes of a month fit the width, on This month and in the summary', async ({ page }) => {
+    await open(page, '/month/2026-10')
+    const block = page.getByRole('region', { name: 'Since September' })
+    await block.getByRole('button', { name: /^Bank fees/ }).click()
+    await expectAmounts(block.locator(':scope ul > li'), 'the changes')
+    await noSidewaysScroll(page)
+    await open(page, '/month/2026-10/summary')
+    await expectAmounts(page.getByRole('region', { name: 'Since September' }).locator('ul > li'), 'the changes in the summary')
+    await noSidewaysScroll(page)
+  })
+
+  test('the year fits the width, with every total for the tax papers open', async ({ page }) => {
+    await open(page, '/money-map/year')
+    await openEveryTotal(page)
+    for (const name of ['Where it went', 'Where you spent most']) {
+      await expectAmounts(page.getByRole('region', { name }).locator('ul > li'), name)
+    }
+    const rows = page.getByRole('region', { name: 'For your tax papers' }).locator('tbody tr').filter({ has: page.locator('td') })
+    await expectAmounts(rows, 'the transactions for the tax papers')
+    await page.getByText('Show the figures', { exact: true }).click()
+    await noSidewaysScroll(page)
   })
 
   test('Transactions shows the amount of every transaction', async ({ page }) => {
