@@ -78,8 +78,6 @@ function AccountLine({ statement, label, onName, accountNamed }) {
     returnTo.current = null
   }, [naming])
 
-  // Moved since it was added: the line says where it is now.
-  if (statement.account_moved) return <p className="mt-0.5 text-sm text-muted">Moved to {label}</p>
   if (!statement.account_is_new) return <p className="mt-0.5 text-sm text-muted">Added to {label}</p>
   if (naming) {
     return (
@@ -413,6 +411,8 @@ export default function AddStatements() {
         added: {
           transactions: added.reduce((t, e) => t + (e.statement.rows_added ?? e.statement.transaction_count ?? 0), 0),
           transfers: added.reduce((t, e) => t + (e.statement.transfers_paired ?? 0), 0),
+          already: added.reduce((t, e) => t + (e.statement.rows_already_in ?? 0), 0),
+          unchecked: added.some(e => !e.statement.balance_check?.checked),
           account: account ? { id: account.account_id, label: account.account_label } : null,
         },
       },

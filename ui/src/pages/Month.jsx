@@ -195,6 +195,8 @@ export default function Month() {
               role="status"
               title={`${count(added.transactions, 'transaction')} added`}
               sub={[
+                added.already > 0 && `${added.already} ${added.already === 1 ? 'was' : 'were'} already in your ledger.`,
+                added.unchecked && 'No running balance in a file, so it could not be checked.',
                 added.transfers > 0 && `${count(added.transfers, 'transfer')} paired with your other accounts.`,
                 added.account && `They are in a new account, ${added.account.label}.`,
               ].filter(Boolean).join(' ') || null}

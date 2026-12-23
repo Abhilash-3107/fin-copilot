@@ -337,6 +337,11 @@ describe('What This month says after an action', () => {
     expect(screen.getByText(/2 transfers paired with your other accounts/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Name the account' })).toHaveAttribute('href', '/statements')
   })
+
+  it('says what the ledger already had, and when a balance could not be checked', async () => {
+    after({ added: { transactions: 3, transfers: 0, account: null, already: 12, unchecked: true } })
+    expect(await screen.findByText(/12 were already in your ledger\. No running balance in a file, so it could not be checked\./)).toBeInTheDocument()
+  })
 })
 
 describe('The month summary', () => {

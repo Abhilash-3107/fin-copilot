@@ -364,7 +364,7 @@ describe('AddStatements', () => {
       await waitFor(() => expect(window.location.hash).toBe('#/month/2026-10'))
       expect(period.setMonth).toHaveBeenCalledWith('2026-10')
       expect(monthStates.reload).toHaveBeenCalled()
-      expect(window.history.state.usr.added).toEqual({ transactions: 3, transfers: 1, account: { id: 'a1', label: 'Kotak savings' } })
+      expect(window.history.state.usr.added).toEqual({ transactions: 3, transfers: 1, account: { id: 'a1', label: 'Kotak savings' }, already: 0, unchecked: false })
     })
 
     it.each([
