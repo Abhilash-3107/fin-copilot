@@ -235,3 +235,42 @@ describe('toasts stack, at most three', () => {
     expect(undo).toHaveBeenCalledOnce()
   })
 })
+
+describe('toasts that are done with', () => {
+  function Answers() {
+    const toast = useToast()
+    return (
+      <>
+        <button onClick={() => toast('First', 'success', { key: 'answer', action: { label: 'Undo', onClick() {} } })}>first</button>
+        <button onClick={() => toast('Second', 'success', { key: 'answer', action: { label: 'Undo', onClick() {} } })}>second</button>
+        <button onClick={() => toast('Refused', 'error', { duration: 0 })}>refuse</button>
+        <button onClick={() => toast.clear()}>clear</button>
+      </>
+    )
+  }
+  const press = name => fireEvent.click(screen.getByRole('button', { name }))
+  const show = () => render(<PrivacyProvider><ToastProvider><Answers /></ToastProvider></PrivacyProvider>)
+
+  it('lets one answer take the place of the last', () => {
+    show()
+    press('first')
+    press('second')
+    expect(screen.queryByText('First')).toBeNull()
+    expect(screen.getByText('Second')).toBeInTheDocument()
+  })
+
+  it('keeps a refusal until it is dismissed, through time and a clear', () => {
+    vi.useFakeTimers()
+    try {
+      show()
+      press('first')
+      press('refuse')
+      press('clear')
+      act(() => vi.advanceTimersByTime(120_000))
+      expect(screen.queryByText('First')).toBeNull()
+      expect(screen.getByText('Refused')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

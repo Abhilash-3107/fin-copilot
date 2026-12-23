@@ -178,7 +178,10 @@ export function AddQueueProvider({ children }) {
     setRefused([])
   }, [])
   const tidy = useCallback(() => {
-    setEntries(list => (list.some(e => IN_FLIGHT.includes(e.status)) ? list : list.filter(e => !e.seen && !unremarkable(e))))
+    if (latest.current.entries.some(e => IN_FLIGHT.includes(e.status))) return
+    // A new batch with it, so a note on a month does not count what is no longer here.
+    setBatch(newBatch())
+    setEntries(list => list.filter(e => !e.seen && !unremarkable(e)))
   }, [])
 
   const value = useMemo(() => ({
