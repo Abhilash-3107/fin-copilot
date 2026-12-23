@@ -12,7 +12,7 @@ from finance_copilot.actions import ActionError
 from finance_copilot.changes import restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
-from finance_copilot.db.queries.accounts import account_labels
+from finance_copilot.db.queries.accounts import account_label, account_labels
 from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.payee import with_payee
@@ -41,6 +41,8 @@ _FACTS = {
     "statements": {"account_id": "Account"},
 }
 # Rows whose presence is the fact.
+# What a fact holds, so the page knows what Hide amounts covers; "text" for the rest.
+_KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"}
 _PRESENCE = {
     "transaction_links": "Linked", "transfer_unpaired": "Kept apart", "month_closes": "Closed",
     "learned_rule_suppressions": "Remembered payee forgotten", "taxonomy_dismissals": "Lookalike dismissed",
@@ -121,7 +123,7 @@ def _row_name(conn: sqlite3.Connection, entry: Entry) -> str:
     if entry.table == "user_rules":
         return f"Rule for {row.get('pattern')}"
     if entry.table == "review_policies":
-        return "The rule for small payments"
+        return "The rule for small transactions"
     if entry.table == "taxonomy_dismissals":
         return "Categories"
     if entry.table == "import_layouts":
@@ -173,11 +175,14 @@ class _Words:
             "account_id": account_labels(conn),
             "people": dict(conn.execute("SELECT id, name FROM people").fetchall()),
         }
-        removed = {"categories": "category_id", "transaction_groups": "group_id", "people": "people"}
+        removed = {"categories": "category_id", "transaction_groups": "group_id", "people": "people",
+                   "accounts": "account_id"}
         for entry in entries:
             if entry.table in removed:
                 row = entry.before or entry.full_after
-                self.names[removed[entry.table]].setdefault(row["id"], row["name"])
+                name = account_label(row["name"], row["bank_name"], row["account_ref"]) \
+                    if entry.table == "accounts" else row["name"]
+                self.names[removed[entry.table]].setdefault(row["id"], name)
         self.names["subcategory_id"] = self.names["category_id"]
 
     def value(self, column: str, value):
@@ -205,11 +210,11 @@ class _Words:
                 continue
             was, now = self.value(column, (before or {}).get(column)), self.value(column, (after or {}).get(column))
             if was != now:
-                found.append({"fact": word, "before": was, "after": now})
+                found.append({"fact": word, "kind": _KINDS.get(column, "text"), "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
         if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
                 and after["source"] not in MACHINE_SOURCES:
-            found.append({"fact": "Checked", "before": "No", "after": "Yes"})
+            found.append({"fact": "Checked", "kind": "text", "before": "No", "after": "Yes"})
         return found
 
     def _presence(self, entry: Entry, key, before, after) -> list[dict]:
@@ -222,4 +227,5 @@ class _Words:
                 word = "Transfer" if row["link_type"] == "transfer" else "Linked"
         if before is not None and after is not None:
             return []
-        return [{"fact": word, "before": value if before else None, "after": value if after else None}]
+        return [{"fact": word, "kind": "text", "before": value if before else None,
+                 "after": value if after else None}]

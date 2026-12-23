@@ -873,16 +873,15 @@ def similar_candidates(
     if not candidate_ids:
         return []
 
-    placeholders = ",".join("?" * len(candidate_ids))
     rows = conn.execute(
-        f"""
+        """
         SELECT a.id AS annotation_id, a.category, a.subcategory, a.merchant, a.source,
                a.confidence, t.id AS transaction_id, t.txn_date, t.amount,
                t.debit_credit, t.raw_description, t.counterparty_key, t.display_name, t.user_note, t.upi_meta
         FROM annotations a JOIN transactions t ON t.id = a.transaction_id
-        WHERE t.id IN ({placeholders})
+        WHERE t.id IN (SELECT value FROM json_each(?))
         """,
-        list(candidate_ids),
+        (json.dumps(list(candidate_ids)),),
     ).fetchall()
 
     out = []

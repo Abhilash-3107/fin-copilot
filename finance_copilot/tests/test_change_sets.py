@@ -214,7 +214,7 @@ def test_delete_all_clears_the_log():
 
     conn = ledger()
     changes.apply_now(conn, "add_note", NOTE)
-    data.delete_all(conn)
+    data.delete_all(conn=conn)
     assert one(conn, "SELECT COUNT(*) FROM change_sets") == one(conn, "SELECT COUNT(*) FROM change_log") == 0
 
 

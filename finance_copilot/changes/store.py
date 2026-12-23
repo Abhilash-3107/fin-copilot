@@ -11,10 +11,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from finance_copilot.changes.recorder import Row, key_json, same
-from finance_copilot.changes.rules import CLOCK_COLUMNS, watched
+from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS, watched
 
 KEEP_MONTHS = 12
 PENDING_HOURS = 24
+_ENDED_HOURS = 24  # how long a proposal that came to nothing is kept
 _KEPT_SINCE = f"datetime('now', '-{KEEP_MONTHS} months')"
 # The tables whose rows are about two transactions.
 _PAIRED = ("transaction_links", "transfer_unpaired")
@@ -52,12 +53,24 @@ class Entry:
             return set(self.after or self.before or {}) - CLOCK_COLUMNS
         return watched(self.table, set(self.after))
 
+    @property
+    def name_only(self) -> bool:
+        """A label whose subcategory kept its id and was given the name it has now: what a
+        rename writes. There is nothing to put back, since the text follows the id."""
+        if self.table != "annotations" or self.before is None or self.after is None:
+            return False
+        return set(self.after) - CLOCK_COLUMNS == {"subcategory"} and self.before["subcategory_id"] is not None
+
     def as_left(self, row: dict | None) -> bool:
         """Is `row` (None: not there) still as this change left it?"""
         full = self.full_after
         if full is None or row is None:
             return full is None and row is None
-        return all(same(row[c], full[c]) for c in self.watched if c in row and c in full)
+        columns = self.watched
+        if self.table == "annotations" and row["subcategory_id"] is not None \
+                and row["subcategory_id"] == full["subcategory_id"]:
+            columns = columns - {"subcategory"}  # the name of that id, whatever it is now
+        return all(same(row[c], full[c]) for c in columns if c in row and c in full)
 
     def transaction_ids(self) -> list[str]:
         data = self.before if self.before is not None else self.after
@@ -124,7 +137,9 @@ def save_entry(conn: sqlite3.Connection, entry: Entry, before: dict | None, full
 
 
 def merge_rows(conn: sqlite3.Connection, change_id: str, rows: Iterable[Row]) -> None:
-    """Add follow-up work to a set: a row already in it keeps its `before`."""
+    """Add follow-up work to a set: a row already in it keeps its `before`, and takes only
+    what the follow-up itself changed. What someone else wrote to the row in between is
+    not this set's."""
     have = {(e.table, key_json(e.key)): e for e in entries_of(conn, change_id)}
     new = []
     for row in rows:
@@ -132,8 +147,28 @@ def merge_rows(conn: sqlite3.Connection, change_id: str, rows: Iterable[Row]) ->
         if entry is None:
             new.append(row)
         else:
-            save_entry(conn, entry, entry.before, row.after)
+            after = _merged(entry, row)
+            if after is not _UNTOUCHED:
+                save_entry(conn, entry, entry.before, after)
     add_rows(conn, change_id, new, followed=True)
+
+
+_UNTOUCHED: dict = {}
+
+
+def _merged(entry: Entry, row: Row) -> dict | None:
+    """The row as the set leaves it once the follow-up's `row` is added to `entry`."""
+    mine = entry.full_after
+    if row.after is None:
+        return None
+    if row.before is None:
+        return row.after  # the follow-up added it
+    if mine is None:
+        return _UNTOUCHED  # the set removed it; someone else put it back and it is theirs
+    after = {**mine, **{c: row.after[c] for c in row.changed}}
+    for column in COUNTERS.get(row.table, ()):
+        after[column] = mine[column] + row.after[column] - row.before[column]
+    return after
 
 
 def count_transactions(conn: sqlite3.Connection, change_id: str) -> int:
@@ -145,23 +180,28 @@ def drop_rows(conn: sqlite3.Connection, change_id: str) -> None:
 
 
 def prune(conn: sqlite3.Connection) -> None:
-    """Drop what is past its time: changes after twelve months, and what was proposed and
-    left undecided for a day lapses. The caller commits."""
+    """Drop what is past its time: changes after twelve months, proposals that came to
+    nothing a day after they ended. What was proposed and left undecided for a day lapses.
+    The caller commits."""
     conn.execute(
         "DELETE FROM change_log WHERE change_set_id IN (SELECT id FROM change_sets "
         "WHERE status = 'pending' AND expires_at <= datetime('now'))")
     conn.execute(
-        "UPDATE change_sets SET status = 'expired', decided_at = datetime('now') "
+        "UPDATE change_sets SET status = 'expired', decided_at = expires_at "
         "WHERE status = 'pending' AND expires_at <= datetime('now')")
     old = f"SELECT id FROM change_sets WHERE COALESCE(decided_at, created_at) < {_KEPT_SINCE}"
     conn.execute(f"DELETE FROM change_log WHERE change_set_id IN ({old})")
     conn.execute(f"DELETE FROM change_sets WHERE id IN ({old})")
+    conn.execute(
+        "DELETE FROM change_sets WHERE status IN ('cancelled', 'stale', 'expired') "
+        f"AND decided_at <= datetime('now', '-{_ENDED_HOURS} hours')")
 
 
 def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]) -> None:
     """Drop what the log says about transactions that are gone for good, and the sets that
-    then have no row of the ledger left. Ids still in the ledger are left alone. The caller
-    commits."""
+    then have no row of the ledger left. Ids still in the ledger are left alone, except the
+    other side of a pair whose link entry goes: what that change did to the two is one
+    thing, and half of it cannot be put back. The caller commits."""
     gone = {
         tid for tid in transaction_ids
         if conn.execute("SELECT 1 FROM transactions WHERE id = ?", (tid,)).fetchone() is None
@@ -173,6 +213,10 @@ def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]
         entry for entry in entries(conn, f"l.transaction_id IS NOT NULL OR l.table_name IN ({paired})")
         if gone.intersection(entry.transaction_ids())
     ]
+    partners = {(e.change_set_id, tid) for e in found if e.table in _PAIRED for tid in e.transaction_ids()}
+    for change_id in {change_id for change_id, _ in partners}:
+        theirs = {tid for owner, tid in partners if owner == change_id}
+        found += [e for e in entries_of(conn, change_id) if theirs.intersection(e.transaction_ids())]
     for entry in found:
         conn.execute("DELETE FROM change_log WHERE id = ?", (entry.id,))
     for change_id in {entry.change_set_id for entry in found}:

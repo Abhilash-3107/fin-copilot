@@ -58,6 +58,13 @@ def sql(*statements) -> Callable:
     return step
 
 
+def followed(conn, change_id: str) -> str:
+    """Mark a change's rows as follow-up work: decisions made because of an edit."""
+    conn.execute("UPDATE change_log SET followed = 1 WHERE change_set_id = ?", (change_id,))
+    conn.commit()
+    return change_id
+
+
 def ledger(path: str = ":memory:"):
     """Two accounts, five payments, no labels."""
     conn = get_migrated_db(path)

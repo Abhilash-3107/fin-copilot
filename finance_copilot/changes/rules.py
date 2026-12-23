@@ -26,6 +26,10 @@ NOT_RECORDED = (
 # label row is. Removing a label and writing another is then one row changing.
 KEYS = {"annotations": ("transaction_id",)}
 
+# Tables whose rows also keep their place (rowid): a statement's transactions are read in
+# that order within a day, so one put back has to land where it was.
+ROWID_KEPT = frozenset({"transactions"})
+
 # Columns that only say when. They never make a change, and never stop an undo.
 CLOCK_COLUMNS = frozenset(
     {"annotated_at", "updated_at", "created_at", "dismissed_at", "closed_at", "uploaded_at"}
