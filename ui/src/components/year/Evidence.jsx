@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ChevronRight, Download, Printer } from 'lucide-react'
-import Amount, { HIDDEN_FIGURE } from '../Amount.jsx'
+import Amount, { Reference } from '../Amount.jsx'
 import { Button, Section } from '../ui'
 import { cx } from '../ui/cx.js'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
@@ -16,7 +16,7 @@ import { count } from '../../lib/plural.js'
 const ROW = 'border-t border-rule @max-[34rem]:grid @max-[34rem]:grid-cols-[auto_minmax(0,1fr)_auto] @max-[34rem]:gap-x-3 @max-[34rem]:py-2'
 const CELL = 'align-top @max-[34rem]:block @min-[34rem]:py-1.5'
 
-function Item({ item, hidden }) {
+function Item({ item }) {
   return (
     <tr className={ROW}>
       <td className={cx(CELL, 'whitespace-nowrap pr-4 text-muted @max-[34rem]:col-start-1 @max-[34rem]:row-start-2 @max-[34rem]:pr-0')}>
@@ -27,7 +27,7 @@ function Item({ item, hidden }) {
         {item.guess && <span className="block text-accent">Best guess</span>}
       </td>
       <td className={cx(CELL, 'num pr-4 text-muted [overflow-wrap:anywhere] @max-[34rem]:col-span-2 @max-[34rem]:col-start-2 @max-[34rem]:row-start-2 @max-[34rem]:justify-self-end @max-[34rem]:pr-0')}>
-        {item.ref && (hidden ? <span aria-label="Reference hidden">{HIDDEN_FIGURE}</span> : item.ref)}
+        {item.ref && <Reference value={item.ref} />}
       </td>
       <td className={cx(CELL, 'text-right text-ink @max-[34rem]:col-start-3 @max-[34rem]:row-start-1')}>
         <Amount value={item.amount} />
@@ -39,7 +39,6 @@ function Item({ item, hidden }) {
 // One heading's total, and its transactions once it is opened. On paper it is always open,
 // with the column names repeated on every page.
 function Group({ group }) {
-  const { hidden } = usePrivacy()
   const [open, setOpen] = useState(false)
   const id = useId()
   const back = group.came_back
@@ -80,7 +79,7 @@ function Group({ group }) {
             </tr>
           </thead>
           <tbody className="@max-[34rem]:block">
-            {group.items.map(item => <Item key={item.id} item={item} hidden={hidden} />)}
+            {group.items.map(item => <Item key={item.id} item={item} />)}
           </tbody>
           {back && (
             <tbody className="@max-[34rem]:block">
@@ -89,7 +88,7 @@ function Group({ group }) {
                   {group.direction === 'debit' ? 'Came back' : 'Went back out'}
                 </th>
               </tr>
-              {back.items.map(item => <Item key={item.id} item={item} hidden={hidden} />)}
+              {back.items.map(item => <Item key={item.id} item={item} />)}
             </tbody>
           )}
         </table>

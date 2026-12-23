@@ -45,7 +45,7 @@ small summary payload instead of the whole transaction table. Definitions:
 - A best guess (annotations.guess_condition, the Check queue's own condition) counts
   under its guessed category like any label, and is marked: `guesses` says how many of
   the month wait to be checked and the money out they make up, and each breakdown row
-  says which part of it that is (`guess`, see _mark_guesses).
+  says which part of it that is (`guess`, see mark_guesses).
 - Everything is computed over date windows, not a month string, so a month
   still in progress is compared like for like: each account is compared over the same
   days of the previous month as it is covered to this month. A comparison is shown only
@@ -995,7 +995,7 @@ def top_merchants(
     return items[:limit]
 
 
-def _guesses(
+def guesses_in(
     conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
 ) -> tuple[dict, dict[str, float]]:
     """The best guesses dated in [start, end]: {count, set_aside, money_out} and the
@@ -1024,7 +1024,7 @@ def _guesses(
     return summary, by_category
 
 
-def _mark_guesses(categories: list[dict], breakdown: dict, guessed: dict[str, float]) -> None:
+def mark_guesses(categories: list[dict], breakdown: dict, guessed: dict[str, float]) -> None:
     """Say which part of each breakdown row is a guess. A category row shows its net, so
     refunds and paybacks come off the confirmed spending first: the guessed part is the
     guessed payments in full, but never more than the row (and nothing of a row at or
@@ -1133,8 +1133,8 @@ def summarize_insights(
     groups = payee_groups(conn)
     recurring = recurring_charges(conn, latest_date, account_id, month, groups) if latest_date else []
     breakdown = out_breakdown(conn, start, end, current, verdict["money_out"], account_id)
-    guesses, guessed = _guesses(conn, start, end, account_id)
-    _mark_guesses(categories, breakdown, guessed)
+    guesses, guessed = guesses_in(conn, start, end, account_id)
+    mark_guesses(categories, breakdown, guessed)
 
     return {
         "month": month,
