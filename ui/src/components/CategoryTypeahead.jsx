@@ -9,7 +9,7 @@ import { Input, Kbd } from './ui'
 // through it, Enter picks and Escape gives the keyboard back. When nothing matches what was
 // typed, it can be created: as a category, or as a subcategory of the one being chosen.
 export default function CategoryTypeahead({
-  tree, chosenCategory, chosenSubcategory = null, onPick, onCreate, onDone, inputRef,
+  tree, chosenCategory, chosenSubcategory = null, onPick, onCreate, onDone, inputRef, label = 'Another category',
 }) {
   const listId = useId()
   const [query, setQuery] = useState('')
@@ -149,7 +149,7 @@ export default function CategoryTypeahead({
       <Input
         ref={setInput}
         role="combobox"
-        aria-label="Another category"
+        aria-label={label}
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
@@ -157,7 +157,7 @@ export default function CategoryTypeahead({
         autoComplete="off"
         value={query}
         disabled={busy}
-        placeholder="Another category"
+        placeholder={label}
         maxLength={60}
         onChange={e => { setQuery(e.target.value); setActive(0); setListOpen(true) }}
         onFocus={openList}

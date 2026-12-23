@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { monthName } from '../lib/months.js'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ListChecks, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -131,9 +132,22 @@ function sortedMessage(group, category, subcategory, alsoSorted) {
   return `${base}. ${count(alsoSorted, 'similar transaction')} ${alsoSorted === 1 ? 'was' : 'were'} categorised too.`
 }
 
+// The refusal of something the person asked for stays until it is dismissed.
+const STAY = { duration: 0 }
+
+function focusHeading() {
+  const h1 = document.querySelector('h1')
+  if (!h1) return
+  h1.setAttribute('tabindex', '-1')
+  h1.focus({ preventScroll: true })
+}
+
 export default function ReviewQueue() {
   const toast = useToast()
   const navigate = useNavigate()
+  // A transfer question asked in another month, to open on (This month's way here).
+  const [params, setParams] = useSearchParams()
+  const pairMonth = params.get('pair')
   const { job, startAnnotation } = useAnnotationJob()
   // What is still waiting, first card first. Answered and skipped cards leave it.
   const [queue, setQueue] = useState([])
@@ -216,6 +230,10 @@ export default function ReviewQueue() {
   const cardRef = useRef(null)
   const typeaheadRef = useRef(null)
 
+  // Where the keyboard goes on the list once an answer has left it: the row now in the
+  // answered one's place.
+  const listFocusRef = useRef(0)
+
   // Skips are written in order and the done check waits for them, so a card
   // skipped a moment ago never comes back from the server's list.
   const writesRef = useRef(Promise.resolve())
@@ -259,6 +277,32 @@ export default function ReviewQueue() {
   }, [toast])
 
   useEffect(() => { refresh().finally(() => setLoading(false)) }, [refresh])
+
+  // The months what is waiting comes from, and how many transactions they hold: with that,
+  // "checked" can count what the app was already sure of. Read once, as the list opens.
+  const [span, setSpan] = useState(null)
+  const spanAsked = useRef(false)
+  useEffect(() => {
+    if (loading || spanAsked.current || !queue.length) return
+    spanAsked.current = true
+    const months = [...new Set(queue.map(it => it.txn_date.slice(0, 7)))].sort()
+    Promise.all(months.map(month => api.get(`/transactions/summary?month=${month}`)))
+      .then(all => {
+        if (mountedRef.current && all.every(s => s?.count > 0)) setSpan({ months, total: all.reduce((t, s) => t + s.count, 0) })
+      })
+      .catch(() => { /* without it, the card counts this visit's answers */ })
+  }, [loading, queue])
+
+  // Opened on a transfer question: its card, once, out of the queue as loaded.
+  useEffect(() => {
+    if (!pairMonth || loading) return
+    const asked = queue.find(it => it.txn_date.startsWith(pairMonth) && it.suggestions?.some(s => s.pair_with))
+    if (asked) setViewId(asked.transaction_id)
+    setParams({}, { replace: true })
+  }, [pairMonth, loading]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Leaving Check is done with what its answers said.
+  useEffect(() => () => toast.clear?.('check'), [toast])
 
   // What the card needs beside the queue itself. A failure here is said out
   // loud (with Retry) instead of leaving a card with no categories to pick from.
@@ -371,6 +415,26 @@ export default function ReviewQueue() {
   // The choices are open where the card cannot be answered with a yes, and once one is made.
   const picking = mine?.picking ?? (needsPick || isDirty || !!current?.suggestions?.some(s => s.pair_with))
   const setPicking = open => setDraft(d => ({ ...(d?.txnId === currentId ? d : { txnId: currentId }), picking: open }))
+  // On the list the keyboard is on a row: the first as the list appears, after an answer the
+  // one that moved up, and the title once no row is left.
+  const busy = saving || batchKey != null
+  useEffect(() => {
+    if (loading || busy || isDialogOpen() || listFocusRef.current == null) return
+    if (listView) {
+      const rows = document.querySelectorAll('[data-check-row]')
+      rows[Math.min(listFocusRef.current, rows.length - 1)]?.querySelector('button')?.focus()
+      if (rows.length) listFocusRef.current = null
+    } else if (queue.length === 0 && verified) {
+      focusHeading()
+      listFocusRef.current = null
+    }
+  }, [loading, busy, listView, queue, verified, propagate])
+  const rowsNow = () => [...document.querySelectorAll('[data-check-row]')]
+  const noteRow = key => {
+    const at = rowsNow().findIndex(row => row.dataset.checkRow === key)
+    listFocusRef.current = Math.max(at, 0)
+  }
+
   // "/" asks for the category filter, which may only exist once the choices are open.
   const focusFilter = useRef(false)
   useEffect(() => {
@@ -421,7 +485,8 @@ export default function ReviewQueue() {
 
   // The toast that follows an answer: what happened, and a way to take it back.
   function announce(message, res) {
-    toast(message, 'success', res.undo_token ? { action: { label: 'Undo', onClick: undoLast } } : undefined)
+    if (!mountedRef.current) return
+    toast(message, 'success', { key: 'check', ...(res.undo_token && { action: { label: 'Undo', onClick: undoLast } }) })
   }
 
   // After an answer, cards ahead follow the server: the answered group leaves,
@@ -490,7 +555,7 @@ export default function ReviewQueue() {
         'success',
       )
     } catch (e) {
-      toast(couldnt('save the policy', e), 'error')
+      toast(couldnt('save the policy', e), 'error', STAY)
     }
   }
 
@@ -510,14 +575,45 @@ export default function ReviewQueue() {
       .then(res => {
         if (res?.undo_token) pushUndo({ tokens: [res.undo_token], ids: [item.transaction_id] })
         arrived()
-        toast('Set aside for later', 'info', res?.undo_token ? { action: { label: 'Undo', onClick: undoLast } } : undefined)
+        if (mountedRef.current) announceLater(res)
       })
       .catch(e => {
         arrived()
-        toast(couldnt('set that aside', e), 'error')
+        toast(couldnt('set that aside', e), 'error', STAY)
         setOutcomes(o => without(o, [item.transaction_id]))
         setDone(d => d.filter(x => x.item.transaction_id !== item.transaction_id))
         setQueue(q => [item, ...q])
+      })
+      .then(syncCounts)
+  }
+
+  function announceLater(res) {
+    toast('Set aside for later', 'info', { key: 'check', ...(res?.undo_token && { action: { label: 'Undo', onClick: undoLast } }) })
+  }
+
+  // A payee set aside from the list: each of its transactions, taken back by one Undo.
+  function skipGroup(group) {
+    if (!group || savingRef.current) return
+    const items = group.items
+    noteRow(group.key)
+    record(items, () => 'skipped')
+    const ids = items.map(it => it.transaction_id)
+    setQueue(q => q.filter(it => !ids.includes(it.transaction_id)))
+    writesRef.current = writesRef.current
+      .then(async () => {
+        const tokens = []
+        for (const id of ids) {
+          const res = await api.post('/annotations/review-queue/skip', { transaction_id: id })
+          if (res?.undo_token) tokens.push(res.undo_token)
+        }
+        if (tokens.length) pushUndo({ tokens, ids })
+        if (mountedRef.current) announceLater({ undo_token: tokens[0] })
+      })
+      .catch(e => {
+        toast(couldnt('set that aside', e), 'error', STAY)
+        setOutcomes(o => without(o, ids))
+        setDone(d => d.filter(x => !ids.includes(x.item.transaction_id)))
+        return refresh()
       })
       .then(syncCounts)
   }
@@ -557,7 +653,7 @@ export default function ReviewQueue() {
       undoRef.current = undoRef.current.filter(e => e !== entry)
       setUndoCount(undoRef.current.length)
       if (undone === 0) {
-        toast(refusal, 'error')
+        toast(refusal, 'error', STAY)
         return
       }
       setOutcomes(o => without(o, entry.ids))
@@ -566,9 +662,9 @@ export default function ReviewQueue() {
       setViewId(show)
       setPropagate(null)
       const reloadError = await refresh({ first: entry.ids })
-      if (refusal) toast(`Only part of that was undone - ${refusal.replace('Nothing was undone: ', '')}`, 'error')
+      if (refusal) toast(`Only part of that was undone - ${refusal.replace('Nothing was undone: ', '')}`, 'error', STAY)
       else if (reloadError) toast(`Undone. ${couldnt('reload the list', reloadError)}`, 'error')
-      else toast('Undone', 'info')
+      else toast('Undone', 'info', { key: 'check' })
       // Taken back from the toast after the last answer had led to This month: what is
       // waiting again is here.
       if (!mountedRef.current) navigate('/check')
@@ -591,7 +687,7 @@ export default function ReviewQueue() {
       await refresh()
       toast(`Brought back ${count(restored, 'transaction')}`, 'info')
     } catch (e) {
-      toast(couldnt('bring them back', e), 'error')
+      toast(couldnt('bring them back', e), 'error', STAY)
     }
   }
 
@@ -616,11 +712,11 @@ export default function ReviewQueue() {
       if (e.status === 409) {
         // The label changed under this card (new evidence settled it); show
         // the current queue instead of confirming something unseen.
-        toast(`${e.message}. Here's the updated list.`, 'info')
+        toast(`${e.message}. Here's the updated list.`, 'info', STAY)
         await refresh()
         return
       }
-      toast(couldnt('save that answer', e), 'error')
+      toast(couldnt('save that answer', e), 'error', STAY)
     } finally {
       endSave()
     }
@@ -630,6 +726,8 @@ export default function ReviewQueue() {
   // none, and one Undo takes all of it back.
   async function confirmMany(items, key) {
     if (!beginSave()) return
+    if (key === 'sure') listFocusRef.current = 0
+    else noteRow(key)
     setBatchKey(key)
     try {
       await writesRef.current
@@ -649,11 +747,11 @@ export default function ReviewQueue() {
     } catch (e) {
       if (e.status === 409) {
         // A guess changed, or the month was closed: nothing was written.
-        toast(e.message, 'info')
+        toast(e.message, 'info', STAY)
         await refresh()
         return
       }
-      toast(couldnt('save those answers', e), 'error')
+      toast(couldnt('save those answers', e), 'error', STAY)
     } finally {
       setBatchKey(null)
       endSave()
@@ -680,25 +778,26 @@ export default function ReviewQueue() {
     } catch (e) {
       if (e.status === 409 || e.status === 404) {
         // One of the two changed since the card was shown: show what is waiting now.
-        toast(`${e.message} Here's the updated list.`, 'info')
+        toast(`${e.message} Here's the updated list.`, 'info', STAY)
         await refresh()
         return
       }
-      toast(couldnt('pair them', e), 'error')
+      toast(couldnt('pair them', e), 'error', STAY)
     } finally {
       endSave()
     }
   }
 
-  async function saveEdit() {
-    if (needsPick) { toast('Pick a category first', 'error'); return }
-    if (form.pairWith) { await pairAnswer(); return }
+  // `picked` answers with a category chosen this instant, before the card holds it.
+  async function saveEdit(picked = null) {
+    if (!picked && needsPick) { toast('Choose a category first', 'error'); return }
+    if (!picked && form.pairWith) { await pairAnswer(); return }
     if (!beginSave()) return
     try {
       await writesRef.current
       const label = {
-        category: form.category,
-        subcategory: form.subcategory || null,
+        category: picked?.category ?? form.category,
+        subcategory: (picked ? picked.subcategory : form.subcategory) || null,
         tags: form.tags,
       }
       const group = applyToGroup ? groupFromHere() : [current]
@@ -732,7 +831,7 @@ export default function ReviewQueue() {
         }
       } catch { /* similar lookup is optional */ }
     } catch (e) {
-      toast(couldnt('save that answer', e), 'error')
+      toast(couldnt('save that answer', e), 'error', STAY)
     } finally {
       endSave()
     }
@@ -762,7 +861,7 @@ export default function ReviewQueue() {
       choose({ category: parentName, subcategory: parentId ? created.name : '' })
       return created
     } catch (e) {
-      toast(couldnt(`add "${name}"`, e), 'error')
+      toast(couldnt(`add "${name}"`, e), 'error', STAY)
       return null
     }
   }
@@ -807,7 +906,14 @@ export default function ReviewQueue() {
     if (e.key === TEACH_ME_KEYS.confirm && e.target.closest?.('button, a')) return
     const key = e.key.toLowerCase()
     if (key === TEACH_ME_KEYS.undo) { undoLast(); return }
-    if (!current || listView) return
+    if (!current) return
+    // On the list, S sets aside the payee whose row holds the keyboard; Enter is Yes, which
+    // is where the keyboard is put.
+    if (listView) {
+      const row = e.target.closest?.('[data-check-row]')
+      if (row && key === TEACH_ME_KEYS.skip) skipGroup(checkGroups(queue).find(g => g.key === row.dataset.checkRow))
+      return
+    }
     if (key === TEACH_ME_KEYS.previous) { go(-1); return }
     if (key === TEACH_ME_KEYS.next) { go(1); return }
     // A payment already answered is looked at, not answered again: Change answer is its button.
@@ -869,7 +975,7 @@ export default function ReviewQueue() {
       toast(summary.message, summary.type)
       setSortRan(true)
     } catch (e) {
-      toast(couldnt('categorise', e), 'error')
+      toast(couldnt('categorise', e), 'error', STAY)
     } finally {
       setSorting(false)
     }
@@ -896,13 +1002,13 @@ export default function ReviewQueue() {
       toast(
         `Fixed ${count(res.applied, 'similar transaction')}`,
         'success',
-        res.undo_token ? { action: { label: 'Undo', onClick: undoLast } } : undefined,
+        { key: 'check', ...(res.undo_token && { action: { label: 'Undo', onClick: undoLast } }) },
       )
       // Applied rows are now human-labeled - drop any still ahead in the queue.
       const appliedSet = new Set(transactionIds)
       setQueue(q => q.filter(it => !appliedSet.has(it.transaction_id)))
     } catch (e) {
-      toast(couldnt('apply', e), 'error')
+      toast(couldnt('apply', e), 'error', STAY)
     } finally {
       setApplying(false)
       setPropagate(null)
@@ -1049,6 +1155,12 @@ export default function ReviewQueue() {
   const toCheck = Math.max(waiting, queue.length)
   const bare = queue.filter(it => !isRealCategory(it.category)).length
   const groups = listView ? checkGroups(queue) : []
+  // Counted over the months in question when their size is known and everything waiting is
+  // in them; else over this visit's answers.
+  const sure = span && waiting <= queue.length ? span.total - waiting - counts.set_aside : null
+  const checkedSoFar = sure != null && sure >= 0
+    ? { done: sure, of: span.total, words: 'checked or sure', in: joinWords(span.months.map(monthName)) }
+    : { done: answeredCount, of: total }
   // The run can only help when a model is there to ask, and not after one has
   // already left these payments bare.
   const canSort = aiActive && !sortRan
@@ -1061,7 +1173,7 @@ export default function ReviewQueue() {
         documentTitle="Check"
         actions={(
           <>
-            {!listView && <Button variant="ghost" icon={ListChecks} onClick={() => setPanelOpen(true)}>Queue</Button>}
+            {!listView && <Button variant="ghost" icon={ListChecks} onClick={() => { toast.clear?.(); setPanelOpen(true) }}>Queue</Button>}
             <Button as={Link} to="/month">Finish later</Button>
           </>
         )}
@@ -1108,19 +1220,20 @@ export default function ReviewQueue() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
           {listView ? (
             <>
-              <BatchList groups={groups} saving={batchKey} onConfirm={confirmMany} onOpen={g => setViewId(g.items[0].transaction_id)} />
+              <BatchList groups={groups} saving={batchKey} onConfirm={confirmMany} onOpen={g => { noteRow(g.key); setViewId(g.items[0].transaction_id) }} />
               <Card as="aside" aria-label="How far along">
                 <p className="text-muted">Checked</p>
-                <p className="text-[2rem] font-medium leading-tight tracking-[-0.02em] text-ink">{answeredCount} of {total}</p>
+                <p className="text-[2rem] font-medium leading-tight tracking-[-0.02em] text-ink">{checkedSoFar.done} of {checkedSoFar.of}</p>
+                {checkedSoFar.words && <p className="text-sm text-muted">{checkedSoFar.words}, in {checkedSoFar.in}</p>}
                 <div
                   role="progressbar"
                   aria-label="Check progress"
                   aria-valuemin={0}
-                  aria-valuemax={total}
-                  aria-valuenow={answeredCount}
+                  aria-valuemax={checkedSoFar.of}
+                  aria-valuenow={checkedSoFar.done}
                   className="mt-4 h-2 overflow-hidden rounded-full bg-active"
                 >
-                  <div className="h-full bg-accent transition-[width]" style={{ width: `${total ? (answeredCount / total) * 100 : 0}%` }} />
+                  <div className="h-full bg-accent transition-[width]" style={{ width: `${checkedSoFar.of ? (checkedSoFar.done / checkedSoFar.of) * 100 : 0}%` }} />
                 </div>
                 <p className="mt-4 text-muted">
                   You can stop at any time. Payees you answer here are remembered, so next month there will be fewer.
@@ -1152,6 +1265,7 @@ export default function ReviewQueue() {
                 onChoose={choose}
                 onCreateCategory={handleCreateCategory}
                 onConfirm={() => (isDirty ? saveEdit() : confirm())}
+                onAnswer={saveEdit}
                 onSkip={skip}
                 onUndo={undoLast}
                 cardRef={cardRef}

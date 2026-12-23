@@ -274,7 +274,8 @@ describe('the sort card', () => {
     stubGet([bare(100, 'CHAI WALA')])
     await renderQueue('CHAI WALA')
     expect(screen.getByText('Which category is it?')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Another category' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Choose a category' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /category/ })).toBeNull()
     expect(screen.queryByText('pending')).not.toBeInTheDocument()
   })
 })
@@ -884,7 +885,7 @@ describe('ReviewQueue payee groups', () => {
 
     key('Enter')
 
-    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.stringContaining('and 1 more from Rent'), 'success', undefined))
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.stringContaining('and 1 more from Rent'), 'success', { key: 'check' }))
   })
 
   it('"a" turns the group off so only this card is confirmed', async () => {
@@ -1104,7 +1105,7 @@ describe('ReviewQueue unsorted payments', () => {
     stubGet([bare(100, 'SWIGGY', { suggestions: [{ category: 'Transport', subcategory: null, reason: 'You chose this once for SWIGGY' }] })])
     await renderQueue()
     expect(screen.queryByRole('button', { name: /^Yes, / })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pick a category' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pick a category' })).toBeNull()
 
     key('Enter')
     await act(async () => {})
@@ -1128,7 +1129,7 @@ describe('ReviewQueue unsorted payments', () => {
     stubGet([makeCard({ category: 'Uncategorized', confidence: 0.97, suggestions: [] })])
     await renderQueue()
     expect(screen.queryByRole('button', { name: /^Yes, / })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pick a category' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Save as/ })).toBeNull()
     key('Enter')
     await act(async () => {})
     expect(mockApi.post).not.toHaveBeenCalled()
@@ -1339,7 +1340,7 @@ describe('ReviewQueue keyboard focus', () => {
     // The next card has no pick. Enter must neither choose a category nor save.
     await user.keyboard('{Enter}')
     await act(async () => {})
-    expect(screen.getByRole('button', { name: 'Pick a category' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Choose a category' })).toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalled()
   })
 
@@ -1971,5 +1972,78 @@ describe('the queue panel', () => {
     expect(screen.getByText('1 of 3')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Queue/ })).not.toBeInTheDocument())
+  })
+})
+
+describe('a card with nothing to suggest', () => {
+  it('is answered by choosing a category, with no second button', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [] })
+    stubGet([bare(100, 'CHAI WALA')])
+    await renderQueue('CHAI WALA')
+    await user.type(screen.getByRole('combobox', { name: 'Choose a category' }), 'Transport{Enter}')
+    await backOnTheMonth()
+    expect(mockApi.post).toHaveBeenCalledWith('/annotations/bulk-label', {
+      transaction_ids: [100], label: { category: 'Transport', subcategory: null, tags: [] },
+    })
+  })
+})
+
+describe('the list of payees from the keyboard', () => {
+  const names = ['SWIGGY', 'UBER', 'ZOMATO', 'OLA', 'CROMA', 'ZEPTO', 'MYNTRA']
+  const many = () => names.map((name, i) => makeCard({
+    annotation_id: 10 + i, transaction_id: 100 + i, raw_description: name, payee: name, confidence: 0.9,
+  }))
+  const yesOf = name => within(screen.getByRole('listitem', { name })).getByRole('button', { name: 'Yes' })
+  async function openList(queue = many()) {
+    waiting = queue.length
+    stubGet(() => queue)
+    renderPage()
+    await screen.findByRole('region', { name: 'Waiting, by payee' })
+    await act(async () => {})
+  }
+
+  it('puts the keyboard on the first row, and after each Yes on the next', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [] })
+    await openList()
+    expect(yesOf('SWIGGY')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(yesOf('UBER')).toHaveFocus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(yesOf('ZOMATO')).toHaveFocus())
+    expect(mockApi.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('sets the focused payee aside with S, and moves on', async () => {
+    const user = userEvent.setup()
+    mockApi.post.mockResolvedValue({ undo_token: 'k' })
+    await openList()
+    await user.keyboard('s')
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/skip', { transaction_id: 100 }))
+    await waitFor(() => expect(yesOf('UBER')).toHaveFocus())
+    expect(screen.queryByRole('listitem', { name: 'SWIGGY' })).toBeNull()
+  })
+
+  it('gives a reason only when it says something about the payee', async () => {
+    const queue = many()
+    queue[1] = { ...queue[1], suggestions: [{ category: 'Food', subcategory: null, reason: 'You chose this once for UBER' }] }
+    await openList(queue)
+    expect(screen.queryByText(/Best match for this kind of payment/)).toBeNull()
+    expect(screen.getByRole('listitem', { name: 'UBER' })).toHaveTextContent('You chose this once for UBER')
+  })
+})
+
+describe('opened from a month for a transfer question', () => {
+  it('shows that card first', async () => {
+    const asked = uber({ txn_date: '2026-09-30', suggestions: [{ category: 'Transfers', subcategory: 'Self Transfer', reason: 'Same amount.', pair_with: 7, title: 'Moved to Beta, 1 Oct' }] })
+    stubGet([makeCard({ txn_date: '2026-10-02' }), asked])
+    render(
+      <MemoryRouter initialEntries={['/check?pair=2026-09']}>
+        <PrivacyProvider><ToastProvider><ReviewQueue /></ToastProvider></PrivacyProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'UBER' })).toBeInTheDocument()
+    await act(async () => {})
   })
 })
