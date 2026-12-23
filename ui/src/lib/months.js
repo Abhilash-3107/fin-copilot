@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { joinWords } from './plural.js'
 import { parseStoredTime } from './dates.js'
 
 // Words and rules about months being open or closed, in one place so every screen says
@@ -33,6 +34,13 @@ export const checkPath = elsewhere => (elsewhere ? `/check?pair=${elsewhere}` : 
 
 // What stops a month that is over from being closed, in one line with the way to deal
 // with it, or null when nothing does. Open guesses never do.
+// Where the month's transactions with no category are. `count` also takes in open transfer
+// questions asked in another month (`elsewhere` of them, in `other_months`): those are said
+// apart, so no month is told it holds a transaction it does not.
+export function uncategorisedParts({ count: all = 0, elsewhere = 0, other_months: months = [] } = {}) {
+  return { all, here: all - elsewhere, elsewhere, where: joinWords(months.map(monthName)) }
+}
+
 export function closeBlocker(checklist, month) {
   if (!checklist) return null
   const { statements, uncategorised } = checklist
@@ -44,12 +52,15 @@ export function closeBlocker(checklist, month) {
       : { text: `${name} has no statement, so it cannot close.`, to: '/add', action: 'Add a statement' }
   }
   if (!uncategorised.done) {
-    const n = uncategorised.count
-    const elsewhere = uncategorised.other_months?.[0]
+    const { all, here, elsewhere, where } = uncategorisedParts(uncategorised)
+    const has = n => `${n} ${n === 1 ? 'transaction has' : 'transactions have'} a category`
+    const needed = !elsewhere ? has(here)
+      : here ? `${has(here)}, and ${elsewhere} in ${where}`
+        : `${elsewhere} ${elsewhere === 1 ? 'transaction' : 'transactions'} in ${where} ${elsewhere === 1 ? 'has' : 'have'} a category`
     return {
-      text: `${name} can close once ${n} ${n === 1 ? 'transaction has' : 'transactions have'} a category.`,
-      to: checkPath(elsewhere),
-      action: `Categorise ${n === 1 ? 'it' : 'them'}`,
+      text: `${name} can close once ${needed}.`,
+      to: checkPath(uncategorised.other_months?.[0]),
+      action: `Categorise ${all === 1 ? 'it' : 'them'}`,
     }
   }
   return null

@@ -300,6 +300,18 @@ describe('Closing a month', () => {
     expect(await screen.findByRole('link', { name: 'Categorise it' })).toHaveAttribute('href', '/check?pair=2026-09')
   })
 
+  it.each([
+    [2, 1, '1 transaction has no category, and 1 in November', 'October can close once 1 transaction has a category, and 1 in November.'],
+    [4, 1, '3 transactions have no category, and 1 in November', 'October can close once 3 transactions have a category, and 1 in November.'],
+    [1, 1, '1 transaction in November has no category', 'October can close once 1 transaction in November has a category.'],
+  ])('says only what is in this month, and the other month apart (%i asked, %i elsewhere)', async (all, elsewhere, title, blocker) => {
+    monthState = open({ uncategorised: { done: false, count: all, amount: 10, other_months: ['2026-11'], elsewhere } })
+    insights = guesses(0)
+    renderMonth()
+    expect(await screen.findByText(title)).toBeInTheDocument()
+    expect(screen.getByText(blocker)).toBeInTheDocument()
+  })
+
   it('names the statement that does not add up', async () => {
     monthState = open({
       statements: { done: false, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', balanced: false }] },

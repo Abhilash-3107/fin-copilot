@@ -439,7 +439,7 @@ def test_an_open_transfer_question_holds_the_months_of_both_payments_open(conn):
     assert step(month_state(conn, "2026-10"), "uncategorised") == {
         "done": False, "count": 1, "amount": 500.0, "required": True}
     assert step(month_state(conn, "2026-11"), "uncategorised") == {
-        "done": False, "count": 1, "amount": 500.0, "required": True, "other_months": ["2026-10"]}
+        "done": False, "count": 1, "amount": 500.0, "required": True, "other_months": ["2026-10"], "elsewhere": 1}
     for month in ("2026-10", "2026-11"):
         with pytest.raises(MonthConflict) as refused:
             close_month(conn, month)
