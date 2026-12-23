@@ -254,11 +254,12 @@ describe('Upload', () => {
     it('counts the transactions of each month as the server does', async () => {
       ledger.statements = [stmt]
       mockApi.get.mockImplementation(path => Promise.resolve(
-        path === '/transactions/summary?month=2026-07' ? { count: 7 }
+        path === '/transactions/month-counts' ? { counts: { '2026-07': 7 } }
           : path === '/accounts/books' ? ledger.books : path === '/accounts' ? ledger.accounts : ledger.statements,
       ))
       renderUpload()
       await waitFor(() => expect(screen.getAllByText('7 transactions')).toHaveLength(2))
+      expect(mockApi.get.mock.calls.filter(([path]) => path.startsWith('/transactions/'))).toEqual([['/transactions/month-counts']])
     })
 
     it('links to the transactions of the month, and of one account from its file', async () => {
@@ -272,9 +273,53 @@ describe('Upload', () => {
       window.location.hash = ''
     })
 
-    it('says how many rows of a file were already there', async () => {
+    it('gives a statement without dates a row of its own, and no month to be missing', async () => {
+      ledger.statements = [stmt, { ...stmt, id: 's9', account_label: 'Old export', statement_month: '' }]
+      renderUpload()
+      const months = (await screen.findByRole('heading', { name: 'Months you have added' })).closest('section')
+      expect(within(months).getAllByRole('listitem')).toHaveLength(2)
+      fireEvent.click(within(months).getByRole('button', { name: /^Date unknown/ }))
+      const files = screen.getByRole('list', { name: 'Statements with no date' })
+      expect(files).toHaveTextContent('Old export')
+      expect(files).toHaveTextContent('Date unknown')
+      // There is no month to link to: the file's own menu still reaches its transactions.
+      expect(screen.queryByRole('link', { name: 'See transactions' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'More for Old export - Date unknown' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'See transactions' }))
+      expect(window.location.hash).toBe('#/transactions?month=all&account=a1')
+      window.location.hash = ''
+    })
+
+    it('says up to which day a statement goes when it stops before its month does', async () => {
+      ledger.statements = [
+        { ...stmt, id: 's1', statement_month: '2026-11', period_start: '2026-11-01', period_end: '2026-11-15' },
+        { ...stmt, id: 's2', account_label: 'HDFC', statement_month: '2026-11', period_start: '2026-11-02', period_end: '2026-11-30' },
+      ]
+      renderUpload()
+      const items = within(await screen.findByRole('list', { name: 'Statements in November 2026' })).getAllByRole('listitem')
+      expect(items[0]).toHaveTextContent('Nov 2026, up to 15 November')
+      expect(items[1]).not.toHaveTextContent('up to')
+    })
+
+    it('moves focus to the next file when one is deleted', async () => {
+      const other = { ...stmt, id: 's2', account_label: 'HDFC' }
+      ledger.statements = [stmt, other]
+      mockApi.delete.mockImplementation(() => { ledger.statements = [other]; return Promise.resolve({}) })
+      renderUpload()
+      fireEvent.click(await screen.findByRole('button', { name: 'More for Kotak savings - Jul 2026' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'More for HDFC - Jul 2026' })).toHaveFocus())
+    })
+
+    it('keeps what was already there under Details, with when the file was added', async () => {
       ledger.statements = [{ ...stmt, rows_in_file: 13, rows_added: 10 }]
       renderUpload()
+      const details = await screen.findByRole('button', { name: 'Details' })
+      expect(screen.queryByText(/already there|^Added /)).not.toBeInTheDocument()
+      fireEvent.click(details)
+      expect(details).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText(/^Added /)).toBeInTheDocument()
       expect(await screen.findByText('3 transactions in the file were already there')).toBeInTheDocument()
     })
 
@@ -375,6 +420,7 @@ describe('Upload', () => {
       ledger.accounts = [kotak, hdfc]
       renderUpload()
       const files = await screen.findByRole('list', { name: 'Statements in July 2026' })
+      fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
       await waitFor(() => expect(files).toHaveTextContent('Balance ₹1,23,456.00 on 31 Jul 2026'))
     })
 
@@ -385,6 +431,7 @@ describe('Upload', () => {
         ledger.accounts = [kotak]
         renderUpload()
         const files = await screen.findByRole('list', { name: 'Statements in July 2026' })
+        fireEvent.click(within(files).getByRole('button', { name: 'Details' }))
         await waitFor(() => expect(files.querySelector('[data-privacy-mask]')).toHaveTextContent('₹1,23,456'))
         expect(within(files).getByText('Amount hidden')).toBeInTheDocument()
       } finally {
@@ -521,6 +568,7 @@ describe('Upload', () => {
       renderUpload()
       const local = new Date(Date.UTC(2026, 6, 1, 10, 0, 0))
       const pad = n => String(n).padStart(2, '0')
+      fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
       expect(await screen.findByText(`Added 01 Jul 2026 ${pad(local.getHours())}:${pad(local.getMinutes())}`)).toBeInTheDocument()
     })
 

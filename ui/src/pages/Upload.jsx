@@ -15,13 +15,13 @@ import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import Modal from '../components/Modal.jsx'
 import NameField, { isFieldEnter } from '../components/NameField.jsx'
 import { Button, Card, CardHeader, InlineError, Input, Page, PageHeader, Pill, Skeleton } from '../components/ui'
-import { formatStoredTime, statementSpan } from '../lib/dates.js'
+import { formatStoredTime, statementReach, statementSpan } from '../lib/dates.js'
 import { annotationSummary, summaryDuration } from '../lib/annotationSummary.js'
 import { monthName, monthTitle } from '../lib/months.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { txnFilterPath } from '../lib/txnLink.js'
-import { monthsWithStatements } from '../lib/statementMonths.js'
+import { UNDATED, monthsWithStatements } from '../lib/statementMonths.js'
 
 // A link inside a sentence: underlined, so it does not lean on colour to be found.
 const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
@@ -97,8 +97,10 @@ export default function Upload() {
   const [books, setBooks] = useState({ months: [], accounts: [], transfers: [] })
   // The month whose statements are shown beside the list; none picked means the newest.
   const [picked, setPicked] = useState(null)
-  // How many transactions each month holds, once the server has said.
-  const [monthCounts, setMonthCounts] = useState({})
+  // How many transactions each month holds; null until the server has said.
+  const [monthCounts, setMonthCounts] = useState(null)
+  // The files whose details are open.
+  const [detailed, setDetailed] = useState(() => new Set())
   const { isClosed } = useMonthStates()
   const navigate = useNavigate()
   const detailRef = useRef(null)
@@ -113,6 +115,8 @@ export default function Upload() {
   const [moveTarget, setMoveTarget] = useState(null)
   // Each row's More button, to hand focus back to after a rename.
   const moreButtons = useRef({})
+  // Where focus goes once a deleted file has left the list: its neighbour, else the month.
+  const focusAfterDelete = useRef(null)
   const loadStatements = useCallback(async () => {
     try {
       const data = await api.get('/statements')
@@ -154,6 +158,9 @@ export default function Upload() {
     if (!deleteTarget) return
     try {
       await api.delete(`/statements/${deleteTarget.id}`)
+      const files = chosen?.statements ?? []
+      const at = files.findIndex(s => s.id === deleteTarget.id)
+      focusAfterDelete.current = { gone: deleteTarget.id, next: (files[at + 1] ?? files[at - 1])?.id }
       toast(`Deleted ${deleteTarget.account_label} - ${statementSpan(deleteTarget)}`, 'info')
       setDeleteTarget(null)
       refresh()
@@ -281,27 +288,31 @@ export default function Upload() {
   const withFiles = months.filter(m => m.statements.length > 0)
   const chosen = withFiles.find(m => m.month === picked) ?? withFiles[0] ?? null
 
-  // Asked month by month: a statement can run over several, so the files cannot say.
-  const monthKeys = withFiles.map(m => m.month).join(',')
+  // One answer for every month: a statement can run over several, so the files cannot say.
   // A deleted or moved statement changes the counts without changing the months.
   const holds = statements.map(s => `${s.id}:${s.txn_count}`).join(',')
   useEffect(() => {
-    if (!monthKeys) return undefined
+    if (!holds) return undefined
     let current = true
-    Promise.all(monthKeys.split(',').map(async month => {
-      const totals = await api.get(`/transactions/summary?month=${month}`).catch(() => null)
-      return [month, totals?.count]
-    })).then(entries => {
-      if (!current) return
-      const next = Object.fromEntries(entries.filter(([, n]) => n != null))
-      // An unchanged answer changes nothing on the page.
-      setMonthCounts(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
-    })
+    api.get('/transactions/month-counts').then(res => {
+      if (current && res?.counts) setMonthCounts(res.counts)
+    }).catch(() => {})
     return () => { current = false }
-  }, [monthKeys, holds])
+  }, [holds])
+  const countOf = month => (monthCounts && month !== UNDATED ? monthCounts[month] ?? 0 : null)
+
+  // The deleted file's button went with it: focus must not fall to the page.
+  useEffect(() => {
+    const target = focusAfterDelete.current
+    if (!target || statements.some(s => s.id === target.gone)) return
+    focusAfterDelete.current = null
+    const next = moreButtons.current[target.next]
+    ;(next?.isConnected ? next : document.querySelector('[data-month-button][aria-pressed="true"], [data-add-statement]'))?.focus()
+  }, [statements, chosen])
 
   const thisYear = String(new Date().getFullYear())
-  const shortTitle = month => (month.startsWith(thisYear) ? monthName(month) : monthTitle(month))
+  const titleOf = month => (month === UNDATED ? 'Date unknown' : monthTitle(month))
+  const shortTitle = month => (month.startsWith(thisYear) ? monthName(month) : titleOf(month))
 
   function pick(month) {
     setPicked(month)
@@ -320,6 +331,13 @@ export default function Upload() {
     const already = s.rows_in_file != null && s.rows_added != null ? s.rows_in_file - s.rows_added : 0
     const unbalanced = s.balance_check?.checked > 0 && !s.balance_check.balanced
     const label = `${s.account_label} - ${statementSpan(s)}`
+    const reach = statementReach(s, chosen.month)
+    const open = detailed.has(s.id)
+    const toggle = () => setDetailed(prev => {
+      const next = new Set(prev)
+      if (!next.delete(s.id)) next.add(s.id)
+      return next
+    })
     return (
       <li key={s.id} className="border-t border-rule py-3">
         <div className="flex items-start justify-between gap-3">
@@ -331,13 +349,13 @@ export default function Upload() {
                 onCancel={() => endEditName(s.id)}
               />
             ) : <h3 className="break-words text-base text-ink">{s.account_label}</h3>}
-            <p className="text-sm text-muted">{statementSpan(s)}</p>
+            <p className="text-sm text-muted">{statementSpan(s)}{reach && `, ${reach}`}</p>
           </div>
           <ActionMenu
             label={`More for ${label}`}
             triggerRef={node => { moreButtons.current[s.id] = node }}
             items={[
-              { label: 'See transactions', onSelect: () => navigate(txnFilterPath({ month: chosen.month, account: s.account_id })) },
+              { label: 'See transactions', onSelect: () => navigate(txnFilterPath({ month: chosen.month === UNDATED ? 'all' : chosen.month, account: s.account_id })) },
               { label: 'Categorise again', onSelect: () => autoAnnotate(s), disabled: annotatingId === s.id || job != null },
               { label: 'Name this account', onSelect: () => setEditingId(s.id) },
               // Only when there is somewhere else to put it.
@@ -363,15 +381,20 @@ export default function Upload() {
             {annotatingId === s.id ? 'Categorising…' : waiting > 0 ? `${waiting} waiting in Check` : 'All categorised'}
           </p>
         )}
-        {already > 0 && (
-          <p className="text-sm text-muted">{count(already, 'transaction')} in the file {already === 1 ? 'was' : 'were'} already there</p>
+        <Button size="sm" variant="ghost" className="-ml-3" aria-expanded={open} onClick={toggle}>Details</Button>
+        {open && (
+          <div className="text-sm text-muted">
+            {already > 0 && (
+              <p>{count(already, 'transaction')} in the file {already === 1 ? 'was' : 'were'} already there</p>
+            )}
+            {balanceHere && (
+              <p>
+                Balance <Amount value={account.balance} tone="neutral" className="text-ink" /> on {dayjs(account.balance_as_of).format('D MMM YYYY')}
+              </p>
+            )}
+            <p>Added {formatStoredTime(s.uploaded_at)}</p>
+          </div>
         )}
-        {balanceHere && (
-          <p className="text-sm text-muted">
-            Balance <Amount value={account.balance} tone="neutral" className="text-ink" /> on {dayjs(account.balance_as_of).format('D MMM YYYY')}
-          </p>
-        )}
-        <p className="text-sm text-muted">Added {formatStoredTime(s.uploaded_at)}</p>
       </li>
     )
   }
@@ -409,7 +432,7 @@ export default function Upload() {
       <PageHeader
         title="Statements"
         className="mb-0"
-        actions={<Button as={Link} to="/add" variant="primary">Add statement</Button>}
+        actions={<Button as={Link} to="/add" variant="primary" data-add-statement>Add statement</Button>}
       />
 
       {lastResult && (
@@ -459,6 +482,7 @@ export default function Upload() {
                   {files.length > 0 ? (
                     <button
                       type="button"
+                      data-month-button
                       aria-pressed={month === chosen.month}
                       onClick={() => pick(month)}
                       className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-control py-2 text-left"
@@ -468,7 +492,7 @@ export default function Upload() {
                         <span className="block text-sm text-muted">{count(files.length, 'statement')}</span>
                       </span>
                       <span className="text-right text-base text-muted">
-                        {monthCounts[month] != null && <span className="num block">{count(monthCounts[month], 'transaction')}</span>}
+                        {countOf(month) != null && <span className="num block">{count(countOf(month), 'transaction')}</span>}
                         {isClosed(month) && (
                           <span className="inline-flex items-center gap-1 text-sm"><Lock size={14} aria-hidden="true" />Closed</span>
                         )}
@@ -490,16 +514,16 @@ export default function Upload() {
 
           <div ref={detailRef} className="min-w-0 scroll-mt-4 lg:sticky lg:top-4">
           <Card as="section" aria-labelledby="month-title">
-            <h2 id="month-title" className="text-base font-medium text-ink">{monthTitle(chosen.month)}</h2>
-            {monthCounts[chosen.month] != null && (
-              <p className="text-base text-muted">{count(monthCounts[chosen.month], 'transaction')}</p>
+            <h2 id="month-title" className="text-base font-medium text-ink">{titleOf(chosen.month)}</h2>
+            {countOf(chosen.month) != null && (
+              <p className="text-base text-muted">{count(countOf(chosen.month), 'transaction')}</p>
             )}
             {isClosed(chosen.month) && (
               <p className="mt-1 text-sm text-muted">
                 This month is closed. <Link to={`/month/${chosen.month}`} className={LINK}>Reopen it on its month page</Link> to change it.
               </p>
             )}
-            <ul aria-label={`Statements in ${monthTitle(chosen.month)}`} className="mt-3">
+            <ul aria-label={chosen.month === UNDATED ? 'Statements with no date' : `Statements in ${monthTitle(chosen.month)}`} className="mt-3">
               {chosen.statements.map(statementItem)}
             </ul>
             {transfers.length > 0 && (
@@ -514,9 +538,11 @@ export default function Upload() {
                 </ul>
               </div>
             )}
-            <div className="border-t border-rule pt-4">
-              <Button as={Link} to={txnFilterPath({ month: chosen.month })}>See transactions</Button>
-            </div>
+            {chosen.month !== UNDATED && (
+              <div className="border-t border-rule pt-4">
+                <Button as={Link} to={txnFilterPath({ month: chosen.month })}>See transactions</Button>
+              </div>
+            )}
           </Card>
           </div>
         </div>
