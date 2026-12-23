@@ -125,7 +125,7 @@ test.describe('J1 first run', () => {
 
     await expect(page.getByRole('button', { name: /Person: Neha Gupta/ })).toBeVisible()
     await expect(page.getByRole('row').nth(1)).toBeVisible()
-    await expect(page.getByText('No payments')).toHaveCount(0)
+    await expect(page.getByText('No transactions')).toHaveCount(0)
     await expect(page.locator('select').filter({ has: page.locator('option[value="all"]') })).toHaveValue('all')
   })
 
