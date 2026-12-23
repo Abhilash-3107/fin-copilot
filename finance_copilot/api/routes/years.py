@@ -10,12 +10,12 @@ from fastapi.responses import StreamingResponse
 
 from finance_copilot.api.csv_cells import csv_cell
 from finance_copilot.api.deps import get_db
-from finance_copilot.db.queries.years import evidence, list_years, parse_year, summarize_year
+from finance_copilot.db.queries.years import evidence_rows, list_years, parse_year, summarize_year
 
 router = APIRouter()
 
-_COLUMNS = ["Group", "Date", "Payee", "Amount", "Category", "Subcategory", "Reference", "Account",
-            "Statement line", "Checked"]
+_COLUMNS = ["Group", "Date", "Payee", "Amount", "Direction", "Category", "Subcategory", "Reference", "Account",
+            "Statement line", "Best guess"]
 
 
 def _year(key: str) -> dict:
@@ -37,17 +37,16 @@ def get_year(key: str, conn: sqlite3.Connection = Depends(get_db)):
 
 @router.get("/{key}/evidence.csv")
 def get_evidence_csv(key: str, conn: sqlite3.Connection = Depends(get_db)):
-    """The evidence items, one row each. "Checked" is "no" for a best guess still waiting in Check."""
+    """The evidence, came_back included, one row each. "Best guess" is "yes" while it waits in Check."""
     year = _year(key)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(_COLUMNS)
-    for group in evidence(conn, year):
-        for i in group["items"]:
-            writer.writerow(map(csv_cell, (
-                group["label"], i["date"], i["payee"], i["amount"], i["category"], i["subcategory"], i["ref"],
-                i["account"], i["line"], "no" if i["guess"] else "yes",
-            )))
+    for group, i, way in evidence_rows(conn, year):
+        writer.writerow(map(csv_cell, (
+            group["label"], i["date"], i["payee"], i["amount"], way, i["category"], i["subcategory"], i["ref"],
+            i["account"], i["line"], "yes" if i["guess"] else "no",
+        )))
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
