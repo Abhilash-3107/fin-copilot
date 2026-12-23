@@ -519,7 +519,7 @@ test.describe('J7 narrow screens, a year on Money Map', () => {
   test('a column says its figure to a pointer, a finger and the keyboard', async ({ page, app }) => {
     await loadLongLedger(app.api)
     await open(page, '/money-map')
-    const column = page.getByRole('button', { name: /^December, / })
+    const column = page.getByRole('button', { name: /^December 2025, / })
     const tip = column.locator('[data-tip]')
     await expect(tip).toBeHidden()
     if (test.info().project.use.hasTouch) {
@@ -541,5 +541,61 @@ test.describe('J7 narrow screens, a year on Money Map', () => {
     await page.keyboard.press('Tab')
     await expect(column).toBeFocused()
     await expect(tip).toBeVisible()
+  })
+
+  test('no category name is cut and no amount leaves the window, at any width', async ({ page, app }) => {
+    test.skip(test.info().project.name !== 'desktop-1440', 'sets its own widths')
+    await loadLongLedger(app.api)
+    // A payee with a very long name, which must not widen the column it is listed in.
+    const rows = await app.api.get('/transactions?limit=1000')
+    const long = 'Venkatanarasimharajuvaripeta International Residential Properties Private Limited'
+    // And a rent in crores, the widest figure a row can carry.
+    const crores = 'Date,Narration,Withdrawal Amt.,Deposit Amt.\n' + ['08', '09', '10']
+      .map((m) => `05/${m}/2026,UPI/LANDMARK TOWERS/9900${m},"4,56,78,912.00",`).join('\n')
+    await app.api.upload('/statements/upload', 'towers.csv', Buffer.from(
+      `Example Bank - fictional test data\nAccount Number,XXXX7788\nStatement Period,01/08/2026 - 31/10/2026\n\n${crores}\n`,
+    ), 'text/csv', { new_account_name: 'Towers account', date_order: 'dmy' })
+    await app.api.post('/annotations/bulk-label', {
+      transaction_ids: rows.filter((r) => r.raw_description.startsWith('UPI/OAK RENTALS/')).map((r) => r.id),
+      label: { category: 'Housing', merchant: long },
+    })
+    for (const width of [320, 390, 1024, 1180, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      for (const route of ['/money-map', '/money-map/2026-10']) {
+        await open(page, route)
+        const categories = page.getByRole('region', { name: 'Categories' })
+        await expect(categories.getByRole('button', { name: /^Food & Dining/ })).toBeVisible()
+        for (const name of ['Housing', 'Food & Dining', 'Bills & Utilities', 'Entertainment', 'Transport', 'Shopping']) {
+          const text = categories.getByText(name, { exact: true })
+          const box = await text.evaluate((el) => ({ shown: el.clientWidth, needed: el.scrollWidth }))
+          expect(box.shown, `${name} has room at ${width}`).toBeGreaterThan(40)
+          expect(box.needed, `${name} is whole at ${width}`).toBeLessThanOrEqual(box.shown)
+        }
+        // The name sits beside its icon, whatever the columns after it.
+        for (const row of await categories.locator('ul > li > button').all()) {
+          const [icon, name] = [await row.locator('svg').first().boundingBox(), await row.locator('span').first().boundingBox()]
+          expect(name.x - (icon.x + icon.width), `a category name follows its icon at ${width}`).toBeLessThan(20)
+        }
+        // A large amount moves under the name; it is never written over the words beside it.
+        for (const row of await page.locator('[data-row="repeat"]').all()) {
+          const spilling = await row.evaluate((el) => [...el.querySelectorAll('span.block')].filter((s) => !s.matches('.truncate') && s.scrollWidth > s.clientWidth).length)
+          expect(spilling, `words spill out of a row at ${width}`).toBe(0)
+        }
+        // An ordinary amount stays on its name's line.
+        const fibre = page.locator('[data-row="repeat"]').filter({ hasText: 'Fibre Net' })
+        const [called, figure] = [await fibre.getByText('Fibre Net').boundingBox(), await fibre.locator('.num').last().boundingBox()]
+        expect(figure.y, `an ordinary amount sits beside its name at ${width}`).toBeLessThan(called.y + called.height)
+        const over = await page.getByRole('main').evaluate((el) => el.scrollWidth - el.clientWidth)
+        expect(over, `main scrolls sideways at ${width} on ${route}`).toBe(0)
+        const amounts = page.locator('main [data-row="repeat"] .num, main [data-row="frequent"] .num')
+        for (const amount of await amounts.all()) {
+          const box = await amount.boundingBox()
+          expect(box.x + box.width, `an amount at ${width}`).toBeLessThanOrEqual(width)
+        }
+      }
+      await open(page, '/money-map?category=Food%20%26%20Dining')
+      const all = page.getByRole('link', { name: 'See all Food & Dining transactions' })
+      expect(await all.evaluate((el) => el.scrollWidth - el.clientWidth), `the button holds its words at ${width}`).toBeLessThanOrEqual(0)
+    }
   })
 })
