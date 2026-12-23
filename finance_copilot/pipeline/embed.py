@@ -46,11 +46,11 @@ def matching_unavailable_reason() -> str | None:
     unreachable is only known by trying it, so it is not decided here."""
     provider = settings.embedding_provider
     if provider == "none":
-        return "Matching similar payments is turned off. Turn it on under Advanced in Settings > Model."
+        return "Matching similar transactions is turned off. Turn it on under Advanced in Settings > Categorising."
     if provider == "local" and not local_embeddings_installed():
         return (
             "The built-in matcher isn't available on this Python version. "
-            "Switch to Ollama under Advanced in Settings > Model."
+            "Switch to Ollama under Advanced in Settings > Categorising."
         )
     return None
 
@@ -186,7 +186,8 @@ def embed_transactions(
 
     Best-effort like embed_transaction: missing ids are skipped, a dead
     provider stops the run, and a failed batch is logged and skipped (the bulk
-    /embeddings/generate endpoint backfills gaps). Never raises.
+    /embeddings/generate endpoint backfills gaps). A failed embedding call never
+    raises; a database write that fails does.
     """
     rows: list[dict] = []
     for i in range(0, len(transaction_ids), 500):

@@ -17,11 +17,11 @@ export default function TagInput({ tags = [], onChange, placeholder = 'type and 
   }
 
   return (
-    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-control border border-control bg-surface px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-hue">
+    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-control border border-control bg-surface px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
       {tags.map(tag => (
         <span
           key={tag}
-          className="inline-flex h-6 items-center gap-0.5 rounded-full border border-border bg-raised pl-2 pr-0.5 text-xs font-medium text-ink"
+          className="inline-flex h-7 items-center gap-0.5 rounded-full border border-border bg-raised pl-2 pr-0.5 text-sm font-medium text-ink"
         >
           {tag}
           <button

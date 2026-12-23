@@ -7,7 +7,7 @@ import { MemoryRouter } from '../test/router.jsx'
 const { mockApi, toast } = vi.hoisted(() => {
   process.env.TZ = 'Asia/Kolkata'
   return {
-    mockApi: { get: vi.fn(), post: vi.fn() },
+    mockApi: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
     toast: vi.fn(),
   }
 })
@@ -59,14 +59,21 @@ const state = (kind, extra = {}) => ({
   closed_at: kind === 'closed' ? '2026-12-03 20:00:00' : null, events: [], ...extra,
 })
 const CLOSED = state('closed', {
-  summary: { version: 1, month: '2026-10', figures: { ...FIGURES, verdict: { ...VERDICT, kept: 49999 } }, checklist: CHECKLIST_READY, learned: { count: 6, names: ['Swiggy', 'Rent'] } },
+  summary: { version: 1, month: '2026-10', figures: { ...FIGURES, verdict: { ...VERDICT, money_in: 99999, kept: 49999 } }, checklist: CHECKLIST_READY, learned: { count: 6, names: ['Swiggy', 'Rent'] } },
   events: [{ month: '2026-10', event: 'close', at: '2026-12-03 20:00:00' }],
 })
 
+let txnCount
+let latest
 let monthState
 let insights
+let reviewCounts
 function route(path) {
+  if (path === '/annotations/review-queue/counts') return Promise.resolve(reviewCounts)
+  if (path === '/statements') return Promise.resolve([{ id: 's1', account_label: 'Kotak savings', statement_month: '2026-10' }])
   if (path === '/accounts') return Promise.resolve([])
+  if (path.startsWith('/transactions/summary')) return Promise.resolve({ count: txnCount })
+  if (path.startsWith('/transactions?')) return Promise.resolve(latest)
   if (path === '/transactions/months') return Promise.resolve({ months: ['2026-09', '2026-10'] })
   if (path === '/months') return Promise.resolve({ current: '2026-12', months: [{ month: '2026-09', state: 'closed' }, { month: '2026-10', state: monthState.state }] })
   if (path.startsWith('/months/')) return monthState instanceof Error ? Promise.reject(monthState) : Promise.resolve(monthState)
@@ -82,6 +89,8 @@ function renderMonth(entry = '/month/2026-10') {
           <MonthStatesProvider>
             <MemoryRouter initialEntries={[entry]}>
               <Routes>
+                <Route path="/add" element={<p>Adding screen</p>} />
+                <Route path="/check" element={<p>Check screen</p>} />
                 <Route path="/month" element={<Month />} />
                 <Route path="/month/:month" element={<Month />} />
                 <Route path="/month/:month/summary" element={<MonthSummary />} />
@@ -98,199 +107,316 @@ beforeEach(() => {
   localStorage.clear()
   vi.clearAllMocks()
   insights = INSIGHTS
+  reviewCounts = null
   monthState = state('open')
+  txnCount = 16
+  latest = [
+    { id: 't1', txn_date: '2026-10-23', amount: 84.5, debit_credit: 'debit', payee: 'Corner Bakery', category: 'Food & Dining', guess: true },
+    { id: 't2', txn_date: '2026-10-22', amount: 5000, debit_credit: 'credit', payee: 'Studio Nine', category: 'Income', guess: false },
+    { id: 't3', txn_date: '2026-10-21', amount: 12, debit_credit: 'debit', payee: null, raw_description: 'UPI/XYZ', category: null, guess: false },
+  ]
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-10T12:00:00') })
   mockApi.get.mockImplementation(route)
 })
 
-describe('This month, open', () => {
-  it('names the month, leads with Kept and offers to sort what is left', async () => {
+const guesses = n => ({ ...INSIGHTS, guesses: { count: n, set_aside: 0, money_out: n ? 3000 : 0 }, categories: [{ ...FIGURES.categories[0], guess: n ? 3000 : 0 }, FIGURES.categories[1]] })
+const open = (extra = {}) => state('open', { checklist: { ...CHECKLIST_OPEN, ...extra } })
+const DONE = { done: true, count: 0, amount: 0 }
+
+describe('This month', () => {
+  it('is titled by its month, and says what is open in one note with one filled button', async () => {
+    insights = guesses(6)
     renderMonth()
-    expect(await screen.findByRole('heading', { level: 1, name: /October 2026/ })).toBeInTheDocument()
-    const strip = screen.getByText('Kept').closest('dl')
-    expect(within(strip).getByText('₹50,000')).toBeInTheDocument()
-    expect(screen.getByText('Came in')).toBeInTheDocument()
-    expect(screen.getByText('Went out', { selector: 'dt' })).toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: 'Check 1 guess' })).toHaveAttribute('href', '/sort')
-    // The checklist carries the action to sort: the title row has no Sort button.
-    for (const link of screen.getAllByRole('link', { name: /^Sort \d+ payments?$/ })) expect(link.closest('[data-step]')).not.toBeNull()
-    expect(screen.getByRole('link', { name: 'Add statements' })).toHaveAttribute('href', '/statements')
-    expect(screen.queryByText(/Closed/)).toBeNull()
+    expect(await screen.findByRole('heading', { level: 1, name: 'October' })).toBeInTheDocument()
+    expect(await screen.findByText('6 are our best guess, 2 have no category')).toBeInTheDocument()
+    expect(screen.getByText('16 transactions')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '2 have no category' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '/check')
+    expect(screen.getByRole('link', { name: 'Check them' }).className).toContain('bg-accent')
+    expect(screen.getByRole('link', { name: 'Add statement' })).toHaveAttribute('href', '/add')
+    fireEvent.click(screen.getByRole('button', { name: 'October' }))
+    expect(within(screen.getByRole('dialog', { name: 'Choose a month' })).getByRole('button', { name: 'September 2026, closed' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Go to September 2026' })).toBeEnabled()
   })
 
-  it('shows the checklist with the reason the month cannot close yet', async () => {
+  it('asks to categorise when there is no guess to check, with no model too', async () => {
     renderMonth()
-    expect(await screen.findByText(/^2 of 4 done: /)).toBeInTheDocument()
-    // The statements step is done: one muted line stands for it, with no account line.
-    expect(screen.getByText(/2 of 4 done: statements in, October is over/)).toBeInTheDocument()
-    expect(screen.queryByText(/Kotak savings · /)).toBeNull()
-    expect(screen.getByText('2 payments have no category')).toBeInTheDocument()
-    expect(screen.getByText('1 guess to confirm')).toBeInTheDocument()
-    const close = screen.getByRole('button', { name: 'Close October' })
-    expect(close).toBeDisabled()
-    expect(screen.getByText('Sort the 2 payments with no category to close it.')).toBeInTheDocument()
-    expect(close).toHaveAccessibleDescription('Sort the 2 payments with no category to close it.')
+    expect(await screen.findByText('2 transactions have no category')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Categorise them' }).className).toContain('bg-accent')
   })
 
-  it('shows the top categories, each a way into the Ledger, and the way to all of them', async () => {
+  it('says how many Check has in all when that is another number', async () => {
+    insights = guesses(6)
+    reviewCounts = { unsorted: 3, guesses: 6 }
     renderMonth()
-    await screen.findByText('Where it went')
-    expect(screen.getByRole('link', { name: /Food & Dining/ })).toHaveAttribute('href', '/ledger?category=Food+%26+Dining&month=2026-10')
-    expect(screen.getByRole('link', { name: /Not sorted yet/ })).toHaveAttribute('href', '/ledger?category=Uncategorized&month=2026-10')
-    expect(screen.getByRole('link', { name: 'All categories in Money Map' })).toHaveAttribute('href', '/money-map/2026-10')
-    // The reconciling rows are Money Map's.
-    expect(screen.queryByText(/Transfers and cash/)).toBeNull()
-    expect(document.querySelector('[data-row="total"]')).toBeNull()
+    expect(await screen.findByText('Check shows every month, 9 in all.')).toBeInTheDocument()
   })
 
-  it('leaves the pace and the kept trend to Money Map', async () => {
+  it('says how far the statements reach while they stop short of the month\'s end', async () => {
+    insights = { ...INSIGHTS, period: { ...INSIGHTS.period, covered_through: '2026-10-08' } }
     renderMonth()
-    await screen.findByText('Where it went')
-    expect(screen.queryByText('Spending pace')).toBeNull()
-    expect(screen.queryByText('Kept each month')).toBeNull()
+    expect(await screen.findByText(/16 transactions/)).toHaveTextContent('up to 8 October')
   })
 
-  it('marks each commitment paid with its date or still to come', async () => {
+  it('says all categorised, and one of a thing in the singular', async () => {
+    txnCount = 1
+    monthState = open({ uncategorised: DONE })
     renderMonth()
-    await screen.findByText('Spoken for each month')
-    expect(screen.getByText('Paid 3 Oct')).toBeInTheDocument()
-    // October is over (the checklist says so): what was not paid is not still to come.
-    expect(await screen.findByText('Not paid in October')).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 paid')).toBeInTheDocument()
+    expect(await screen.findByText('1 transaction, all categorised')).toBeInTheDocument()
   })
 
-  it('says still to come and so far while the month runs', async () => {
-    monthState = state('open', { checklist: { ...CHECKLIST_OPEN, month_over: { done: false, days_left: 5 } } })
+  it('shows Spent with rows that add up to it, each a way into Money Map', async () => {
     renderMonth()
-    await screen.findByText('Spoken for each month')
-    expect(await screen.findByText('Still to come, around the 25th')).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 paid so far')).toBeInTheDocument()
+    const spent = await screen.findByRole('region', { name: 'Spent' })
+    expect(within(spent).getByText('₹40,000')).toBeInTheDocument()
+    expect(within(spent).getByRole('link', { name: /Food & Dining/ })).toHaveAttribute('href', '/money-map?category=Food+%26+Dining')
+    expect(within(spent).getByRole('link', { name: /Transfers and cash/ })).toHaveAttribute('href', '/money-map?category=transfers')
+    expect(within(spent).getByRole('link', { name: /No category/ })).toHaveAttribute('href', '/transactions?category=Uncategorized&month=2026-10')
+    expect(within(spent).getByText('₹15,000')).toBeInTheDocument()
+    expect(within(spent).queryByText(/best guess/)).toBeNull()
   })
 
-  it('says how many payees were remembered in one line on This month, and names them in the summary', async () => {
+  it('names the guessed part of the bars in words', async () => {
+    insights = guesses(38)
+    renderMonth()
+    const spent = await screen.findByRole('region', { name: 'Spent' })
+    expect(spent).toHaveTextContent('The faded part, ₹3,000, is our best guess.')
+  })
+
+  it('shows Came in, Spent, Saved and Left, and the latest three transactions', async () => {
+    renderMonth()
+    const figures = await screen.findByRole('region', { name: 'In and out' })
+    for (const [label, value] of [['Came in', '₹1,00,000'], ['Spent', '₹40,000'], ['Saved', '₹10,000'], ['Left', '₹50,000']]) {
+      expect(within(figures).getByText(label).parentElement).toHaveTextContent(value)
+    }
+    expect(await within(figures).findByText('Corner Bakery')).toBeInTheDocument()
+    expect(within(figures).getByText('Food & Dining?')).toBeInTheDocument()
+    expect(within(figures).getByText('Income')).toBeInTheDocument()
+    expect(within(figures).getByText('+₹5,000.00')).toBeInTheDocument()
+    expect(within(figures).getByText('UPI/XYZ')).toBeInTheDocument()
+    expect(within(figures).getByText('No category')).toBeInTheDocument()
+    expect(within(figures).getByRole('link', { name: 'See all transactions' })).toHaveAttribute('href', '/transactions?month=2026-10')
+    expect(mockApi.get).toHaveBeenCalledWith('/transactions?month=2026-10&include=annotation&limit=3&sort=date&order=desc')
+  })
+
+  it('invites checking the guesses, with one filled button', async () => {
+    insights = guesses(38)
+    monthState = open({ month_over: { done: false, days_left: 3 } })
+    renderMonth()
+    expect(await screen.findByText('38 transactions are our best guess')).toBeInTheDocument()
+    const check = screen.getByRole('link', { name: 'Check them' })
+    expect(check).toHaveAttribute('href', '/check')
+    expect(check.className).toContain('bg-accent')
+  })
+
+  it('says it of one transaction', async () => {
+    insights = guesses(1)
+    renderMonth()
+    expect(await screen.findByText('1 is our best guess, 2 have no category')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Check them' })).toBeInTheDocument()
+  })
+
+  it('asks for the next statement first once a later month is over without one', async () => {
+    vi.setSystemTime(new Date('2026-12-02T12:00:00'))
+    insights = guesses(3)
+    renderMonth()
+    expect(await screen.findByText('November is over')).toBeInTheDocument()
+    const add = screen.getByRole('link', { name: 'Add statement' })
+    expect(add).toHaveAttribute('href', '/add')
+    expect(add.className).toContain('bg-accent')
+    expect(screen.getByText('Still open from October.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Check them' }).className).not.toContain('bg-accent')
+  })
+
+  it('offers the next statement when the latest month is closed', async () => {
+    vi.setSystemTime(new Date('2026-12-02T12:00:00'))
     monthState = CLOSED
     renderMonth()
-    expect(await screen.findByText('6 payees will sort themselves from now on.')).toBeInTheDocument()
-    expect(screen.queryByText('Swiggy, Rent and 4 more.')).toBeNull()
-    cleanup()
-    renderMonth('/month/2026-10/summary')
-    expect(await screen.findByText('Swiggy, Rent and 4 more.')).toBeInTheDocument()
+    expect(await screen.findByText('November is over')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add statement' }).className).toContain('bg-accent')
   })
 
-  it('names the statements in, how far they run, or who is missing', async () => {
+  it('does not ask for a month that is still running', async () => {
+    vi.setSystemTime(new Date('2026-11-30T12:00:00'))
     renderMonth()
-    await screen.findByText('Where it went')
-    expect(screen.queryByText('1 statement is in, to 31 Oct')).toBeNull()
-    cleanup()
-    const missing = { ...CHECKLIST_OPEN.statements, done: false, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', from: '2026-10-01', through: '2026-10-31', balanced: true }, { account_id: 'a2', name: 'SBI savings', state: 'missing', from: null, through: null, balanced: null }] }
-    monthState = state('open', { checklist: { ...CHECKLIST_OPEN, statements: missing } })
-    renderMonth()
-    expect(await screen.findByText('SBI savings has no statement for October')).toBeInTheDocument()
-  })
-})
-
-describe('This month, ready', () => {
-  beforeEach(() => { monthState = state('ready') })
-
-  it('offers Close as the one primary action, and asks before closing', async () => {
-    renderMonth()
-    const [close] = await screen.findAllByRole('button', { name: 'Close October' })
-    // One primary: the checklist says it is ready and leaves the button to the title row.
-    expect(screen.getAllByRole('button', { name: 'Close October' })).toHaveLength(1)
-    expect(screen.queryByRole('link', { name: /Sort/ })).toBeNull()
-    fireEvent.click(close)
-    const dialog = await screen.findByRole('dialog', { name: 'Close October?' })
-    expect(dialog).toHaveTextContent('locks its figures')
-    expect(dialog).toHaveTextContent('Renames and notes still work')
-    expect(dialog).toHaveTextContent('reopen it any time')
-    expect(mockApi.post).not.toHaveBeenCalled()
-    expect(close).toBeTruthy()
+    await screen.findByRole('region', { name: 'Spent' })
+    expect(screen.queryByText('November is over')).toBeNull()
   })
 
-  it('closes, shows the snapshot, what was taught and the way to the summary', async () => {
-    mockApi.post.mockImplementation(async () => { monthState = CLOSED; return CLOSED })
-    renderMonth()
-    await screen.findByText('Close October', { selector: 'h2' })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close October' })[0])
-    const dialog = await screen.findByRole('dialog', { name: 'Close October?' })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close October' }))
-    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/months/2026-10/close'))
-    expect(await screen.findByText('6 payees will sort themselves from now on.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open the October summary' })).toHaveAttribute('href', '/month/2026-10/summary')
-    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/October is closed\. Reopen it/), 'success', expect.any(Number))
-    // The page now reads the saved figures.
-    expect(document.querySelector('[data-double-rule]')).toHaveTextContent('₹49,999')
-  })
-
-  it('says why when the server refuses the close', async () => {
-    const err = Object.assign(new Error('October 2026 is not ready to close yet.'), { status: 409, body: { code: 'not_ready' } })
-    mockApi.post.mockRejectedValue(err)
-    renderMonth()
-    await screen.findByText('Close October', { selector: 'h2' })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close October' })[0])
-    const dialog = await screen.findByRole('dialog', { name: 'Close October?' })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close October' }))
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't close October. October 2026 is not ready to close yet.", 'error'))
-    // The month may have changed under us: every screen asks again, and focus is on the title.
-    await waitFor(() => expect(mockApi.get.mock.calls.filter(([path]) => path === '/months').length).toBeGreaterThan(1))
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
-  })
-})
-
-describe('This month, closed', () => {
-  beforeEach(() => { monthState = CLOSED })
-
-  it('reads the saved figures with the double rule, the close date and no primary action', async () => {
-    renderMonth()
-    // Closed at 20:00 UTC on the 3rd: past midnight in India, so the 4th.
-    expect(await screen.findByText('Closed 4 Dec')).toBeInTheDocument()
-    expect(document.querySelector('[data-double-rule]')).toHaveTextContent('₹49,999')
-    expect(screen.queryByRole('link', { name: /Sort/ })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Summary' })).toHaveAttribute('href', '/month/2026-10/summary')
-    expect(document.querySelector('[data-learned]')).not.toBeNull()
-    expect(screen.queryByText('Payees remembered this month')).toBeNull()
-    expect(screen.getByText('October was closed')).toBeInTheDocument()
-  })
-
-  it('reopens from the action menu after a confirmation', async () => {
-    mockApi.post.mockImplementation(async () => { monthState = state('ready'); return monthState })
-    renderMonth()
-    fireEvent.click(await screen.findByRole('button', { name: 'Actions for October' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Reopen October' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Reopen October?' })
-    expect(dialog).toHaveTextContent('deletes its saved summary')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Reopen October' }))
-    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/months/2026-10/reopen'))
-    await waitFor(() => expect(screen.queryByText('Closed 4 Dec')).toBeNull())
-    expect(toast).toHaveBeenCalledWith('October is open again.', 'success', expect.any(Number))
-  })
-})
-
-describe('This month, when things go wrong or there is nothing', () => {
-  it('says there is nothing yet for an empty ledger and offers the first statement', async () => {
+  it('sends an empty ledger to the adding screen', async () => {
     insights = { months: [], month: null }
     renderMonth('/month')
-    expect(await screen.findByText(/Let's get your money on the map/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Add your first statement' })).toHaveAttribute('href', '/statements')
+    expect(await screen.findByText('Adding screen')).toBeInTheDocument()
   })
 
   it('shows an error with Retry when the figures cannot be read, never an empty month', async () => {
-    insights = Object.assign(new Error('boom'), { status: 500 })
+    insights = new Error('down')
     renderMonth()
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/your month/i)
-    expect(screen.queryByText('Kept')).toBeNull()
-    insights = INSIGHTS
-    fireEvent.click(within(alert).getByRole('button', { name: /retry/i }))
-    expect(await screen.findByText('Kept')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/your month/)
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText('Adding screen')).toBeNull()
   })
 
-  it('keeps the figures and errors only the checklist when the month state cannot be read', async () => {
-    monthState = Object.assign(new Error('nope'), { status: 500 })
+  it('keeps the figures when the month state cannot be read', async () => {
+    monthState = new Error('down')
     renderMonth()
-    expect(await screen.findByText('Kept')).toBeInTheDocument()
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/checklist/i)
+    expect(await screen.findByRole('region', { name: 'Spent' })).toBeInTheDocument()
+    expect(await screen.findByText(/whether this month can be closed/)).toBeInTheDocument()
+  })
+})
+
+describe('Closing a month', () => {
+  const ready = (to_confirm = { done: true, count: 0 }) => state('ready', { checklist: { ...CHECKLIST_READY, to_confirm } })
+
+  it('is one quiet line, and the dialog says the open guesses stay as they are', async () => {
+    monthState = ready({ done: false, count: 3 })
+    mockApi.post.mockResolvedValue(CLOSED)
+    renderMonth()
+    const close = await screen.findByRole('button', { name: 'Close October' })
+    expect(close.className).not.toContain('bg-accent')
+    fireEvent.click(close)
+    const dialog = screen.getByRole('dialog', { name: 'Close October?' })
+    expect(dialog).toHaveTextContent('3 transactions are still our best guess. They stay as they are.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close October' }))
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/months/2026-10/close'))
+    expect(await screen.findByText(/^Closed /)).toBeInTheDocument()
+  })
+
+  it('says nothing of guesses when there are none', async () => {
+    monthState = ready()
+    renderMonth()
+    fireEvent.click(await screen.findByRole('button', { name: 'Close October' }))
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/best guess/)
+  })
+
+  it('says what blocks it, with the way to deal with it in the note', async () => {
+    renderMonth()
+    expect(await screen.findByText('October can close once 2 transactions have a category.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Categorise them' })).toHaveAttribute('href', '/check')
     expect(screen.queryByRole('button', { name: 'Close October' })).toBeNull()
+  })
+
+  it('opens Check on a transfer question asked in another month, which never goes round between two', async () => {
+    monthState = open({ uncategorised: { done: false, count: 1, amount: 10, other_months: ['2026-09'] } })
+    renderMonth()
+    expect(await screen.findByRole('link', { name: 'Categorise it' })).toHaveAttribute('href', '/check?pair=2026-09')
+  })
+
+  it.each([
+    [2, 1, '1 transaction has no category, and 1 in November', 'October can close once 1 transaction has a category, and 1 in November.'],
+    [4, 1, '3 transactions have no category, and 1 in November', 'October can close once 3 transactions have a category, and 1 in November.'],
+    [1, 1, '1 transaction in November has no category', 'October can close once 1 transaction in November has a category.'],
+  ])('says only what is in this month, and the other month apart (%i asked, %i elsewhere)', async (all, elsewhere, title, blocker) => {
+    monthState = open({ uncategorised: { done: false, count: all, amount: 10, other_months: ['2026-11'], elsewhere } })
+    insights = guesses(0)
+    renderMonth()
+    expect(await screen.findByText(title)).toBeInTheDocument()
+    expect(screen.getByText(blocker)).toBeInTheDocument()
+  })
+
+  it('names the statement that does not add up', async () => {
+    monthState = open({
+      statements: { done: false, accounts: [{ account_id: 'a1', name: 'Kotak savings', state: 'in', balanced: false }] },
+      uncategorised: DONE,
+    })
+    renderMonth()
+    expect(await screen.findByText('October cannot close: a Kotak savings statement does not add up.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open Statements' })).toHaveAttribute('href', '/statements')
+  })
+
+  it('says nothing about closing while the month is running', async () => {
+    monthState = open({ month_over: { done: false, days_left: 9 } })
+    renderMonth()
+    await screen.findByRole('region', { name: 'Spent' })
+    expect(screen.queryByText(/October can/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close October' })).toBeNull()
+  })
+
+  it('says why when the server refuses the close', async () => {
+    monthState = ready()
+    mockApi.post.mockRejectedValue(Object.assign(new Error('October is not ready to close yet.'), { status: 409 }))
+    renderMonth()
+    fireEvent.click(await screen.findByRole('button', { name: 'Close October' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close October' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/close October/), 'error', { duration: 0 }))
+  })
+
+  it('a closed month is marked, reads its saved figures, and keeps Summary and Reopen', async () => {
+    monthState = CLOSED
+    mockApi.post.mockResolvedValue(state('open'))
+    renderMonth()
+    expect(await screen.findByText('Closed 4 Dec')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Summary' })).toHaveAttribute('href', '/month/2026-10/summary')
+    expect(screen.getByText(/6 payees will be categorised on their own/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for October' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reopen October' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reopen October' }))
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/months/2026-10/reopen'))
+  })
+})
+
+describe('What This month says after an action', () => {
+  const after = stateOf => renderMonth({ pathname: '/month/2026-10', state: stateOf })
+
+  it('after the last answer, with Undo last that goes back to Check', async () => {
+    insights = guesses(0)
+    mockApi.post.mockResolvedValue({ restored: 3 })
+    after({ checked: { count: 16, tokens: ['a', 'b'] } })
+    expect(await screen.findByText('All 16 transactions checked')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo last' }))
+    expect(await screen.findByText('Check screen')).toBeInTheDocument()
+    expect(mockApi.post.mock.calls).toEqual([
+      ['/annotations/review-queue/undo', { token: 'b' }],
+      ['/annotations/review-queue/undo', { token: 'a' }],
+    ])
+  })
+
+  it.each([[true, 1], [false, 0]])('promises the same answers next month only when a payee can be remembered (%s)', async (remembered, times) => {
+    after({ checked: { count: 2, tokens: ['a'], newRules: 0, remembered } })
+    expect(await screen.findByText('All 2 transactions checked')).toBeInTheDocument()
+    expect(screen.queryAllByText('Your answers will be used for the same payees next month.')).toHaveLength(times)
+  })
+
+  it('puts the keyboard on what it says after the last answer', async () => {
+    after({ checked: { count: 3, tokens: ['a'] } })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveFocus())
+    expect(screen.getByRole('status')).toHaveTextContent('All 3 transactions checked')
+  })
+
+  it('takes the button away and says why when the undo is refused', async () => {
+    mockApi.post.mockRejectedValue(new Error('Some transactions changed since.'))
+    after({ checked: { count: 1, tokens: ['a'] } })
+    expect(await screen.findByText('1 transaction checked')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo last' }))
+    expect(await screen.findByText('Some transactions changed since.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo last' })).toBeNull()
+  })
+
+  it('offers to remove the file just added, after asking', async () => {
+    mockApi.delete.mockResolvedValue(null)
+    after({ added: { batch: 'b', transactions: 3, transfers: 0, account: null, months: ['2026-10'], statements: [{ id: 's1', name: 'a.pdf' }], pending: 0, failed: [] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalledWith('/statements/s1'))
+  })
+
+  it('names every month added and every file left out', async () => {
+    after({ added: { transactions: 24, transfers: 0, account: null, months: ['2026-10', '2026-11'], failed: ['b.pdf was not added. Nothing new in it.'] } })
+    expect(await screen.findByText('24 transactions added, across October and November')).toBeInTheDocument()
+    expect(screen.getByText(/b\.pdf was not added/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add another' })).toHaveAttribute('href', '/add')
+  })
+
+  it('after adding a statement, what was added', async () => {
+    after({ added: { transactions: 128, transfers: 2, account: { id: 'a9', label: 'Kotak ··1234' } } })
+    expect(await screen.findByText('128 transactions added')).toBeInTheDocument()
+    expect(screen.getByText(/2 transfers paired with your other accounts/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Name the account' })).toHaveAttribute('href', '/statements')
+  })
+
+  it('says what the ledger already had, and when a balance could not be checked', async () => {
+    after({ added: { transactions: 3, transfers: 0, account: null, already: 12, unchecked: true } })
+    expect(await screen.findByText(/12 were already in your ledger\. No running balance in a file, so it could not be checked\./)).toBeInTheDocument()
   })
 })
 
@@ -302,15 +428,15 @@ describe('The month summary', () => {
     expect(screen.getAllByText(/Closed 4 Dec 2026, 1:30 AM/).length).toBeGreaterThan(0)
     expect(document.querySelector('[data-double-rule]')).toHaveTextContent('₹49,999')
     expect(document.querySelector('[data-event-line]')).toHaveTextContent('Closed 20 Nov 2026, 2:30 PM · Reopened 25 Nov 2026, 2:30 PM · Closed 4 Dec 2026, 1:30 AM')
-    expect(screen.getByText('6 payees will sort themselves from now on.')).toBeInTheDocument()
+    expect(screen.getByText('6 payees will be categorised on their own from now on.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Print or save as PDF' })).toBeInTheDocument()
   })
 
   it('shows how each line moved against the comparison, or that there is none', async () => {
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('change against September')).toBeInTheDocument()
-    const landed = screen.getByText('Where it landed').closest('section')
-    // Kept 50,000 against 30,000; Came in 100,000 against 90,000; Went out 40,000 against 50,000.
+    const landed = screen.getByText('In and out').closest('section')
+    // Left 50,000 against 30,000; Came in 100,000 against 90,000; Spent 40,000 against 50,000.
     expect(landed).toHaveTextContent('up ₹20,000')
     expect(landed).toHaveTextContent('up ₹10,000')
     expect(landed).toHaveTextContent('down ₹10,000')
@@ -318,7 +444,7 @@ describe('The month summary', () => {
     insights = { ...INSIGHTS, comparison: null, verdict: { ...VERDICT, prev: null } }
     renderMonth('/month/2026-10/summary')
     expect(await screen.findByText('no comparison')).toBeInTheDocument()
-    expect(screen.getByText('Where it landed').closest('section')).not.toHaveTextContent(/\b(up|down) ₹/)
+    expect(screen.getByText('In and out').closest('section')).not.toHaveTextContent(/\b(up|down) ₹/)
   })
 
   it('puts the refunds note on its own line, outside the Came in figure and its move', async () => {
@@ -338,7 +464,7 @@ describe('The month summary', () => {
     localStorage.setItem('fc_privacy_hidden', '1')
     monthState = CLOSED
     renderMonth('/month/2026-10/summary')
-    await screen.findByText('Where it landed')
+    await screen.findByText('In and out')
     const clone = document.body.cloneNode(true)
     clone.querySelectorAll('[data-privacy-mask]').forEach(n => n.remove())
     expect(clone.textContent).not.toMatch(/₹\d/)

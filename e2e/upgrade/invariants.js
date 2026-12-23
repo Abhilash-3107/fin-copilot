@@ -70,6 +70,10 @@ function upiMetaOnlyLosesSampleNotes(before, after) {
  * when the old list was full (exactly eight rows), the new one holds at most ten, and the added payee
  * paid no more than the old list's eighth row: it is a ninth or tenth place, not a payee that should
  * have ranked higher.
+ *
+ * A shorter list grows one other way: 0.3.0 listed only UPI payees and merchants, and a payee the bank
+ * line names is listed now. Such a row must be exactly the month's payments without a UPI payee whose
+ * line says that name.
  */
 function topPayeesOnlyGrowAtTheTail(before, after) {
   const problems = []
@@ -79,6 +83,7 @@ function topPayeesOnlyGrowAtTheTail(before, after) {
     const known = new Set(was.map((p) => p.name))
     const added = now.topPayees.filter((p) => !known.has(p.name))
     if (added.length === 0) continue
+    if (was.length < 8 && added.every((p) => isItsBankLines(after, month, p))) continue
     if (was.length !== 8) problems.push(`${month}: ${added.map((p) => p.name).join(', ')} added to a list of ${was.length} top payees (only a list of 8 grows)`)
     if (now.topPayees.length > 10) problems.push(`${month}: ${now.topPayees.length} top payees after, at most 10 allowed`)
     const eighth = was.at(7)?.total
@@ -87,6 +92,14 @@ function topPayeesOnlyGrowAtTheTail(before, after) {
     }
   }
   return problems
+}
+
+/** Whether a top payee row is the month's payments without a UPI payee whose bank line says its name. */
+function isItsBankLines(after, month, payee) {
+  const words = (text) => ` ${text.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()} `
+  const lines = (after.facts.transactions ?? []).filter((t) => t.debit_credit === 'debit' && !t.counterparty_key
+    && t.txn_date.startsWith(month) && words(t.raw_description).includes(words(payee.name)))
+  return lines.length === payee.count && sum(lines, (t) => t.amount) === cents(payee.total)
 }
 
 /** Unsorted only widened (a payment with no label now counts), so it cannot shrink. */
@@ -188,6 +201,19 @@ const UNSORTED_CATEGORY = 'Uncategorized'
 function isSorted(t, bar) {
   if (t.annotation_id === null || t.category === null || t.category === UNSORTED_CATEGORY) return false
   return !(MACHINE_SOURCES.has(t.source) && t.confidence < bar)
+}
+
+/**
+ * A row says it is a best guess exactly when it has a real category, a machine chose it below
+ * the confidence bar, and nobody has checked it.
+ */
+function guessFollowsTheLabel(before, after) {
+  const bar = after.facts.settings.config.confidence_threshold
+  return after.facts.transactions.flatMap((t) => {
+    const real = t.annotation_id !== null && t.category !== null && t.category !== UNSORTED_CATEGORY
+    const want = real && !isSorted(t, bar)
+    return t.guess === want ? [] : [`payment ${t.id} says guess ${JSON.stringify(t.guess)}, its label says ${want}`]
+  })
 }
 
 /**
@@ -759,6 +785,45 @@ function paceAgreesWithTheVerdict(before, after) {
   return problems
 }
 
+/**
+ * Every row under the categories in "where it went" says how much of it is still a best guess:
+ * 0.3.0 sent no such figure, so a row that lost it would read the same as before.
+ */
+function everyExtraRowSaysItsGuess(before, after) {
+  const problems = []
+  for (const [month, m] of Object.entries(after.figures.months)) {
+    for (const row of m.breakdownExtras ?? []) {
+      if (!Number.isFinite(row.guess) || row.guess < 0 || cents(row.guess) > cents(row.total)) {
+        problems.push(`${month}: the row "${row.label}" of where it went has ${JSON.stringify(row.guess)} as its best guess part, its total is ${row.total}`)
+      }
+    }
+  }
+  return problems
+}
+
+/** Where it went, and the tags of a payment, keep the order they had: a list of changed paths reads rows by their name. */
+function ordersDoNotChange(before, after) {
+  const problems = []
+  const moved = (was, now) => {
+    const kept = now.filter((key) => was.includes(key))
+    return JSON.stringify(was.filter((key) => now.includes(key))) !== JSON.stringify(kept)
+  }
+  for (const [month, m] of Object.entries(after.figures.months)) {
+    const old = before.figures.months[month]
+    if (!old) continue
+    for (const [list, key] of [['breakdown', 'category'], ['breakdownExtras', 'key']]) {
+      if (moved((old[list] ?? []).map((r) => r[key]), (m[list] ?? []).map((r) => r[key]))) {
+        problems.push(`${month}: the rows of ${list} are in another order`)
+      }
+    }
+  }
+  const was = new Map(before.facts.transactions.map((t) => [t.id, t]))
+  for (const t of after.facts.transactions) {
+    if (moved(was.get(t.id)?.tags ?? [], t.tags ?? [])) problems.push(`payment ${t.id}'s tags are in another order`)
+  }
+  return problems
+}
+
 /** Migration 047 adds the statement bin. Only a delete the user makes fills it, so an upgrade starts with it empty. */
 function nothingIsInTheBinOnUpgrade(before, after) {
   const rows = after.facts.schema?.tableRows?.statement_bin
@@ -828,6 +893,9 @@ export function checkLedgerInvariants(before, after) {
     ...paceAgreesWithTheVerdict(before, after),
     ...nothingIsInTheBinOnUpgrade(before, after),
     ...keptTrendAgreesWithTheVerdict(before, after),
+    ...guessFollowsTheLabel(before, after),
+    ...everyExtraRowSaysItsGuess(before, after),
+    ...ordersDoNotChange(before, after),
   ]
 }
 
@@ -857,5 +925,8 @@ export function checkInvariants(before, after) {
     ...figuresAgreeWithEachOther(before, after),
     ...comparisonsAreHonest(before, after),
     ...queueOnlyGainsUnsortedPayments(before, after),
+    ...guessFollowsTheLabel(before, after),
+    ...everyExtraRowSaysItsGuess(before, after),
+    ...ordersDoNotChange(before, after),
   ]
 }

@@ -355,7 +355,7 @@ class TestWhatTheFormIsTold:
         if body["needs"] == ["account"]:  # no number in this copy: say which account first
             body = upload(client, "copy.csv", "\n".join(lines).encode(), account_id=pdf["account_id"]).json()
         assert body["needs"] == ["overlap"]
-        assert "all 8 of its payments on those days match nothing there" in body["detail"]
+        assert "all 8 of its transactions on those days match nothing there" in body["detail"]
         assert body["account_id"] == pdf["account_id"]
         assert [a["id"] for a in body["accounts"]] == [pdf["account_id"]]
 

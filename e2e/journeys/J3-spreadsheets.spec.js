@@ -3,44 +3,37 @@
 // ledger already has adds only what is new, or waits for a yes when it matches nothing.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { open } from '../lib/ui.js'
+import { chooseStatements as drop, open } from '../lib/ui.js'
 import {
   FIXTURE_CSV, FIXTURE_CSV_EXPORT_NOV, FIXTURE_CSV_EXPORT_OCT, FIXTURE_CSV_OVERLAP, FIXTURE_PDF, FIXTURE_PDF_NOV,
   FIXTURE_XLS, FIXTURE_XLSX,
 } from '../lib/statement.js'
 
-const ADD = /^Add (\d+ statements|statement)$/
 const fileRow = (page, name) => page.getByRole('listitem').filter({ hasText: name })
 const asFile = (name, path, mimeType = 'text/csv') => ({ name, mimeType, buffer: readFileSync(path) })
 const mappingForm = (page) => page.getByRole('group', { name: 'Check what each column is' })
 const roleOf = (form, column) => form.getByRole('combobox', { name: `What column ${column} holds` })
 
-async function drop(page, files) {
-  await open(page, '/statements')
-  await page.locator('input[type=file]').setInputFiles(files)
-  await page.getByRole('button', { name: ADD }).click()
-}
+// No model, so the adding screen stays and each file's line can be read.
+test.use({ modelMode: 'none' })
 
 test.describe('J3 spreadsheets', () => {
-  test('the page says spreadsheets work and takes all three kinds', async ({ page }) => {
-    await open(page, '/statements')
-    await expect(page.getByText('PDF, CSV, XLSX or XLS. You can add several at once.')).toBeVisible()
-    await expect(page.getByText(/Spreadsheets \(CSV, XLSX, XLS\) from any bank work too/)).toBeVisible()
+  test('the screen says spreadsheets work and takes all three kinds', async ({ page }) => {
+    await open(page, '/add')
+    await expect(page.getByRole('list', { name: 'Steps' })).toContainText('PDF, CSV or Excel')
+    await page.getByText('What can be added?').click()
+    await expect(page.getByText(/Spreadsheets \(CSV, XLSX, XLS\) from any bank/)).toBeVisible()
     await expect(page.locator('input[type=file]')).toHaveAttribute('accept', /\.csv.*\.xlsx.*\.xls/)
   })
 
-  test('a long Statements page scrolls inside the app, never the window', async ({ page, tolerate }) => {
+  test('a long adding screen scrolls inside the app, never the window', async ({ page, tolerate }) => {
     await tolerate(/\/api\/statements\/upload/, 422)
-    // The books grid (a statement is in the ledger) and the mapping form (a layout nothing names) are
-    // both on the page, which is longer than the window. Hidden text that is positioned must stay
-    // inside the scrolling area, or the document itself grows past the window and the app shell
-    // scrolls out of view.
-    await drop(page, [asFile('october.pdf', FIXTURE_PDF, 'application/pdf')])
-    await expect(fileRow(page, 'october.pdf')).toContainText('Balance checks out')
-    await page.locator('input[type=file]').setInputFiles(asFile('export-oct.csv', FIXTURE_CSV_EXPORT_OCT))
-    await page.getByRole('button', { name: ADD }).click()
+    // The mapping form (a layout nothing names) makes the screen longer than a short window.
+    // Hidden text that is positioned must stay inside the scrolling area, or the document itself
+    // grows past the window and the app shell scrolls out of view.
+    await page.setViewportSize({ width: page.viewportSize().width, height: 500 })
+    await drop(page, asFile('export-oct.csv', FIXTURE_CSV_EXPORT_OCT))
     await expect(mappingForm(page)).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Your books' })).toBeVisible()
     const sizes = await page.evaluate(() => ({
       document: document.documentElement.scrollHeight, window: window.innerHeight, scrolled: window.scrollY,
       inside: document.querySelector('main').scrollHeight, shown: document.querySelector('main').clientHeight,
@@ -78,16 +71,15 @@ test.describe('J3 spreadsheets', () => {
 
     await form.getByLabel('Name for the new account').press('Enter')
     const row = fileRow(page, 'export-oct.csv')
-    await expect(row).toContainText('6 payments added')
+    await expect(row).toContainText('6 transactions added')
     await expect(row).toContainText('Balance checks out')
     await expect(row).toContainText('Added to a new account, Savings 2')
     await expect(mappingForm(page)).toHaveCount(0)
 
     // The next file with the same header asks nothing and goes to the same account.
     await page.locator('input[type=file]').setInputFiles(asFile('export-nov.csv', FIXTURE_CSV_EXPORT_NOV))
-    await page.getByRole('button', { name: ADD }).click()
     const next = fileRow(page, 'export-nov.csv')
-    await expect(next).toContainText('4 payments added')
+    await expect(next).toContainText('4 transactions added')
     await expect(next).toContainText('Added to Savings 2')
     await expect(mappingForm(page)).toHaveCount(0)
 
@@ -109,14 +101,13 @@ test.describe('J3 spreadsheets', () => {
 
   test('a file that names its account lands beside the PDFs, and an overlapping CSV adds only what is new', async ({ page, app }) => {
     await drop(page, [asFile('oct.pdf', FIXTURE_PDF, 'application/pdf'), asFile('nov.pdf', FIXTURE_PDF_NOV, 'application/pdf')])
-    await expect(fileRow(page, 'oct.pdf')).toContainText('8 payments added')
-    await expect(fileRow(page, 'nov.pdf')).toContainText('8 payments added')
+    await expect(fileRow(page, 'oct.pdf')).toContainText('8 transactions added')
+    await expect(fileRow(page, 'nov.pdf')).toContainText('8 transactions added')
 
     await page.locator('input[type=file]').setInputFiles(asFile('overlap.csv', FIXTURE_CSV_OVERLAP))
-    await page.getByRole('button', { name: ADD }).click()
     const row = fileRow(page, 'overlap.csv')
     // The narrations are cut short, so only the running balances say which payments the PDFs had.
-    await expect(row).toContainText('3 new payments, 12 already in your ledger')
+    await expect(row).toContainText('3 new transactions, 12 already in your ledger')
     await expect(row).toContainText('Added to Bank ··0000')
     await expect(mappingForm(page)).toHaveCount(0)
 
@@ -139,13 +130,12 @@ test.describe('J3 spreadsheets', () => {
   }
   const dropBare = async (page, named) => {
     await page.locator('input[type=file]').setInputFiles({ name: 'copy.csv', mimeType: 'text/csv', buffer: Buffer.from(bareExport(named)) })
-    await page.getByRole('button', { name: ADD }).click()
   }
 
   test('a copy of a month printed another way asks which way round, then waits for a yes before anything is added', async ({ page, app, tolerate }) => {
     await tolerate(/\/api\/statements\/upload/, 422)
     await drop(page, asFile('oct.pdf', FIXTURE_PDF, 'application/pdf'))
-    await expect(fileRow(page, 'oct.pdf')).toContainText('8 payments added')
+    await expect(fileRow(page, 'oct.pdf')).toContainText('8 transactions added')
 
     await dropBare(page, true)
     // The file names its account, so only the dates are asked, with the account already chosen.
@@ -155,8 +145,8 @@ test.describe('J3 spreadsheets', () => {
     await dates.getByRole('button', { name: 'Add this statement' }).click()
 
     const alert = fileRow(page, 'copy.csv').getByRole('alert')
-    await expect(alert).toContainText('all 8 of its payments on those days match nothing there')
-    await expect(alert).toContainText('count those payments twice')
+    await expect(alert).toContainText('all 8 of its transactions on those days match nothing there')
+    await expect(alert).toContainText('count those transactions twice')
     // The safe action has focus.
     await expect(fileRow(page, 'copy.csv').getByRole('button', { name: 'Leave it out' })).toBeFocused()
     expect((await app.api.get('/statements')).length).toBe(1)
@@ -171,14 +161,14 @@ test.describe('J3 spreadsheets', () => {
     await dropBare(page, true)
     await page.getByRole('group', { name: 'Which way round are the dates?' }).getByRole('button', { name: 'Add this statement' }).click()
     await fileRow(page, 'copy.csv').getByRole('button', { name: 'Add it anyway' }).click()
-    await expect(fileRow(page, 'copy.csv')).toContainText('8 payments added')
+    await expect(fileRow(page, 'copy.csv')).toContainText('8 transactions added')
     await expect(fileRow(page, 'copy.csv')).toContainText('No running balance in this file, so it could not be checked')
   })
 
   test('a copy that names no account lands after the form and Add it anyway', async ({ page, app, tolerate }) => {
     await tolerate(/\/api\/statements\/upload/, 422)
     await drop(page, asFile('oct.pdf', FIXTURE_PDF, 'application/pdf'))
-    await expect(fileRow(page, 'oct.pdf')).toContainText('8 payments added')
+    await expect(fileRow(page, 'oct.pdf')).toContainText('8 transactions added')
 
     await dropBare(page, false)
     const ask = page.getByRole('group', { name: 'Which account is this file from?' })
@@ -189,7 +179,7 @@ test.describe('J3 spreadsheets', () => {
 
     // The held notice sends everything the form gave, so nothing is asked a second time.
     await fileRow(page, 'copy.csv').getByRole('button', { name: 'Add it anyway' }).click()
-    await expect(fileRow(page, 'copy.csv')).toContainText('8 payments added')
+    await expect(fileRow(page, 'copy.csv')).toContainText('8 transactions added')
     expect((await app.api.get('/statements')).length).toBe(2)
     expect(await app.api.get('/accounts')).toHaveLength(1)
   })
@@ -204,13 +194,12 @@ test.describe('J3 spreadsheets', () => {
     await ask.getByLabel('Account', { exact: true }).selectOption('__new__')
     await ask.getByLabel('Name for the new account').fill('Main')
     await ask.getByRole('button', { name: 'Add this statement' }).click()
-    await expect(fileRow(page, 'month.xlsx')).toContainText('8 payments added')
+    await expect(fileRow(page, 'month.xlsx')).toContainText('8 transactions added')
     await expect(fileRow(page, 'month.xlsx')).toContainText('Balance checks out')
 
     // The same month again as an old .xls: the balances say every payment is already in.
     await page.locator('input[type=file]').setInputFiles(asFile('older.xls', FIXTURE_XLS, 'application/vnd.ms-excel'))
-    await page.getByRole('button', { name: ADD }).click()
-    await expect(fileRow(page, 'older.xls')).toContainText('Nothing new: all 8 payments in this file are already in Main.')
+    await expect(fileRow(page, 'older.xls')).toContainText('Nothing new: all 8 transactions in this file are already in Main.')
     expect((await app.api.get('/statements')).length).toBe(1)
   })
 })

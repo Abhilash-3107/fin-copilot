@@ -19,7 +19,7 @@ export default function InlineError({ what, error, onRetry, retrying = false, co
   const reason = errorReason(error)
   if (compact) {
     return (
-      <p role="alert" className={cx('flex items-center gap-2 text-xs text-negative', className)}>
+      <p role="alert" className={cx('flex items-center gap-2 text-sm text-negative', className)}>
         <span>Couldn't load {what}.{reason && ` ${reason}`}</span>
         {onRetry && (
           <button type="button" onClick={onRetry} disabled={retrying} className="rounded-control underline underline-offset-2 hover:text-ink disabled:opacity-60">
@@ -35,7 +35,7 @@ export default function InlineError({ what, error, onRetry, retrying = false, co
       className={cx('flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-negative bg-surface px-4 py-3', className)}
     >
       <AlertCircle size={16} aria-hidden="true" className="shrink-0 text-negative" />
-      <p className="min-w-48 flex-1 text-sm text-ink">
+      <p className="min-w-48 flex-1 text-base text-ink">
         Couldn't load {what}.{reason && <span className="text-muted"> {reason}</span>}
       </p>
       {onRetry && (

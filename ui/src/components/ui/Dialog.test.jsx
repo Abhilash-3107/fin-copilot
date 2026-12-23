@@ -168,6 +168,22 @@ describe('Dialog', () => {
 })
 
 describe('Drawer', () => {
+  // The shape and the side are passed to cx as a list; joined with a comma, the last class of
+  // one and the first of the next were both lost, and a right drawer opened on the left.
+  it.each([
+    ['right', ['border-border', 'ml-auto']],
+    ['left', ['border-border', 'mr-auto']],
+    ['bottom', ['pb-[env(safe-area-inset-bottom)]', 'animate-drawer-bottom']],
+  ])('keeps every class of a drawer on the %s', (side, classes) => {
+    render(<Drawer open side={side} title="T" onClose={() => {}}>x</Drawer>)
+    expect(screen.getByRole('dialog')).toHaveClass(...classes)
+  })
+
+  it('keeps the width of a dialog', () => {
+    render(<Dialog open size="lg" title="T" onClose={() => {}}>x</Dialog>)
+    expect(screen.getByRole('dialog')).toHaveClass('border-border', 'w-[40rem]')
+  })
+
   it('is a modal dialog on the same base, named by its title', () => {
     const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
     render(<Drawer open title="Annotate payment" onClose={() => {}}><input aria-label="Note" /></Drawer>)

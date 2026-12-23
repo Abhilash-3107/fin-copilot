@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
-import { RefreshCw, ChevronDown, SlidersHorizontal, X } from 'lucide-react'
+import { RefreshCw, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
@@ -14,96 +14,48 @@ import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import {
   Button, Checkbox, Drawer, EmptyState, Field, IconButton, InlineError, Input, Page, PageHeader, SearchInput, Select, Skeleton,
 } from '../components/ui'
+import { useMediaQuery } from '../lib/useMediaQuery.js'
 import { sourceFilterOptions } from '../lib/sources.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
-import { closedMessage, monthOf } from '../lib/months.js'
+import { useLoad } from '../lib/useLoad.js'
+import { closedMessage, monthName, monthOf, monthTitle } from '../lib/months.js'
 
 const PAGE_SIZE = 500
 
-// A filter that takes several values: a button that opens a checklist, or (`inline`, in the
-// filter sheet, where a popover would be clipped) the checklist itself under its name.
-function MultiFilter({ label, options, selected, onChange, inline = false }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  const listId = useId()
-
-  useEffect(() => {
-    function handler(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
-
-  const count = selected.size
-  const checklist = (
-    <>
-      {options.map(opt => {
-        // An option may stand for several raw values that share one label
-        // (e.g. rag_direct + rag_prompted -> "from history"); they toggle
-        // as a unit.
-        const values = opt.values ?? [opt.value]
-        return (
-          <Checkbox
-            key={opt.label}
-            label={opt.label}
-            checked={values.every(v => selected.has(v))}
-            onChange={e => {
-              const next = new Set(selected)
-              for (const v of values) {
-                if (e.target.checked) next.add(v)
-                else next.delete(v)
-              }
-              onChange(next)
-            }}
-            className="w-full px-3 py-1.5 hover:bg-active pointer-coarse:min-h-11"
-          />
-        )
-      })}
-    </>
-  )
-
-  if (inline) {
-    return (
-      <fieldset className="grid gap-1.5">
-        <legend className="mb-1.5 text-sm font-medium text-ink">{label}{count > 0 ? ` (${count})` : ''}</legend>
-        <div className="max-h-48 overflow-y-auto rounded-control border border-control bg-surface py-1">
-          {options.length ? checklist : <p className="px-3 py-1.5 text-sm text-muted">Nothing to pick from yet.</p>}
-        </div>
-      </fieldset>
-    )
-  }
-
+// A filter that takes several values: a checklist under its name, in the filter sheet.
+function MultiFilter({ label, options, selected, onChange }) {
   return (
-    <div className="relative flex items-center gap-2" ref={ref}>
-      <Button
-        aria-haspopup="true"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        onClick={() => setOpen(v => !v)}
-        onKeyDown={e => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false) } }}
-      >
-        {label}{count > 0 ? ` (${count})` : ''}
-        <ChevronDown size={14} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-      </Button>
-      {count > 0 && (
-        <IconButton size="sm" icon={X} label={`Clear ${label.toLowerCase()} filter`} onClick={() => onChange(new Set())} />
-      )}
-      {open && (
-        <div
-          id={listId}
-          role="group"
-          aria-label={label}
-          onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }}
-          className="absolute left-0 top-full z-dropdown mt-1 max-h-72 min-w-44 overflow-y-auto rounded-panel border border-border bg-raised py-1 shadow-popover"
-        >
-          {options.length ? checklist : <p className="px-3 py-1.5 text-sm text-muted">Nothing to pick from yet.</p>}
-        </div>
-      )}
-    </div>
+    <fieldset className="grid gap-1.5">
+      <legend className="mb-1.5 text-sm font-medium text-ink">{label}{selected.size > 0 ? ` (${selected.size})` : ''}</legend>
+      <div className="max-h-56 overflow-y-auto rounded-control border border-control bg-surface py-1">
+        {options.length === 0 && <p className="px-3 py-1.5 text-sm text-muted">Nothing to pick from yet.</p>}
+        {options.map(opt => {
+          // An option may stand for several raw values that share one label
+          // (e.g. rag_direct + rag_prompted -> "from history"); they toggle
+          // as a unit.
+          const values = opt.values ?? [opt.value]
+          return (
+            <Checkbox
+              key={opt.label}
+              label={opt.label}
+              checked={values.every(v => selected.has(v))}
+              onChange={e => {
+                const next = new Set(selected)
+                for (const v of values) {
+                  if (e.target.checked) next.add(v)
+                  else next.delete(v)
+                }
+                onChange(next)
+              }}
+              className="w-full px-3 py-1.5 hover:bg-hover pointer-coarse:min-h-11"
+            />
+          )
+        })}
+      </div>
+    </fieldset>
   )
 }
 
@@ -112,7 +64,7 @@ function MultiFilter({ label, options, selected, onChange, inline = false }) {
 // edit instead of working either out here.
 const NAME_FIELDS = ['payee', 'payee_all', 'payee_name', 'display_name', 'note', 'note_is_yours', 'channel', 'transfer', 'waiting_on_pair']
 // What a row holds of its payment's label, beside the names.
-const LABEL_FIELDS = ['annotation_id', 'category', 'subcategory', 'merchant', 'tags', 'confidence', 'source']
+const LABEL_FIELDS = ['annotation_id', 'category', 'subcategory', 'merchant', 'tags', 'confidence', 'source', 'guess']
 
 function nameFields(txn) {
   return Object.fromEntries(NAME_FIELDS.map(f => [f, txn[f]]))
@@ -137,18 +89,20 @@ function buildAnnotationMap(txns) {
 }
 
 // Whether a link names a slice of the ledger: the filters, a month or one payment.
-const DEEP_LINK_KEYS = ['category', 'source', 'merchant', 'payee_key', 'person', 'q', 'month', 'txn', 'account']
+const DEEP_LINK_KEYS = ['category', 'source', 'merchant', 'payee_key', 'person', 'q', 'month', 'txn', 'account', 'guess']
 const isDeepLink = params => DEEP_LINK_KEYS.some(key => params.has(key))
 
-// What an unpair did, in words: `to_sort` are the payments that went back to To sort.
+// What an unpair did, in words: `to_sort` are the payments that went back to Check.
 function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
   if (waiting.length === 0) return 'Unpaired.'
-  if (waiting.length > 1) return 'Unpaired. Both payments are waiting in To sort.'
+  if (waiting.length > 1) return 'Unpaired. Both transactions are waiting in Check.'
   const account = labels[waiting[0]]
-  return `Unpaired. ${account ? `The ${account} payment is` : 'One payment is'} waiting in To sort.`
+  return `Unpaired. ${account ? `The ${account} transaction is` : 'One transaction is'} waiting in Check.`
 }
 
 const NO_SOURCES = new Set()
+
+const categoryName = c => (c === 'Uncategorized' ? 'No category' : c)
 
 export default function Transactions() {
   const toast = useToast()
@@ -173,9 +127,6 @@ export default function Transactions() {
   // asking early and again when they arrive would replace the first answer, an
   // error included, and would show the list twice.
   const ready = periodReady && !ledgerLoading && filtersSeeded && !linkPending
-  // One account's payments carry one running balance; several interleave, which
-  // means nothing, so the balance column is for a single account only.
-  const oneAccount = accounts.length === 1 || Boolean(accountId)
   // The source filter is an internal: it exists in dev mode only. A ?source= link is read in dev mode only; with dev mode off
   // it takes no part and is dropped from the address, so the ledger shows every payment.
   const devMode = useDevMode()
@@ -187,6 +138,9 @@ export default function Transactions() {
   const [payeeFilter, setPayeeFilter] = useState(null)
   // Person filter carries {token, name}: token drives the query, name labels the chip.
   const [personFilter, setPersonFilter] = useState(null)
+  // Only the best guesses waiting to be checked, and how many the other filters hold.
+  const [guessOnly, setGuessOnly] = useState(false)
+  const [guessCount, setGuessCount] = useState(0)
   const [minAmount, setMinAmount] = useState('')
   const [maxAmount, setMaxAmount] = useState('')
   const [sort, setSort] = useState('date')     // 'date' | 'amount'
@@ -250,8 +204,23 @@ export default function Transactions() {
     if (personFilter?.token) params.set('person', personFilter.token)
     if (minAmount !== '' && !Number.isNaN(Number(minAmount))) params.set('min_amount', minAmount)
     if (maxAmount !== '' && !Number.isNaN(Number(maxAmount))) params.set('max_amount', maxAmount)
+    if (guessOnly) params.set('guess', 'true')
     return params
-  }, [accountId, month, debouncedSearch, categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, minAmount, maxAmount])
+  }, [accountId, month, debouncedSearch, categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, minAmount, maxAmount, guessOnly])
+
+  // The count on the "Best guesses" button, for what the other filters show. A failed count
+  // leaves the button out; the list says what failed.
+  const guessRef = useRef(0)
+  const loadGuessCount = useCallback(async () => {
+    const id = ++guessRef.current
+    const params = buildScopeParams()
+    params.set('guess', 'true')
+    const totals = await api.get(`/transactions/summary?${params}`).catch(() => null)
+    if (id === guessRef.current) setGuessCount(totals?.count ?? 0)
+  }, [buildScopeParams])
+  // For what finishes after the filters have moved on (a save, an undo from a toast).
+  const guessCountLatest = useRef(loadGuessCount)
+  guessCountLatest.current = loadGuessCount
 
   const buildFilterParams = useCallback(() => {
     const params = buildScopeParams()
@@ -304,6 +273,7 @@ export default function Transactions() {
   }
 
   useEffect(() => { if (ready) loadTransactions() }, [ready, loadTransactions])
+  useEffect(() => { if (ready) loadGuessCount() }, [ready, loadGuessCount])
 
   function toggleSort(col) {
     if (sort === col) setOrder(o => (o === 'asc' ? 'desc' : 'asc'))
@@ -363,11 +333,12 @@ export default function Transactions() {
       const gone = skipped.length
         ? ` · ${skipped.length} skipped (no longer exist${skipped.length === 1 ? 's' : ''})`
         : ''
-      toast(`Sorted ${count(updated, 'payment')}${gone}`, skipped.length ? 'info' : 'success')
+      toast(`Categorised ${count(updated, 'transaction')}${gone}`, skipped.length ? 'info' : 'success')
       refocus.current = true
       setSelected(new Set())
       setBulkCategory('')
       loadTransactions()
+      loadGuessCount()
     } catch (e) {
       toast(couldnt('apply', e), 'error')
     } finally {
@@ -428,6 +399,7 @@ export default function Transactions() {
     const payeeKeys = searchParams.getAll('payee_key')
     const person = searchParams.get('person')
     const q = searchParams.get('q')
+    setGuessOnly(searchParams.get('guess') === 'true')
     const m = searchParams.get('month')
     setCategoryFilter(category ? new Set(category.split(',')) : new Set())
     setSourceFilter(source ? new Set(source.split(',')) : new Set())
@@ -458,11 +430,11 @@ export default function Transactions() {
       setAccountId(account)
     } else if (isDeepLink(searchParams) && !linked) setAccountId('')
     setFiltersSeeded(true)
-    // The account and the month are in the filters now: leaving them in the address would put
-    // them back on a refresh, or after the user has chosen another account or month.
-    if (account || m) {
+    // The month is in the period now: leaving it in the address would put it back on a
+    // refresh, or after the user has chosen another month. The account stays: the address
+    // follows the account filter.
+    if (m) {
       const rest = new URLSearchParams(searchParams)
-      rest.delete('account')
       rest.delete('month')
       lastWrittenParams.current = rest.toString()
       setSearchParams(rest, { replace: true })
@@ -481,6 +453,13 @@ export default function Transactions() {
     if (known) return
     setAccountId('')
     setUnknownAccount(true)
+    // And out of the address, where a reload would ask for it again.
+    setSearchParams(prev => {
+      const rest = new URLSearchParams(prev)
+      rest.delete('account')
+      lastWrittenParams.current = rest.toString()
+      return rest
+    }, { replace: true })
     // setAccountId is stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ledgerLoading, accounts, searchParams])
@@ -503,18 +482,21 @@ export default function Transactions() {
       return
     }
     const next = new URLSearchParams()
+    // The amounts are left out: a figure is never put in an address.
+    if (accountId) next.set('account', accountId)
     if (categoryCsv) next.set('category', categoryCsv)
     if (sourceCsv) next.set('source', sourceCsv)
     if (merchantFilter) next.set('merchant', merchantFilter)
     for (const key of payeeFilter?.keys ?? []) next.append('payee_key', key)
     if (personFilter?.token) next.set('person', personFilter.token)
     if (search) next.set('q', search)
+    if (guessOnly) next.set('guess', 'true')
     const s = next.toString()
     if (s === searchParams.toString()) return
     lastWrittenParams.current = s
     setSearchParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, search])
+  }, [accountId, categoryCsv, sourceCsv, merchantFilter, payeeFilter, personFilter, search, guessOnly])
 
   // The payment's own record decides what the panel shows: its annotation, if any.
   function showRecord(full) {
@@ -646,6 +628,8 @@ export default function Transactions() {
       tags: saved.tags,
       confidence: saved.confidence,
       source: saved.source,
+      // A person's own answer is never a guess.
+      guess: false,
     }
     setAnnotationMap(prev => ({ ...prev, [txnId]: ann }))
     setTransactions(prev => prev.map(t =>
@@ -657,6 +641,7 @@ export default function Transactions() {
     const partner = transactions.find(t => t.id === txnId)?.transfer?.transaction_id
     if (partner && saved.category !== 'Self Transfers') refreshPayments([partner])
     loadFacets() // a manual save can introduce a category new to this scope
+    guessCountLatest.current()
     refreshName(txnId) // and a new merchant can change what the row is called
   }
 
@@ -679,6 +664,35 @@ export default function Transactions() {
     const open = byId.get(activeIdRef.current)
     if (open) showRecord(open)
     loadFacets()
+    guessCountLatest.current()
+  }
+
+  // "Yes, that's right" from a guess's own panel: the single confirm, which can be taken back.
+  async function confirmGuess(txn, annotation) {
+    try {
+      const res = await api.post(`/annotations/${annotation.id}/confirm`, { category: annotation.category })
+      // The answer can settle others that waited on it: they are read again with it.
+      const ids = [txn.id, ...(res.reevaluated ?? []).map(r => r.transaction_id)]
+      closePanel()
+      await refreshPayments(ids)
+      toast(`Confirmed as ${annotation.category}`, 'success', {
+        action: { label: 'Undo', onClick: () => undoConfirm(res.undo_token, ids) },
+      })
+    } catch (e) {
+      // 409: the category changed under the panel. Show what it is now.
+      if (e.status === 409) await refreshPayments([txn.id])
+      toast(couldnt('confirm it', e, monthOf(txn.txn_date)), 'error')
+    }
+  }
+
+  async function undoConfirm(token, ids) {
+    try {
+      await api.post('/annotations/review-queue/undo', { token })
+      await refreshPayments(ids)
+      toast('Back to a best guess', 'info')
+    } catch (e) {
+      toast(e.message, 'error')
+    }
   }
 
   // Take this payment's transfer pair apart; the toast says what is waiting in
@@ -736,15 +750,26 @@ export default function Transactions() {
   }
 
   const sourceOptions = sourceFilterOptions(facets.sources)
-  const categoryOptions = facets.categories.map(c => ({ value: c, label: c }))
+  const categoryOptions = facets.categories.map(c => ({ value: c, label: categoryName(c) }))
 
+  const amountSet = minAmount !== '' || maxAmount !== ''
   const filtersActive = Boolean(
     debouncedSearch || sourceFilter.size || categoryFilter.size || merchantFilter || payeeFilter || personFilter
+    || amountSet || accountId || month || guessOnly
   )
 
-  // Below xl some of the filters live in a sheet (all of them below lg); this says how many are set.
+  // The filters live in a sheet; this says how many of its own are set.
   const [sheetOpen, setSheetOpen] = useState(false)
-  const sheetFilters = (sourceFilter.size ? 1 : 0) + (categoryFilter.size ? 1 : 0) + (minAmount !== '' ? 1 : 0) + (maxAmount !== '' ? 1 : 0) + (accountId ? 1 : 0)
+  const sheetFilters = (sourceFilter.size ? 1 : 0) + (categoryFilter.size ? 1 : 0) + (amountSet ? 1 : 0) + (accountId ? 1 : 0)
+
+  // A month's figures also wait on a transfer question asked in another month, whose own
+  // transaction is not in this month's list: say which month answers it.
+  const uncategorisedMonth = categoryCsv === 'Uncategorized' && Boolean(month)
+  const loadElsewhere = useCallback(
+    () => api.get(`/months/${month}`).then(m => m?.checklist?.uncategorised?.other_months ?? []),
+    [month],
+  )
+  const { data: elsewhere } = useLoad(loadElsewhere, { enabled: ready && uncategorisedMonth })
 
   function clearSheetFilters() {
     setSourceFilter(new Set())
@@ -754,14 +779,43 @@ export default function Transactions() {
     setAccountId('')
   }
 
+  // This month's "Spent" leaves out what was invested and what moved between your own
+  // accounts, and both are in "out" here, one click from it. So a month with nothing but the
+  // account narrowing it says how much of "out" they are. The server has Spent and invested;
+  // the rest of "out" is the moves.
+  const [notSpent, setNotSpent] = useState(null)
+  useEffect(() => {
+    setNotSpent(null)
+    const params = buildScopeParams()
+    if (!summary || !month || [...params.keys()].some(key => key !== 'month' && key !== 'account_id')) return
+    let stale = false
+    api.get(`/insights?${params}`).then(figures => {
+      if (stale || figures?.month !== month || !figures.verdict) return
+      const { money_out: spent, invested } = figures.verdict
+      setNotSpent({ invested, moved: summary.money_out - spent - invested })
+    }).catch(() => {}) // the line stands without it
+    return () => { stale = true }
+  }, [summary, month, buildScopeParams])
+  const also = [['invested', 'invested'], ['moved', 'moved between your accounts']]
+    .filter(([key]) => Math.round(notSpent?.[key] ?? 0) > 0)
+
+  // On a phone those two go under the line, quieter: in the middle of it they push "in"
+  // out of sight among the figures.
+  const stacked = useMediaQuery('(max-width: 639px)')
+  const notSpentWords = also.map(([key, words], at) => (
+    <Fragment key={key}>{at > 0 && ' and '}<Amount value={notSpent[key]} decimals={0} /> {words}</Fragment>
+  ))
+
   const summaryLine = busy ? 'Loading…' : loadError ? null : summary ? (
     <span>
-      {count(summary.count, 'payment')}
+      {count(summary.count, 'transaction')}
       {' · '}<Amount value={summary.money_out} decimals={0} /> out
+      {!stacked && also.length > 0 && <>, including {notSpentWords}</>}
       {' · '}<Amount value={summary.money_in} decimals={0} /> in
+      {stacked && also.length > 0 && <span className="block text-sm">Out includes {notSpentWords}</span>}
     </span>
   ) : (
-    <span>{`${transactions.length}${hasMore ? '+' : ''} ${transactions.length === 1 ? 'payment' : 'payments'}`}</span>
+    <span>{`${transactions.length}${hasMore ? '+' : ''} ${transactions.length === 1 ? 'transaction' : 'transactions'}`}</span>
   )
 
   // The amount range: two fields, always labelled, in the bar and in the sheet. A figure the
@@ -770,7 +824,7 @@ export default function Transactions() {
   const mask = amountsHidden ? { className: 'blur-[5px]', 'data-privacy-mask': true } : {}
   const amountRange = (
     <div className="flex items-center gap-2">
-      <div className="w-24 grow xl:w-20 xl:grow-0">
+      <div className="min-w-0 grow">
         <Input
           type="number"
           value={minAmount}
@@ -780,8 +834,8 @@ export default function Transactions() {
           {...mask}
         />
       </div>
-      <span aria-hidden="true" className="text-xs text-muted">to</span>
-      <div className="w-24 grow xl:w-20 xl:grow-0">
+      <span aria-hidden="true" className="text-sm text-muted">to</span>
+      <div className="min-w-0 grow">
         <Input
           type="number"
           value={maxAmount}
@@ -794,70 +848,121 @@ export default function Transactions() {
     </div>
   )
 
+  // What narrows the list, each with its own way out: the filters are behind a button,
+  // so this is where a person sees why a transaction is not here.
+  const accountLabel = accounts.find(a => a.id === accountId)?.account_label
+  const chips = [
+    multiple && accountLabel && { key: 'account', label: accountLabel, clear: () => setAccountId('') },
+    ...[...categoryFilter].map(c => ({
+      key: `category ${c}`,
+      label: categoryName(c),
+      clear: () => setCategoryFilter(prev => new Set([...prev].filter(x => x !== c))),
+    })),
+    sourceFilter.size > 0 && { key: 'source', label: `Source (${sourceFilter.size})`, clear: () => setSourceFilter(new Set()) },
+    minAmount !== '' && { key: 'min', label: <>From <Amount value={Number(minAmount)} /></>, clear: () => setMinAmount('') },
+    maxAmount !== '' && { key: 'max', label: <>Up to <Amount value={Number(maxAmount)} /></>, clear: () => setMaxAmount('') },
+    merchantFilter && { key: 'merchant', label: merchantFilter, clear: () => setMerchantFilter('') },
+    payeeFilter && {
+      key: 'payee',
+      label: `Payee: ${payeeFilter.name ?? transactions.find(t => t.payee_all)?.payee_all ?? payeeFilter.keys[0]}`,
+      clear: () => setPayeeFilter(null),
+    },
+    personFilter && { key: 'person', label: `Person: ${personFilter.name}`, clear: () => setPersonFilter(null) },
+  ].filter(Boolean)
+
+  // A removed chip takes its button with it: focus goes to the chip now in its place, or to
+  // the search box when none is left.
+  const chipList = useRef(null)
+  const removedChip = useRef(null)
+  useEffect(() => {
+    const at = removedChip.current
+    if (at === null) return
+    removedChip.current = null
+    const left = chipList.current?.querySelectorAll('button') ?? []
+    ;(left[at] ?? left[at - 1] ?? searchRef.current)?.focus()
+  })
+  const periodBox = useRef(null)
+  // Under 640px the column headings are not there to press.
+
   return (
     <Page>
-      <PageHeader title="Ledger" subtitle={summaryLine} />
+      <PageHeader
+        title="Transactions"
+        subtitle={summaryLine}
+        actions={<IconButton icon={RefreshCw} label="Refresh" onClick={() => { loadTransactions(); loadGuessCount() }} loading={busy} className="ml-auto" />}
+        className="max-sm:flex-nowrap max-sm:[&>div:last-child]:w-auto"
+      />
 
-      {/* Filter bar. From xl (1280px) it is one row of everything. From lg to xl there is no room for
-          the amount range, the sources and the categories as well, so they join the sheet a tablet
-          has, and the bar keeps the search, the account and the period. Below lg the account and
-          the period go into the sheet too. */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="min-w-48 flex-1 sm:w-72 sm:flex-none lg:flex-1 xl:w-44 xl:flex-none">
+        <div className="min-w-48 flex-1 max-sm:basis-full">
           <SearchInput
             ref={searchRef}
             value={search}
             onChange={e => setSearch(e.target.value)}
             onClear={() => setSearch('')}
-            placeholder="Search this list"
+            placeholder="Search transactions"
+            aria-label="Search transactions"
           />
         </div>
-
-        <div className="hidden items-center gap-2 lg:contents">
-          <AccountFilter className="w-40 max-w-full" />
-          <PeriodPicker className="w-32 max-w-full" />
+        <div ref={periodBox} className="max-sm:min-w-32 max-sm:flex-1">
+          <PeriodPicker className="w-36 max-sm:w-full" />
         </div>
-        <div className="hidden items-center gap-2 xl:contents">
-          {amountRange}
-          {devMode && <MultiFilter label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />}
-          <MultiFilter label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
-        </div>
-
-        <Button className="xl:hidden" icon={SlidersHorizontal} onClick={() => setSheetOpen(true)}>
-          Filters{sheetFilters > 0 ? ` (${sheetFilters})` : ''}
+        <Button className="max-sm:flex-1" aria-haspopup="dialog" onClick={() => setSheetOpen(true)}>
+          Filter{sheetFilters > 0 ? `, ${sheetFilters}` : ''}
         </Button>
-
-        {/* Refresh sits in the bar, so it never wraps onto a line of its own. */}
-        <IconButton icon={RefreshCw} label="Refresh" onClick={loadTransactions} loading={busy} className="ml-auto" />
-
+        {(guessCount > 0 || guessOnly) && (
+          <Button
+            aria-pressed={guessOnly}
+            onClick={() => setGuessOnly(v => !v)}
+            className="aria-pressed:border-accent aria-pressed:text-accent"
+          >
+            Best guesses, {guessCount}
+          </Button>
+        )}
         {facetsError && (
           <InlineError what="the filter options" error={facetsError} onRetry={loadFacets} compact />
         )}
       </div>
 
-      {(merchantFilter || payeeFilter || personFilter) && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          {merchantFilter && (
-            <Button size="sm" icon={X} onClick={() => setMerchantFilter('')} className="flex-row-reverse">
-              {merchantFilter}
+      {chips.length > 0 && (
+        <ul ref={chipList} aria-label="Filters in use" className="mb-3 flex flex-wrap items-center gap-2">
+          {chips.map((chip, at) => (
+            <li key={chip.key}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => { removedChip.current = at; chip.clear() }}
+                title="Remove this filter"
+                className="border-control!"
+              >
+                <span className="max-w-64 truncate">{chip.label}</span>
+                <X size={14} aria-hidden="true" />
+                <span className="sr-only">, remove filter</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {uncategorisedMonth && elsewhere?.length > 0 && (
+        <p className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel bg-surface px-4 py-3 text-sm text-ink">
+          <span>{monthName(month)} also waits on a question about a transfer. It is answered in another month.</span>
+          {elsewhere.map(other => (
+            <Button
+              key={other}
+              size="sm"
+              // The note goes with the month it spoke of: focus goes to where the month now shows.
+              onClick={() => { setMonth(other); periodBox.current?.querySelector('select')?.focus() }}
+            >
+              See {monthTitle(other)}
             </Button>
-          )}
-          {payeeFilter && (
-            <Button size="sm" icon={X} onClick={() => setPayeeFilter(null)} className="flex-row-reverse">
-              Payee: {payeeFilter.name ?? transactions.find(t => t.payee_all)?.payee_all ?? payeeFilter.keys[0]}
-            </Button>
-          )}
-          {personFilter && (
-            <Button size="sm" icon={X} onClick={() => setPersonFilter(null)} className="flex-row-reverse">
-              Person: {personFilter.name}
-            </Button>
-          )}
-        </div>
+          ))}
+        </p>
       )}
 
       {/* Bulk action bar (4.12) */}
       {selected.size > 0 && (
-        <div className="sticky top-0 z-sticky mb-3 flex flex-wrap items-center gap-3 rounded-panel border border-border bg-raised px-4 py-2.5">
+        <div className="sticky top-0 z-sticky mb-3 flex flex-wrap items-center gap-3 rounded-panel border border-border bg-surface px-4 py-2.5">
           <span className="text-sm font-medium text-ink">{selected.size} selected</span>
           <Button size="sm" variant="ghost" onClick={clearSelection}>
             Clear
@@ -882,16 +987,16 @@ export default function Transactions() {
 
       {unknownAccount && (
         <p role="status" className="mb-3 rounded-panel border border-warning bg-surface px-4 py-3 text-sm text-ink">
-          That account isn't in your ledger, so this shows every account.
+          That account isn't in your statements, so this shows every account.
         </p>
       )}
       {linkError && (
         <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-negative bg-surface px-4 py-3 text-sm text-ink">
           {linkError.status === 404 ? (
-            <span>Couldn't find that payment. It may have been removed.</span>
+            <span>Couldn't find that transaction. It may have been removed.</span>
           ) : (
             <>
-              <span>Couldn't open this payment.</span>
+              <span>Couldn't open this transaction.</span>
               <Button size="sm" onClick={() => openLinkedPayment(linkError.id)}>Retry</Button>
             </>
           )}
@@ -899,24 +1004,23 @@ export default function Transactions() {
       )}
 
       {loadError ? (
-        <InlineError what="your payments" error={loadError} onRetry={loadTransactions} retrying={loading} />
+        <InlineError what="your transactions" error={loadError} onRetry={loadTransactions} retrying={loading} />
       ) : busy && transactions.length === 0 ? (
-        <Skeleton lines={6} label="Loading payments" />
+        <Skeleton lines={6} label="Loading transactions" />
       ) : transactions.length === 0 ? (
         <EmptyState
-          title="No payments"
-          description={filtersActive ? 'No payments match the current filters.' : 'Add a statement to get started.'}
+          title="No transactions"
+          description={filtersActive ? 'Nothing matches the search and filters.' : 'Add a statement to get started.'}
         />
       ) : (
         <>
-          <div className="overflow-hidden rounded-panel border border-border bg-surface">
+          <div className="border-t border-rule">
             <TransactionTable
               transactions={transactions}
               annotationMap={annotationMap}
               activeId={activeTxn?.id}
               onSelect={openAnnotationPanel}
               showAccount={multiple && !accountId}
-              showBalance={oneAccount}
               selectable
               selected={selected}
               onToggle={toggleSelect}
@@ -928,7 +1032,7 @@ export default function Transactions() {
             />
           </div>
           {moreError && (
-            <InlineError what="more payments" error={moreError} onRetry={loadMore} retrying={loadingMore} className="mt-3" />
+            <InlineError what="more transactions" error={moreError} onRetry={loadMore} retrying={loadingMore} className="mt-3" />
           )}
           {hasMore && (
             <div className="flex justify-center py-4">
@@ -950,6 +1054,7 @@ export default function Transactions() {
           onRenamed={applyRename}
           onNoted={updated => applyRename(updated, 'payment')}
           onUnpair={unpairPayment}
+          onConfirm={confirmGuess}
           loadError={detailError}
           onRetryLoad={() => openAnnotationPanel(activeTxn)}
         />
@@ -957,7 +1062,7 @@ export default function Transactions() {
 
       <Drawer
         open={sheetOpen}
-        title="Filters"
+        title="Filter"
         onClose={() => setSheetOpen(false)}
         footer={(
           <>
@@ -967,14 +1072,26 @@ export default function Transactions() {
         )}
       >
         <div className="grid gap-4">
+          {stacked && (
+            <Field label="Sort by">
+              <Select
+                value={`${sort} ${order}`}
+                onChange={e => { const [by, way] = e.target.value.split(' '); setSort(by); setOrder(way) }}
+              >
+                <option value="date desc">Newest first</option>
+                <option value="date asc">Oldest first</option>
+                <option value="amount desc">Largest first</option>
+                <option value="amount asc">Smallest first</option>
+              </Select>
+            </Field>
+          )}
           {multiple && <Field label="Account"><AccountFilter className="w-full" /></Field>}
-          <Field label="Period"><PeriodPicker className="w-full" /></Field>
           <fieldset className="grid gap-1.5">
             <legend className="mb-1.5 text-sm font-medium text-ink">Amount</legend>
             {amountRange}
           </fieldset>
-          {devMode && <MultiFilter inline label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />}
-          <MultiFilter inline label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
+          <MultiFilter label="Category" options={categoryOptions} selected={categoryFilter} onChange={setCategoryFilter} />
+          {devMode && <MultiFilter label="Source" options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} />}
         </div>
       </Drawer>
     </Page>

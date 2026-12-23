@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "from": "0.3.0",
   "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
   "changes": [
@@ -182,17 +182,6 @@
       "reason": "The groups a balance is made of: none for the sample people."
     },
     {
-      "id": "derived-pace-added",
-      "ledger": ["statements", "sample"],
-      "scope": "derived",
-      "path": "months.*.pace",
-      "kinds": [
-        "changed"
-      ],
-      "from": null,
-      "reason": "This month shows a spending pace: what went out by each day against the month before. 0.3.0 sent none. The journey checks that it ends at Went out, and that it has a previous line only when the month has a comparison."
-    },
-    {
       "id": "derived-kept-trend-added",
       "ledger": ["statements", "sample"],
       "scope": "derived",
@@ -223,14 +212,753 @@
       "reason": "\"What changed\" is no longer a list of its own: where it went carries each category's change from the month before. The list is no longer sent."
     },
     {
-      "id": "derived-top-payees-longer",
-      "scope": "derived",
-      "ledger": "sample",
-      "path": "months.*.topPayees[*]",
+      "id": "stored-row-guess-false",
+      "scope": "stored",
+      "path": "transactions[*].guess",
       "kinds": [
         "added"
       ],
-      "reason": "Money Map lists ten top payees where 0.3.0 listed eight. The first eight are unchanged (any change to them fails the journey); the ninth and tenth of a month are new. An added payee is accepted only when the 0.3.0 list had exactly eight rows, the new list has at most ten, and the added payee paid no more than the eighth (the invariant topPayeesOnlyGrowAtTheTail)."
+      "to": false,
+      "reason": "Each transaction now says whether its category is a best guess still waiting to be checked. It is worked out from the label when it is read, and nothing is written. The journey checks it against every row's label."
+    },
+    {
+      "id": "stored-row-guess-true-sample",
+      "scope": "stored",
+      "ledger": "sample",
+      "path": [
+        "transactions[demo_202611_011].guess",
+        "transactions[demo_202611_027].guess",
+        "transactions[demo_202611_029].guess",
+        "transactions[demo_202611_033].guess",
+        "transactions[demo_202611_034].guess",
+        "transactions[demo_202611_035].guess",
+        "transactions[demo_202611_036].guess",
+        "transactions[demo_202611_037].guess",
+        "transactions[demo_202611_038].guess"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": true,
+      "reason": "The same field, true for the sample transactions whose category a machine chose below the confidence bar and nobody has checked. These and no others."
+    },
+    {
+      "id": "derived-extras-guess",
+      "scope": "derived",
+      "ledger": ["sample", "closed"],
+      "path": "months.*.breakdownExtras[*].guess",
+      "kinds": [
+        "added"
+      ],
+      "to": 0,
+      "reason": "The rows under the categories in \"where it went\" now say how much of their total is still a best guess, an amount of money. It is 0 on each such row."
+    },
+    {
+      "id": "derived-pace-statements-2026-10",
+      "scope": "derived",
+      "ledger": "statements",
+      "path": "months.2026-10.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": {
+        "days": 31,
+        "through": 31,
+        "current": [
+          412,
+          612,
+          612,
+          1255.5,
+          1565.5,
+          2045.5,
+          2944.5,
+          4784.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          5434.75,
+          7434.75,
+          7434.75,
+          14434.75,
+          14434.75,
+          16164.75,
+          16164.75,
+          16164.75,
+          16164.75,
+          16164.75,
+          16410.25,
+          16410.25,
+          16410.25,
+          16410.25,
+          16410.25
+        ],
+        "previous": null
+      },
+      "reason": "This month shows a spending pace: what went out by each day of 2026-10, and of the month before where the two compare. 0.3.0 sent none. Every day is pinned; the journey also checks that the line ends at Went out."
+    },
+    {
+      "id": "derived-pace-statements-2026-11",
+      "scope": "derived",
+      "ledger": "statements",
+      "path": "months.2026-11.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": {
+        "days": 30,
+        "through": 15,
+        "current": [
+          389,
+          589,
+          589,
+          1101.75,
+          1101.75,
+          1101.75,
+          2400.75,
+          4313.25,
+          4313.25,
+          4589.25,
+          4589.25,
+          5020.5,
+          5020.5,
+          5020.5,
+          5020.5
+        ],
+        "previous": [
+          412,
+          612,
+          612,
+          1255.5,
+          1255.5,
+          1255.5,
+          2154.5,
+          3994.75,
+          3994.75,
+          3994.75,
+          3994.75,
+          3994.75,
+          3994.75,
+          3994.75,
+          3994.75
+        ]
+      },
+      "reason": "This month shows a spending pace: what went out by each day of 2026-11, and of the month before where the two compare. 0.3.0 sent none. Every day is pinned; the journey also checks that the line ends at Went out."
+    },
+    {
+      "id": "derived-pace-sample-2026-08",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-08.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": {
+        "days": 31,
+        "through": 31,
+        "current": [
+          22000,
+          27824,
+          27824,
+          29536,
+          45935.35,
+          46238.35,
+          48064.35,
+          48064.35,
+          50334.35,
+          56179.35,
+          56239.35,
+          59547.35,
+          60208.35,
+          60208.35,
+          60882.35,
+          60882.35,
+          61725.35,
+          64925.35,
+          65178.35,
+          65178.35,
+          69305.35,
+          71286.35,
+          72948.35,
+          72948.35,
+          86788.35,
+          87918.35,
+          88267.35,
+          88369.35,
+          88369.35,
+          88369.35,
+          88369.35
+        ],
+        "previous": null
+      },
+      "reason": "This month shows a spending pace: what went out by each day of 2026-08, and of the month before where the two compare. 0.3.0 sent none. Every day is pinned; the journey also checks that the line ends at Went out."
+    },
+    {
+      "id": "derived-pace-sample-2026-09",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-09.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": {
+        "days": 30,
+        "through": 30,
+        "current": [
+          22000,
+          25500,
+          25931,
+          27790,
+          43967.35,
+          44208.35,
+          47519.35,
+          47798.35,
+          47798.35,
+          52610.35,
+          55493.35,
+          59141.35,
+          61976.35,
+          62533.35,
+          63079.35,
+          71989.35,
+          75169.35,
+          75544.35,
+          81753.35,
+          82190.35,
+          82190.35,
+          82379.35,
+          83731.35,
+          84631.35,
+          97891.35,
+          98026.35,
+          98531.35,
+          98923.35,
+          98923.35,
+          98923.35
+        ],
+        "previous": [
+          22000,
+          27824,
+          27824,
+          29536,
+          45935.35,
+          46238.35,
+          48064.35,
+          48064.35,
+          50334.35,
+          56179.35,
+          56239.35,
+          59547.35,
+          60208.35,
+          60208.35,
+          60882.35,
+          60882.35,
+          61725.35,
+          64925.35,
+          65178.35,
+          65178.35,
+          69305.35,
+          71286.35,
+          72948.35,
+          72948.35,
+          86788.35,
+          87918.35,
+          88267.35,
+          88369.35,
+          88369.35,
+          88369.35,
+          88369.35
+        ]
+      },
+      "reason": "This month shows a spending pace: what went out by each day of 2026-09, and of the month before where the two compare. 0.3.0 sent none. Every day is pinned; the journey also checks that the line ends at Went out."
+    },
+    {
+      "id": "derived-pace-sample-2026-10",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-10.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": {
+        "days": 31,
+        "through": 31,
+        "current": [
+          22000,
+          25500,
+          25820,
+          28221,
+          46523.35,
+          46523.35,
+          48366.35,
+          54356.35,
+          54768.35,
+          60497.35,
+          60497.35,
+          64536.35,
+          65436.35,
+          68517.35,
+          68825.35,
+          69144.35,
+          69288.35,
+          74391.35,
+          75128.35,
+          75431.35,
+          76271.35,
+          76858.35,
+          79039.35,
+          80919.35,
+          96759.35,
+          96759.35,
+          99706.35,
+          99706.35,
+          99706.35,
+          99706.35,
+          99706.35
+        ],
+        "previous": [
+          22000,
+          25500,
+          25931,
+          27790,
+          43967.35,
+          44208.35,
+          47519.35,
+          47798.35,
+          47798.35,
+          52610.35,
+          55493.35,
+          59141.35,
+          61976.35,
+          62533.35,
+          63079.35,
+          71989.35,
+          75169.35,
+          75544.35,
+          81753.35,
+          82190.35,
+          82190.35,
+          82379.35,
+          83731.35,
+          84631.35,
+          97891.35,
+          98026.35,
+          98531.35,
+          98923.35,
+          98923.35,
+          98923.35
+        ]
+      },
+      "reason": "This month shows a spending pace: what went out by each day of 2026-10, and of the month before where the two compare. 0.3.0 sent none. Every day is pinned; the journey also checks that the line ends at Went out."
+    },
+    {
+      "id": "derived-pace-sample-2026-11",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-11.pace",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": {
+        "days": 30,
+        "through": 15,
+        "current": [
+          22000,
+          26255,
+          26255,
+          28671,
+          47238.35,
+          47238.35,
+          49687.35,
+          51265.35,
+          53265.35,
+          62070.35,
+          64008.35,
+          68430.35,
+          69650.35,
+          71628.35,
+          79126.35
+        ],
+        "previous": [
+          22000,
+          25500,
+          25820,
+          28221,
+          46523.35,
+          46523.35,
+          48366.35,
+          54356.35,
+          54768.35,
+          60497.35,
+          60497.35,
+          64536.35,
+          65436.35,
+          68517.35,
+          68825.35
+        ]
+      },
+      "reason": "This month shows a spending pace: what went out by each day of 2026-11, and of the month before where the two compare. 0.3.0 sent none. Every day is pinned; the journey also checks that the line ends at Went out."
+    },
+    {
+      "id": "derived-recurring-statements-corner-chai-stall",
+      "scope": "derived",
+      "ledger": ["statements", "closed"],
+      "path": [
+        "months.2026-10.recurring[Investments]",
+        "months.2026-11.recurring[Investments]"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Corner Chai Stall",
+        "category": "Investments",
+        "amount": 5000,
+        "cadence": "monthly",
+        "active": true
+      },
+      "reason": "A repeating charge is now found by any way of paying, not only UPI: the payee is the UPI payee, else the merchant, else the payee the bank line names. These are two ACH lines printed the same way, one of which the user gave the merchant \"Corner Chai Stall\"; an investment is a commitment from its second month.",
+      "each": true
+    },
+    {
+      "id": "derived-committed-statements",
+      "scope": "derived",
+      "ledger": ["statements", "closed"],
+      "path": [
+        "months.2026-10.recurringHeader",
+        "months.2026-11.recurringHeader",
+        "months.2026-10.committedEachMonth",
+        "months.2026-11.committedEachMonth"
+      ],
+      "kinds": [
+        "changed"
+      ],
+      "from": 0,
+      "to": 5000,
+      "reason": "What is committed each month is the one charge added above; 0.3.0 found none.",
+      "each": true
+    },
+    {
+      "id": "derived-recurring-sample-hdfc-home-loan",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "months.2026-08.recurring[Finances]",
+        "months.2026-09.recurring[Finances]",
+        "months.2026-10.recurring[Finances]",
+        "months.2026-11.recurring[Finances]"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "HDFC Home Loan",
+        "category": "Finances",
+        "amount": 15000,
+        "cadence": "monthly",
+        "active": true
+      },
+      "reason": "A repeating charge is now found by any way of paying, not only UPI: the payee is the UPI payee, else the merchant, else the payee the bank line names. HDFC Home Loan is paid by standing instruction from the sample's bank line and has been every month.",
+      "each": true
+    },
+    {
+      "id": "derived-recurring-sample-sbi-recurring-deposit",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "months.2026-08.recurring[Investments#3]",
+        "months.2026-09.recurring[Investments#3]",
+        "months.2026-10.recurring[Investments#3]",
+        "months.2026-11.recurring[Investments#3]"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "SBI Recurring Deposit",
+        "category": "Investments",
+        "amount": 5000,
+        "cadence": "monthly",
+        "active": true
+      },
+      "reason": "A repeating charge is now found by any way of paying, not only UPI: the payee is the UPI payee, else the merchant, else the payee the bank line names. SBI Recurring Deposit is paid by standing instruction from the sample's bank line and has been every month.",
+      "each": true
+    },
+    {
+      "id": "derived-recurring-sample-prestige-palm-society",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "months.2026-08.recurring[Housing#2]",
+        "months.2026-09.recurring[Housing#2]",
+        "months.2026-10.recurring[Housing#2]",
+        "months.2026-11.recurring[Housing#2]"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Prestige Palm Society",
+        "category": "Housing",
+        "amount": 3500,
+        "cadence": "monthly",
+        "active": true
+      },
+      "reason": "A repeating charge is now found by any way of paying, not only UPI: the payee is the UPI payee, else the merchant, else the payee the bank line names. Prestige Palm Society is paid by standing instruction from the sample's bank line and has been every month.",
+      "each": true
+    },
+    {
+      "id": "derived-recurring-sample-sbi-life",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "months.2026-08.recurring[Finances#2]",
+        "months.2026-09.recurring[Finances#2]",
+        "months.2026-10.recurring[Finances#2]",
+        "months.2026-11.recurring[Finances#2]"
+      ],
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "SBI Life",
+        "category": "Finances",
+        "amount": 3150,
+        "cadence": "monthly",
+        "active": true
+      },
+      "reason": "A repeating charge is now found by any way of paying, not only UPI: the payee is the UPI payee, else the merchant, else the payee the bank line names. SBI Life is paid by standing instruction from the sample's bank line and has been every month.",
+      "each": true
+    },
+    {
+      "id": "derived-committed-sample",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "months.2026-08.recurringHeader",
+        "months.2026-09.recurringHeader",
+        "months.2026-10.recurringHeader",
+        "months.2026-11.recurringHeader",
+        "months.2026-08.committedEachMonth",
+        "months.2026-09.committedEachMonth",
+        "months.2026-10.committedEachMonth",
+        "months.2026-11.committedEachMonth"
+      ],
+      "kinds": [
+        "changed"
+      ],
+      "from": 35896,
+      "to": 62546.35,
+      "reason": "What is committed each month now counts the charges added above (15000, 5000, 3500 and 3150) and reads the repeating charge with cents as it was made (649.35, which 0.3.0 rounded to 649).",
+      "each": true
+    },
+    {
+      "id": "derived-recurring-unrounded",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": [
+        "months.2026-08.recurring[Entertainment].amount",
+        "months.2026-09.recurring[Entertainment].amount",
+        "months.2026-10.recurring[Entertainment].amount",
+        "months.2026-11.recurring[Entertainment].amount"
+      ],
+      "kinds": [
+        "changed"
+      ],
+      "from": 649,
+      "to": 649.35,
+      "reason": "A repeating charge now shows the amount of its last payment as it was made. 0.3.0 rounded it to a whole number. The journey gives this one charge cents on the old release to show it.",
+      "each": true
+    },
+    {
+      "id": "derived-top-payee-statements-2026-10-ach-sip-sample-index-fund",
+      "scope": "derived",
+      "ledger": ["statements", "closed"],
+      "path": "months.2026-10.topPayees[ACH SIP SAMPLE INDEX FUND]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "ACH SIP SAMPLE INDEX FUND",
+        "total": 2000,
+        "count": 1
+      },
+      "reason": "Top payees now include payments that are not UPI, by the payee the bank line names. 0.3.0 left them out."
+    },
+    {
+      "id": "derived-top-payee-statements-2026-10-example-bookstore-bangalore",
+      "scope": "derived",
+      "ledger": ["statements", "closed"],
+      "path": "months.2026-10.topPayees[EXAMPLE BOOKSTORE BANGALORE]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "EXAMPLE BOOKSTORE BANGALORE",
+        "total": 1549,
+        "count": 2
+      },
+      "reason": "Top payees now include payments that are not UPI, by the payee the bank line names. 0.3.0 left them out."
+    },
+    {
+      "id": "derived-top-payee-statements-2026-10-example-pharmacy-bangalore",
+      "scope": "derived",
+      "ledger": ["statements", "closed"],
+      "path": "months.2026-10.topPayees[EXAMPLE PHARMACY BANGALORE]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "EXAMPLE PHARMACY BANGALORE",
+        "total": 245.5,
+        "count": 1
+      },
+      "reason": "Top payees now include payments that are not UPI, by the payee the bank line names. 0.3.0 left them out."
+    },
+    {
+      "id": "derived-top-payee-statements-2026-11-example-bookstore-bangalore",
+      "scope": "derived",
+      "ledger": ["statements", "closed"],
+      "path": "months.2026-11.topPayees[EXAMPLE BOOKSTORE BANGALORE]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "EXAMPLE BOOKSTORE BANGALORE",
+        "total": 1299,
+        "count": 1
+      },
+      "reason": "Top payees now include payments that are not UPI, by the payee the bank line names. 0.3.0 left them out."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-08-zomato",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-08.topPayees[Zomato]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Zomato",
+        "total": 2107,
+        "count": 4
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-08-swiggy",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-08.topPayees[Swiggy]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Swiggy",
+        "total": 1869,
+        "count": 6
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-09-curlies-beach-shack",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-09.topPayees[Curlies Beach Shack]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Curlies Beach Shack",
+        "total": 2380,
+        "count": 1
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-09-cult-fit",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-09.topPayees[Cult_fit]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Cult.fit",
+        "total": 1500,
+        "count": 1
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-10-priya-sharma",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-10.topPayees[Priya Sharma]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Priya Sharma",
+        "total": 2500,
+        "count": 1
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-10-swiggy",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-10.topPayees[Swiggy]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Swiggy",
+        "total": 2418,
+        "count": 6
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-11-decathlon",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-11.topPayees[Decathlon]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Decathlon",
+        "total": 2000,
+        "count": 1
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "derived-top-payee-sample-2026-11-myntra",
+      "scope": "derived",
+      "ledger": "sample",
+      "path": "months.2026-11.topPayees[Myntra]",
+      "kinds": [
+        "added"
+      ],
+      "to": {
+        "name": "Myntra",
+        "total": 1905,
+        "count": 1
+      },
+      "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
     },
     {
       "id": "stored-migration-047",

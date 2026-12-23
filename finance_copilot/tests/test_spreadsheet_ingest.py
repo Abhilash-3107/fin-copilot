@@ -186,7 +186,7 @@ class TestAskingOnce:
 
     def test_a_chosen_account_that_is_gone_is_refused_in_words(self):
         conn = _conn()
-        with pytest.raises(ValueError, match="isn't in your ledger"):
+        with pytest.raises(ValueError, match="isn't there any more"):
             ingest_spreadsheet(conn, fixture("sample_statement.csv"), account_id="acc_nope")
         assert nothing_stored(conn)
 

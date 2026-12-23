@@ -9,16 +9,24 @@ decides when a close is allowed, writes and removes the snapshot, and gives the 
 that run in the background the one SQL fragment that keeps them out of closed months
 (OUTSIDE_CLOSED_MONTHS_SQL).
 
-Checklist (open months):
-  statements     every account the month expects has statements covering every day of it,
-                 and none of the statements overlapping it fails its balance check. An
-                 account is expected when a statement of it overlaps the month or the month
-                 before; an account with nothing in either is treated as no longer used.
-  uncategorised  no payment of the month is without a category.
-  to_confirm     no payment of the month that already has a category waits in the sort queue
-                 (a guess below the review bar; skipped ones included). The queue's other
-                 items have no category: they are `uncategorised`, so the two steps
-                 partition the month's queue and nothing is counted twice.
+Checklist (open months). Each step says `done` and `required`; only required steps decide
+whether a month is ready and whether it can be closed.
+  statements     at least one statement touches the month, and none of the statements
+                 overlapping it fails its balance check. `accounts` lists the accounts with
+                 a statement touching the month and how far each reaches; no account type
+                 is assumed, so one that stops early or has nothing in the month blocks
+                 nothing.
+  uncategorised  no payment of the month is without a category, and no open transfer
+                 question of another month has its other side here: a payment waiting
+                 on a pair (common.waiting_on_pair_sql) counts in the months of both
+                 payments, once each, because closing either would settle it and move
+                 the other month's figures. `elsewhere`, present only then, is how
+                 many of `count` those are, and `other_months` names the months
+                 they are answered in.
+  to_confirm     not required. No payment of the month is a best guess waiting to be
+                 checked (annotations.guess_condition; skipped ones included). The queue's
+                 other items have no category: they are `uncategorised`. Guesses still
+                 open at the close stay as they are and leave the queue until a reopen.
   month_over     the month's last day is before today.
 """
 from __future__ import annotations
@@ -32,9 +40,10 @@ from finance_copilot import clock
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import account_labels
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
-from finance_copilot.db.queries.common import unsorted_sql
+from finance_copilot.db.queries.common import unsorted_sql, waiting_on_pair_sql
 from finance_copilot.db.queries.coverage import month_coverage, statement_spans, touching
 from finance_copilot.db.queries.transactions import payment_months, statement_balance_checks
+from finance_copilot.db.queries.transfers import fits_sql
 
 SNAPSHOT_VERSION = 1
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -44,7 +53,7 @@ MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 # running into the trigger.
 OUTSIDE_CLOSED_MONTHS_SQL = "substr(t.txn_date, 1, 7) NOT IN (SELECT month FROM month_closes)"
 
-CLOSED_PAYMENT_MESSAGE = "That payment is in a closed month. Reopen the month to change it."
+CLOSED_PAYMENT_MESSAGE = "That transaction is in a closed month. Reopen the month to change it."
 
 
 class MonthConflict(Exception):
@@ -63,14 +72,10 @@ def month_label(month: str) -> str:
     return f"{calendar.month_name[int(month[5:7])]} {month[:4]}"
 
 
-def _bounds(month: str) -> tuple[str, str]:
+def month_bounds(month: str) -> tuple[str, str]:
+    """The first and last day of '2026-10', as ISO dates."""
     year, mon = int(month[:4]), int(month[5:7])
     return f"{month}-01", f"{month}-{calendar.monthrange(year, mon)[1]:02d}"
-
-
-def _prev(month: str) -> str:
-    year, mon = int(month[:4]), int(month[5:7])
-    return f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}"
 
 
 def closed_months(conn: sqlite3.Connection) -> set[str]:
@@ -168,9 +173,9 @@ class _Context:
         self.labels = account_labels(conn)
         self.today = clock.today()
         threshold = get_confidence_threshold(conn)
-        from finance_copilot.db.queries.annotations import _queue_condition
+        from finance_copilot.db.queries.annotations import guess_condition
 
-        condition, params = _queue_condition(threshold)
+        condition, params = guess_condition(threshold)
         self.uncategorised = {
             r["month"]: {"count": r["n"], "amount": round(r["total"], 2)}
             for r in conn.execute(
@@ -179,31 +184,38 @@ class _Context:
                 f"WHERE {unsorted_sql('a')} GROUP BY 1"
             )
         }
+        # {month: {asking payment: (its month, amount)}}: open transfer questions asked in
+        # another month whose other side is in this one.
+        self.asked_elsewhere: dict[str, dict[str, tuple[str, float]]] = {}
+        for r in conn.execute(
+            f"SELECT substr(o.txn_date, 1, 7) AS month, substr(t.txn_date, 1, 7) AS asked_in, t.id, t.amount "
+            f"FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+            f"JOIN transactions o ON o.debit_credit != t.debit_credit AND {fits_sql('t', 'o')} "
+            f"WHERE {waiting_on_pair_sql('a')} AND substr(o.txn_date, 1, 7) != substr(t.txn_date, 1, 7)"
+        ):
+            self.asked_elsewhere.setdefault(r["month"], {})[r["id"]] = (r["asked_in"], r["amount"])
         self.queued = {
             r["month"]: r["n"]
             for r in conn.execute(
                 f"SELECT substr(t.txn_date, 1, 7) AS month, COUNT(*) AS n "
                 f"FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
-                f"WHERE {condition} AND NOT {unsorted_sql('a')} GROUP BY 1",
+                f"WHERE {condition} GROUP BY 1",
                 params,
             )
         }
 
 
 def _account_entry(ctx: _Context, account_id: str | None, items: list[dict], month: str) -> dict:
-    first, last = _bounds(month)
+    first, last = month_bounds(month)
     found = touching(items, first, last)
     coverage = month_coverage(items, first, last)
-    if coverage is None:
-        state, start, through = "missing", None, None
-    else:
-        start, through = coverage["from"], coverage["through"]
-        # Every day of the month, except that the account's first month counts from the
-        # first day it has: a card cycle that starts on the 10th, or a first statement that
-        # begins mid-month, is not a hole before the account existed.
-        covered = coverage["ranges"] == [(start, last)]
-        full = covered and (start == first or not coverage["earlier"])
-        state = "in" if full else "partial"
+    start, through = coverage["from"], coverage["through"]
+    # Every day of the month, except that the account's first month counts from the
+    # first day it has: a card cycle that starts on the 10th, or a first statement that
+    # begins mid-month, is not a hole before the account existed.
+    covered = coverage["ranges"] == [(start, last)]
+    full = covered and (start == first or not coverage["earlier"])
+    state = "in" if full else "partial"
     verdicts = [ctx.checks[s["id"]] for s in found if s["id"] in ctx.checks and ctx.checks[s["id"]]["checked"] > 0]
     balanced = None if not verdicts else all(v["balanced"] for v in verdicts)
     row = ctx.conn.execute("SELECT bank_name, account_ref FROM accounts WHERE id = ?", (account_id,)).fetchone()
@@ -213,33 +225,40 @@ def _account_entry(ctx: _Context, account_id: str | None, items: list[dict], mon
 
 
 def _statements_step(ctx: _Context, month: str) -> dict:
-    first, last = _bounds(month)
-    before_first, before_last = _bounds(_prev(month))
+    first, last = month_bounds(month)
     accounts = [
         _account_entry(ctx, account_id, items, month)
         for account_id, items in ctx.spans.items()
-        if touching(items, first, last) or touching(items, before_first, before_last)
+        if touching(items, first, last)
     ]
     accounts.sort(key=lambda a: a["name"].lower())
-    done = bool(accounts) and all(a["state"] == "in" and a["balanced"] is not False for a in accounts)
-    return {"done": done, "accounts": accounts}
+    done = bool(accounts) and all(a["balanced"] is not False for a in accounts)
+    return {"done": done, "accounts": accounts, "required": True}
 
 
 def _open_checklist(ctx: _Context, month: str) -> dict:
     uncategorised = ctx.uncategorised.get(month, {"count": 0, "amount": 0.0})
+    if asked := ctx.asked_elsewhere.get(month):
+        uncategorised = {
+            "count": uncategorised["count"] + len(asked),
+            "amount": round(uncategorised["amount"] + sum(amount for _, amount in asked.values()), 2),
+            "other_months": sorted({other for other, _ in asked.values()}),
+            "elsewhere": len(asked),
+        }
     queued = ctx.queued.get(month, 0)
-    last = date.fromisoformat(_bounds(month)[1])
+    last = date.fromisoformat(month_bounds(month)[1])
     days_left = max(0, (last - ctx.today).days + 1)
     return {
         "statements": _statements_step(ctx, month),
-        "uncategorised": {"done": uncategorised["count"] == 0, **uncategorised},
-        "to_confirm": {"done": queued == 0, "count": queued},
-        "month_over": {"done": last < ctx.today, "days_left": days_left},
+        "uncategorised": {"done": uncategorised["count"] == 0, **uncategorised, "required": True},
+        "to_confirm": {"done": queued == 0, "count": queued, "required": False},
+        "month_over": {"done": last < ctx.today, "days_left": days_left, "required": True},
     }
 
 
 def open_steps(checklist: dict) -> list[str]:
-    return [name for name, step in checklist.items() if not step["done"]]
+    """The required steps still open: what keeps a month from being ready to close."""
+    return [name for name, step in checklist.items() if step["required"] and not step["done"]]
 
 
 def _state(ctx: _Context, month: str, closed: dict[str, sqlite3.Row]) -> dict:
@@ -327,6 +346,9 @@ def figures(conn: sqlite3.Connection, month: str) -> dict | None:
     if month not in payment_months(conn):
         return None
     insights = summarize_insights(conn, month)
+    # A closed month has nothing waiting to be checked, and the snapshot reads that way.
+    for row in (*insights["categories"], *insights["breakdown"]["extras"]):
+        row["guess"] = 0.0
     return {key: insights[key] for key in _FIGURE_KEYS}
 
 

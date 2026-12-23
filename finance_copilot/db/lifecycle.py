@@ -89,7 +89,7 @@ def _fit_vector_table(conn: sqlite3.Connection, *, after_restore: bool) -> None:
     ensure_vec_dimension(conn)
     logger.warning(
         "embedding dimension changed - vector memory cleared; run a re-embed "
-        "from Settings > Model to rebuild RAG retrieval"
+        "under Advanced in Settings > Categorising to rebuild RAG retrieval"
     )
 
 

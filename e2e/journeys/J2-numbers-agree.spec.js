@@ -3,6 +3,7 @@
 // Expected values come from the screen or the API, never from fixed rupees.
 import { test, expect } from '../fixtures.js'
 import { uploadNeftFixtures, uploadTransferFixtures } from '../lib/statement.js'
+import { loadLongLedger } from '../lib/longLedger.js'
 import {
   PERIOD_WORDS, figureNear, firstRupees, open, rupeeFigures, sectionOf, skipToPayment, visibleSpend, waitForRows,
 } from '../lib/ui.js'
@@ -21,69 +22,75 @@ async function readRow(item) {
 }
 
 /**
- * The Ledger rows whose payee reads `name` (the payee starts the row header's name: the select checkbox is a cell of its own). A row's accessible name holds every cell,
+ * The Transactions page rows whose payee reads `name` (the payee starts the row header's name: the select checkbox is a cell of its own). A row's accessible name holds every cell,
  * so a name like "Rent" would also match the "Housing > Rent" subcategory of other rows.
  */
 const rowsPaidTo = (page, name) =>
   page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}(\\s|$)`) }) })
 
-/** The "Where it went" card of Money Map and its top-level rows, one per category or reconciling line. */
-async function breakdownRows(page) {
-  const card = sectionOf(page, /^Where it went/)
-  await expect(card).toBeVisible()
-  const items = card.locator(':scope > ul > li')
+/**
+ * Money Map's chosen month (the latest unless named), with one of its parts opened: its
+ * "Where it went" rows are one per category or reconciling line, then what was spent.
+ */
+async function monthPart(page, app, title, month) {
+  const chosen = month ?? (await latestMonth(app))
+  await open(page, `/money-map/${chosen}`)
+  const part = page.locator('details').filter({ has: page.getByText(title, { exact: true }) })
+  await part.getByText(title, { exact: true }).click()
+  return part
+}
+
+async function breakdownRows(page, app, month) {
+  const items = (await monthPart(page, app, 'Where it went', month)).locator('ul > li')
   await expect(items.first()).toBeVisible()
   const rows = []
   for (const item of await items.all()) rows.push({ item, ...(await readRow(item)) })
   return rows
 }
 
-/** The "Spoken for each month" card: its header total and its rows (a closing "and N more" row is part of the sum). */
-async function commitments(page) {
-  const card = sectionOf(page, /^Spoken for each month/)
-  await expect(card).toBeVisible()
-  if ((await card.getByText(/No monthly commitments spotted/).count()) > 0) return { header: 0, rows: [], card }
-  const header = firstRupees(await card.locator('header').innerText())
-  const rows = []
-  for (const item of await card.locator(':scope > ul > li').all()) rows.push({ item, ...(await readRow(item)) })
-  return { header, rows, card }
-}
+/** What This month says was spent. */
+const spentOnThisMonth = (page) => figureNear(page, 'Spent')
 
-/** What the sentence under the month's name says Kept is: a shortfall is read as negative. */
-async function keptInSentence(page) {
-  const sentence = await page.getByText(/[Yy]ou (have )?kept|You spent\s+₹[\d,]+\s+more than came in|No money came in/).first().innerText()
-  if (/No money came in/.test(sentence)) return null
-  return /more than came in/.test(sentence) ? -firstRupees(sentence) : firstRupees(sentence)
+const monthName = (month) => new Date(`${month}-15`).toLocaleString('en-GB', { month: 'long' })
+
+/** Money Map's monthly commitments for the latest month: the total it states and its rows. */
+async function commitments(page, app) {
+  const card = await monthPart(page, app, 'Repeating payments')
+  await expect(card.locator('[data-row="commitment"]').first().or(card.getByText('Nothing repeats every month yet.'))).toBeVisible()
+  if ((await card.locator('[data-row="commitment"]').count()) === 0) return { header: 0, rows: [], card }
+  const header = firstRupees(await card.getByText(/a month, counting what you invest every month/).innerText())
+  const rows = []
+  for (const item of await card.locator('[data-row="commitment"]').all()) rows.push({ item, ...(await readRow(item)) })
+  return { header, rows, card }
 }
 
 /** The month This month shows when nothing was picked: the server's latest. */
 const latestMonth = async (app) => (await app.api.get('/insights')).month
 
-// This month looks at every account together; the Ledger keeps the account filter.
+// This month looks at every account together; the Transactions page keeps the account filter.
 test.describe('J2 numbers agree', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
   })
 
-  test('Kept is one figure in the sentence under the month, its tile and the month summary', async ({ page, app }) => {
+  test('Left on This month is the figure of the month summary and of the server', async ({ page, app }) => {
     await open(page, '/month')
-    await expect(page.getByText('Kept', { exact: true }).first()).toBeVisible()
-    const headline = await keptInSentence(page)
-    const tile = await figureNear(page, 'Kept')
+    const onMonth = await figureNear(page, 'Left')
     await open(page, `/month/${await latestMonth(app)}/summary`)
-    await expect(page.getByText('Where it landed')).toBeVisible()
-    const summary = await figureNear(page, 'Kept')
-
-    expect({ headline: headline ?? tile, tile, summary }).toEqual({ headline: tile, tile, summary: tile })
+    await expect(page.getByRole('heading', { name: 'Where it went' })).toBeVisible()
+    const summary = await figureNear(page, 'Left')
+    const { verdict } = await app.api.get('/insights')
+    // Left is what remains of the other three as shown, so the four add up on the screen.
+    const shown = Math.round(verdict.money_in) - Math.round(verdict.money_out) - Math.round(verdict.invested)
+    expect({ onMonth, summary }).toEqual({ onMonth: shown, summary: shown })
   })
 
-  test('the category breakdown on Money Map sums to the Went out of This month', async ({ page }) => {
+  test('the category breakdown on Money Map sums to the Spent of This month', async ({ page, app }) => {
     await open(page, '/month')
-    const out = await figureNear(page, 'Went out')
+    const out = await spentOnThisMonth(page)
 
-    await open(page, '/money-map')
-    const rows = await breakdownRows(page)
-    const total = rows.filter((r) => /^(total( out)?|went out)$/i.test(r.label))
+    const rows = await breakdownRows(page, app)
+    const total = rows.filter((r) => /^(spent|went out)$/i.test(r.label))
     expect(total, 'a closing "Went out" row').toHaveLength(1)
     const parts = rows.filter((r) => !total.includes(r))
     expect(parts.length, 'category rows found').toBeGreaterThanOrEqual(3)
@@ -94,20 +101,20 @@ test.describe('J2 numbers agree', () => {
   })
 
   test('the summary breakdown is the same rows as Money Map', async ({ page, app }) => {
-    await open(page, '/money-map')
-    const onPage = (await breakdownRows(page)).map(({ label, amount }) => ({ label, amount }))
+    // The total is the same figure under each screen's name for it.
+    const named = ({ label, amount }) => ({ label: label === 'Went out' ? 'Spent' : label, amount })
+    const onPage = (await breakdownRows(page, app)).map(named)
     await open(page, `/month/${await latestMonth(app)}/summary`)
-    await expect(page.getByText('Where it landed')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Where it went' })).toBeVisible()
     const card = sectionOf(page, /^Where it went/)
     await expect(card.locator('ul > li').nth(2)).toBeVisible()
     const onSummary = []
-    for (const item of await card.locator('ul > li').all()) onSummary.push(await readRow(item))
+    for (const item of await card.locator('ul > li').all()) onSummary.push(named(await readRow(item)))
     expect(onSummary).toEqual(onPage)
   })
 
   test('the commitments header equals the sum of its rows, and the summary says the same', async ({ page, app }) => {
-    await open(page, '/month')
-    const { header, rows } = await commitments(page)
+    const { header, rows } = await commitments(page, app)
     expect(rows.length, 'commitment rows found').toBeGreaterThanOrEqual(3)
     expect(sum(rows.map((r) => r.amount))).toBe(header)
 
@@ -117,80 +124,207 @@ test.describe('J2 numbers agree', () => {
     expect(total).toBe(header)
   })
 
-  test('each commitment says paid with its date or still to come', async ({ page }) => {
-    await open(page, '/month')
-    const { rows, card } = await commitments(page)
+  test('each commitment says paid with its date or still to come', async ({ page, app }) => {
+    const { rows, card } = await commitments(page, app)
     expect(rows.length).toBeGreaterThan(0)
-    for (const item of await card.locator(':scope > ul > li').filter({ has: page.locator('[data-row="commitment"]') }).all()) {
+    for (const item of await card.locator('ul > li').filter({ has: page.locator('[data-row="commitment"]') }).all()) {
       await expect(item).toContainText(/Paid \d{1,2}\s[A-Z][a-z]{2}|Still to come, around the \d+(st|nd|rd|th)|\d+ of \d+ paid/)
     }
   })
 
-  test('the Not sorted yet row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
+  test('the No category row equals the unsorted figure and the payments behind it', async ({ page, app }) => {
     const unexplained = (await app.api.get('/insights')).unexplained.total
-    await open(page, '/money-map')
-    const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
+    const row = (await breakdownRows(page, app)).find((r) => /^no category$/i.test(r.label))
     if (unexplained === 0 && !row) return // everything sorted: nothing unsorted anywhere
-    expect(row, 'a Not sorted yet row on This month').toBeDefined()
+    expect(row, 'a No category row on This month').toBeDefined()
     await row.item.getByRole('link').click()
 
-    await expect(page).toHaveURL(/#\/ledger/)
+    await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
     const listed = await visibleSpend(page)
     // The Transactions summary line states money out when the page has one.
-    const summary = page.getByText(/payments? · ₹[\d,]+ out/)
+    const summary = page.getByText(/transactions? · ₹[\d,]+ out/)
     const summaryOut = (await summary.count()) > 0 ? rupeeFigures(await summary.first().innerText())[0] : listed
 
     expect({ api: unexplained, month: row.amount, summaryOut }).toEqual({ api: listed, month: listed, summaryOut: listed })
   })
 
-  test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page }) => {
-    await open(page, '/money-map')
-    const rows = await breakdownRows(page)
+  test('a category drill-through from Money Map lists rows that sum to the figure clicked', async ({ page, app }) => {
+    const rows = await breakdownRows(page, app)
     const row = rows.find((r) => r.label === 'Food & Dining')
     expect(row, 'Food & Dining among the rows').toBeDefined()
     await row.item.getByRole('link').click()
 
-    await expect(page).toHaveURL(/#\/ledger/)
+    await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
     expect(await visibleSpend(page)).toBe(row.amount)
   })
 
-  test('the first top payee of Money Map opens a Ledger whose money out is its amount', async ({ page }) => {
-    await open(page, '/money-map')
-    const card = sectionOf(page, /^Top payees/)
+  test('the first top payee of Money Map opens a Transactions page whose money out is its amount', async ({ page, app }) => {
+    const card = await monthPart(page, app, 'Top payees')
     const first = card.locator('[data-row="payee"]').first()
     await expect(first).toBeVisible()
     const row = await readRow(first)
     expect(row.amount, 'an amount on the first payee row').not.toBeNull()
     await first.click()
 
-    await expect(page).toHaveURL(/#\/ledger/)
+    await expect(page).toHaveURL(/#\/transactions/)
     await waitForRows(page)
     expect(await visibleSpend(page)).toBe(row.amount)
   })
 
-  test("This month's five category rows are the first five of Money Map, names and amounts", async ({ page }) => {
-    const read = async () => {
-      const rows = []
-      for (const link of await page.locator('[data-row="category"]').all()) rows.push(await readRow(link))
-      return rows
-    }
+  test("This month's rows are Money Map's, names and amounts, and add up to Spent", async ({ page, app }) => {
     await open(page, '/month')
-    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
-    const onMonth = await read()
-    await open(page, '/money-map')
-    await expect(page.locator('[data-row="category"]').first()).toBeVisible()
-    const onMap = (await read()).slice(0, 5)
-    expect(onMonth).toHaveLength(5)
-    expect(onMonth).toEqual(onMap)
+    const spent = page.getByRole('region', { name: 'Spent' })
+    await expect(spent.locator('[data-row="category"]').first()).toBeVisible()
+    const listed = []
+    for (const item of await spent.locator('[data-row="category"]').all()) listed.push(await readRow(item))
+    const rest = []
+    for (const item of await spent.locator('[data-row="rest"]').all()) rest.push(await readRow(item))
+    expect(listed.length, 'rows on This month').toBeGreaterThanOrEqual(4)
+    expect(sum([...listed, ...rest].map((r) => r.amount))).toBe(await figureNear(page, 'Spent'))
+
+    const onMap = await breakdownRows(page, app)
+    for (const row of listed) {
+      const label = row.label
+      const same = onMap.find((r) => r.label.replace(/\s*×.*$/, '') === label)
+      expect({ label, amount: same?.amount }).toEqual({ label, amount: row.amount })
+    }
   })
 
-  test('the Went out tile, the strip and the API say the same', async ({ page, app }) => {
+  test('Spent on This month and the API say the same', async ({ page, app }) => {
     await open(page, '/month')
-    const out = await figureNear(page, 'Went out')
+    const out = await figureNear(page, 'Spent')
     const verdict = (await app.api.get('/insights')).verdict
     expect(out).toBe(Math.round(verdict.money_out))
+  })
+})
+
+// Money Map over a year of statements: the same month reads the same there as on This month,
+// and everything it says can be opened.
+test.describe('J2 numbers agree over a year on Money Map', () => {
+  test.use({ modelMode: 'none' })
+
+  test.beforeEach(async ({ app }) => {
+    await loadLongLedger(app.api)
+  })
+
+  test('a month reads the same in its column, its panel, its rows and on This month', async ({ page, app }) => {
+    for (const month of ['2026-10', '2026-02']) {
+      await open(page, `/month/${month}`)
+      const spent = await spentOnThisMonth(page)
+      const rows = await breakdownRows(page, app, month)
+      const panel = page.getByRole('region', { name: monthName(month) })
+      const column = page.getByRole('button', { name: new RegExp(`^${monthName(month)}, ₹`) })
+      expect({
+        column: firstRupees(await column.getAttribute('aria-label')),
+        panel: firstRupees(await panel.innerText()),
+        total: rows.at(-1).amount,
+        parts: sum(rows.slice(0, -1).map((r) => r.amount)),
+      }).toEqual({ column: spent, panel: spent, total: spent, parts: spent })
+    }
+  })
+
+  test('each finding shows its evidence, and the address keeps what was chosen', async ({ page }) => {
+    await open(page, '/money-map')
+    const findings = page.getByRole('group', { name: 'What stands out' }).getByRole('button')
+    await expect(findings).toHaveCount(3)
+
+    await findings.filter({ hasText: 'Food & Dining has gone up' }).click()
+    await expect(page).toHaveURL(/#\/money-map\?category=Food\+%26\+Dining$/)
+    await expect(page.getByRole('region', { name: 'Food & Dining', exact: true })).toContainText('Going back would free up about')
+
+    await findings.filter({ hasText: 'above average' }).click()
+    await expect(page).toHaveURL(/#\/money-map\/2026-10$/)
+    await expect(page.getByRole('region', { name: 'October' })).toContainText('What was different')
+
+    await page.goBack()
+    await expect(page.getByRole('region', { name: 'Food & Dining', exact: true })).toBeVisible()
+    await page.goBack()
+    await expect(page.getByRole('region', { name: 'An average month' })).toBeVisible()
+
+    await findings.filter({ hasText: 'repeats every month' }).click()
+    await expect(page.getByRole('region', { name: 'Repeats every month' })).toBeInViewport()
+  })
+
+  test('a finding takes the focus to its evidence', async ({ page }) => {
+    await open(page, '/money-map')
+    const findings = page.getByRole('group', { name: 'What stands out' }).getByRole('button')
+    const focused = page.locator(':focus')
+    for (const [finding, evidence] of [
+      ['has gone up', 'Food & Dining'],
+      ['above average', 'October'],
+      ['repeats every month', 'Repeats every month'],
+    ]) {
+      await findings.filter({ hasText: finding }).focus()
+      await page.keyboard.press('Enter')
+      await expect(focused).toContainText(evidence)
+      await expect(focused.getByRole('heading', { name: evidence, exact: true }).first()).toBeInViewport()
+      await expect(findings.filter({ hasText: finding })).toHaveAttribute('aria-current', 'true')
+    }
+  })
+
+  test('with one account chosen, the month reads as the server has it for that account', async ({ page, app }) => {
+    const [account] = await app.api.get('/accounts')
+    await uploadTransferFixtures(app.api)
+    await page.addInitScript((id) => localStorage.setItem('fc_account_id', id), account.id)
+    const { verdict } = await app.api.get(`/insights?month=2026-10&account_id=${account.id}`)
+    const rows = await breakdownRows(page, app, '2026-10')
+    const panel = page.getByRole('region', { name: 'October' })
+    await expect(panel).toContainText(`${account.account_label} only`)
+    await expect(panel.getByRole('link', { name: 'See October, all accounts' })).toBeVisible()
+    expect({ panel: firstRupees(await panel.locator('p').filter({ hasText: '₹' }).first().innerText()), total: rows.at(-1).amount })
+      .toEqual({ panel: Math.round(verdict.money_out), total: Math.round(verdict.money_out) })
+  })
+
+  test('a category linked by its key opens, and its transactions add up to what they were listed as', async ({ page, app }) => {
+    await open(page, `/money-map?category=${encodeURIComponent('Food & Dining')}`)
+    const panel = page.getByRole('region', { name: 'Food & Dining', exact: true })
+    const payee = panel.getByRole('link', { name: /^Noodle House/ })
+    // A payee opens every month added, and the panel says so when some are older than what it counts.
+    await expect(panel.getByText('Opening one shows every month you have added.')).toBeVisible()
+    const older = (await app.api.get('/transactions?limit=1000'))
+      .filter((r) => r.raw_description.startsWith('UPI/NOODLE HOUSE/') && r.txn_date < '2025-12')
+    const listed = sum([rupeeFigures(await payee.innerText()).at(-1), ...older.map((r) => r.amount)])
+    await payee.click()
+    await expect(page).toHaveURL(/#\/transactions/)
+    await waitForRows(page)
+    await expect(page.getByText(/transactions? · ₹[\d,]+ out/).first()).toContainText(listed.toLocaleString('en-IN'))
+
+    await open(page, '/money-map?category=Nothing')
+    await expect(page.getByRole('region', { name: 'An average month' })).toBeVisible()
+  })
+})
+
+test.describe('J2 Money Map before there is a year to show', () => {
+  test.use({ modelMode: 'none' })
+
+  test('two whole months are compared, without trends', async ({ page, app }) => {
+    await loadLongLedger(app.api, { months: 3 })
+    await open(page, '/money-map')
+    const categories = page.getByRole('region', { name: 'Categories' })
+    await expect(categories).toContainText('September and October side by side')
+    await expect(categories.locator('polyline')).toHaveCount(0)
+  })
+
+  test('one whole month says what is coming and offers to add statements', async ({ page, app }) => {
+    await loadLongLedger(app.api, { months: 2 })
+    await open(page, '/money-map')
+    await expect(page.getByRole('heading', { name: 'Your habits show up after four months' })).toBeVisible()
+    // The four steps read as one row or two, each name on one line, also beside the side card.
+    const viewport = page.viewportSize()
+    for (const width of [1024, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width })
+      const names = page.locator('[data-step-name]')
+      await expect(names).toHaveCount(4)
+      // Polled: just after a resize the card can still have the wider window's columns.
+      await expect.poll(
+        async () => Math.max(...await names.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))),
+        { message: `every step name is one line at ${width}` },
+      ).toBeLessThan(30)
+    }
+    await page.getByRole('link', { name: 'Add statements' }).click()
+    await expect(page).toHaveURL(/#\/add$/)
   })
 })
 
@@ -202,7 +336,7 @@ test.describe('J2 numbers agree', () => {
 
   test('People says what each per-person figure counts and over what period', async ({ page }) => {
     await open(page, '/people')
-    await expect(page.getByRole('row').nth(1)).toBeVisible()
+    await expect(page.getByRole('list', { name: 'People' }).getByRole('listitem').first()).toBeVisible()
     await expect(page.getByRole('main')).toContainText(PERIOD_WORDS, { useInnerText: true })
   })
 
@@ -245,7 +379,7 @@ test.describe('J2 numbers agree', () => {
     for (const g of groups) {
       await open(page, `/people/groups?group=${g.id}`)
       const card = page.locator(`[data-group-id="${g.id}"]`)
-      await expect(card.getByRole('heading', { name: 'Settle up' }).or(card.getByText('No payments yet'))).toBeVisible()
+      await expect(card.getByRole('heading', { name: 'Settle up' }).or(card.getByText('No transactions yet'))).toBeVisible()
       for (const chip of await card.getByRole('listitem').filter({ hasText: /in this group/ }).all()) {
         const text = await chip.innerText()
         const name = text.split('\n')[0].trim()
@@ -254,13 +388,14 @@ test.describe('J2 numbers agree', () => {
     }
     for (const p of people) {
       await open(page, '/people')
-      const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: p.name }) })
-      const listed = signed(await row.getByText(/owes you|You owe/).first().innerText())
-      await row.getByRole('button', { name: `Open ${p.name}` }).click()
-      const dialog = page.getByRole('dialog', { name: p.name })
-      await expect(dialog.getByRole('listitem').first()).toBeVisible()
-      const viewed = signed(await dialog.locator('p').first().innerText())
-      const parts = sum((await dialog.locator('li').allInnerTexts()).map(signed))
+      const opener = page.getByRole('button', { name: `Open ${p.name}` })
+      const listed = signed(await opener.getByText(/owes you|you owe/i).innerText())
+      await opener.click()
+      // Beside the list on a wide window, over it on a narrow one.
+      const detail = page.getByRole(page.viewportSize().width >= 1024 ? 'region' : 'dialog', { name: p.name })
+      await expect(detail.getByRole('listitem').first()).toBeVisible()
+      const viewed = signed(await detail.locator('p').first().innerText())
+      const parts = sum((await detail.locator('li').allInnerTexts()).map(signed))
       expect({ listed, viewed, parts, cards: fromCards[p.name] }).toEqual({ listed: p.balance, viewed: p.balance, parts: p.balance, cards: p.balance })
     }
   })
@@ -273,32 +408,32 @@ test.describe('J2 renaming', () => {
     await app.loadDemo()
   })
 
-  /** Open a payment's panel from the Ledger and start renaming it. */
+  /** Open a payment's panel from the Transactions page and start renaming it. */
   async function startRename(page, rowName) {
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
     await page.getByRole('row', { name: rowName }).first().click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await page.getByRole('button', { name: 'Rename' }).click()
   }
 
-  test('a payee renamed to Rent reads Rent on the Ledger and This month, and no figure moves', async ({ page, app }) => {
-    await open(page, '/month')
-    const before = await commitments(page)
+  test('a payee renamed to Rent reads Rent on the Transactions page and Money Map, and no figure moves', async ({ page, app }) => {
+    const before = await commitments(page, app)
     await expect(before.card).toContainText('Amit Kumar')
 
-    await open(page, '/ledger')
+    await open(page, '/transactions')
     await waitForRows(page)
-    // Two lines: the payee, then the note and the channel. The bank line is not on the row.
+    // Two lines: the payee, then the note. How it was paid and the bank line are not on the row.
     const row = page.getByRole('row', { name: /Amit Kumar/ }).first()
-    await expect(row).toContainText(/November rent\s*·\s*UPI/)
+    await expect(row).toContainText('November rent')
+    await expect(row).not.toContainText(/·\s*UPI/)
     await expect(row).not.toContainText('AMIT.LANDLORD@OKSBI')
 
     await row.click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await expect(page.getByText(/UPI\/AMIT\.LANDLORD@OKSBI\//)).toBeVisible()
     await page.getByRole('button', { name: 'Rename' }).click()
-    await expect(page.getByRole('radio', { name: 'Every payment to Amit Kumar' })).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'Every transaction with Amit Kumar' })).toBeChecked()
     await page.getByRole('textbox', { name: 'Name' }).fill('Rent')
     await page.getByRole('button', { name: 'Save name' }).click()
     await expect(page.getByRole('heading', { name: 'Rent' })).toBeVisible()
@@ -317,8 +452,7 @@ test.describe('J2 renaming', () => {
       expect(t.merchant).toBe('Amit Kumar')
     }
 
-    await open(page, '/month')
-    const after = await commitments(page)
+    const after = await commitments(page, app)
     await expect(after.card).toContainText('Rent')
     await expect(after.card).not.toContainText('Amit Kumar')
     expect({ header: after.header, amounts: after.rows.map((r) => r.amount).sort() }).toEqual({
@@ -327,14 +461,14 @@ test.describe('J2 renaming', () => {
     await expect(page.getByRole('main')).not.toContainText('Amit Kumar')
 
     // The name is searchable: every row the search finds is paid to Rent (the header row is the one extra).
-    await open(page, '/ledger?q=Rent')
+    await open(page, '/transactions?q=Rent')
     await waitForRows(page)
     const found = await page.getByRole('row').count()
     expect(found).toBeGreaterThan(1)
     await expect(rowsPaidTo(page, 'Rent')).toHaveCount(found - 1)
   })
 
-  test('the Rent row on This month opens exactly the landlord\'s payments, even when another payment is also called Rent', async ({ page, app }) => {
+  test('the Rent row on Money Map opens exactly the landlord\'s payments, even when another payment is also called Rent', async ({ page, app }) => {
     const month = await latestMonth(app)
     const all = await app.api.get('/transactions?include=annotation')
     const landlord = all.filter((t) => t.counterparty_key === 'AMIT.LANDLORD@OKSBI')
@@ -342,8 +476,7 @@ test.describe('J2 renaming', () => {
     await app.api.put(`/transactions/${landlord[0].id}/payee-name`, { name: 'Rent' })
     await app.api.put(`/transactions/${swiggy.id}/name`, { name: 'Rent' })
 
-    await open(page, '/month')
-    const { card } = await commitments(page)
+    const { card } = await commitments(page, app)
     await card.getByRole('link', { name: /^Rent/ }).first().click()
 
     // The row opens the landlord's payments of the month shown: by key, never by the name.
@@ -361,7 +494,7 @@ test.describe('J2 renaming', () => {
     expect(swiggy.length).toBeGreaterThan(2)
 
     await startRename(page, /Swiggy/)
-    await page.getByRole('radio', { name: 'Just this payment' }).check()
+    await page.getByRole('radio', { name: 'Just this transaction' }).check()
     await page.getByRole('textbox', { name: 'Name' }).fill('Office lunch')
     await page.getByRole('button', { name: 'Save name' }).click()
     await expect(page.getByRole('heading', { name: 'Office lunch' })).toBeVisible()
@@ -398,7 +531,7 @@ test.describe('J2 renaming', () => {
     const panel = page.getByRole('dialog').filter({ hasText: 'As printed on the statement' })
     await expect(panel).toContainText('Your noteZebra crossing party')
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party\s*·\s*UPI/ })).toHaveCount(1)
+    await expect(page.getByRole('row', { name: /Swiggy.*Zebra crossing party/ })).toHaveCount(1)
 
     // The line as printed, the key and the figures are as they were.
     const noted = await app.api.get(`/transactions/${swiggy.id}`)
@@ -407,7 +540,7 @@ test.describe('J2 renaming', () => {
     expect(noted.counterparty_key).toBe(swiggy.counterparty_key)
     expect(await figures()).toEqual(before)
 
-    // The palette finds the payment by the note, and the Ledger search lists it.
+    // The palette finds the payment by the note, and the Transactions page search lists it.
     await open(page, '/month')
     await page.keyboard.press('Control+K')
     await page.getByRole('combobox', { name: 'Search' }).fill('zebra crossing')
@@ -416,7 +549,7 @@ test.describe('J2 renaming', () => {
     await expect(panel).toContainText(swiggy.raw_description)
     await expect(panel).toContainText('Zebra crossing party')
     await page.keyboard.press('Escape')
-    await open(page, '/ledger?q=zebra')
+    await open(page, '/transactions?q=zebra')
     await waitForRows(page)
     await expect(page.getByRole('row')).toHaveCount(2)
 
@@ -432,7 +565,7 @@ test.describe('J2 renaming', () => {
 })
 
 // Two accounts with a same-amount pair that nothing says is the user's own money: it waits for an
-// answer in To sort, and until then it is not sorted, in every figure and every list. The same
+// answer in Check, and until then it is not sorted, in every figure and every list. The same
 // holds looking at all accounts and at each account alone: the debit's account loses the amount
 // from its unsorted money and its Out, the credit's account loses it from its In, and the screens
 // agree with each other before and after.
@@ -442,20 +575,20 @@ for (const [title, side] of WHICH) {
   test.describe(`J2 numbers agree while a transfer waits for an answer (${title})`, () => {
     test.use({ modelMode: 'none' })
 
-    /** The unsorted money as the API, the Not sorted yet row of This month and the Ledger list behind it state it. */
-    async function unsortedEverywhere(page, app) {
-      // The screens round to the rupee.
-      const api = Math.round((await app.api.get('/insights?month=2026-10')).unexplained.total)
-      await open(page, '/money-map')
-      const row = (await breakdownRows(page)).find((r) => /^not sorted yet$/i.test(r.label))
+    /** The unsorted money as the API, the No category row of This month and the Transactions page list behind it state it. */
+    async function unsortedEverywhere(page, app, view) {
+      // The screens round to the rupee. Money Map follows the account filter, so the API is asked for the same account.
+      const account = view.accountId ? `&account_id=${view.accountId}` : ''
+      const api = Math.round((await app.api.get(`/insights?month=2026-10${account}`)).unexplained.total)
+      const row = (await breakdownRows(page, app, '2026-10')).find((r) => /^no category$/i.test(r.label))
       let month = 0
       let behind = 0
       if (row) {
         month = row.amount
         await row.item.getByRole('link').click()
-        await expect(page).toHaveURL(/#\/ledger/)
+        await expect(page).toHaveURL(/#\/transactions/)
         await waitForRows(page)
-        const summary = page.getByText(/payments? · ₹[\d,]+ out/)
+        const summary = page.getByText(/transactions? · ₹[\d,]+ out/)
         await expect(summary).toBeVisible()
         behind = rupeeFigures(await summary.first().innerText())[0]
       }
@@ -487,21 +620,21 @@ for (const [title, side] of WHICH) {
     }
 
     async function answer(page, app, amount, payee, held, view) {
-      const before = await unsortedEverywhere(page, app)
+      const before = await unsortedEverywhere(page, app, view)
       expect(before, 'the three screens agree before the answer').toEqual({ api: before.api, month: before.api, behind: before.api })
       const drop = drops(amount)
-      expect(before.api, `the ${amount} waits for an answer, so it is unsorted`).toBeGreaterThanOrEqual(amount)
+      expect(before.api, `the ${amount} waits for an answer, so it is unsorted where it was paid from`).toBeGreaterThanOrEqual(drop.unsorted)
 
-      await open(page, '/sort')
+      await open(page, '/check')
       await skipToPayment(page, payee)
       await page.keyboard.press('1')
       await page.keyboard.press('Enter')
       await expect(page.getByRole('status').filter({ hasText: 'Paired, so neither counts as spending or income.' })).toBeVisible()
 
-      const after = await unsortedEverywhere(page, app)
+      const after = await unsortedEverywhere(page, app, view)
       expect(after, 'the three screens agree after it').toEqual({ api: after.api, month: after.api, behind: after.api })
-      // This month counts every account, so the pair leaves its debit out of the unsorted money whichever account is looked at below.
-      expect(after.api, 'the pair takes its amount out of the unsorted figure').toBe(Math.round(before.api - amount))
+      // Money Map counts the account looked at, so only a view that holds the debit loses it from the unsorted money.
+      expect(after.api, 'the pair takes its amount out of the unsorted figure').toBe(Math.round(before.api - drop.unsorted))
       // And out of In and Out, which add up to what they did before around it.
       const verdict = await view.insights()
       expect(verdict.money_out).toBeCloseTo(held.money_out - drop.out, 2)
@@ -533,11 +666,15 @@ for (const [title, side] of WHICH) {
       expect([lone.transfer, arrived.transfer], 'nothing pairs without a sign').toEqual([null, null])
       expect([lone.waiting_on_pair, arrived.waiting_on_pair], 'the guess is held back').toEqual([true, true])
       expect((await app.api.get('/transactions/facets?month=2026-10')).categories, 'a filter offers only what it can return').not.toContain('Transfers')
-      await open(page, '/ledger?month=2026-10&category=Uncategorized')
+      await open(page, '/transactions?month=2026-10&category=Uncategorized')
       // This link names no account, so it shows every account whichever the filter was: both sides of the pair.
-      const waiting = page.getByRole('row').filter({ hasText: 'Not sorted - maybe a move between your accounts' })
+      const waiting = page.getByRole('row').filter({ hasText: 'No category - maybe a move between your accounts' })
       await expect(waiting).toHaveCount(2)
-      await expect(waiting.filter({ hasText: 'Guess was Transfers › Peer Transfer' })).toHaveCount(2)
+      // The guess that is held back is on the transaction's own panel, not on the row.
+      await waiting.first().click()
+      await expect(page.getByRole('dialog').getByText('The guess was Transfers › Peer Transfer.', { exact: false })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
 
       // That link cleared the account filter: look at the account this run is about from here on,
       // from a page whose address no longer names a slice (a reload would read the link again).

@@ -25,7 +25,7 @@ from finance_copilot.db.queries.categories import get_category_tree
 from finance_copilot.db.queries.coverage import covered_ranges, statement_spans
 from finance_copilot.db.queries.learned_rules import list_learned_rules
 from finance_copilot.db.queries.months import month_state, open_steps
-from finance_copilot.db.queries.payee import payee_labels, with_payee
+from finance_copilot.db.queries.payee import payee_groups, payee_labels, with_payee
 from finance_copilot.db.queries.transactions import statement_balance_checks
 from finance_copilot.db.queries.user_rules import list_user_rules
 from finance_copilot.pipeline.review_queue import group_review_queue
@@ -130,7 +130,7 @@ class RuleRow(BaseModel):
     matches: str = Field(description="The words the rule looks for, or the payee")
     category: str
     subcategory: str | None
-    direction: Literal["in", "out"] | None = Field(description="The payments it is for. None: both")
+    direction: Literal["in", "out"] | None = Field(description="The transactions it is for. None: both")
     enabled: bool
     times_sorted: int | None = Field(description="How often the user chose this for the payee")
 
@@ -162,18 +162,18 @@ class ListRules:
 
 
 class QueueFacts(MoneyFacts):
-    waiting: int = Field(description="Payments waiting for an answer: unsorted and guessed")
+    waiting: int = Field(description="Transactions waiting for an answer: unsorted and guessed")
     unsorted: int
     guessed: int
-    skipped: int = Field(description="Payments the user set aside, not among the waiting")
-    questions: int = Field(description="The waiting payments grouped by payee")
+    skipped: int = Field(description="Transactions the user set aside, not among the waiting")
+    questions: int = Field(description="The waiting transactions grouped by payee")
 
 
 class Suggestion(BaseModel):
     category: str
     subcategory: str | None
     reason: str
-    pair_with: str | None = Field(None, description="The payment this would be paired with, as one move between accounts")
+    pair_with: str | None = Field(None, description="The transaction this would be paired with, as one move between accounts")
 
 
 class QueueRow(BaseModel):
@@ -184,10 +184,10 @@ class QueueRow(BaseModel):
     first_date: str
     last_date: str
     payment_ids: list[str] = Field(description="At most 20 of them, oldest first")
-    suggestions: list[Suggestion] = Field(description="For the oldest payment, best first")
+    suggestions: list[Suggestion] = Field(description="For the oldest transaction, best first")
 
 
-@action(name="get_sort_queue", effect="read", summary="Payments waiting to be sorted, grouped by payee, with suggestions")
+@action(name="get_sort_queue", effect="read", summary="Transactions waiting to be checked, grouped by payee, with suggestions")
 class GetSortQueue:
     class Input(ActionInput):
         limit: Limit = DEFAULT_ROWS
@@ -198,7 +198,7 @@ class GetSortQueue:
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
         bar = get_confidence_threshold(conn)
         counts = queue_counts(conn, bar)
-        queue = group_review_queue(list_review_queue(conn, bar))
+        queue = group_review_queue(list_review_queue(conn, bar), payee_groups(conn).keys)
         questions = [list(items) for _, items in groupby(queue, key=lambda i: i["group_key"])]
         shown = questions[:inp.limit]
         # Suggestions can cost a similarity search each, so only for what is returned.
@@ -219,11 +219,12 @@ class GetSortQueue:
                 waiting=counts["unsorted"] + counts["guesses"], unsorted=counts["unsorted"],
                 guessed=counts["guesses"], skipped=counts["set_aside"], questions=len(questions),
             ),
-            rows=rows, more=len(questions) - len(rows), link="#/sort",
+            rows=rows, more=len(questions) - len(rows), link="#/check",
         )
 
 
-Step = Literal["statements", "uncategorised", "to_confirm", "month_over"]
+# What can keep a month from closing. A guess to check never does.
+Step = Literal["statements", "uncategorised", "month_over"]
 
 
 class MonthFacts(MoneyFacts):
@@ -231,9 +232,9 @@ class MonthFacts(MoneyFacts):
     state: Literal["open", "ready", "closed"] = Field(description="ready: every step is done and it can be closed")
     closed_at: str | None
     steps_left: list[Step]
-    unsorted: int = Field(description="Payments with no category yet")
+    unsorted: int = Field(description="Transactions with no category yet")
     unsorted_total: float
-    to_confirm: int = Field(description="Payments with a guess waiting to be checked")
+    to_confirm: int = Field(description="Transactions with a guess waiting to be checked")
     days_left: int = Field(description="Days until the month is over")
 
 

@@ -39,7 +39,7 @@ class PersonRow(BaseModel):
     id: str
     name: str
     relationship: str | None
-    match: str | None = Field(description="What their payments are recognised by. None: no payments are matched")
+    match: str | None = Field(description="What their transactions are recognised by. None: no transactions are matched")
     balance: float = Field(description=_BALANCE)
     payments: int
     sent: float = Field(description="Paid to them, over all time. Not a balance")
@@ -132,7 +132,7 @@ def _group_row(g: dict) -> GroupRow:
     )
 
 
-@action(name="list_groups", effect="read", summary="Groups of shared payments, with the user's share and what is owed in each")
+@action(name="list_groups", effect="read", summary="Groups of shared transactions, with the user's share and what is owed in each")
 class ListGroups:
     class Input(ActionInput):
         pass
@@ -168,7 +168,7 @@ class MemberRow(BaseModel):
     people: list[str]
 
 
-@action(name="get_group", effect="read", summary="One group: its payments, who shared each, and who owes what")
+@action(name="get_group", effect="read", summary="One group: its transactions, who shared each, and who owes what")
 class GetGroup:
     class Input(ActionInput):
         id: Text = Field(description="A group's id, from list_groups")

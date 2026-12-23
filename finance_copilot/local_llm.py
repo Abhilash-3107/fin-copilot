@@ -130,7 +130,7 @@ def preflight(key: str | None = None) -> dict:
         problems.append(
             f"This machine has {ram / 1024**3:.0f}GB RAM; the local model wants "
             f"{entry['min_ram_bytes'] / 1024**3:.0f}GB to run without swapping. "
-            "An API key (Settings > Model) is the better option here."
+            "An API key (Settings > Categorising) is the better option here."
         )
 
     return {"ok": not problems, "problems": problems}
@@ -277,7 +277,7 @@ def _get_llama():
     path = model_path()
     if not path.exists():
         raise LocalLLMError(
-            "The local model isn't downloaded yet - use Settings > Model > Enable local AI."
+            "The local model isn't downloaded yet - use Settings > Categorising > Enable local AI."
         )
     if _llama is None or _llama_path != str(path):
         from llama_cpp import Llama

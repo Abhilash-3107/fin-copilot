@@ -95,7 +95,9 @@ function appends(change, tail) {
  * pattern or a list of them), its kind (if the entry limits it) is right, and
  * its `from` and `to` (if given) equal the old and the new value. A value that
  * is absent counts as null. `appends`, a regular expression, says the new value
- * is the old string followed by text the expression matches ("/ORDER").
+ * is the old string followed by text the expression matches ("/ORDER"). With
+ * `each`, every one of the entry's paths has to happen, not just one of them:
+ * the same change declared month by month is then missed when one month lacks it.
  *
  * @param {object[]} changes the output of diff()
  * @param {object[]} expected entries of one scope from expected-changes.json
@@ -121,6 +123,8 @@ export function explain(changes, expected, vars = {}) {
     if (match) hits.get(match.entry).push(change)
     else unexplained.push(change)
   }
-  const unused = expected.filter((entry) => hits.get(entry).length === 0 && !entry.optional)
+  const happened = ({ entry, regexps }) =>
+    entry.each ? regexps.every((regexp) => hits.get(entry).some((c) => regexp.test(c.path))) : hits.get(entry).length > 0
+  const unused = compiled.filter((c) => !c.entry.optional && !happened(c)).map((c) => c.entry)
   return { unexplained, hits, unused }
 }

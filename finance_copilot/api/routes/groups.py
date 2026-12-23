@@ -144,7 +144,7 @@ def add(group_id: str, body: MemberAdd, conn: sqlite3.Connection = Depends(get_d
     if other:
         raise HTTPException(
             status_code=409,
-            detail=f"That payment is already in {other['name']}. Remove it there first.",
+            detail=f"That transaction is already in {other['name']}. Remove it there first.",
         )
     add_member(conn, group_id, body.transaction_id, body.role, body.people or None, txn_type=body.txn_type)
     conn.commit()
@@ -158,7 +158,7 @@ def patch_member(
     if not get_group(conn, group_id):
         raise HTTPException(status_code=404, detail="Group not found")
     if body.txn_type is not None:
-        refuse_closed_payments(conn, [transaction_id], action="change this payment's type")
+        refuse_closed_payments(conn, [transaction_id], action="change this transaction's type")
     update_member(conn, group_id, transaction_id, body.people, body.labels, body.txn_type, body.role)
     conn.commit()
     return {"group_id": group_id, "transaction_id": transaction_id, "people": body.people, "labels": body.labels, "txn_type": body.txn_type, "role": body.role}

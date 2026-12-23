@@ -43,14 +43,14 @@ describe('QueuePanel', () => {
     renderPanel()
     const dates = screen.getAllByText(/^\d\d \w{3}$/)
     expect(dates).toHaveLength(3)
-    for (const d of dates) expect(d).toHaveClass('num', 'w-12')
+    for (const d of dates) expect(d).toHaveClass('num', 'w-14')
   })
 
   it('has one line per payment with its payee, date, amount and state in words', () => {
     renderPanel()
     const lines = screen.getAllByRole('button')
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toHaveTextContent('Sorted: Swiggy05 Jan−₹250')
+    expect(lines[0]).toHaveTextContent('Categorised: Swiggy05 Jan−₹250')
     expect(lines[1]).toHaveTextContent('Set aside: Uber')
     expect(lines[2]).toHaveTextContent('Waiting: Chai Wala')
   })

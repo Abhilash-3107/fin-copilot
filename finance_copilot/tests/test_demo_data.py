@@ -1,6 +1,7 @@
 """POST /api/data/demo: seed the bundled demo ledger, never into a real one."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date
 
@@ -33,10 +34,30 @@ class TestLoadDemoData:
         assert r.status_code == 200
         body = r.json()
         assert body["transactions"] > 100
-        assert body["months"] == 4
+        assert body["months"] == 13
         assert body["review_backlog"] > 0
         txns = conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
         assert txns == body["transactions"]
+
+    @pytest.mark.parametrize("day", ["2026-11-15", "2026-12-23", "2027-01-01", "2027-03-31"])
+    def test_a_year_for_money_map_that_leaves_the_queue_to_the_latest_months(self, client_conn, monkeypatch, day):
+        monkeypatch.setenv("FC_TODAY", day)
+        client, conn = client_conn
+        client.post("/api/data/demo")
+        habits = client.get("/api/insights/habits?months=12").json()
+        assert [m["status"] for m in habits["months"]] == ["complete"] * 11 + ["partial"]
+        found = {f["type"]: f for f in habits["findings"]}
+        assert found["rising"]["key"] == "Food & Dining"
+        assert found["recurring_total"]["count"] >= 5
+        assert "unusual_month" in found
+        assert max(u["difference"] for u in habits["unusual"]) > 40000
+        # Nothing older than the latest four months waits to be checked.
+        oldest_latest = conn.execute(
+            "SELECT date(?, 'start of month', '-3 months')", (day,)).fetchone()[0]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
+            "WHERE t.txn_date < ? AND (a.id IS NULL OR a.confidence < 0.85)", (oldest_latest,)).fetchone()[0] == 0
+        assert conn.execute("SELECT MIN(running_balance) FROM transactions").fetchone()[0] > 0
 
     def test_second_call_is_idempotent(self, client_conn):
         client, conn = client_conn
@@ -562,7 +583,7 @@ class TestDemoAccounts:
         alone = canonical_keys({k for t in kotak if (k := normalize_identity(t["desc"]))})
         together = canonical_keys({k for t in led.txns if (k := normalize_identity(t["desc"]))})
         assert all(alone[k] == together[k] for k in alone)
-        assert all(t["id"].startswith("demo_2026") for t in kotak)
+        assert all(re.fullmatch(r"demo_\d{6}_\d{3}", t["id"]) for t in kotak)
 
     def test_removing_the_sample_data_removes_its_account(self, client_conn):
         client, conn = client_conn

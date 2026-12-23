@@ -18,8 +18,8 @@ import IconButton from './IconButton.jsx'
  * that appears with its text. A toast waits while the pointer is on it or focus is in
  * it. While a modal dialog is open the stack is drawn inside the topmost one, because the
  * browser makes everything outside a modal inert: an Undo raised under a dialog is still
- * reachable by mouse and by Tab, and a click on it is not a click on the backdrop. It is a dark pill on a light page and a light one on a dark page (the primary
- * colours), so it reads above anything.
+ * reachable by mouse and by Tab, and a click on it is not a click on the backdrop. It is a dark pill on a light page and a light one on a dark page (ink and
+ * ground swapped), so it reads above anything.
  */
 const ICON = { success: CheckCircle2, error: AlertCircle }
 
@@ -46,7 +46,7 @@ function Toast({ toast, onDismiss, onAction }) {
       onMouseLeave={() => setHover(false)}
       onFocus={() => setFocus(true)}
       onBlur={() => setFocus(false)}
-      className="pointer-events-auto flex max-w-[min(32rem,calc(100vw-2rem))] items-center gap-3 rounded-panel bg-primary py-2 pl-4 pr-2 text-sm text-on-primary shadow-toast animate-fade"
+      className="pointer-events-auto flex max-w-[min(32rem,calc(100vw-2rem))] items-center gap-3 rounded-panel bg-ink py-2 pl-4 pr-2 text-sm text-ground shadow-toast animate-fade"
     >
       {Icon && <Icon size={16} aria-hidden="true" className="shrink-0" />}
       <span className="min-w-0 break-words">{message}</span>
@@ -54,7 +54,7 @@ function Toast({ toast, onDismiss, onAction }) {
         <button
           type="button"
           onClick={() => onAction(toast)}
-          className="shrink-0 rounded-control px-1 font-medium underline underline-offset-4 focus-visible:outline-on-primary"
+          className="shrink-0 rounded-control px-1 font-medium underline underline-offset-4 focus-visible:outline-ground"
         >
           {action.label}
         </button>
@@ -72,7 +72,7 @@ function useStackHost() {
   const [host] = useState(() => {
     const el = document.createElement('div')
     el.dataset.toastStack = ''
-    el.className = 'pointer-events-none fixed inset-x-0 bottom-6 z-toast flex flex-col items-center gap-2 px-4 text-ink'
+    el.className = 'print:hidden pointer-events-none fixed inset-x-0 bottom-6 max-nav:bottom-20 max-nav:[body:has([data-progress-line])_&]:bottom-32 z-toast flex flex-col items-center gap-2 px-4 text-ink'
     return el
   })
   const dialog = useTopDialog()

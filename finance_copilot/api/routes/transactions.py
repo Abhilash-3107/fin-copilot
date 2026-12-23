@@ -30,6 +30,7 @@ from finance_copilot.db.queries.transactions import (
     get_transaction_row,
     list_transaction_facets,
     list_transactions,
+    month_transaction_counts,
     payment_months,
     summarize_transactions,
 )
@@ -74,6 +75,7 @@ def _filters(
     state: Literal["sorted", "unsorted", "guessed"] | None = Query(None, description="unsorted: no category yet; guessed: a guess below the review bar; sorted: the rest"),
     min_amount: float | None = Query(None, description="minimum transaction amount"),
     max_amount: float | None = Query(None, description="maximum transaction amount"),
+    guess: bool = Query(False, description="only the best guesses waiting to be checked"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     """The filter set shared by the list and its summary. The parameters the actions have
@@ -108,6 +110,7 @@ def _filters(
         "person_token": person,
         "min_amount": min_amount,
         "max_amount": max_amount,
+        "guess": guess,
     }
 
 
@@ -157,6 +160,12 @@ def get_payment_months(conn: sqlite3.Connection = Depends(get_db)):
     A statement can cover several months or part of one, so these come from the
     payments themselves."""
     return {"months": payment_months(conn)}
+
+
+@router.get("/month-counts")
+def get_month_counts(conn: sqlite3.Connection = Depends(get_db)):
+    """Transactions per month, for the Statements list: one answer for every month."""
+    return {"counts": month_transaction_counts(conn)}
 
 
 @router.get("/facets")
@@ -262,7 +271,7 @@ def get_transaction(
 ):
     row = get_transaction_row(conn, transaction_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Payment not found")
+        raise HTTPException(status_code=404, detail="Transaction not found")
     result = with_transfer(conn, with_payee(conn, with_account(conn, [row])))[0]
     if result.get("upi_meta"):
         result["upi_meta"] = json.loads(result["upi_meta"])
@@ -301,7 +310,7 @@ def _payment_or_404(conn: sqlite3.Connection, transaction_id: str):
         "SELECT id, counterparty_key FROM transactions WHERE id = ?", (transaction_id,)
     ).fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="Payment not found")
+        raise HTTPException(status_code=404, detail="Transaction not found")
     return row
 
 
@@ -349,7 +358,7 @@ def rename_payee(
     """
     row = _payment_or_404(conn, transaction_id)
     if row["counterparty_key"] is None:
-        raise HTTPException(status_code=409, detail="This payment has no payee to rename.")
+        raise HTTPException(status_code=409, detail="This transaction has no payee to rename.")
     set_payee_name(conn, row["counterparty_key"], body.name)
     conn.commit()
     return get_transaction(transaction_id, conn)

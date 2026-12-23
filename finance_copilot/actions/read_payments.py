@@ -65,7 +65,7 @@ def _totals(conn: sqlite3.Connection, query: dict, wanted: TransactionFilter) ->
 
 @action(
     name="search_payments", effect="read",
-    summary="Find payments: how many match, what they total in and out, and the payments themselves",
+    summary="Find transactions: how many match, what they total in and out, and the transactions themselves",
 )
 class SearchPayments:
     class Input(ActionInput):
@@ -104,13 +104,13 @@ class GroupRow(BaseModel):
 
 @action(
     name="summarise_payments", effect="read",
-    summary="Total the payments that match, grouped by category, payee, month, account or person",
+    summary="Total the transactions that match, grouped by category, payee, month, account or person",
 )
 class SummarisePayments:
     class Input(ActionInput):
         filter: TransactionFilter = Field(default_factory=TransactionFilter)
         group_by: Literal["category", "payee", "month", "account", "person"] = Field(
-            description="By person, a payment that matches two people is counted under both",
+            description="By person, a transaction that matches two people is counted under both",
         )
         limit: Limit = DEFAULT_ROWS
 
@@ -166,10 +166,10 @@ _SORTED_BY = {
 }
 
 
-@action(name="get_payment", effect="read", summary="Everything about one payment, with the line the bank printed")
+@action(name="get_payment", effect="read", summary="Everything about one transaction, with the line the bank printed")
 class GetPayment:
     class Input(ActionInput):
-        id: Text = Field(description="A payment's id, from search_payments")
+        id: Text = Field(description="A transaction's id, from search_payments")
 
     Output = Result[MoneyFacts, PaymentDetail]
 
@@ -177,7 +177,7 @@ class GetPayment:
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
         row = get_transaction_row(conn, inp.id)
         if row is None:
-            raise ActionError("not_found", f"There is no payment with the id {inp.id!r}.")
+            raise ActionError("not_found", f"There is no transaction with the id {inp.id!r}.")
         fields = payment_fields(conn, [row])[0]
         paired = with_transfer(conn, [row])[0]["transfer"]
         added = conn.execute(
@@ -201,7 +201,7 @@ class GetPayment:
             ) if paired else None,
             history=history,
         )
-        return GetPayment.Output(facts=MoneyFacts(), rows=[detail], link=f"#/ledger?txn={row['id']}")
+        return GetPayment.Output(facts=MoneyFacts(), rows=[detail], link=f"#/transactions?txn={row['id']}")
 
 
 class Money(BaseModel):
@@ -223,9 +223,9 @@ class PreviousMonth(Money):
 
 
 class ToSort(BaseModel):
-    unsorted: int = Field(description="Payments with no category yet")
+    unsorted: int = Field(description="Transactions with no category yet")
     unsorted_out: float = Field(description="Money out among them")
-    guessed: int = Field(description="Payments with a guess waiting to be checked")
+    guessed: int = Field(description="Transactions with a guess waiting to be checked")
 
 
 class OtherOut(BaseModel):
@@ -259,8 +259,8 @@ class CategorySpend(BaseModel):
 def _no_payments_in(conn: sqlite3.Connection, month: str | None) -> ActionError:
     months = payment_months(conn)
     if not months:
-        return ActionError("not_found", "The ledger has no payments yet.")
-    return ActionError("not_found", f"There are no payments in {month}. The ledger runs from {months[0]} to {months[-1]}.")
+        return ActionError("not_found", "There are no transactions yet.")
+    return ActionError("not_found", f"There are no transactions in {month}. They run from {months[0]} to {months[-1]}.")
 
 
 def _month_figures(conn: sqlite3.Connection, month: str | None, account: str | None) -> dict:
@@ -288,7 +288,7 @@ def _account(conn: sqlite3.Connection, account: str | None) -> str | None:
 )
 class GetOverview:
     class Input(_Scope):
-        period: Period | None = Field(None, description="Left out: the latest month with payments")
+        period: Period | None = Field(None, description="Left out: the latest month with transactions")
 
     Output = Result[OverviewFacts, CategorySpend]
 
@@ -367,7 +367,7 @@ class RecurringRow(BaseModel):
 )
 class ListRecurring:
     class Input(_Scope):
-        month: Month | None = Field(None, description="As YYYY-MM. Left out: the latest month with payments")
+        month: Month | None = Field(None, description="As YYYY-MM. Left out: the latest month with transactions")
 
     Output = Result[RecurringFacts, RecurringRow]
 

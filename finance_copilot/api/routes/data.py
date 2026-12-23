@@ -67,7 +67,7 @@ _WIPE_ORDER = (
 )
 
 
-BUSY_SORTING = "Finance Copilot is busy sorting. Try again when it finishes."
+BUSY_SORTING = "Finance Copilot is busy categorising. Try again when it finishes."
 
 
 def _refuse_while_job_running(conn: sqlite3.Connection) -> None:
@@ -256,7 +256,7 @@ def load_demo_data(conn: sqlite3.Connection = Depends(get_db)):
     if non_demo:
         raise HTTPException(
             status_code=409,
-            detail="You already have real statements - demo data won't be mixed into them.",
+            detail="You already have real statements - sample data won't be mixed into them.",
         )
     return seed(conn, today())
 

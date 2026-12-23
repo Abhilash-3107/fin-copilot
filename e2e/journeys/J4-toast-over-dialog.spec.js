@@ -3,7 +3,7 @@
 // be clicked or reached with Tab, and a click on it would land on the dialog's backdrop.
 // The toast stack moves into the open dialog, so it stays usable.
 import { test, expect } from '../fixtures.js'
-import { open } from '../lib/ui.js'
+import { fewWaiting, open } from '../lib/ui.js'
 
 const toasts = (page) => page.locator('[data-toast-stack]')
 
@@ -21,26 +21,26 @@ test.describe('J4 toast over a dialog', () => {
     await app.loadDemo()
   })
 
-  // An Undo toast from To sort outlives the screen: the provider is above the router.
-  // Walk to People and open its confirm dialog (a native modal) with the toast on screen.
-  async function undoToastUnderConfirm(page) {
-    await open(page, '/sort')
+  // Set a card aside in Check and open a sheet (a native modal) with the Undo toast on screen.
+  // A dialog that asks a question, and leaving Check, clear the toast; a sheet does not.
+  async function undoToastUnderDialog(page, app) {
+    await fewWaiting(app)
+    await open(page, '/check')
     // The page's keys work once the first card has focus.
     await expect(page.getByRole('group', { name: /^Payment to / })).toBeFocused()
     await page.keyboard.press('s')
     const undo = toasts(page).getByRole('button', { name: 'Undo' })
     await expect(undo).toBeVisible()
-    await open(page, '/people')
-    await page.getByRole('button', { name: /^Delete / }).first().click()
-    const dialog = page.getByRole('dialog', { name: 'Delete person?' })
+    await page.keyboard.press('?')
+    const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
     await expect(dialog).toBeVisible()
     return { undo, dialog }
   }
 
-  test('Undo on a toast under a dialog can be clicked, and the dialog stays open', async ({ page }) => {
+  test('Undo on a toast under a dialog can be clicked, and the dialog stays open', async ({ page, app }) => {
     const undone = []
     page.on('request', (r) => { if (r.method() === 'POST' && /review-queue\/undo$/.test(r.url())) undone.push(r.url()) })
-    const { undo, dialog } = await undoToastUnderConfirm(page)
+    const { undo, dialog } = await undoToastUnderDialog(page, app)
     // The toast moved into the dialog and is what answers a click on it.
     await expect(dialog.locator('[data-toast-stack]')).toHaveCount(1)
     expect((await hitAt(undo)).ownsPoint).toBe(true)
@@ -56,8 +56,8 @@ test.describe('J4 toast over a dialog', () => {
     await expect(page.locator('body > [data-toast-stack]')).toHaveCount(1)
   })
 
-  test('Tab reaches the buttons of a toast under a dialog', async ({ page }) => {
-    const { dialog } = await undoToastUnderConfirm(page)
+  test('Tab reaches the buttons of a toast under a dialog', async ({ page, app }) => {
+    const { dialog } = await undoToastUnderDialog(page, app)
     const seen = new Set()
     for (let i = 0; i < 6; i++) {
       await page.keyboard.press('Tab')
@@ -80,6 +80,7 @@ test.describe('J4 toast over a dialog', () => {
         : route.fallback(),
     )
     await open(page, '/people')
+    await page.getByRole('button', { name: 'Open Toast Test' }).click()
     await page.getByRole('button', { name: 'Delete Toast Test' }).click()
     const dialog = page.getByRole('dialog', { name: 'Delete person?' })
     await dialog.getByRole('button', { name: 'Delete' }).click()

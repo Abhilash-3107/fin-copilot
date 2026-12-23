@@ -250,7 +250,7 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
     if ids and len(duplicates) == len(ids):
         raise BinError(
             "nothing_new",
-            f"Every payment of this statement is already in {account_labels(conn)[account_id]}, "
+            f"Every transaction of this statement is already in {account_labels(conn)[account_id]}, "
             "from a file added since. Delete that statement first to put this one back.",
         )
     if duplicates:

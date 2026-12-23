@@ -8,7 +8,7 @@ uvx finance-copilot
 
 That's it.
 The app installs, starts on localhost, and opens in your browser.
-Drop in a bank statement PDF (or click "Load demo data") and watch every transaction get parsed, balance-checked, and categorized.
+Drop in a bank statement PDF (or click "Try it with sample data") and watch every transaction get parsed, balance-checked, and categorized.
 No account, no cloud, no data leaving your computer.
 
 > Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) (one installer command, no Python needed). Prefer pipx? `pipx run finance-copilot` works too. First run takes a minute while dependencies download.
@@ -16,19 +16,19 @@ No account, no cloud, no data leaving your computer.
 > On Python 3.15 the app runs with built-in embeddings off, because their runtime has no 3.15 build yet. For the full experience run `uvx --python 3.14 finance-copilot`.
 
 Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, a monthly close, expense groups, people tracking, and insights.
-Add AI when you want it: point Settings › Model at [Ollama](https://ollama.com) or paste any OpenAI-compatible API key.
+Add AI when you want it: open Settings › Categorising and choose [Ollama](https://ollama.com), the built-in download or any OpenAI-compatible service.
 
 ## Highlights
 
 - **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
-- **Your own rules** - Settings > Rules: a word or phrase and a category, with a live preview of what it matches before you save
-- **Human-in-the-loop** - Every payment that still needs an answer lands in one fast review queue (To sort): guesses the AI was unsure about, payments it left Uncategorized, and payments that were never sorted at all, such as when AI is off
+- **Your own rules** - Settings > Payees and rules: a word or phrase and a category, with a live preview of what it matches before you save
+- **Human-in-the-loop** - Every transaction that still needs an answer lands in one fast review queue (Check): guesses the AI was unsure about, transactions it could not categorise, and transactions never categorised at all, such as when AI is off
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **A month you can close** - This month shows what came in, went out and was kept, and a checklist of what is left (statements covering the month, balances that check, every payment sorted). When it is ready you close it: the month is kept as a summary you can print, and its payments are locked until you reopen it
-- **Money Map** - every category, the top payees, the spending pace against the month before, and Kept in each month, one page of detail behind This month
+- **This month** - What came in, what was spent, saved and left, and the one thing worth doing next. Once a month is over, has its statements and every transaction has a category, you can close it: the month is kept as a summary you can print, and its transactions are locked until you reopen it
+- **Money Map** - spending month by month over a year: what keeps rising, which month was unlike the others, what repeats every month (by card, direct debit, standing order, bank transfer or UPI), and the detail inside any month or category
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
 ## How the Pipeline Works
@@ -56,7 +56,7 @@ Transaction
 [Stage 4: Plain LLM]      - Cold LLM call without examples
     |  confidence: dynamic    llm_conf × calibrated dampening (base 0.85, adapts with feedback)
     v
- Annotation saved → below threshold (0.85), or Uncategorized? → To sort
+ Annotation saved → below threshold (0.85), or Uncategorized? → Check
 ```
 
 Confidence dampening for Stages 3 and 4 uses Bayesian calibration, starting from static base values but dynamically adjusting per `(source, category)` as human feedback (confirmations, corrections) accumulates.
@@ -69,7 +69,7 @@ See [`docs/annotation-pipeline.md`](https://github.com/Abhilash-3107/fin-copilot
 |-------|-----------|
 | Backend | FastAPI (async Python), Pydantic v2 |
 | Frontend | React 18, React Router, Vite |
-| Styling | Tailwind CSS, Lucide React icons, Geist typeface (self-hosted) |
+| Styling | Tailwind CSS, Lucide React icons, Instrument Sans typeface (self-hosted) |
 | Database | SQLite + sqlite-vec (vectors in the same DB file) |
 | LLM | Ollama (qwen3.5:4b), any OpenAI-compatible API, or a built-in local model via llama.cpp (`finance-copilot[local-llm]`) |
 | Embeddings | Ollama (nomic-embed-text) or built-in fastembed (BAAI/bge-small-en-v1.5) |
@@ -157,7 +157,7 @@ finance_copilot/
 
 ui/
 ├── src/
-│   ├── pages/           # Month (This month), MoneyMap, MonthSummary, ReviewQueue (To sort), Transactions (Ledger), Upload (Statements), People, Groups, Settings
+│   ├── pages/           # Month (This month), MoneyMap, MonthSummary, ReviewQueue (Check), Transactions, Upload (Statements), People, Groups, Settings
 │   ├── components/      # AnnotationPanel, CategoryPicker, TransactionTable, TagInput, ...
 │   ├── contexts/        # StatementContext, ToastContext
 │   └── lib/api.js       # HTTP client wrapper
@@ -173,7 +173,7 @@ Everything lives in one SQLite file, `finance.db`, in the app's data folder:
 `~/Library/Application Support/FinanceCopilot` on macOS, `%LOCALAPPDATA%\FinanceCopilot` on Windows, and `~/.local/share/FinanceCopilot` on Linux.
 Pass `--data-dir` to keep it somewhere else.
 
-Settings › Data downloads a backup of the whole ledger.
+Settings › Your data downloads a backup of everything.
 The file leaves out your AI provider's API key, so it is safe to share or attach to a bug report.
 Restore from the same tab: the app checks the file, saves your current data as a restore point, then swaps the backup in.
 
@@ -186,23 +186,23 @@ A deleted statement also stays in the ledger file for 30 days so that it can be 
 To restore by hand instead, quit the app, replace `finance.db` in the data folder with the backup file, and start it again.
 Delete any `finance.db-wal` and `finance.db-shm` files next to it first, or SQLite may replay them over the restored file.
 
-## Demo Data
+## Sample data
 
-Click "Load demo data" on an empty This month page to explore with four months of fictional transactions, people, and an expense group.
-To build a separate demo database instead (it never touches your real ledger):
+Click "Try it with sample data" on the empty first screen to explore with thirteen months of fictional transactions, people, and an expense group.
+To build a separate database of sample data instead (it never touches your real ledger):
 
 ```bash
 uv run python scripts/seed_demo_data.py          # writes data/demo.db
-uv run python scripts/seed_demo_data.py --wipe    # remove demo rows
+uv run python scripts/seed_demo_data.py --wipe    # remove the sample rows
 ```
 
-The demo data includes:
+The sample data includes:
 - Pre-annotated transactions from all pipeline stages (rule, rag_direct, rag_prompted, llm, manual)
-- Low-confidence annotations that appear in To sort
-- Payments not sorted yet, ready for Sort again (until they are sorted they wait in To sort too)
+- Low-confidence annotations that appear in Check
+- Transactions with no category yet, ready for Categorise again (until then they wait in Check too)
 - Synthetic people for known-person matching, and a settled Goa trip group
 
-After seeding, use Sort again on the remaining payments to see the whole sorting process in action.
+After seeding, use Categorise again on the remaining transactions to see the whole process in action.
 
 ## Bank Statement Parsing
 

@@ -40,14 +40,15 @@ export function sectionOf(page, heading) {
 
 /**
  * What proves a route has rendered, and not the page that was showing before.
- * A route with a heading names it. The Ledger waits for its search box. To sort
+ * A route with a heading names it. The Transactions page waits for its search box. Check
  * has neither, so open() waits for the request only that page makes, its queue.
  */
-const MONTH_HEADING = /^(This month|(January|February|March|April|May|June|July|August|September|October|November|December) \d{4})/
+const MONTH_HEADING = /^(This month|January|February|March|April|May|June|July|August|September|October|November|December)$/
 const ARRIVED = {
   // The month page names its month once the figures are in; before that, and on an empty ledger, "This month".
   '/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
   '/month/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
+  '/add': (page) => page.getByRole('list', { name: 'Steps' }),
   '/money-map': (page) => page.getByRole('heading', { level: 1, name: 'Money Map', exact: true }),
   '/month/summary': (page) => page.getByRole('heading', { level: 1, name: /summary$/ }),
   '/people': (page) => page.getByRole('heading', { name: 'People', exact: true }),
@@ -55,9 +56,9 @@ const ARRIVED = {
   '/people/groups': (page) => page.getByRole('navigation', { name: 'People views' }).getByRole('link', { name: 'Groups', exact: true }).and(page.locator('[aria-current="page"]')),
   '/statements': (page) => page.getByRole('heading', { name: 'Statements', exact: true, level: 1 }),
   '/settings': (page) => page.getByRole('heading', { name: 'Settings', exact: true }),
-  '/ledger': (page) => page.getByRole('searchbox'),
-  // To sort has no fixed text: its empty and finished states are what some journeys judge.
-  '/sort': null,
+  '/transactions': (page) => page.getByRole('searchbox'),
+  // Check has no fixed text: its empty and finished states are what some journeys judge.
+  '/check': null,
 }
 
 /** Go to a route and wait until that page, not the one before it, is on screen. */
@@ -70,7 +71,7 @@ export async function open(page, route) {
   // Hash navigation inside the page does not reload it, so a route that is
   // already showing would keep its old data. Reload for a fresh read.
   const same = new URL(page.url(), 'http://x').hash === `#${route}`
-  const queue = key === '/sort' ? page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue')) : null
+  const queue = key === '/check' ? page.waitForResponse((r) => r.url().includes('/api/annotations/review-queue')) : null
   if (same) await page.reload()
   else await page.goto(`/#${route}`)
   await queue
@@ -79,11 +80,11 @@ export async function open(page, route) {
 }
 
 /**
- * Sum what a Transactions list shows: debits count as money out, credits
- * reduce it, so the total is the net spend the figure a user clicked claims.
+ * Sum what a Transactions list shows: money out is the bare figure, money in carries
+ * a plus and takes from it, so the total is the net spend the figure a user clicked claims.
  */
 export async function visibleSpend(page) {
-  const amounts = await page.getByRole('row').locator('td').filter({ hasText: /^[−+]₹/ }).allInnerTexts()
+  const amounts = await page.getByRole('row').locator('td[data-label="Amount"]').allInnerTexts()
   let out = 0
   for (const text of amounts) {
     const value = Math.abs(firstRupees(text))
@@ -93,12 +94,12 @@ export async function visibleSpend(page) {
 }
 
 /**
- * Wait until a Transactions list has finished loading its rows. The Ledger's own
+ * Wait until a Transactions list has finished loading its rows. The Transactions page's own
  * button comes first, so a row of another page, or of this one still loading,
  * cannot satisfy the wait.
  */
 export async function waitForRows(page) {
-  await ARRIVED['/ledger'](page).waitFor()
+  await ARRIVED['/transactions'](page).waitFor()
   await expect(page.getByRole('row').nth(1)).toBeVisible()
 }
 
@@ -116,7 +117,7 @@ export const PERIOD_WORDS = new RegExp(
 
 /** Settings views, by the name the list shows: the path of each. */
 export const SETTINGS_VIEW = {
-  Model: 'model', Sorting: 'sorting', Categories: 'categories', Rules: 'rules', Data: 'data', Developer: 'developer',
+  Categorising: 'categorising', Categories: 'categories', 'Payees and rules': 'rules', 'Your data': 'data',
 }
 
 /** Open Settings on one of its views, by following its link in the Settings list (a name matches whole). */
@@ -205,48 +206,102 @@ export async function accessibleMoneyLeaks(page) {
 }
 
 /**
- * To sort: press Skip until the card for a payment whose accessible name matches `pattern`
- * is showing, and return it. The other cards are not the journey's business.
+ * Check: bring up the card for a payment whose accessible name ("Payment to X") matches
+ * `pattern`, and return it. With many waiting Check lists them by payee, so its row is opened;
+ * one at a time, "s" (Later) goes past the other cards, which are not the journey's business.
  */
 export async function skipToPayment(page, pattern) {
   const wanted = page.getByRole('group', { name: pattern })
-  const anyCard = page.getByRole('group', { name: /^Payment (to|from) / })
-  await expect(anyCard).toBeVisible()
-  for (let i = 0; i < 12; i++) {
-    const label = await anyCard.getAttribute('aria-label')
-    if (pattern.test(label)) break
-    await page.keyboard.press('s')
-    await expect(anyCard).not.toHaveAttribute('aria-label', label)
+  const anyCard = page.getByRole('group', { name: /^(Payment to|Money from) / })
+  const list = page.getByRole('region', { name: 'Waiting, by payee' })
+  await expect(anyCard.or(list)).toBeVisible()
+  if (await list.isVisible()) {
+    const more = list.getByRole('button', { name: /^Show \d+ more$/ })
+    if (await more.isVisible()) await more.click()
+    const rows = list.getByRole('listitem')
+    const names = await rows.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
+    const at = names.findIndex((name) => pattern.test(`Payment to ${name}`))
+    expect(at, `a row for ${pattern} among ${names.join(', ')}`).toBeGreaterThanOrEqual(0)
+    await rows.nth(at).getByRole('button', { name: /^(Change|Choose)$/ }).click()
+  } else {
+    for (let i = 0; i < 12; i++) {
+      const label = await anyCard.getAttribute('aria-label')
+      if (pattern.test(label)) break
+      await page.keyboard.press('s')
+      await expect(anyCard).not.toHaveAttribute('aria-label', label)
+    }
   }
   await expect(wanted).toBeVisible()
   return wanted
 }
 
-/**
- * Follow a link in the main navigation. From 1024px it is a rail that is always there;
- * below that it is a drawer, so it is opened first (and closes itself on the route change).
- */
-export async function goTo(page, name) {
-  const nav = page.getByRole('navigation', { name: 'Main' })
-  if (!(await nav.isVisible())) {
-    await page.getByRole('button', { name: 'Open menu' }).click()
-    await expect(nav).toBeVisible()
-  }
-  await nav.getByRole('link', { name, exact: true }).click()
+/** Choose statement files on the adding screen; they are sent at once. */
+export async function chooseStatements(page, files) {
+  await open(page, '/add')
+  await page.locator('input[type=file]').setInputFiles(files)
+}
+
+/** Wait until the adding screen has moved on to the month of the statements. */
+export async function landedOnMonth(page) {
+  await expect(page).toHaveURL(/#\/month\/\d{4}-\d{2}$/)
 }
 
 /**
- * Run `fn` with the Transactions filters in reach, and give it where to look for them. From
- * 1280px they sit in the bar above the list, so `fn` gets the page. Below that they sit in the
- * Filters sheet (the search, account and period stay on the bar from 1024px, and the sheet holds
- * every filter too), so the sheet is opened for `fn` and closed again after it: the page behind an
- * open sheet is inert, and a journey goes on to read the list.
+ * Answer most of the waiting queue through the API, so that Check asks one card at a time:
+ * the first four stay, and any `keep` picks. Returns what still waits.
+ */
+export async function fewWaiting(app, keep = () => false, first = 4) {
+  let queue = await app.api.get('/annotations/review-queue')
+  const kept = new Set(queue.filter((item, at) => at < first || keep(item)).map((item) => item.transaction_id))
+  for (let next = queue.find((item) => !kept.has(item.transaction_id)); next; next = queue.find((item) => !kept.has(item.transaction_id))) {
+    await app.api.post('/annotations/bulk-label', { transaction_ids: [next.transaction_id], label: { category: 'Shopping' } })
+    queue = await app.api.get('/annotations/review-queue')
+  }
+  return queue
+}
+
+/** Open the More sheet of a narrow window, and return it. */
+export async function openMore(page) {
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: 'More' })
+  await expect(sheet).toBeVisible()
+  return sheet
+}
+
+/**
+ * Follow a link to a screen. From 800px the menu at the side lists them all; below that the
+ * bar along the bottom has three of them, and the rest are in its More sheet.
+ */
+export async function goTo(page, name) {
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  const link = nav.getByRole('link', { name, exact: true })
+  await expect(nav).toBeVisible()
+  if (await link.isVisible()) return link.click()
+  await (await openMore(page)).getByRole('link', { name, exact: true }).click()
+}
+
+/**
+ * Press Search or Hide amounts where a person finds it: the foot of the menu, or the More sheet
+ * of a narrow window. Search takes the sheet's place; after Hide amounts the sheet is closed
+ * again. The screen behind stays as it was.
+ */
+export async function pressShellButton(page, name) {
+  const button = page.getByRole('button', { name, exact: true })
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
+  if (await button.isVisible()) return button.click()
+  const sheet = await openMore(page)
+  await sheet.getByRole('button', { name, exact: true }).click()
+  if (name !== 'Search') await sheet.getByRole('button', { name: 'Close' }).click()
+  await expect(sheet).toBeHidden()
+}
+
+/**
+ * Run `fn` with the Transactions filters in reach, and give it where to look for them: the sheet
+ * the Filter button opens, closed again afterwards, because the page behind an open sheet is inert.
  */
 export async function withFilters(page, fn) {
-  const trigger = page.getByRole('button', { name: /^Filters/ })
-  if (!(await trigger.isVisible())) return fn(page)
-  await trigger.click()
-  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  await page.getByRole('button', { name: /^Filter(,|$)/ }).click()
+  const sheet = page.getByRole('dialog', { name: 'Filter' })
   await expect(sheet).toBeVisible()
   try {
     return await fn(sheet)

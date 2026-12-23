@@ -24,7 +24,7 @@ from finance_copilot.models.transaction import Transaction
 from finance_copilot.parsers.base import StatementParser
 from finance_copilot.pipeline.ingest import ingest_pdf
 
-CLOSED_PAYMENT = "That payment is in a closed month. Reopen the month to change it."
+CLOSED_PAYMENT = "That transaction is in a closed month. Reopen the month to change it."
 
 
 @pytest.fixture(autouse=True)

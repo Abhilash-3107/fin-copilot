@@ -14,7 +14,7 @@ import ulid
 from fastapi.testclient import TestClient
 
 from finance_copilot.db.connection import init_db
-from finance_copilot.db.queries.insights import _spend_offsets, summarize_insights
+from finance_copilot.db.queries.insights import spend_offsets, summarize_insights
 from finance_copilot.models.transaction import Transaction
 from finance_copilot.parsers.base import StatementParser
 from finance_copilot.pipeline.ingest import ingest_pdf
@@ -503,7 +503,7 @@ class TestTheMoneyMath:
 
     def test_a_transfer_link_nets_nothing_as_a_refund_would(self):
         conn = self._ledger(True)
-        assert _spend_offsets(conn) == ({}, set())
+        assert spend_offsets(conn) == ({}, set())
 
     def test_a_refund_link_still_nets_while_a_transfer_link_beside_it_does_not(self):
         conn = _make_conn()
@@ -516,11 +516,11 @@ class TestTheMoneyMath:
         low, high = sorted((bought, refund))
         conn.execute("INSERT INTO transaction_links (id, txn_a, txn_b, link_type) VALUES ('r', ?, ?, 'refund')", (low, high))
         conn.commit()
-        offsets, used = _spend_offsets(conn)
+        offsets, used = spend_offsets(conn)
         assert sum(offsets.values()) == 800.0
         conn.execute("UPDATE transaction_links SET link_type = 'transfer'")
         conn.commit()
-        assert _spend_offsets(conn) == ({}, set())
+        assert spend_offsets(conn) == ({}, set())
 
 
 FIXTURES = Path(__file__).parent / "fixtures"

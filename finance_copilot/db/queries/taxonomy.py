@@ -148,7 +148,7 @@ def map_orphan_subcategory(conn: sqlite3.Connection, category_id: str, name: str
             "JOIN transactions t ON t.id = a.transaction_id "
             "WHERE a.category_id = ? AND a.subcategory = ? AND a.subcategory_id IS NULL", (category_id, name),
         )],
-        action="move these payments",
+        action="move these transactions",
     )
     return conn.execute(
         "UPDATE annotations SET subcategory = ?, subcategory_id = ? "

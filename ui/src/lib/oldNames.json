@@ -4,21 +4,43 @@
     "home",
     "overview"
   ],
-  "/sort": [
+  "/add": [
+    "upload",
+    "import"
+  ],
+  "/settings/categorising": [
+    "model",
+    "AI",
+    "sorting",
+    "when to ask you",
+    "developer"
+  ],
+  "/settings/rules": [
+    "remembered payees",
+    "policies"
+  ],
+  "/settings/data": [
+    "backup",
+    "restore",
+    "export",
+    "delete"
+  ],
+  "/check": [
+    "to sort",
+    "sort",
     "teach me",
     "teach",
     "review",
+    "categorise",
     "categorize",
     "queue"
   ],
-  "/ledger": [
-    "transactions",
+  "/transactions": [
+    "ledger",
     "payments"
   ],
   "/statements": [
-    "add statement",
-    "upload",
-    "import"
+    "files"
   ],
   "/money-map": [
     "insights",

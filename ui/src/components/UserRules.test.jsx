@@ -32,7 +32,7 @@ function renderRules() {
 }
 
 async function fillDraft() {
-  fireEvent.change(screen.getByLabelText(/When the payment mentions/), { target: { value: 'zepto' } })
+  fireEvent.change(screen.getByLabelText(/When the transaction mentions/), { target: { value: 'zepto' } })
   // CategoryPicker loads the taxonomy asynchronously; pick once it's there.
   await screen.findByRole('option', { name: 'Food & Dining' })
   fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'Food & Dining' } })
@@ -53,8 +53,8 @@ describe('UserRules', () => {
   it('previews what a rule would change before saving', async () => {
     renderRules()
     await fillDraft()
-    await waitFor(() => expect(screen.getByText(/Matches 3 payments/)).toBeInTheDocument())
-    expect(screen.getByText(/1 you sorted yourself \(kept\)/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText(/Matches 3 transactions/)).toBeInTheDocument())
+    expect(screen.getByText(/1 you categorised yourself \(kept\)/)).toBeInTheDocument()
     expect(screen.getByText('UPI/ZEPTO/1')).toBeInTheDocument()
     expect(mockApi.post).not.toHaveBeenCalledWith('/rules', expect.anything())
   })
@@ -62,7 +62,7 @@ describe('UserRules', () => {
   it('adds the rule, and applies it to existing matches only when asked', async () => {
     renderRules()
     await fillDraft()
-    await waitFor(() => expect(screen.getByText(/Also sort the 2 existing matches now/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/Also categorise the 2 existing matches now/)).toBeInTheDocument())
     fireEvent.click(screen.getByText('Add rule'))
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/rules', expect.objectContaining({ pattern: 'zepto' })))
     expect(mockApi.post).not.toHaveBeenCalledWith('/rules/r1/apply')
@@ -99,7 +99,7 @@ describe('UserRules', () => {
     expect(toggle).not.toBeChecked()
     expect(screen.getByText('Paused')).toBeInTheDocument()
     // The apply button names the rule too, since the list has one per row.
-    expect(screen.getByRole('button', { name: 'Apply rule "zepto" to existing payments' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Apply rule "zepto" to existing transactions' })).toBeDisabled()
   })
 
   it('keeps focus on the switch while a pause is in flight, and ignores a second press', async () => {
@@ -130,7 +130,7 @@ describe('UserRules', () => {
     mockApi.post.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ relabeled: 1, labeled: 0 }) }))
     const user = userEvent.setup()
     renderRules()
-    const apply = await screen.findByRole('button', { name: 'Apply rule "zepto" to existing payments' })
+    const apply = await screen.findByRole('button', { name: 'Apply rule "zepto" to existing transactions' })
     apply.focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1))
@@ -158,6 +158,14 @@ describe('UserRules', () => {
     screen.getByRole('button', { name: 'Remove rule "swiggy"' }).focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.queryByRole('switch', { name: 'Use rule "swiggy"' })).not.toBeInTheDocument())
-    expect(screen.getByLabelText(/When the payment mentions/)).toHaveFocus()
+    expect(screen.getByLabelText(/When the transaction mentions/)).toHaveFocus()
+  })
+})
+
+describe('UserRules examples', () => {
+  it('names no shop of one country', async () => {
+    mockApi.get.mockResolvedValue([])
+    renderRules()
+    expect(await screen.findByLabelText(/When the transaction mentions/)).toHaveAttribute('placeholder', 'e.g. gym, landlord, pharmacy')
   })
 })

@@ -98,7 +98,7 @@ describe('user-facing vocabulary', () => {
       const z = \`Upload failed: \${e}\`
     `))
     expect(bad.length).toBeGreaterThanOrEqual(4)
-    expect(problems(userStrings(`const ok = { source: 'annotate', url: '/annotations/jobs', name: 'Ledger' }`))).toEqual([])
+    expect(problems(userStrings(`const ok = { source: 'annotate', url: '/annotations/jobs', name: 'Payments' }`))).toEqual([])
   })
 
   it('reads the single lowercase words in a label map', () => {
@@ -113,6 +113,12 @@ describe('user-facing vocabulary', () => {
   it('flags the names the screens had before they were renamed', () => {
     const bad = problems(userStrings(`const a = <h1>Teach Me</h1>; const b = 'Add Statement'; const c = <p>Dashboard</p>; const d = 'Settings > AI & Model'`))
     expect(bad).toHaveLength(4)
+  })
+
+  it('allows transaction and categorise, and flags the old screen names', () => {
+    expect(problems(userStrings(`const a = <p>Categorise this transaction</p>; const b = '16 transactions, all categorised'`))).toEqual([])
+    const bad = problems(userStrings(`const a = <h1>Ledger</h1>; const b = 'Waiting in To sort.'; const c = 'Categorize these'`))
+    expect(bad).toHaveLength(3)
   })
 
   it('flags first person ("I\'ll", "my") in text', () => {

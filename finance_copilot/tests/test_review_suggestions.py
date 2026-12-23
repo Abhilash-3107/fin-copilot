@@ -86,10 +86,10 @@ class TestMachineGuess:
     @pytest.mark.parametrize(
         ("source", "reason"),
         [
-            ("llm", "Best match for this kind of payment"),
-            ("model", "Best match for this kind of payment"),
-            ("rag_prompted", "Best match for this kind of payment"),
-            ("rag_direct", "Similar to past payments"),
+            ("llm", "Best match for this kind of transaction"),
+            ("model", "Best match for this kind of transaction"),
+            ("rag_prompted", "Best match for this kind of transaction"),
+            ("rag_direct", "Similar to past transactions"),
             ("learned_rule", "Remembered payee"),
             ("policy", "Your rule for small payments"),
         ],
@@ -123,7 +123,7 @@ class TestMachineGuess:
     def test_a_missing_confidence_is_not_weak(self):
         from finance_copilot.pipeline.suggestions import _guess_reason
 
-        assert _guess_reason({"source": "llm", "confidence": None, "subcategory": None}) == "Best match for this kind of payment"
+        assert _guess_reason({"source": "llm", "confidence": None, "subcategory": None}) == "Best match for this kind of transaction"
 
     def test_a_guess_of_uncategorized_is_not_offered(self, client, conn):
         _pay(conn, "q", "CHAI WALA", "Uncategorized", source="llm", confidence=0.9)
@@ -174,7 +174,7 @@ class TestSimilarPayments:
         a, b = self._embeddings([{"transaction_id": "near", "distance": 0.1}])
         with a, b:
             got = _suggestions(client)
-        assert got == [{"category": "Shopping", "subcategory": "Groceries", "reason": "Similar to CHAI POINT, which you sorted this way"}]
+        assert got == [{"category": "Shopping", "subcategory": "Groceries", "reason": "Similar to CHAI POINT, which you categorised this way"}]
 
     def test_machine_labelled_and_uncategorized_neighbours_are_ignored(self, client, conn):
         _pay(conn, "guess", "CHAI POINT", "Shopping", source="llm", confidence=0.9, day=2)
@@ -308,18 +308,18 @@ class TestWhy:
     def test_neighbours_make_a_sentence_when_the_model_gave_none(self, client, conn):
         why = self._why(client, conn, {"stage": "rag_direct", "final_confidence": 0.9, "neighbours": _donors(4, "Food & Dining")},
                         source="rag_direct", label="Food & Dining", sub="Delivery")
-        assert why == "4 similar payments you sorted went under Food & Dining."
+        assert why == "4 similar transactions you categorised went under Food & Dining."
 
     def test_one_neighbour_reads_in_the_singular(self, client, conn):
         why = self._why(client, conn, {"stage": "rag_direct", "final_confidence": 0.9, "neighbours": _donors(1, "Shopping")},
                         source="rag_direct")
-        assert why == "1 similar payment you sorted went under Shopping."
+        assert why == "1 similar transaction you categorised went under Shopping."
 
     def test_the_counterparty_prior_makes_a_sentence(self, client, conn):
         trace = {"stage": "rag_prompted", "final_confidence": 0.7, "counterparty_prior_category": "Shopping",
                  "counterparty_prior_n": 5, "counterparty_prior_probability": 0.8}
         why = self._why(client, conn, trace, source="rag_prompted")
-        assert why == "Your 5 earlier payments to CHAI WALA were mostly Shopping."
+        assert why == "Your 5 earlier transactions to CHAI WALA were mostly Shopping."
 
     def test_a_prior_for_another_category_says_nothing(self, client, conn):
         trace = {"stage": "llm", "final_confidence": 0.7, "counterparty_prior_category": "Health", "counterparty_prior_n": 5}
@@ -328,7 +328,7 @@ class TestWhy:
     @pytest.mark.parametrize(
         ("stage", "source", "text"),
         [
-            ("learned_rule", "learned_rule", "You have sorted this payee this way before."),
+            ("learned_rule", "learned_rule", "You have categorised this payee this way before."),
             ("rule", "rule", "Matches one of the built-in payee patterns."),
             ("user_rule", "user_rule", "Matches a rule you wrote."),
         ],
@@ -348,7 +348,7 @@ class TestWhy:
 
     def test_a_blank_reasoning_falls_through_to_the_next_source(self, client, conn):
         trace = {"stage": "rag_direct", "final_confidence": 0.9, "llm_reasoning": "   ", "neighbours": _donors(3, "Shopping")}
-        assert self._why(client, conn, trace, source="rag_direct").startswith("3 similar payments")
+        assert self._why(client, conn, trace, source="rag_direct").startswith("3 similar transactions")
 
     def test_the_why_never_names_a_stage_or_a_percentage(self, client, conn):
         trace = {"stage": "rag_prompted", "final_confidence": 0.62, "neighbours": _donors(3, "Shopping"), "best_similarity": 0.93}
@@ -425,7 +425,7 @@ class TestWhyFiltersTheModelsWords:
         from finance_copilot.pipeline.suggestions import why_from_trace
 
         trace = self._llm("Paid 450 to Swiggy.", neighbours=_donors(2, "Food & Dining"))
-        assert why_from_trace(trace, self.ITEM) == "2 similar payments you sorted went under Food & Dining."
+        assert why_from_trace(trace, self.ITEM) == "2 similar transactions you categorised went under Food & Dining."
 
     def test_model_words_are_skipped_when_a_gate_rewrote_the_label(self):
         from finance_copilot.pipeline.suggestions import why_from_trace
@@ -454,7 +454,7 @@ class TestWhyFiltersTheModelsWords:
              "below_floor": True},
         ]
         trace = {"stage": "rag_direct", "final_confidence": 0.4, "neighbours": neighbours}
-        assert why_from_trace(trace, self.ITEM) == "1 similar payment you sorted went under Food & Dining."
+        assert why_from_trace(trace, self.ITEM) == "1 similar transaction you categorised went under Food & Dining."
 
     def test_without_a_counted_neighbour_the_next_sentence_kind_is_used(self):
         from finance_copilot.pipeline.suggestions import why_from_trace
@@ -462,7 +462,7 @@ class TestWhyFiltersTheModelsWords:
         trace = {"stage": "rag_direct", "final_confidence": 0.4, "evidence_count": 4,
                  "neighbours": _donors(3, "Shopping") + _donors(1, "Food & Dining", source="llm"),
                  "counterparty_prior_category": "Food & Dining", "counterparty_prior_n": 3}
-        assert why_from_trace(trace, self.ITEM) == "Your 3 earlier payments to SWIGGY were mostly Food & Dining."
+        assert why_from_trace(trace, self.ITEM) == "Your 3 earlier transactions to SWIGGY were mostly Food & Dining."
 
     def test_a_subcategory_is_named_only_when_every_donor_carries_it(self):
         from finance_copilot.pipeline.suggestions import why_from_trace
@@ -470,7 +470,7 @@ class TestWhyFiltersTheModelsWords:
         item = self.ITEM
         yes = {"stage": "rag_direct", "final_confidence": .9,
                "neighbours": _donors(2, "Food & Dining", subcategory="Food Delivery")}
-        assert why_from_trace(yes, item) == "2 similar payments you sorted went under Food & Dining > Food Delivery."
+        assert why_from_trace(yes, item) == "2 similar transactions you categorised went under Food & Dining > Food Delivery."
 
 
 class TestWhyDoesNotRepeatTheReason:

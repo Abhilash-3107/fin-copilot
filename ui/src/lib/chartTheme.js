@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 // Chart.js draws on a canvas, which cannot read CSS variables. This file reads the
 // token layer (src/index.css) off the root element and builds Chart.js options and
 // dataset styles from it, so a chart carries no palette of its own and follows the
-// theme. House rules: one hue, straight lines, 3 to 5 gridlines, no legend for one
+// theme. House rules: one accent, straight lines, 3 to 5 gridlines, no legend for one
 // series, no animation for a person who asked for less motion.
 
 const SCHEME_QUERY = '(prefers-color-scheme: light)'
@@ -90,7 +90,7 @@ export function lineOptions({ tokens, reducedMotion = false, series = 1, overrid
   return merge(options, overrides)
 }
 
-/** Style for the nth line: the one hue first, the neutral second, `muted` for a dimmed series. */
+/** Style for the nth line: the accent first, the neutral second, `muted` for a dimmed series. */
 export function lineDataset(tokens, index = 0, { muted = false } = {}) {
   const colour = muted ? tokens.chartMuted : [tokens.chart1, tokens.chart2][index] ?? tokens.chart2
   return {
@@ -111,7 +111,7 @@ function readTheme() {
 /**
  * The tokens and the motion preference, read again when the system theme or the
  * motion setting changes, so a chart re-colours without a reload, and once more when
- * the web fonts have loaded (the font stack is read at first render, and Geist may
+ * the web fonts have loaded (the font stack is read at first render, and the font may
  * still be on its way then). Chart.js draws on a canvas, so it needs the new read.
  */
 export function useChartTheme() {

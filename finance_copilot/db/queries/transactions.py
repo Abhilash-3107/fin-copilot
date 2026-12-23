@@ -15,7 +15,7 @@ from finance_copilot.db.queries.common import (
     waiting_on_pair_sql,
 )
 from finance_copilot.db.queries.embeddings import delete_embeddings
-from finance_copilot.db.queries.payee import payee_labels
+from finance_copilot.db.queries.payee import payee_groups, payee_labels
 from finance_copilot.db.queries.transfers import (
     move_pair_to_survivor,
     release_transfers,
@@ -266,6 +266,13 @@ def payment_months(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
+def month_transaction_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many transactions each month holds, oldest first."""
+    return dict(
+        conn.execute("SELECT strftime('%Y-%m', txn_date), COUNT(*) FROM transactions GROUP BY 1 ORDER BY 1")
+    )
+
+
 def insert_transaction(conn: sqlite3.Connection, txn: Transaction) -> None:
     """Insert a transaction row. txn.statement_id must be set before calling."""
     if txn.statement_id is None:
@@ -311,6 +318,15 @@ def _parse_amount_query(q: str) -> float | None:
         return None
 
 
+def _guess_sql(conn: sqlite3.Connection) -> tuple[str, tuple]:
+    """annotations.guess_condition at the current review bar."""
+    # Imported here: annotations reaches this module through months.
+    from finance_copilot.db.queries.annotations import guess_condition
+    from finance_copilot.db.queries.app_settings import get_confidence_threshold
+
+    return guess_condition(get_confidence_threshold(conn))
+
+
 # What a payment's state can be, in the words a filter uses. Every payment is in exactly
 # one: `unsorted` has no category, or only one held back (common.unsorted_sql), `guessed`
 # has a guess below the review bar, `sorted` is the rest. The last two are what To sort
@@ -333,12 +349,13 @@ def _state_condition(conn: sqlite3.Connection, state: str) -> tuple[str, tuple]:
 
     if state == "unsorted":
         return unsorted_sql("a"), ()
-    queued, params = _queue_condition(get_confidence_threshold(conn))
     if state == "guessed":
-        return f"({queued} AND NOT {unsorted_sql('a')})", params
+        return _guess_sql(conn)
     if state == "sorted":
-        return f"NOT {queued}", params
-    raise ValueError(f"unknown payment state {state!r}")
+        # A closed month is out of the queue, so what has no category is left out by name.
+        queued, params = _queue_condition(get_confidence_threshold(conn))
+        return f"(NOT {queued} AND NOT {unsorted_sql('a')})", params
+    raise ValueError(f"unknown state {state!r}")
 
 
 def _payee_condition(conn: sqlite3.Connection, text: str) -> tuple[str, list]:
@@ -382,6 +399,7 @@ def _filter_conditions(
     max_amount: float | None = None,
     account_id: str | None = None,
     account_ids: list[str] | None = None,
+    guess: bool = False,
 ) -> tuple[list[str], list]:
     """The one WHERE clause for payments, over transactions `t` LEFT JOINed to annotations
     `a`: the list, its summary, the grouped totals and the actions all build it here, so a
@@ -393,7 +411,8 @@ def _filter_conditions(
                     matches the amount
     payee           a substring of the payee's name (_payee_condition)
     text            a substring of the note (the user's or the UPI note) or the printed line
-    payee_keys      the grouping keys insights rows carry (counterparty key, else merchant)
+    payee_keys      the grouping keys insights rows carry (payee.payee_groups)
+    guess           only the best guesses waiting to be checked (annotations.guess_condition)
     person_token    a person's match text (db/queries/people.py)
     start, end      first and last day, both included, as ISO dates
     direction       "in" (credits) or "out" (debits)
@@ -408,6 +427,11 @@ def _filter_conditions(
 
     if unannotated:
         conditions.append("a.id IS NULL")
+
+    if guess:
+        is_guess, guess_params = _guess_sql(conn)
+        conditions.append(is_guess)
+        params += guess_params
 
     if q:
         # fold (db/connection.py) on both sides, so case is ignored in every script.
@@ -487,11 +511,10 @@ def _filter_conditions(
         params.append(merchant)
 
     if payee_keys:
-        # The key a Money Map row was grouped on (insights.py: counterparty
-        # key, else the merchant), so a drill lists exactly the payments the
-        # row adds up, whatever anyone has since called them.
-        conditions.append(f"UPPER(COALESCE(t.counterparty_key, a.merchant)) IN ({','.join('?' * len(payee_keys))})")
-        params += [k.upper() for k in payee_keys]
+        # The key a Money Map row was grouped on (payee.payee_groups), so a drill lists
+        # exactly the payments the row adds up, whatever anyone has since called them.
+        conditions.append("t.id IN (SELECT value FROM json_each(?))")
+        params.append(json.dumps(payee_groups(conn).ids(payee_keys)))
 
     if person_token:
         # Person→transaction matching is token-based (VPA-exact or name-prefix on
@@ -561,15 +584,19 @@ def list_transactions(
     endpoint: annotation_id, category, ...) so list pages need one round-trip. Each
     such row also says `waiting_on_pair`: its category is a guess held back because
     the payment could be a move between the user's accounts (common.waiting_on_pair_sql),
-    so the money figures file it under Uncategorized while `category` keeps the guess.
+    so the money figures file it under Uncategorized while `category` keeps the guess,
+    and `guess`: it is a best guess waiting to be checked (annotations.guess_condition).
     after/limit give keyset pagination: pass the last row's id to get the next
     page in (txn_date, id) order.
     """
     columns = "t.*"
+    select_params: tuple = ()
     if include_annotation:
+        is_guess, select_params = _guess_sql(conn)
         columns += f""", a.id AS annotation_id, a.merchant, a.category, a.subcategory,
                    a.tags, a.confidence, a.source, a.original_source, a.annotated_at,
-                   {waiting_on_pair_sql('a')} AS waiting_on_pair"""
+                   {waiting_on_pair_sql('a')} AS waiting_on_pair,
+                   {is_guess} AS guess"""
     query = f"SELECT {columns} FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id"
     conditions, params = _filter_conditions(conn, **filters)
 
@@ -597,10 +624,11 @@ def list_transactions(
         query += " LIMIT ?"
         params.append(limit)
 
-    rows = [dict(row) for row in conn.execute(query, params).fetchall()]
+    rows = [dict(row) for row in conn.execute(query, [*select_params, *params]).fetchall()]
     if include_annotation:
         for row in rows:
             row["waiting_on_pair"] = bool(row["waiting_on_pair"])
+            row["guess"] = bool(row["guess"])
     return rows
 
 
@@ -647,9 +675,10 @@ def payee_keys_matching(conn: sqlite3.Connection, payee: str) -> list[str] | Non
     does, or None when no set of keys does: a payment found by a name of its own, whose
     payee has others, or one with no key at all."""
     conditions, params = _filter_conditions(conn, payee=payee)
+    groups = payee_groups(conn).keys
     keys = {
-        r[0] for r in conn.execute(
-            "SELECT DISTINCT UPPER(COALESCE(t.counterparty_key, a.merchant)) FROM transactions t "
+        groups.get(r[0]) for r in conn.execute(
+            "SELECT t.id FROM transactions t "
             f"LEFT JOIN annotations a ON a.transaction_id = t.id WHERE {' AND '.join(conditions)}",
             params,
         )

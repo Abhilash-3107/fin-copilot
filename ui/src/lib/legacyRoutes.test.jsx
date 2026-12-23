@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
-import { InsightsRedirect, LEGACY_REDIRECTS, LegacyRedirects, SETTINGS_VIEWS, settingsViewForTab } from './legacyRoutes.jsx'
+import { InsightsRedirect, LEGACY_REDIRECTS, LegacyRedirects, SETTINGS_VIEWS, settingsViewFor } from './legacyRoutes.jsx'
 
 function Where() {
   const { pathname, search, hash } = useLocation()
@@ -29,26 +29,28 @@ function renderAt(entry) {
 describe('old routes', () => {
   it.each([
     ['/dashboard', '/month'],
-    ['/review', '/sort'],
-    ['/transactions', '/ledger'],
+    ['/review', '/check'],
+    ['/sort', '/check'],
+    ['/ledger', '/transactions'],
     ['/upload', '/statements'],
+    ['/more', '/month'],
   ])('%s opens %s', (from, to) => {
     renderAt(from)
     expect(screen.getByTestId('where')).toHaveTextContent(`${to}`)
   })
 
   it('names exactly the screens that were renamed or folded', () => {
-    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'review', 'transactions', 'upload'])
+    expect(Object.keys(LEGACY_REDIRECTS).sort()).toEqual(['dashboard', 'groups', 'ledger', 'more', 'review', 'sort', 'upload'])
   })
 
   it('keeps the query string, so a deep link lands filtered', () => {
-    renderAt('/transactions?category=Food&month=2026-10&txn=abc')
-    expect(screen.getByTestId('where').textContent).toBe('/ledger?category=Food&month=2026-10&txn=abc')
+    renderAt('/ledger?category=Food&month=2026-10&txn=abc')
+    expect(screen.getByTestId('where').textContent).toBe('/transactions?category=Food&month=2026-10&txn=abc')
   })
 
   it('keeps the hash', () => {
     renderAt('/review?x=1#top')
-    expect(screen.getByTestId('where').textContent).toBe('/sort?x=1#top')
+    expect(screen.getByTestId('where').textContent).toBe('/check?x=1#top')
   })
 
   it('replaces the history entry, so Back does not bounce', () => {
@@ -73,21 +75,25 @@ describe('/insights', () => {
 
 describe('settings views', () => {
   it.each([
-    ['general', 'developer'],
-    ['ai', 'model'],
-    ['teach', 'sorting'],
-    ['insights', 'sorting'],
+    ['general', 'categorising'],
+    ['ai', 'categorising'],
+    ['teach', 'categorising'],
+    ['insights', 'categorising'],
     ['categories', 'categories'],
     ['rules', 'rules'],
     ['data', 'data'],
-    ['nope', 'model'],
-    [null, 'model'],
+    ['nope', 'categorising'],
+    [null, 'categorising'],
   ])('the old ?tab=%s opens %s', (tab, view) => {
-    expect(settingsViewForTab(tab)).toBe(view)
+    expect(settingsViewFor(undefined, tab)).toBe(view)
+  })
+
+  it.each(['model', 'sorting', 'developer', 'nope'])('the old view %s is part of Categorising now', (view) => {
+    expect(settingsViewFor(view, null)).toBe('categorising')
   })
 
   it('lists the views in order', () => {
-    expect(SETTINGS_VIEWS.map(v => v.id)).toEqual(['model', 'sorting', 'categories', 'rules', 'data', 'developer'])
-    expect(SETTINGS_VIEWS.map(v => v.label)).toEqual(['Model', 'Sorting', 'Categories', 'Rules', 'Data', 'Developer'])
+    expect(SETTINGS_VIEWS.map(v => v.id)).toEqual(['categorising', 'categories', 'rules', 'data'])
+    expect(SETTINGS_VIEWS.map(v => v.label)).toEqual(['Categorising', 'Categories', 'Payees and rules', 'Your data'])
   })
 })

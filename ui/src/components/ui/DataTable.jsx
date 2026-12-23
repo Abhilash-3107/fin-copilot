@@ -81,7 +81,7 @@ export default function DataTable({
     >
       <table
         role={roles ? 'table' : undefined}
-        className={cx('w-full border-collapse text-sm', stack('max-sm:block'))}
+        className={cx('w-full border-collapse text-base lg:max-xl:text-sm', stack('max-sm:block'))}
       >
         <caption id={captionId} className="sr-only">{caption}</caption>
         <thead role={roles ? 'rowgroup' : undefined} className={stack('max-sm:sr-only')}>
@@ -96,7 +96,7 @@ export default function DataTable({
                   role={roles ? 'columnheader' : undefined}
                   aria-sort={sortable ? (dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none') : undefined}
                   className={cx(
-                    'h-9 whitespace-nowrap border-b border-border px-3 text-xs font-normal text-muted',
+                    'h-9 whitespace-nowrap border-b border-rule px-3 text-sm font-normal text-muted',
                     col.align === 'right' ? 'text-right' : 'text-left',
                   )}
                 >
@@ -105,8 +105,9 @@ export default function DataTable({
                       type="button"
                       onClick={() => onSort(col.key)}
                       className={cx(
-                        'inline-flex items-center gap-1 rounded-control hover:text-ink',
-                        col.align === 'right' && 'flex-row-reverse',
+                        // A block of its own width, so its words sit where a plain heading's do.
+                        'flex w-fit items-center gap-1 rounded-control hover:text-ink',
+                        col.align === 'right' && 'ml-auto flex-row-reverse',
                       )}
                     >
                       {col.header}
@@ -165,7 +166,7 @@ export default function DataTable({
                           lead && 'max-sm:absolute max-sm:-top-0.5 max-sm:left-0',
                           end && 'max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right',
                           col.stackHidden && 'max-sm:hidden',
-                          !title && !end && !lead && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
+                          !title && !end && !lead && !col.stackHidden && 'max-sm:col-span-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:text-sm max-sm:before:text-muted max-sm:before:content-[attr(data-label)]',
                         )),
                         col.className,
                       )}

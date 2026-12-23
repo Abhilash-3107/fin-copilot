@@ -5,7 +5,7 @@ import ConfirmDialog from './ConfirmDialog.jsx'
 import Button from './ui/Button.jsx'
 import { couldnt } from '../lib/errors.js'
 
-// The one way out of the sample ledger, used by the banner and Settings > Data. Asks
+// The one way out of the sample ledger, used by the banner and Settings > Your data. Asks
 // first, removes only the sample rows, then reloads onto the dashboard so no page keeps
 // figures from the data that just went.
 // Without a className it is a kit button. A caller that draws it into its own strip (the
@@ -43,7 +43,7 @@ export default function RemoveSampleData({ className }) {
         open={asking}
         danger
         title="Remove the sample data?"
-        description="The sample payments, people, groups and rule go away. Anything you added yourself stays."
+        description="The sample transactions, people, groups and rule go away. Anything you added yourself stays."
         confirmLabel="Remove sample data"
         onConfirm={remove}
         onCancel={() => setAsking(false)}
