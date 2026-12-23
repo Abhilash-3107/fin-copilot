@@ -145,4 +145,59 @@ class TestMessagesThatReachThePerson:
             app.dependency_overrides.pop(api_get_db, None)
             conn.close()
         assert r.status_code == 404
-        assert r.json()["detail"] == "That payment's category changed elsewhere. Reload and try again."
+        assert r.json()["detail"] == "That transaction's category changed elsewhere. Reload and try again."
+
+
+# The server's own rules, beyond the shared list: the action is "categorise", any row is a
+# "transaction" ("payment" is only money out), and a place is named as the menu names it.
+SERVER_ONLY = [
+    (re.compile(r"\bsort(ed|ing|s)?\b", re.I), "categorise"),
+    (re.compile(r"\bledger\b", re.I), "say what is there"),
+    (re.compile(r"\bpayments?\b", re.I), "transaction, unless it can only be money out"),
+    (re.compile(r"Settings > (Model|Sorting|Data|Rules|Developer)\b"), "Settings > Categorising or Your data"),
+]
+# Said only of money going out, or a name the app cannot change.
+MONEY_OUT = ("small payments", "UPI payments to people", "kind of payment", "payments up to", "UPI payment ")
+
+
+def test_server_messages_call_rows_transactions_and_the_action_categorise() -> None:
+    offenders = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        if "tests" in path.parts or path.name in {"llm.py", "merchant_catalog.py"}:
+            continue  # what the model reads, and words matched in statements
+        rel = path.relative_to(ROOT).as_posix()
+        source = path.read_text(encoding="utf-8")
+        messages = server_messages(source) + spoken(source)
+        for line, text in messages:
+            if any(phrase in text for phrase in MONEY_OUT):
+                continue
+            offenders += [f"{rel}:{line}: use {use} in {text!r}" for pattern, use in SERVER_ONLY if pattern.search(text)]
+    assert offenders == []
+
+
+def spoken(source: str) -> list[tuple[int, str]]:
+    """Sentences that reach the screen another way: raised as exceptions, returned as a reason
+    or appended to a statement's notices."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        values: list[ast.AST] = []
+        if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+            values = node.exc.args
+        elif isinstance(node, ast.Return) and node.value is not None:
+            values = [node.value]
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if name == "__init__" or (name == "append" and "notices" in ast.dump(node.func)):
+                values = node.args
+        elif isinstance(node, ast.Dict):
+            values = [v for v in node.values if v is not None]
+        elif isinstance(node, ast.Assign):
+            names = _target_names(node)
+            if any(n in {"noun", "what", "first", "_STAGE_WHY"} for n in names):
+                values = [node.value]
+        for value in values:
+            for text in _strings(value):
+                # A sentence, not a key, a column or a query.
+                if " " in text.strip() and not re.search(r"\b(SELECT|FROM|WHERE|UPDATE|INSERT|JOIN)\b", text):
+                    found.append((value.lineno, text))
+    return found

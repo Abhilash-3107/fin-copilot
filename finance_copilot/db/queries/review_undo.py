@@ -309,7 +309,7 @@ def _refuse_a_transfer_inside_one_account(conn: sqlite3.Connection, states: list
         }
         if len(accounts) == 1:
             raise UndoError(
-                "Those payments have changed since, so this answer can't be undone.",
+                "Those transactions have changed since, so this answer can't be undone.",
                 [link["txn_a"], link["txn_b"]],
             )
 
@@ -359,7 +359,7 @@ def undo(conn: sqlite3.Connection, token: str) -> dict:
             else:
                 changed.append(tid)
         if changed:
-            raise UndoError("Those payments have changed since, so this answer can't be undone.", changed)
+            raise UndoError("Those transactions have changed since, so this answer can't be undone.", changed)
 
         _refuse_a_transfer_inside_one_account(conn, [_complete(row["before"]) for row in rows])
         _restore_transfers(conn, [(row["transaction_id"], _complete(row["before"])) for row in rows])

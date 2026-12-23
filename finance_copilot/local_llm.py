@@ -277,7 +277,7 @@ def _get_llama():
     path = model_path()
     if not path.exists():
         raise LocalLLMError(
-            "The local model isn't downloaded yet - use Settings > Model > Enable local AI."
+            "The local model isn't downloaded yet - use Settings > Categorising > Enable local AI."
         )
     if _llama is None or _llama_path != str(path):
         from llama_cpp import Llama

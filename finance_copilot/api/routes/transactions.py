@@ -238,7 +238,7 @@ def get_transaction(
         (transaction_id,),
     ).fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="Payment not found")
+        raise HTTPException(status_code=404, detail="Transaction not found")
     result = with_transfer(conn, with_payee(conn, with_account(conn, [dict(row)])))[0]
     result["waiting_on_pair"] = bool(result["waiting_on_pair"])
     if result.get("upi_meta"):
@@ -278,7 +278,7 @@ def _payment_or_404(conn: sqlite3.Connection, transaction_id: str):
         "SELECT id, counterparty_key FROM transactions WHERE id = ?", (transaction_id,)
     ).fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="Payment not found")
+        raise HTTPException(status_code=404, detail="Transaction not found")
     return row
 
 
@@ -326,7 +326,7 @@ def rename_payee(
     """
     row = _payment_or_404(conn, transaction_id)
     if row["counterparty_key"] is None:
-        raise HTTPException(status_code=409, detail="This payment has no payee to rename.")
+        raise HTTPException(status_code=409, detail="This transaction has no payee to rename.")
     set_payee_name(conn, row["counterparty_key"], body.name)
     conn.commit()
     return get_transaction(transaction_id, conn)
