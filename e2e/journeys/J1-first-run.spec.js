@@ -108,10 +108,10 @@ test.describe('J1 first run', () => {
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await expect(page.getByText(payment.raw_description)).toBeVisible()
     // The period followed the payment, and its row is on the page behind the panel.
-    await expect(page.locator('select').filter({ has: page.locator('option[value="2026-09"]') })).toHaveValue('2026-09')
+    await expect(page.getByRole('button', { name: /^September 2026/ })).toBeVisible()
     // The words of the row, not their order: a phone puts the date after the payee.
     await expect(
-      page.getByRole('row', { name: /Amit Kumar/ }).filter({ hasText: '01 Sep 26' }).filter({ hasText: 'September rent' }),
+      page.getByRole('row', { name: /Amit Kumar/ }).filter({ hasText: '1 Sep' }).filter({ hasText: 'September rent' }),
     ).toBeVisible()
     await expect(page).not.toHaveURL(/txn=/)
   })
@@ -126,7 +126,7 @@ test.describe('J1 first run', () => {
     await expect(page.getByRole('button', { name: /Person: Neha Gupta/ })).toBeVisible()
     await expect(page.getByRole('row').nth(1)).toBeVisible()
     await expect(page.getByText('No transactions')).toHaveCount(0)
-    await expect(page.locator('select').filter({ has: page.locator('option[value="all"]') })).toHaveValue('all')
+    await withFilters(page, (where) => expect(where.getByRole('combobox', { name: 'Period' })).toHaveValue('all'))
   })
 
   test('a repeated payee is one result that filters to all of its payments', async ({ page, app }) => {
@@ -181,7 +181,8 @@ test.describe('J1 first run', () => {
     const developer = page.getByRole('switch', { name: 'Developer mode' })
     await developer.click()
     await expect(page.getByText('Developer mode on')).toBeVisible()
-    await check('a toast')
+    // The page itself is in developer mode now, where the machine room's words belong.
+    expect(machineWords(await page.getByText('Developer mode on').innerText()), 'words of the toast').toEqual([])
     await developer.click()
     await expect(page.getByText('Developer mode off')).toBeVisible()
 

@@ -32,7 +32,7 @@ test.describe('J5 no model connected', () => {
     await page.getByRole('button', { name: 'Advanced' }).click()
     const update = page.getByRole('button', { name: 'Update now' })
     await expect(update).toBeDisabled()
-    await expect(page.getByText(/Matching similar payments is turned off/)).toBeVisible()
+    await expect(page.getByText(/Matching similar transactions is turned off/)).toBeVisible()
     // And the server agrees: it refuses with that reason instead of failing.
     const refused = await fetch(`${app.url}/api/embeddings/generate`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
