@@ -5,15 +5,19 @@ import csv
 import io
 import json
 import sqlite3
+from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ValidationError, field_validator
 
+from finance_copilot.actions.errors import ActionError
+from finance_copilot.actions.filters import TransactionFilter
 from finance_copilot.api.deps import get_db
 from finance_copilot.db.queries.accounts import with_account
 from finance_copilot.db.queries.app_settings import get_dev_mode
-from finance_copilot.db.queries.common import UNCATEGORIZED, parse_string_list, waiting_on_pair_sql
+from finance_copilot.db.queries.common import UNCATEGORIZED, parse_string_list
 from finance_copilot.db.queries.payee import (
     MAX_NAME_LENGTH,
     MAX_NOTE_LENGTH,
@@ -23,6 +27,7 @@ from finance_copilot.db.queries.payee import (
     with_payee,
 )
 from finance_copilot.db.queries.transactions import (
+    get_transaction_row,
     list_transaction_facets,
     list_transactions,
     month_transaction_counts,
@@ -51,24 +56,50 @@ def _known_account(conn: sqlite3.Connection, account_id: str | None) -> str | No
 
 def _filters(
     statement_id: str | None = None,
-    account_id: str | None = Query(None, description="limit to one account's payments"),
+    account_id: list[str] | None = Query(None, description="limit to an account's payments (repeat for several)"),
     month: str | None = None,
+    date_from: date | None = Query(None, description="first day, included"),
+    date_to: date | None = Query(None, description="last day, included"),
     unannotated: bool = False,
     q: str | None = Query(None, description="substring match on description, merchant, UPI note, and the names and notes the user wrote"),
     category: str | None = Query(None, description="comma-separated annotation categories; Uncategorized also matches unannotated rows"),
+    subcategory: list[str] | None = Query(None, description="subcategory name (repeat for several); Other also matches payments with none"),
     source: str | None = Query(None, description="comma-separated annotation sources"),
     merchant: str | None = Query(None, description="exact annotated merchant"),
+    payee: str | None = Query(None, description="part of the payee's name"),
     payee_key: list[str] | None = Query(None, description="payee grouping key (repeat for several), as Money Map rows carry them"),
     person: str | None = Query(None, description="match-token of a person; filters to their matched transactions"),
+    text: str | None = Query(None, description="part of the note or of the printed line"),
+    tag: list[str] | None = Query(None, description="a tag (repeat for several: any of them)"),
+    direction: Literal["in", "out"] | None = Query(None, description="money in or money out"),
+    state: Literal["sorted", "unsorted", "guessed"] | None = Query(None, description="unsorted: no category yet; guessed: a guess below the review bar; sorted: the rest"),
     min_amount: float | None = Query(None, description="minimum transaction amount"),
     max_amount: float | None = Query(None, description="maximum transaction amount"),
     guess: bool = Query(False, description="only the best guesses waiting to be checked"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    """The filter set shared by the list and its summary."""
+    """The filter set shared by the list and its summary. The parameters the actions have
+    too go through TransactionFilter, so both read them alike; the rest are the Ledger's own."""
+    accounts = [found for one in account_id or [] if (found := _known_account(conn, one))]
+    try:
+        shared = TransactionFilter(
+            period={"from": date_from, "to": date_to} if date_from or date_to else None,
+            accounts=accounts or None,
+            direction=direction,
+            subcategories=_given(subcategory),
+            payee=(payee or "").strip() or None,
+            text=(text or "").strip() or None,
+            tags=_given(tag),
+            state=state,
+        ).query(conn)
+    except ValidationError as e:
+        reasons = "; ".join(err["msg"].removeprefix("Value error, ") for err in e.errors())
+        raise HTTPException(status_code=422, detail=reasons) from e
+    except ActionError as e:
+        raise HTTPException(status_code=422, detail=e.message) from e
     return {
+        **shared,
         "statement_id": statement_id,
-        "account_id": _known_account(conn, account_id),
         "month": month,
         "unannotated": unannotated,
         "q": q,
@@ -81,6 +112,11 @@ def _filters(
         "max_amount": max_amount,
         "guess": guess,
     }
+
+
+def _given(values: list[str] | None) -> list[str] | None:
+    """The values that say something: an empty parameter (?tag=) is no filter."""
+    return [v for v in values or [] if v.strip()] or None
 
 
 @router.get("")
@@ -233,21 +269,10 @@ def get_transaction(
     transaction_id: str,
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    row = conn.execute(
-        f"""
-        SELECT t.*, a.id AS annotation_id, a.merchant, a.category, a.subcategory,
-               a.tags, a.confidence, a.source, a.annotated_at, a.reasoning,
-               {waiting_on_pair_sql('a')} AS waiting_on_pair
-        FROM transactions t
-        LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE t.id = ?
-        """,
-        (transaction_id,),
-    ).fetchone()
+    row = get_transaction_row(conn, transaction_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Transaction not found")
-    result = with_transfer(conn, with_payee(conn, with_account(conn, [dict(row)])))[0]
-    result["waiting_on_pair"] = bool(result["waiting_on_pair"])
+    result = with_transfer(conn, with_payee(conn, with_account(conn, [row])))[0]
     if result.get("upi_meta"):
         result["upi_meta"] = json.loads(result["upi_meta"])
     result["tags"] = parse_string_list(result.get("tags")) if result.get("annotation_id") else []

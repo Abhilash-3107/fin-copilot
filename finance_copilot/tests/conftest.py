@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+# A checkout's own .env names the developer's AI provider and key. Set before anything imports
+# finance_copilot.config, so no test depends on it or can call that provider.
+os.environ["FC_IGNORE_DOTENV"] = "1"
+
 _real_connect = sqlite3.connect
 _TEMP_ROOT = Path(tempfile.gettempdir()).resolve()
 

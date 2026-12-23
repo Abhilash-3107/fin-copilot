@@ -1,9 +1,11 @@
 {
   "version": "0.6.0",
   "from": "0.3.0",
+  "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
   "changes": [
     {
       "id": "stored-migration-046",
+      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": "schema.appliedMigrations[046_month_close]",
       "kinds": [
@@ -14,6 +16,7 @@
     },
     {
       "id": "stored-month-tables-empty",
+      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": [
         "schema.tableRows.month_closes",
@@ -28,6 +31,7 @@
     },
     {
       "id": "stored-lock-triggers",
+      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": [
         "schema.lockTriggers[lock_closed_annotations_delete]",
@@ -50,6 +54,7 @@
     },
     {
       "id": "derived-people-net-removed",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "people[{person}].net",
       "kinds": [
@@ -178,6 +183,7 @@
     },
     {
       "id": "derived-kept-trend-added",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "months.*.keptTrend.*",
       "kinds": [
@@ -197,6 +203,7 @@
     },
     {
       "id": "derived-what-changed-removed",
+      "ledger": ["statements", "sample"],
       "scope": "derived",
       "path": "months.*.whatChanged[*]",
       "kinds": [
@@ -238,13 +245,13 @@
     {
       "id": "derived-extras-guess",
       "scope": "derived",
-      "ledger": "sample",
+      "ledger": ["sample", "closed"],
       "path": "months.*.breakdownExtras[*].guess",
       "kinds": [
         "added"
       ],
       "to": 0,
-      "reason": "The rows under the categories in \"where it went\" now say how much of their total is still a best guess, an amount of money. It is 0 on each of the sample's such rows."
+      "reason": "The rows under the categories in \"where it went\" now say how much of their total is still a best guess, an amount of money. It is 0 on each such row."
     },
     {
       "id": "derived-pace-statements-2026-10",
@@ -605,7 +612,7 @@
     {
       "id": "derived-recurring-statements-corner-chai-stall",
       "scope": "derived",
-      "ledger": "statements",
+      "ledger": ["statements", "closed"],
       "path": [
         "months.2026-10.recurring[Investments]",
         "months.2026-11.recurring[Investments]"
@@ -626,7 +633,7 @@
     {
       "id": "derived-committed-statements",
       "scope": "derived",
-      "ledger": "statements",
+      "ledger": ["statements", "closed"],
       "path": [
         "months.2026-10.recurringHeader",
         "months.2026-11.recurringHeader",
@@ -776,7 +783,7 @@
     {
       "id": "derived-top-payee-statements-2026-10-ach-sip-sample-index-fund",
       "scope": "derived",
-      "ledger": "statements",
+      "ledger": ["statements", "closed"],
       "path": "months.2026-10.topPayees[ACH SIP SAMPLE INDEX FUND]",
       "kinds": [
         "added"
@@ -791,7 +798,7 @@
     {
       "id": "derived-top-payee-statements-2026-10-example-bookstore-bangalore",
       "scope": "derived",
-      "ledger": "statements",
+      "ledger": ["statements", "closed"],
       "path": "months.2026-10.topPayees[EXAMPLE BOOKSTORE BANGALORE]",
       "kinds": [
         "added"
@@ -806,7 +813,7 @@
     {
       "id": "derived-top-payee-statements-2026-10-example-pharmacy-bangalore",
       "scope": "derived",
-      "ledger": "statements",
+      "ledger": ["statements", "closed"],
       "path": "months.2026-10.topPayees[EXAMPLE PHARMACY BANGALORE]",
       "kinds": [
         "added"
@@ -821,7 +828,7 @@
     {
       "id": "derived-top-payee-statements-2026-11-example-bookstore-bangalore",
       "scope": "derived",
-      "ledger": "statements",
+      "ledger": ["statements", "closed"],
       "path": "months.2026-11.topPayees[EXAMPLE BOOKSTORE BANGALORE]",
       "kinds": [
         "added"
@@ -952,6 +959,27 @@
         "count": 1
       },
       "reason": "Money Map lists ten top payees where 0.3.0 listed eight; this is the ninth or tenth of its month. The first eight are unchanged."
+    },
+    {
+      "id": "stored-migration-047",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[047_statement_bin]",
+      "kinds": [
+        "added"
+      ],
+      "to": "047_statement_bin",
+      "reason": "Migration 047 adds the statement bin: one table that holds a deleted statement for 30 days so it can be put back. It changes no existing table."
+    },
+    {
+      "id": "stored-statement-bin-empty",
+      "scope": "stored",
+      "path": "schema.tableRows.statement_bin",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The bin is new and starts empty: a statement deleted before this release was not kept."
     }
   ]
 }

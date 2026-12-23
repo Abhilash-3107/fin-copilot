@@ -39,12 +39,14 @@ Run it on a copy of your ledger for a few days before 0.6.0.
 - People shows what is owed each way, with the person you pick beside the list.
 - Settings is in four parts, and asks which AI to use and when to ask you in plain words.
 - A transaction without a category says "No category", everywhere.
+- Searching Transactions finds accented words however they are typed: "École" and "école" now find the same transactions.
 - The sample data covers thirteen months, so you can see what Money Map does before you have a year of your own.
 
 ### Before you upgrade
 
-This release adds no migration of its own.
-Coming from 0.3.0, the one from 0.5.0 (the month close) runs on first start, so download a backup first: Settings > Data > Download backup.
+This release adds one table (migration 047), which holds a deleted statement for thirty days. It changes no existing table.
+Coming from 0.3.0, the migration from 0.5.0 (the month close) runs on first start too.
+Download a backup first: Settings > Data > Download backup.
 
 ### Figures that change in this release
 
