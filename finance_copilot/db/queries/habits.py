@@ -21,6 +21,8 @@ and the rows add up to its Out. What is worked out here, on top of those:
   their average month; a change is `sustained` when each recent month is on the same side
   of the earlier average, and only such a one is said to have gone up. One that is not
   names the month that stood out among all the window's complete months, the ones drawn.
+  No change is said (`unsaid`) of the No category row, nor of a row whose change the
+  opposite move of that row could make up: all but the part too small to count.
   When a complete month is left out for its accounts, `accounts_changed` says which.
 - A month is `unusual` against the complete months of the window that have its accounts,
   itself among them, and only when there are two others. Its rows add up to its difference
@@ -162,6 +164,17 @@ def _split(comparable: list[dict]) -> tuple[list[dict], list[dict]] | None:
     return comparable[-recent:], comparable[:-recent]
 
 
+def _unexplained_move(comparable: list[dict]) -> int:
+    """By how many cents the No category row moved, latest months against earlier."""
+    split = _split(comparable)
+    if not split:
+        return 0
+    recent, earlier = (
+        _mean(_row_totals(months).get(("category", UNCATEGORIZED), 0), len(months)) for months in split
+    )
+    return recent - earlier
+
+
 def _category_trends(
     window: list[dict], comparable: list[dict], average: dict | None, labels: dict
 ) -> list[dict]:
@@ -176,15 +189,17 @@ def _category_trends(
     # The months the chart draws whole, so that what is called highest is highest there.
     drawn = [(m["month"], _row_totals([m])) for m in window if m["status"] == "complete"]
     by_month = [(m["month"], _row_totals([m])) for m in recent_months]
-    usual_out = _mean(sum(_cents(m["money_out"]) for m in comparable), len(comparable)) if earlier_months else 0
+    usual_out = _mean(sum(_cents(m["money_out"]) for m in comparable), len(comparable)) if comparable else 0
 
+    unnamed = _unexplained_move(comparable)
+    both = _split(comparable)  # two months too: the page sets those side by side itself
     items = []
     for kind, key in keys:
         item = {
             "key": key, "label": labels[kind, key], "kind": kind,
             "average": averages.get((kind, key), 0.0) if average else None,
             "recent": None, "earlier": None, "change": None, "moved": None,
-            "sustained": None, "stood_out": None,
+            "sustained": None, "stood_out": None, "unsaid": False,
         }
         if earlier_months:  # so there are three recent ones too
             recent = _mean(recent_totals.get((kind, key), 0), len(recent_months))
@@ -204,6 +219,17 @@ def _category_trends(
                     seen = [(month, totals.get((kind, key), 0)) for month, totals in drawn] or values
                     month, value = max(seen, key=lambda pair: pair[1] * side)
                     item["stood_out"] = {"month": month, "total": value / 100}
+        # A change is not said of the No category row, nor where the opposite move of that
+        # row could make up enough of it: labelling, not spending, may be what changed.
+        if key == UNCATEGORIZED:
+            item["unsaid"] = True
+        elif both and unnamed:
+            recent, earlier = (_mean(_row_totals(months).get((kind, key), 0), len(months)) for months in both)
+            change, threshold = recent - earlier, max(abs(earlier) // 10, usual_out // 100)
+            needed = abs(change) - threshold if abs(change) > threshold else abs(change)
+            item["unsaid"] = change * unnamed < 0 and abs(unnamed) >= needed
+        if item["unsaid"]:
+            item.update(moved=None, sustained=None, stood_out=None)
         if average is None or item["average"] or item["recent"] or item["earlier"]:
             items.append(item)
     items.sort(key=lambda i: (-(i["average"] or 0.0), i["key"]))

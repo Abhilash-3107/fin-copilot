@@ -71,7 +71,8 @@ export function Categories({ categories, months, compared, average, only, chosen
           const values = (pair ?? []).map(m => monthValue(m, c.key))
           // Two months compared have no change from the server: it is one less the other.
           const difference = two ? monthValue(two[1], c.key) - monthValue(two[0], c.key) : c.change
-          const kind = two ? (difference ? 'changed' : 'same') : compared ? changeKind(c) : null
+          // `unsaid`: the server will not say this change (the No category row could be it).
+          const kind = c.unsaid ? null : two ? (difference ? 'changed' : 'same') : compared ? changeKind(c) : null
           return (
             <li key={c.key}>
               <button
