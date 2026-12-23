@@ -81,7 +81,8 @@ export function Categories({ categories, months, compared, average, only, chosen
                 onClick={() => onChoose(chosen === c.key ? null : c.key)}
                 className={cx(pair ? PAIR : GRID, 'min-h-14 w-full cursor-pointer border-t border-rule py-2 text-left transition-colors duration-base hover:bg-hover', chosen === c.key ? 'font-semibold text-accent' : 'text-ink')}
               >
-                <CategoryIcon category={c.key} size={18} />
+                {/* The row for transfers and cash is no category: it takes the Transfers icon, as on This month. */}
+                <CategoryIcon category={c.kind === 'extra' && c.key === 'transfers' ? 'Transfers' : c.key} size={18} />
                 <span className="min-w-0 break-words">{categoryLabel(c.label)}</span>{' '}
                 {pair ? (
                   <>
