@@ -33,7 +33,7 @@ export default function AnnotationProgress({ job: running, files = [], slim = fa
   const needYou = files.filter(f => f.status === 'needs' || (f.status === 'failed' && !f.seen)).length
   if (!running && !toCome && needYou) {
     const words = needYou === 1 ? '1 file needs you' : `${needYou} files need you`
-    if (slim) return <Link to="/add" className={cx(LINE, 'text-warning')}>{words}</Link>
+    if (slim) return <Link to="/add" data-progress-line className={cx(LINE, 'text-warning')}>{words}</Link>
     return createPortal(
       <Link to="/add" className="fixed bottom-5 right-4 z-dropdown block w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-warning bg-surface px-4 py-3.5 text-ink shadow-popover">
         {words}
@@ -85,7 +85,7 @@ export default function AnnotationProgress({ job: running, files = [], slim = fa
 
   if (slim) {
     return (
-      <Link to={to} className={LINE}>
+      <Link to={to} data-progress-line className={LINE}>
         <span className="min-w-0 flex-1 truncate">{title}</span>
         <span className={cx('num shrink-0', needs ? 'text-warning' : 'text-muted')}>{needs ?? more ?? amount}</span>
         <span className="absolute inset-x-0 -top-px">{bar('h-0.5')}</span>
