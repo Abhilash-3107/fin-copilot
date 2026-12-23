@@ -71,7 +71,8 @@ describe('Check with more than five waiting', () => {
   it('groups by payee, with the number, the total and the reason', async () => {
     await renderCheck()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('6 transactions to check')
-    expect(row('BAKERY')).toHaveTextContent('2 transactions, ₹140.00. Matches one of the built-in payee patterns.')
+    expect(row('BAKERY')).toHaveTextContent('2 transactions, ₹140.00')
+    expect(within(row('BAKERY')).getByText('Matches one of the built-in payee patterns.')).toBeInTheDocument()
     expect(row('BAKERY')).toHaveTextContent('Food?')
     expect(screen.queryByRole('group', { name: /Payment to/ })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Finish later' })).toHaveAttribute('href', '/month')
