@@ -44,7 +44,7 @@ function Group({ group }) {
   const back = group.came_back
   return (
     <li className="border-t border-rule">
-      <h3 className="print:break-after-avoid">
+      <h3 className="@container print:break-after-avoid">
         <button
           type="button"
           aria-expanded={open}
@@ -52,10 +52,12 @@ function Group({ group }) {
           onClick={() => setOpen(o => !o)}
           className="flex min-h-13 w-full cursor-pointer items-center gap-3 rounded-control py-2 text-left text-ink transition-colors duration-base hover:bg-hover print:min-h-0"
         >
-          <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4">
+          {/* In a narrow card every heading is the same shape: the count under the name, the total
+              on the name's line. */}
+          <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 @max-[34rem]:grid @max-[34rem]:grid-cols-[minmax(0,1fr)_auto]">
             <span className="min-w-0">
               <span className="font-medium">{group.label}</span>{' '}
-              {group.count > 0 && <span className="ml-2 whitespace-nowrap text-sm text-muted">{count(group.count, 'transaction')}</span>}
+              {group.count > 0 && <span className="ml-2 whitespace-nowrap text-sm text-muted @max-[34rem]:ml-0 @max-[34rem]:block">{count(group.count, 'transaction')}</span>}
             </span>{' '}
             <span className="ml-auto font-medium"><Amount value={group.total} /></span>
           </span>
