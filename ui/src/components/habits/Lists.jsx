@@ -128,7 +128,7 @@ function Repeats({ recurring, average, changed, account }) {
     <li key={r.name}>
       <Link to={txnFilterPath({ payeeKeys: r.keys, month: ALL_TIME, account })} state={{ payeeName: r.name }} className={cx(ROW, 'hover:bg-hover')} data-row="repeat">
         <Named figure={<Money value={r.amount} className="text-ink" />}>
-          <span className="block w-0 min-w-full truncate text-ink">{r.name}</span>
+          <span className="block w-0 min-w-full truncate text-ink" title={r.name}>{r.name}</span>
           <span className="block text-sm whitespace-nowrap text-muted"><Money value={r.amount * 12} /> a year</span>
         </Named>
         <Opens />
@@ -170,7 +170,7 @@ function Frequent({ payees, windowWords, older, account }) {
           <li key={p.keys.join('|') || p.label}>
             <Link to={txnFilterPath({ payeeKeys: p.keys, month: ALL_TIME, account })} state={{ payeeName: p.label }} className={cx(ROW, 'hover:bg-hover')} data-row="frequent">
               <Named figure={<Money value={p.total} className="text-ink" />}>
-                <span className="block w-0 min-w-full truncate text-ink">{p.label}</span>
+                <span className="block w-0 min-w-full truncate text-ink" title={p.label}>{p.label}</span>
                 <span className="block text-sm text-muted">{p.count === 1 ? 'Once' : `${p.count} times`}</span>
               </Named>
               <Opens />
