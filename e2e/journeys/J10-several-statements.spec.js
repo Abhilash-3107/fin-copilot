@@ -5,12 +5,11 @@
 // and the account filter shows each account's figures, which add up to All accounts.
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../fixtures.js'
-import { figureNear, open, withFilters } from '../lib/ui.js'
+import { chooseStatements, figureNear, open, withFilters } from '../lib/ui.js'
 import { FIXTURE_PDF_TRANSFER_IN, FIXTURE_PDF_TRANSFER_OUT, FIXTURE_PDF_TRANSFER_OUT_LATE } from '../lib/statement.js'
 
 const upload = (name, path) => ({ name, mimeType: 'application/pdf', buffer: readFileSync(path) })
 const fileRow = (page, name) => page.getByRole('listitem').filter({ hasText: name })
-const summaryOf = (page) => page.getByRole('status').filter({ hasText: 'Finished:' })
 
 const FIRST = 'ICICI ··7788'
 const SECOND = 'Axis ··1234'
@@ -20,14 +19,13 @@ test.use({ modelMode: 'none' })
 
 test.describe('J10 several statements in one month', () => {
   test.beforeEach(async ({ page }) => {
-    await open(page, '/statements')
-    await page.locator('input[type=file]').setInputFiles([
+    await chooseStatements(page, [
       upload('first-account-october.pdf', FIXTURE_PDF_TRANSFER_OUT),
       upload('second-account-october.pdf', FIXTURE_PDF_TRANSFER_IN),
       upload('first-account-late-october.pdf', FIXTURE_PDF_TRANSFER_OUT_LATE),
     ])
-    await page.getByRole('button', { name: /^Add (\d+ statements|statement)$/ }).click()
-    await expect(summaryOf(page)).toBeVisible()
+    // Without a model the screen stays, to say what is left.
+    await expect(page.getByRole('button', { name: 'See the month' })).toBeVisible()
   })
 
   const everything = (app, account = '') => app.api.get(`/transactions?include=annotation&limit=1000${account ? `&account_id=${account}` : ''}`)
@@ -39,7 +37,7 @@ test.describe('J10 several statements in one month', () => {
     const late = fileRow(page, 'first-account-late-october.pdf')
     await expect(late).toContainText(`Added to ${FIRST}`)
     await expect(late).not.toContainText('Added to a new account')
-    await expect(late).toContainText('14 Oct to 31 Oct - 1 new payment, 3 already in your ledger - Balance checks out')
+    await expect(late).toContainText('14 Oct to 31 Oct - 1 new transaction, 3 already in your ledger - Balance checks out')
 
     const accounts = await app.api.get('/accounts')
     expect(accounts.map((a) => [a.account_label, a.statement_count]).sort()).toEqual([[SECOND, 1], [FIRST, 2]].sort())
@@ -100,6 +98,7 @@ test.describe('J10 several statements in one month', () => {
   })
 
   test('the books show both accounts and the month, and list the move between them as not counted', async ({ page }) => {
+    await open(page, '/statements')
     await expect(page.getByRole('rowheader', { name: new RegExp(FIRST) })).toBeVisible()
     await expect(page.getByRole('rowheader', { name: new RegExp(SECOND) })).toBeVisible()
     const grid = page.getByRole('region', { name: 'Your books' })
@@ -151,9 +150,9 @@ test.describe('J10 several statements in one month', () => {
     const { verdict } = await app.api.get('/insights?month=2026-10')
     // The screen rounds to the rupee.
     const near = (figure, value) => Math.abs(figure - value) <= 0.5
-    await expect.poll(async () => near(await figureNear(page, 'Went out'), verdict.money_out), { message: 'Went out for all accounts' }).toBe(true)
+    await expect.poll(async () => near(await figureNear(page, 'Spent'), verdict.money_out), { message: 'Spent for all accounts' }).toBe(true)
     expect(near(await figureNear(page, 'Came in'), verdict.money_in), 'Came in for all accounts').toBe(true)
-    expect(near(await figureNear(page, 'Kept'), verdict.kept), 'Kept for all accounts').toBe(true)
+    expect(near(await figureNear(page, 'Left'), verdict.kept), 'Left for all accounts').toBe(true)
   })
 
   test('money in that is not sorted yet is not called a refund or payback', async ({ page, app }) => {
