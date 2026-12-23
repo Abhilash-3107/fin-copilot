@@ -37,11 +37,12 @@ from finance_copilot.db.queries.habits import month_status
 from finance_copilot.db.queries.insights import (
     OFFSET_TYPES,
     _guesses,
+    _mark_guesses,
     cash_verdict,
     summarize_days,
     top_merchants,
 )
-from finance_copilot.db.queries.months import month_bounds
+from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL, month_bounds
 from finance_copilot.db.queries.payee import with_payee
 from finance_copilot.db.queries.transactions import payment_months
 
@@ -138,20 +139,25 @@ def _wanted(conn: sqlite3.Connection) -> list[tuple[str, str, str, str, set[str]
 
 def _transactions(conn: sqlite3.Connection, year: dict) -> dict[str, dict]:
     """Every transaction of the year by id, oldest first, as evidence reads one."""
-    is_guess, guess_params = guess_condition(get_confidence_threshold(conn))
+    # guess_condition is the queue's, so it leaves out closed months, where nothing can be
+    # answered. A close checks nothing, so evidence asks it as if no month were closed
+    # (`guess`) and keeps its own answer beside that (`checkable`).
+    can_check, guess_params = guess_condition(get_confidence_threshold(conn))
+    is_guess = can_check.replace(OUTSIDE_CLOSED_MONTHS_SQL, "1")
     return {r["id"]: dict(r) for r in conn.execute(
         f"""
         SELECT t.id, date(t.txn_date) AS date, t.amount, t.debit_credit, t.raw_description,
                t.statement_id, t.counterparty_key, t.display_name, t.user_note, t.upi_meta, a.merchant,
                {effective_category_sql("a")} AS category,
                {effective_subcategory_sql("a")} AS subcategory,
-               COALESCE({is_guess}, 0) AS guess
+               COALESCE({is_guess}, 0) AS guess,
+               COALESCE({can_check}, 0) AS checkable
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
         WHERE date(t.txn_date) BETWEEN ? AND ?
         ORDER BY t.txn_date, t.rowid
         """,
-        (*guess_params, year["start"], year["end"]),
+        (*guess_params, *guess_params, year["start"], year["end"]),
     )}
 
 
@@ -229,8 +235,8 @@ def _claimed_credits(conn: sqlite3.Connection, group_of) -> dict[str, str]:
 
 def evidence(conn: sqlite3.Connection, year: dict) -> list[dict]:
     """The year's evidence groups that have anything in them, items and `came_back` items
-    oldest first. An item also carries `line`, the statement line as printed, which the page's
-    payload leaves out."""
+    oldest first. An item also carries `line`, the statement line as printed, and `checkable`,
+    whether Check can ask about it, which the page's payload leaves out."""
     wanted = _wanted(conn)
 
     def group_of(category: str, subcategory: str | None) -> tuple[str, str] | None:
@@ -279,7 +285,8 @@ def _item(row: dict) -> dict:
     return {
         "id": row["id"], "date": row["date"], "payee": row["payee"], "amount": row["amount"],
         "category": row["category"], "subcategory": row["subcategory"], "ref": meta.get("ref"),
-        "account": row.get("account_label"), "guess": bool(row["guess"]), "line": row["raw_description"],
+        "account": row.get("account_label"), "guess": bool(row["guess"]), "checkable": bool(row["checkable"]),
+        "line": row["raw_description"],
     }
 
 
@@ -306,11 +313,14 @@ def summarize_year(conn: sqlite3.Connection, year: dict) -> dict:
     """GET /api/years/{key}: the year's figures over all accounts."""
     start, end = year["start"], year["end"]
     days = summarize_days(conn, start, end)
-    guesses, _guessed = _guesses(conn, start, end)
+    guesses, guessed = _guesses(conn, start, end)
+    _mark_guesses(days["categories"], days["breakdown"], guessed)
     groups = evidence(conn, year)
+    to_check = 0
     for group in groups:
         for item in _all_items(group):
             del item["line"]
+            to_check += item.pop("checkable")
     return {
         **year,
         "so_far": end >= clock.today().isoformat(),
@@ -325,4 +335,5 @@ def summarize_year(conn: sqlite3.Connection, year: dict) -> dict:
             for payee in top_merchants(conn, start, end, limit=_TOP_PAYEES)
         ],
         "evidence": groups,
+        "evidence_to_check": to_check,
     }
