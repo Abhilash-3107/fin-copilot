@@ -34,11 +34,12 @@ describe('DataSettings restore', () => {
     pick('march.db')
     expect(screen.getByText('Restore from this backup?')).toBeInTheDocument()
     expect(screen.getByText(/contents of march\.db/)).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveTextContent('first saved as a restore point in the app\'s restore-points folder')
     expect(mockApi.upload).not.toHaveBeenCalled()
   })
 
   it('uploads on confirm and reports where the old data went', async () => {
-    mockApi.upload.mockResolvedValue({ transactions: 668, safety_copy: 'pre-restore-20261101-050000.db' })
+    mockApi.upload.mockResolvedValue({ transactions: 668, safety_copy: 'restore-points/20261101-050000-000000.db' })
     render(<DataSettings />)
     const file = pick()
     fireEvent.click(screen.getByText('Replace and restore'))
@@ -46,7 +47,7 @@ describe('DataSettings restore', () => {
     expect(mockApi.upload.mock.calls[0][1].get('file')).toBe(file)
     // The app reloads after a restore; the message is carried across it.
     await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith(
-      expect.stringContaining('pre-restore-20261101-050000.db'), 'success'))
+      expect.stringContaining('restore-points/20261101-050000-000000.db'), 'success'))
   })
 
   it('does nothing when cancelled', () => {
@@ -91,5 +92,66 @@ describe('DataSettings sample data', () => {
     render(<DataSettings />)
     expect(screen.queryByText('Sample data')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove sample data' })).not.toBeInTheDocument()
+  })
+})
+
+const BOX = "Also delete the saved copies. This can't be undone."
+
+function openDelete() {
+  fireEvent.click(screen.getByRole('button', { name: 'Delete all data' }))
+  return screen.getByRole('dialog', { name: 'Delete all data?' })
+}
+
+const confirmDelete = () => fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
+
+describe('DataSettings delete all', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockApi.post.mockResolvedValue({ deleted: {}, copies_left: [] })
+  })
+
+  it('says a copy stays unless the saved copies are deleted too', () => {
+    render(<DataSettings />)
+    expect(openDelete()).toHaveTextContent(
+      "Your category list is kept. A copy of your data, without the API key, stays in the app's restore-points folder unless you delete the saved copies too.",
+    )
+    expect(screen.queryByText(/cannot be undone|permanently/i)).not.toBeInTheDocument()
+  })
+
+  it('has the box unticked, and sends that', async () => {
+    render(<DataSettings />)
+    openDelete()
+    expect(screen.getByRole('checkbox', { name: BOX })).not.toBeChecked()
+    confirmDelete()
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/data/delete-all', { delete_saved_copies: false }))
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith('All data and settings deleted. Your categories are kept.', 'info'))
+  })
+
+  it('sends the tick', async () => {
+    render(<DataSettings />)
+    openDelete()
+    fireEvent.click(screen.getByRole('checkbox', { name: BOX }))
+    confirmDelete()
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/data/delete-all', { delete_saved_copies: true }))
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalled())
+  })
+
+  it('is unticked again each time the dialog opens', () => {
+    render(<DataSettings />)
+    openDelete()
+    fireEvent.click(screen.getByRole('checkbox', { name: BOX }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    openDelete()
+    expect(screen.getByRole('checkbox', { name: BOX })).not.toBeChecked()
+  })
+
+  it('names the copies that could not be removed, in a warning that stays', async () => {
+    mockApi.post.mockResolvedValue({ deleted: {}, copies_left: ['20261224-101500-000001.db', 'pre-restore-20260101-000000.db'] })
+    render(<DataSettings />)
+    openDelete()
+    fireEvent.click(screen.getByRole('checkbox', { name: BOX }))
+    confirmDelete()
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith(
+      expect.stringMatching(/20261224-101500-000001\.db, pre-restore-20260101-000000\.db/), 'error', 0))
   })
 })
