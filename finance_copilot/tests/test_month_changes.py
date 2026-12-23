@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import itertools
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -161,7 +161,7 @@ def test_a_price_that_changed_between_the_close_and_this_month(conn):
     close_month(conn, "2026-07")
     monthly(conn, "netflix", 649, "2026-08", "2026-10")
     assert [(c["type"], c["before"], c["after"], c["date"]) for c in month_changes(conn, "2026-10")["commitments"]] == [
-        ("price", 499, 649, "2026-10-05")
+        ("price", 499, 649, "2026-08-05")
     ]
 
 
@@ -412,6 +412,188 @@ def test_a_returning_amount_that_was_never_steady_is_no_price(conn):
     assert of_type(month_changes(conn, "2026-07"), "price") == []
 
 
+def every_month_closed(conn, first="2026-01", last="2026-10"):
+    """Each month's findings, closing every month in order: (month, type, payee, amount)."""
+    found = []
+    for month in months(first, last):
+        changes = month_changes(conn, month)
+        found += [(month, c["type"], c["name"], c.get("after", c.get("amount"))) for c in changes["commitments"]]
+        found += [(month, "paid_twice", f["name"], f["amount"]) for f in changes["paid_twice"]]
+        conn.execute("INSERT INTO month_closes (month, summary) VALUES (?, '{}')", (month,))
+    return found
+
+
+def charged_on(conn, payee, day, amounts, *, late: dict | None = None):
+    """A payment a month from January on `day` (the month's last when it is shorter); a month
+    with no amount is skipped, and `late` puts one so many days later."""
+    for month, amount in zip(months("2026-01", "2026-10"), amounts, strict=True):
+        if amount:
+            last = calendar.monthrange(2026, int(month[5:]))[1]
+            paid = date(2026, int(month[5:]), min(day, last)) + timedelta((late or {}).get(month, 0))
+            pay(conn, paid.isoformat(), amount, payee)
+
+
+ROUTINES = {
+    "skipped month": lambda conn, day: charged_on(conn, "gym", day, [1500] * 5 + [None] + [1500] * 4),
+    "stopped": lambda conn, day: charged_on(conn, "gym", day, [1500] * 6 + [None] * 4),
+    "late payment": lambda conn, day: charged_on(conn, "gym", day, [1500] * 10, late={"2026-06": 20}),
+    "price change": lambda conn, day: charged_on(conn, "netflix", day, [499] * 5 + [649] * 5),
+    "rent in two halves": lambda conn, day: [
+        charged_on(conn, "rent", day, [20000] * 7 + [10000] * 3),
+        charged_on(conn, "rent", day, [None] * 7 + [10000] * 3),
+    ],
+}
+
+
+@pytest.mark.parametrize("routine", ROUTINES)
+def test_no_finding_is_said_in_two_months(routine):
+    for day in range(1, 32):
+        conn = make_conn()
+        conn.execute("DELETE FROM statements")
+        account(conn, last="2026-11")
+        ROUTINES[routine](conn, day)
+        for month in months("2026-01", "2026-10"):
+            pay(conn, f"{month}-15", 90000 + int(month[5:]), f"filler {month}")
+        found = every_month_closed(conn)
+        said_once = [f[1:] for f in found]
+        assert len(said_once) == len(set(said_once)), (day, found)
+        if routine == "price change":
+            assert said_once == [("price", "netflix", 649)], (day, found)
+        conn.close()
+
+
+def test_a_ledger_that_starts_on_the_18th_finds_nothing_new(conn):
+    account(conn)
+    conn.execute("UPDATE statements SET period_start = '2026-01-18', printed_start = '2026-01-18' "
+                 "WHERE id = 'a2026-01'")
+    pay(conn, "2026-01-20", 30, "shop")
+    monthly(conn, "rent", 20000, "2026-02", "2026-10", day=5)
+    monthly(conn, "net", 649, "2026-01", "2026-10", day=25)
+    for month in months("2026-02", "2026-10"):
+        assert said(conn, month) == [], month
+
+
+def test_two_plans_of_which_one_rises(conn):
+    account(conn)
+    monthly(conn, "google", 130, "2026-01", "2026-10")
+    monthly(conn, "google", 650, "2026-01", "2026-08", day=20)
+    monthly(conn, "google", 850, "2026-09", "2026-10", day=20)
+    assert {m: said(conn, m) for m in months("2026-08", "2026-10")} == {
+        "2026-08": [], "2026-09": [("price", "google", 650, 850)], "2026-10": [],
+    }
+
+
+def test_a_price_is_not_said_before_the_statements_reach_the_usual_day(conn):
+    account(conn, m202610=6)
+    monthly(conn, "apple", 75, "2026-01", "2026-09", day=10)
+    pay(conn, "2026-10-05", 299, "apple")
+    assert said(conn, "2026-10") == []
+
+
+def test_not_paid_needs_a_statement_for_the_month_itself(conn):
+    account(conn, last="2026-09")
+    account(conn, "b")
+    monthly(conn, "rent", 20000, "2026-01", "2026-08")
+    close_month(conn, "2026-08")
+    pay(conn, "2026-10-03", 10, "shop", acct="b")
+    assert said(conn, "2026-10") == []
+
+
+def test_a_price_change_after_a_skipped_month_is_not_also_new(conn):
+    account(conn)
+    monthly(conn, "netflix", 499, "2026-01", "2026-05")
+    close_month(conn, "2026-05")
+    monthly(conn, "netflix", 649, "2026-07", "2026-10")
+    assert said(conn, "2026-10") == [("price", "netflix", 499, 649)]
+
+
+@pytest.mark.parametrize("first", ["2026-01", "2026-08"])
+def test_the_banks_monthly_fee_is_no_commitment(conn, first):
+    account(conn)
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, None, 12, first, "2026-07" if first == "2026-01" else "2026-10", raw="MONTHLY SERVICE FEE")
+    for month in months("2026-02", "2026-10"):
+        assert said(conn, month) == [], month
+
+
+def test_three_overdraft_fees_in_a_day_are_fees_only(conn):
+    account(conn)
+    for _ in range(3):
+        pay(conn, "2026-10-05", 35, raw="OVERDRAFT FEE")
+    changes = month_changes(conn, "2026-10")
+    assert changes["paid_twice"] == [] and changes["fees"]["total"] == 105.0
+
+
+def test_augusts_fee_and_pair_say_nothing_in_october(conn):
+    account(conn)
+    spent(conn, date="2026-08-15")
+    for _ in range(2):
+        pay(conn, "2026-08-07", 850, "cafe")
+    pay(conn, "2026-08-03", 17.7, raw="SMS CHARGES")
+    changes = month_changes(conn, "2026-10")
+    assert changes["paid_twice"] == [] and changes["fees"] == EMPTY_FEES
+
+
+def test_an_amount_still_charged_lately_is_no_new_price(conn):
+    account(conn, last="2026-11")
+    monthly(conn, "cloud", 999, "2026-01", "2026-04")
+    monthly(conn, "cloud", 799, "2026-05", "2026-10")
+    pay(conn, "2026-08-20", 999, "cloud")  # an add-on at the old price
+    pay(conn, "2026-11-05", 999, "cloud")
+    assert of_type(month_changes(conn, "2026-11"), "price") == []
+
+
+def test_one_charge_is_the_new_price_of_the_nearest_commitment_only(conn):
+    account(conn)
+    monthly(conn, "google", 130, "2026-01", "2026-09")
+    monthly(conn, "google", 650, "2026-01", "2026-09")
+    pay(conn, "2026-10-05", 200, "google")
+    assert [c for c in said(conn, "2026-10") if c[0] == "price"] == [("price", "google", 130, 200)]
+
+
+@pytest.mark.parametrize("category, last", [("Shopping", "2026-04"), ("Subscriptions", "2026-03")])
+def test_a_commitment_taken_up_again_is_not_new(conn, category, last):
+    account(conn)
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "gym", 1500, "2026-02", last, category=category)
+    monthly(conn, "gym", 1500, "2026-08", "2026-10", category=category)
+    for month in months("2026-08", "2026-10"):
+        assert of_type(month_changes(conn, month), "new") == [], month
+
+
+def test_two_months_of_a_subscription_were_enough_to_know_it(conn):
+    account(conn)
+    pay(conn, "2026-01-02", 1, "shop")
+    monthly(conn, "cloud", 500, "2026-02", "2026-03", category="Subscriptions")
+    pay(conn, "2026-05-30", 1, "shop")  # by then the subscription had lapsed
+    close_month(conn, "2026-05")
+    monthly(conn, "cloud", 500, "2026-06", "2026-10", category="Subscriptions")
+    assert said(conn, "2026-10") == []
+
+
+def test_not_paid_dates_the_last_charge_after_an_old_close(conn):
+    account(conn)
+    monthly(conn, "rent", 20000, "2026-01", "2026-05")
+    close_month(conn, "2026-05")
+    monthly(conn, "rent", 20000, "2026-06", "2026-08")
+    assert [c["last_date"] for c in of_type(month_changes(conn, "2026-10"), "not_paid")] == ["2026-08-05"]
+
+
+def test_a_charge_that_is_not_monthly_is_never_not_paid(conn):
+    account(conn)
+    for day in ("2026-01-10", "2026-04-10"):
+        pay(conn, day, 1200, "domain", category="Subscriptions")
+    assert said(conn, "2026-05") == []
+
+
+@pytest.mark.parametrize("line", ["CASH DEPOSIT", "NEFT TRANSFER", "UPI/BANK/123456789012/REFUND"])
+def test_a_credit_that_does_not_say_a_fee_came_back(conn, line):
+    account(conn)
+    pay(conn, "2026-10-03", 17.70, raw="SMS CHARGES")
+    pay(conn, "2026-10-05", 17.70, raw=line, dc="credit")
+    assert fees(conn)["total"] == 17.7
+
+
 # --- possibly paid twice ------------------------------------------------------------------
 
 
@@ -424,29 +606,37 @@ def spent(conn, amount=5000, date="2026-10-15"):
     pay(conn, date, amount, f"filler {date}")
 
 
-def test_the_same_amount_to_one_payee_a_day_apart(conn):
+def test_the_same_amount_to_one_payee_twice_in_a_day(conn):
     account(conn)
     account(conn, "b")
     spent(conn)
     one = pay(conn, "2026-10-07", 850, "cafe", ref=111111111111)
-    two = pay(conn, "2026-10-08", 850, "cafe", ref=222222222222, acct="b")
+    two = pay(conn, "2026-10-07", 850, "cafe", ref=222222222222, acct="b")
     assert twice(conn) == [{
         "name": "cafe", "keys": ["CAFE"], "amount": 850, "extra": 1, "total": 850.0,
         "payments": [
             {"id": one, "date": "2026-10-07", "ref": "111111111111"},
-            {"id": two, "date": "2026-10-08", "ref": "222222222222"},
+            {"id": two, "date": "2026-10-07", "ref": "222222222222"},
         ],
     }]
-    assert [(r["id"], r["amount"]) for r in ledger_rows(conn, "CAFE", "2026-10")] == [(two, 850), (one, 850)]
+    assert sorted((r["id"], r["amount"]) for r in ledger_rows(conn, "CAFE", "2026-10")) == [(one, 850), (two, 850)]
 
 
-def test_three_in_a_row_are_one_finding(conn):
+def test_three_equal_payments_in_a_day_are_one_finding(conn):
     account(conn)
     spent(conn)
-    for day in (7, 7, 8):
-        pay(conn, f"2026-10-{day:02d}", 850, "cafe")
+    for _ in range(3):
+        pay(conn, "2026-10-07", 850, "cafe")
     [found] = twice(conn)
     assert (found["extra"], found["total"], len(found["payments"])) == (2, 1700.0, 3)
+
+
+def test_a_hotel_paid_five_nights_running_says_nothing(conn):
+    account(conn)
+    spent(conn)
+    for day in range(5, 10):
+        pay(conn, f"2026-10-{day:02d}", 3000, "hotel sunrise")
+    assert twice(conn) == []
 
 
 def test_a_card_line_has_no_reference(conn):
@@ -458,38 +648,24 @@ def test_a_card_line_has_no_reference(conn):
     assert [p["ref"] for p in found["payments"]] == [None, None]
 
 
-@pytest.mark.parametrize("change", ["two days apart", "amount", "payee"])
-def test_what_is_not_a_pair(conn, change):
+@pytest.mark.parametrize("change", ["the next day", "amount", "payee"])
+def test_what_is_not_paid_twice(conn, change):
     account(conn)
     spent(conn)
     pay(conn, "2026-10-07", 850, "cafe")
     pay(
-        conn, "2026-10-09" if change == "two days apart" else "2026-10-08",
+        conn, "2026-10-08" if change == "the next day" else "2026-10-07",
         851 if change == "amount" else 850, "other" if change == "payee" else "cafe",
     )
     assert twice(conn) == []
 
 
-def test_a_pair_over_the_months_end_is_said_once(conn):
-    account(conn, last="2026-11")
-    spent(conn)
-    spent(conn, date="2026-11-15")
-    pay(conn, "2026-10-31", 850, "cafe")
-    pay(conn, "2026-11-01", 850, "cafe")
-    assert twice(conn, "2026-10") == []
-    assert [p["date"] for p in twice(conn, "2026-11")[0]["payments"]] == ["2026-10-31", "2026-11-01"]
-
-
-def test_rows_with_no_payee_self_transfers_and_pairs_are_left_out(conn):
+def test_rows_with_no_payee_and_self_transfers_are_left_out(conn):
     account(conn)
-    account(conn, "b")
     spent(conn)
-    for day in (7, 8):
-        pay(conn, f"2026-10-{day:02d}", 2000, raw="ATM WDL 1234 MG ROAD")
-        pay(conn, f"2026-10-{day:02d}", 3000, "myself", category="Self Transfers")
-    debits = [pay(conn, f"2026-10-{day:02d}", 4000, "savings", category=None) for day in (20, 21)]
-    for debit in debits:
-        link(conn, debit, pay(conn, "2026-10-21", 4000, "from me", dc="credit", acct="b"), "transfer")
+    for _ in range(2):
+        pay(conn, "2026-10-07", 2000, raw="ATM WDL 1234 MG ROAD")
+        pay(conn, "2026-10-07", 3000, "myself", category="Self Transfers")
     assert twice(conn) == []
 
 
@@ -507,24 +683,44 @@ def test_a_habit_at_a_fixed_price_is_not_reported(conn):
     for month in months("2026-07", "2026-09"):
         for day in (3, 10, 17):
             pay(conn, f"{month}-{day:02d}", 40, "canteen")
-    for day in (7, 8):
-        pay(conn, f"2026-10-{day:02d}", 40, "canteen")
+    for _ in range(2):
+        pay(conn, "2026-10-07", 40, "canteen")
     assert twice(conn) == []
 
 
 def test_rent_paid_once_a_month_and_twice_now_is_reported(conn):
     account(conn)
     monthly(conn, "rent", 20000, "2026-01", "2026-10")
-    pay(conn, "2026-10-06", 20000, "rent")
+    pay(conn, "2026-10-05", 20000, "rent")
     assert [f["name"] for f in twice(conn)] == ["rent"]
+
+
+def test_a_payee_that_was_paid_like_this_before_is_not_reported(conn):
+    account(conn)
+    for month in ("2026-08", "2026-10"):
+        spent(conn, date=f"{month}-15")
+        for _ in range(2):
+            pay(conn, f"{month}-07", 850, "cafe")
+    assert [f["name"] for f in twice(conn, "2026-08")] == ["cafe"]
+    assert twice(conn, "2026-10") == []
+
+
+def test_a_repeat_that_came_back_does_not_hide_the_next_one(conn):
+    account(conn)
+    for month in ("2026-08", "2026-10"):
+        spent(conn, date=f"{month}-15")
+        for _ in range(2):
+            pay(conn, f"{month}-07", 850, "cafe")
+    pay(conn, "2026-08-09", 850, "cafe", dc="credit", category=None)
+    assert [f["name"] for f in twice(conn, "2026-10")] == ["cafe"]
 
 
 def test_a_pair_too_small_to_matter(conn):
     account(conn)
     spent(conn, 100000)
-    for day in (7, 8):
-        pay(conn, f"2026-10-{day:02d}", 100, "tea")
-        pay(conn, f"2026-10-{day:02d}", 101, "coffee")
+    for _ in range(2):
+        pay(conn, "2026-10-07", 100, "tea")
+        pay(conn, "2026-10-07", 101, "coffee")
     assert [f["name"] for f in twice(conn)] == ["coffee"]  # Spent is 100402: a thousandth is 100.40
 
 
@@ -533,19 +729,19 @@ def test_a_repeat_that_came_back(conn, credit):
     account(conn, last="2026-12")
     spent(conn)
     pay(conn, "2026-10-07", 850, "cafe", ref=111111111111)
-    second = pay(conn, "2026-10-08", 850, "cafe", ref=222222222222)
+    second = pay(conn, "2026-10-07", 850, "cafe", ref=222222222222)
     if credit == "reversal":
         pay(conn, "2026-10-09", 850, raw="REV-UPI/somebody/222222222222/rev", dc="credit", category=None)
     elif credit == "same payee":
-        pay(conn, "2026-12-07", 850, "cafe", dc="credit", category=None)  # 60 days after the last
+        pay(conn, "2026-12-06", 850, "cafe", dc="credit", category=None)  # 60 days after
     else:
         link(conn, second, pay(conn, "2026-10-12", 850, "bank", dc="credit", category=None))
     assert twice(conn) == []
 
 
 @pytest.mark.parametrize("date, payee, amount", [
-    ("2026-12-08", "cafe", 850),  # 61 days after
-    ("2026-10-06", "cafe", 850),  # before the first
+    ("2026-12-07", "cafe", 850),  # 61 days after
+    ("2026-10-06", "cafe", 850),  # before them
     ("2026-10-09", "cafe", 849),
     ("2026-10-09", "friend", 850),
 ])
@@ -553,7 +749,7 @@ def test_a_credit_that_gives_nothing_back(conn, date, payee, amount):
     account(conn, last="2026-12")
     spent(conn)
     pay(conn, "2026-10-07", 850, "cafe")
-    pay(conn, "2026-10-08", 850, "cafe")
+    pay(conn, "2026-10-07", 850, "cafe")
     pay(conn, date, amount, payee, dc="credit", category=None)
     assert [f["extra"] for f in twice(conn)] == [1]
 
@@ -561,21 +757,42 @@ def test_a_credit_that_gives_nothing_back(conn, date, payee, amount):
 def test_one_credit_takes_away_one_repeat(conn):
     account(conn)
     spent(conn)
-    for day in (7, 7, 8):
-        pay(conn, f"2026-10-{day:02d}", 850, "cafe")
+    for _ in range(3):
+        pay(conn, "2026-10-07", 850, "cafe")
     pay(conn, "2026-10-09", 850, "cafe", dc="credit", category=None)
     assert [(f["extra"], f["total"]) for f in twice(conn)] == [(1, 850.0)]
 
 
-def test_a_credit_used_by_last_months_pair_is_not_used_again(conn):
+def test_a_credit_used_by_last_months_repeat_is_not_used_again(conn):
     account(conn)
     spent(conn)
     spent(conn, date="2026-09-15")
-    for day in ("2026-09-29", "2026-09-30", "2026-10-02", "2026-10-03"):
+    for day in ("2026-09-30", "2026-09-30", "2026-10-03", "2026-10-03"):
         pay(conn, day, 850, "cafe")
     pay(conn, "2026-10-04", 850, "cafe", dc="credit", category=None)
     assert twice(conn, "2026-09") == []
     assert [f["extra"] for f in twice(conn, "2026-10")] == [1]
+
+
+def test_a_credit_with_the_same_reference_that_is_no_reversal_gives_nothing_back(conn):
+    account(conn)
+    spent(conn)
+    for ref in (111111111111, 222222222222):
+        pay(conn, "2026-10-07", 850, "cafe", ref=ref)
+    pay(conn, "2026-10-09", 850, "friend", ref=111111111111, dc="credit", category=None)
+    assert [f["extra"] for f in twice(conn)] == [1]
+
+
+def test_credits_take_back_no_more_than_the_repeats(conn):
+    account(conn)
+    spent(conn)
+    monthly(conn, "cafe", 850, "2026-06", "2026-09")  # enough months that two pairs are no habit
+    for day in ("2026-10-07", "2026-10-20"):
+        for _ in range(2):
+            pay(conn, day, 850, "cafe")
+    for _ in range(2):
+        pay(conn, "2026-10-25", 850, "cafe", dc="credit", category=None)
+    assert twice(conn) == []
 
 
 # --- bank fees ------------------------------------------------------------------------------
@@ -601,7 +818,6 @@ FEES = [
     "NACH RTN CHRG_051026",
     "ACCOUNT MAINTENANCE FEE",
     "MONTHLY SERVICE FEE",
-    "MONTHLY MAINTENANCE FEE",
     "OVERDRAFT FEE FOR A $12.00 ITEM",
     "NON-CHASE ATM FEE-WITH",
     "FOREIGN TRANSACTION FEE",
@@ -609,7 +825,6 @@ FEES = [
     "NON-STERLING TRANSACTION FEE",
     "UNARRANGED OVERDRAFT USAGE FEE",
     "LATE PAYMENT FEE",
-    "ANNUAL FEE",
     "CARD REPLACEMENT FEE",
     "RETURNED ITEM FEE",
     "DISHONOUR FEE",
@@ -617,6 +832,92 @@ FEES = [
     "FALL BELOW FEE",
     "A/C MAINTENANCE CHARGES",
 ]
+FEES += """SMS CHRG FOR:01-07-2026to30-09-2026
+Chrg: SMS alert Q2
+CHRG: SMS CHARGES FOR SEP 26 QTR
+SMS ALERT CHARGES QTR ENDED SEP26
+AVG MONTHLY BAL CHARGES SEP26
+MONTHLY AVERAGE BALANCE NON MAINTENANCE CHARGES
+MINIMUM BALANCE CHARGE
+CONSOLIDATED CHARGES FOR A/C
+CONSOLIDATED CHARGES FOR SEP 26
+CHARGES FOR NON MAINTENANCE OF AMB
+NMMAB CHARGES
+AQB NON-MAINT CHARGES
+DEBIT CARD AMC
+ATM AMC CHGS
+ANNUAL MAINTENANCE CHARGES DEBIT CARD
+ANNUAL CHGS FOR DEBIT CARD 4321
+DC ANNUAL FEE
+DEBIT-ATM CARD ISSUE FEE
+CREDIT CARD ANNUAL FEE
+CHEQUE BOOK CHARGES
+CHARGES FOR DD ISSUE
+DEMAND DRAFT ISSUE CHARGES
+DUPLICATE STATEMENT CHARGES
+LEDGER FOLIO CHARGES
+CASH HANDLING CHARGES
+INWARD CHQ RETURN CHARGES
+I/W CHQ RTN CHG
+O/W CHQ RETURN CHGS
+CHEQUE RETURN CHARGES INSUFFICIENT FUNDS
+ECS/NACH RETURN CHARGES
+ACH D- RETURN CHARGES
+SI FAILURE CHARGES
+STANDING INSTRUCTION FAILURE CHARGES
+NACH MANDATE CHARGES
+EMI BOUNCE CHARGES
+NFS ATM CHARGES
+EXCESS ATM TXN CHARGES
+ATM TRANSACTION DECLINE CHG
+IMPS P2A CHARGES
+NEFT CHGS INC GST
+NEFT CHRG 041026
+NEFT OUTWARD CHARGES
+CHARGES FOR NEFT TXN
+BANK CHARGES
+GST @18% ON CHARGES
+GST ON SMS CHARGES
+GST ON DEBIT CARD AMC
+SERVICE TAX ON CHARGES
+FCY MARKUP FEE
+DCC MARKUP CHARGE
+INTL TXN FEE
+CROSS BORDER FEE
+FOREIGN EXCHANGE FEE
+NON-STERLING PURCHASE FEE
+NON-GBP TRANS FEE
+CASH ADVANCE FEE
+OVERLIMIT FEE
+LATE PAYMENT CHARGES
+OVERDRAFT PAID ITEM FEE
+INSUFFICIENT FUNDS FEE
+NSF FEE
+OD FEE
+UNPAID ITEM FEE
+RETURNED DD FEE
+ACCOUNT FEE
+MONTHLY ACCT FEE
+WIRE TRANSFER FEE
+STOP PAYMENT FEE
+PAPER STATEMENT FEE
+OUT OF NETWORK ATM FEE
+NON-WELLS FARGO ATM TRANSACTION FEE
+ATM OPERATOR FEE
+INTERAC E-TRANSFER FEE
+DISHONOUR FEE PERIODICAL PAYMENT
+INTERNATIONAL TRANSACTION FEE VALUE DATE 04/10/2026
+CDSL DP CHARGES
+DEMAT AMC CHARGES
+LOCKER RENT
+ACCOUNT CLOSURE CHARGES
+PENAL CHARGES
+SB:SMS CHARGES
+TO CHARGES SMS
+MISC-SMS CHARGES
+POS DECLINE CHARGES
+ECOM DECLINE CHARGES
+UPI CHARGES""".splitlines()
 NOT_FEES = [
     "SOCIETY MAINTENANCE CHARGES",
     "MAINTENANCE CHARGES FLAT 302",
@@ -639,6 +940,69 @@ NOT_FEES = [
     "GST PAYMENT",
     "NEFT CHARGES REFUND TO RAVI",
 ]
+
+
+NOT_FEES += """MONTHLY MAINTENANCE CHARGES FLAT 302
+MONTHLY MAINTENANCE CHARGES
+MONTHLY MAINTENANCE FEE
+MONTHLY MAINTENANCE FEE GREEN PARK SOCIETY
+MONTHLY MAINTENANCE CHARGES PRESTIGE APTS
+MONTHLY SERVICE CHARGES URBAN COMPANY
+MONTHLY SERVICE FEE PLANET FITNESS
+AC SERVICE CHARGE URBAN COMPANY
+AC SERVICE CHARGES
+AC SERVICE FEE COOLCARE
+A/C SERVICE CHARGES VOLTAS
+AC MAINTENANCE CHARGES
+LATE PAYMENT FEE BESCOM
+LATE PAYMENT FEE SCHOOL
+LATE PAYMENT CHARGES ELECTRICITY
+SMS CHARGES TWILIO
+SMS FEES GATEWAY MSG91
+SMS CHRGS TEXTLOCAL
+CARD MEMBERSHIP FEE COSTCO
+CARD FEE TO GYM
+CARD CHARGES METRO CARD
+CARD CHARGE STARBUCKS
+CARD RENEWAL FEE LIBRARY
+CARD ISSUE FEE DELHI METRO
+CREDIT CARD FEE SCHOOL OF MUSIC
+DEBIT CARD PURCHASE PARKING FEE
+FX FEE WISE
+FX CHARGES WISE
+ANNUAL FEE
+ANNUAL FEE GST COSTCO
+MEMBERSHIP FEE
+ACCOUNT SERVICE FEE SPOTIFY
+ACCOUNT MAINTENANCE FEE COINBASE
+ACCT KEEPING FEE CA SHARMA
+RETURN FEE AMAZON
+RETURN CHARGES MYNTRA
+RETURNED ITEM FEE ZARA
+FOREIGN TRANSACTION FEE VISA EMBASSY
+INTERNATIONAL FEE UNIVERSITY OF LEEDS
+INTERNATIONAL CHARGES DHL
+GST ON CHARGES HOTEL TAJ
+TAX ON FEES UNIVERSITY
+ATM WDL CHARGES ROAD
+ATM WITHDRAWAL SCHOOL FEE COUNTER SBI
+ATM CASH 5000 +CHARGES 20
+SI NETFLIX RETURN GIFT CHARGES
+SI RETURN FLIGHT CHARGES MAKEMYTRIP
+ITEM RETURN SHIPPING FEE EBAY
+ACH RETURN PATH FEE INC
+MIN BAL WALLET TOPUP CHARGES FASTAG
+MONTHLY AVERAGE BAL
+OVERDRAFT INTEREST CHARGE
+CHARGE ATMOSPHERE CAFE
+DC FEES DISTRICT COURT
+SERVICE CHARGES
+BRANCH FEE
+TUITION FEE
+COURT FEE
+BIL/ONL/0001/SCHOOL/LATE PAYMENT FEE
+NEFT DR-HDFC0001-CHARGES
+张伟 ATM FEE""".splitlines()
 
 
 @pytest.mark.parametrize("line", FEES)
@@ -668,7 +1032,10 @@ def test_the_months_fees(conn):
     ]}
 
 
-@pytest.mark.parametrize("line", ["SMS CHARGES REVERSAL", "REVERSAL OF CHARGES", "SMS CHARGES"])
+@pytest.mark.parametrize("line", [
+    "SMS CHARGES REVERSAL", "REVERSAL OF CHARGES", "SMS CHARGES", "REFUND OF SMS CHARGES", "FEE REFUND",
+    "CHARGES WAIVED", "REVSL AMB CHG", "REV:SMS CHARGES", "WAIVER OF AMB CHARGES", "ATM FEE REBATE",
+])
 def test_a_fee_given_back_is_left_out(conn, line):
     account(conn, last="2026-12")
     pay(conn, "2026-10-03", 17.70, raw="SMS CHARGES")
@@ -682,6 +1049,7 @@ def test_a_fee_given_back_is_left_out(conn, line):
     ("2026-10-05", 17.00, "REVERSAL", "a"),
     ("2026-10-05", 17.70, "REVERSAL", "b"),
     ("2026-10-05", 17.70, "SALARY", "a"),
+    ("2026-10-05", 17.70, "REFUND AMAZON", "a"),
     ("2026-10-05", 17.70, "REV-UPI/shop/123456789012/x", "a"),
 ])
 def test_a_credit_that_gives_no_fee_back(conn, date, amount, line, acct):

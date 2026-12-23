@@ -122,6 +122,9 @@ STOPPED_AFTER_DAYS = 45
 # fixed price (a canteen, a metro fare): no commitment, and nothing odd when it repeats.
 HABIT_PER_MONTH = 1.5
 
+# Commitments by definition: two months of one are enough, three of any other.
+COMMITMENT_CATEGORIES = ("Subscriptions", "Investments")
+
 
 def _prev_month(month: str) -> str:
     year, mon = int(month[:4]), int(month[5:7])
@@ -849,7 +852,7 @@ def recurring_units(
         coverage = len(months_seen) / span
         per_month = len(charges) / len(months_seen)
         category = charges[-1]["category"]
-        is_commitment_category = category in ("Subscriptions", "Investments")
+        is_commitment_category = category in COMMITMENT_CATEGORIES
         qualifies = per_month <= HABIT_PER_MONTH and (
             (len(months_seen) >= 3 and coverage >= 0.6)
             or (len(months_seen) >= 2 and is_commitment_category)
