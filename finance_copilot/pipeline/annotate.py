@@ -43,6 +43,7 @@ from finance_copilot.db.queries.review_policies import (
     list_policies,
     match_policy,
 )
+from finance_copilot.db.queries.review_undo import CarriedRecords, UndoCapture
 from finance_copilot.db.queries.transactions import list_transactions
 from finance_copilot.db.queries.user_rules import annotation_for as user_rule_annotation
 from finance_copilot.db.queries.user_rules import list_user_rules, match_user_rule
@@ -1485,7 +1486,8 @@ def _label_tuple(source, category, subcategory, merchant, confidence) -> tuple:
 
 
 def reevaluate_machine_labels(
-    conn: sqlite3.Connection, transaction_ids: list[str], *, reason: str, retrieval: bool = True
+    conn: sqlite3.Connection, transaction_ids: list[str], *, reason: str, retrieval: bool = True,
+    withdrawn: bool = False, capture: UndoCapture | CarriedRecords | None = None,
 ) -> list[dict]:
     """Re-decide existing machine labels with the deterministic stages only.
 
@@ -1502,6 +1504,10 @@ def reevaluate_machine_labels(
         the review bar or is more confident.
     retrieval=False runs the rule stages only (all a policy change needs);
     then the only demotion is of a policy label no policy covers any more.
+    withdrawn=True says the evidence these labels rest on has been taken back (an
+    undo): any new decision supersedes them, and with none they are demoted, stored
+    vector or not. With `capture`, what is rewritten is added to that answer's undo
+    record in the same transaction.
     Decisions are made first; the writes then run in one short write transaction that
     looks at the closed months again (a month may have closed meanwhile), and
     replace_machine_annotation refuses rows a human labeled meanwhile.
@@ -1528,18 +1534,19 @@ def reevaluate_machine_labels(
         result, trace = rule_annotation(
             conn, txn, stage.known_people, stage.user_rules, stage.policies, as_of=None
         )
-        deterministic_old = txn["old_source"] in ("learned_rule", "rag_direct", "policy")
+        deterministic_old = withdrawn or txn["old_source"] in ("learned_rule", "rag_direct", "policy")
         if result is None and not retrieval:
             if txn["old_source"] == "policy" and txn["old_confidence"] >= threshold:
                 decisions.append((txn, None, None))  # no policy covers it any more
             continue
         if result is None:
             vec = stored_embedding(conn, txn_id)
-            if vec is None:
+            if vec is None and not withdrawn:
                 continue  # retrieval can't run for this row: no verdict either way
-            result, trace = _try_rag_annotation(
-                conn, txn, stage.category_list, as_of=None, query_vec=vec, allow_llm=False
-            )
+            if vec is not None:
+                result, trace = _try_rag_annotation(
+                    conn, txn, stage.category_list, as_of=None, query_vec=vec, allow_llm=False
+                )
         if result is None:
             if deterministic_old and txn["old_confidence"] >= threshold:
                 decisions.append((txn, None, None))  # its rule or donor no longer holds
@@ -1557,6 +1564,8 @@ def reevaluate_machine_labels(
         # A month can close while the decisions above were being made (vectors, rules). Look again
         # inside the write lock: a close cannot land after this point, so what is skipped here stays out.
         frozen = ids_touching_closed(conn, [txn["id"] for txn, _, _ in decisions])
+        if capture is not None:
+            capture.include(conn, [txn["id"] for txn, _, _ in decisions])
         for txn, result, trace in decisions:
             if txn["id"] in frozen:
                 continue
@@ -1589,22 +1598,84 @@ def reevaluate_machine_labels(
                     "merchant": result.merchant, "confidence": result.confidence, "source": result.source,
                     "resolved": result.confidence >= threshold,
                 })
+        if capture is not None:
+            capture.save(conn, [txn["id"] for txn, _, _ in decisions])
     if changed:
         logger.info("reevaluate (%s) | %d candidates  changed=%d", reason, len(transaction_ids), len(changed))
     return changed
 
 
 def reevaluate_after_teaching(
-    conn: sqlite3.Connection, taught_ids: list[str], candidates: list[str] | None = None
+    conn: sqlite3.Connection, taught_ids: list[str], candidates: list[str] | None = None,
+    capture: UndoCapture | None = None,
 ) -> list[dict]:
     """Propagate fresh human labels: re-decide the machine labels they could change.
 
-    `candidates` is what reevaluation_candidates returned earlier for the same
-    taught payments: a caller that must see the rows before they change (undo)
-    asks first and passes them back, so the search is not run twice."""
+    `candidates` saves the search when the caller has made it. `capture` is the undo
+    record of the answer that taught."""
     if candidates is None:
         candidates = reevaluation_candidates(conn, taught_ids)
-    return reevaluate_machine_labels(conn, candidates, reason="teaching")
+    return reevaluate_machine_labels(conn, candidates, reason="teaching", capture=capture)
+
+
+def _rested_by_retrieval(conn: sqlite3.Connection, undone: list[str], since: str) -> list[str]:
+    """Retrieval labels made since `since` whose recorded evidence (annotations.reasoning,
+    stored for every run) has one of `undone` speaking for their category."""
+    return [
+        r[0] for r in conn.execute(
+            f"SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE a.source IN ('rag_direct', 'rag_prompted') AND a.annotated_at >= ? "
+            f"AND {OUTSIDE_CLOSED_MONTHS_SQL} AND EXISTS ("
+            f"SELECT 1 FROM json_each(a.reasoning, '$.neighbours') n "
+            f"WHERE json_extract(n.value, '$.transaction_id') IN ({','.join('?' * len(undone))}) "
+            f"AND json_extract(n.value, '$.category') = a.category "
+            f"AND NOT json_extract(n.value, '$.below_floor')) ORDER BY t.id",
+            (since, *undone),
+        )
+    ]
+
+
+def _rested_on_a_rule(conn: sqlite3.Connection, taught: list[tuple[str, str]], since: str) -> list[str]:
+    """Learned-rule labels made since `since` for the payee, direction and category of an
+    undone label, where the rule no longer says so."""
+    lessons = set()
+    for transaction_id, category in taught:
+        row = conn.execute(
+            "SELECT counterparty_key, debit_credit FROM transactions WHERE id = ?", (transaction_id,)
+        ).fetchone()
+        if row and row["counterparty_key"]:
+            lessons.add((row["counterparty_key"], row["debit_credit"], category))
+    found = []
+    for key, direction, category in sorted(lessons):
+        for (transaction_id,) in conn.execute(
+            f"SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE a.source = 'learned_rule' AND t.counterparty_key = ? AND t.debit_credit = ? "
+            f"AND a.category = ? AND a.annotated_at >= ? AND {OUTSIDE_CLOSED_MONTHS_SQL} ORDER BY t.id",
+            (key, direction, category, since),
+        ).fetchall():
+            rule = lookup_learned_rule(
+                conn, key, direction, before_txn_date=None, exclude_transaction_id=transaction_id
+            )
+            if rule is None or rule.category != category:
+                found.append(transaction_id)
+    return found
+
+
+def reevaluate_after_undo(
+    conn: sqlite3.Connection, taught: list[tuple[str, str]], since: str, restored: list[str]
+) -> list[dict]:
+    """Decide again the labels made since `since` that rested on labels an undo has taken
+    away: `taught` is [(payment, category)]. A label rests on them when its recorded
+    evidence names one, or its payee's learned rule no longer holds without them. A label
+    with no such record is left alone, as are the restored payments, the user's own labels
+    and closed months."""
+    if not taught:
+        return []
+    found = dict.fromkeys(
+        _rested_by_retrieval(conn, [t for t, _ in taught], since) + _rested_on_a_rule(conn, taught, since)
+    )
+    ids = [t for t in found if t not in set(restored)]
+    return reevaluate_machine_labels(conn, ids, reason="undo", withdrawn=True, capture=CarriedRecords())
 
 
 def rescore_review_queue(conn: sqlite3.Connection) -> list[dict]:

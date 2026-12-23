@@ -207,11 +207,22 @@ def _queue_condition(threshold: float) -> tuple[str, tuple]:
     what the Dashboard and Money Map call not sorted, and a payment counted as
     unsorted can always be reached here. A label the user made or wrote a rule
     for is never a guess to check, whatever its confidence; only an
-    Uncategorized one is still queued."""
+    Uncategorized one is still queued. A payment in a closed month cannot be
+    answered, so it is never in the queue (it is back when the month reopens)."""
     guessers = sorted(REVIEWABLE_SOURCES - VERIFIED_SOURCES - {"user_rule"})
     placeholders = ",".join("?" for _ in guessers)
-    sql = f"((a.source IN ({placeholders}) AND a.confidence < ?) OR {unsorted_sql('a')})"
+    sql = (
+        f"(((a.source IN ({placeholders}) AND a.confidence < ?) OR {unsorted_sql('a')}) "
+        f"AND {OUTSIDE_CLOSED_MONTHS_SQL})"
+    )
     return sql, (*guessers, threshold)
+
+
+def guess_condition(threshold: float) -> tuple[str, tuple]:
+    """The queue's best guesses (same aliases as _queue_condition): the payments that
+    have a category, count under it in every figure, and wait to be checked."""
+    condition, params = _queue_condition(threshold)
+    return f"({condition} AND NOT {unsorted_sql('a')})", params
 
 
 def list_review_queue(conn: sqlite3.Connection, threshold: float) -> list[dict]:
@@ -232,7 +243,7 @@ def list_review_queue(conn: sqlite3.Connection, threshold: float) -> list[dict]:
                a.annotated_at, a.reasoning
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE {condition} AND t.review_snoozed_at IS NULL AND {OUTSIDE_CLOSED_MONTHS_SQL}
+        WHERE {condition} AND t.review_snoozed_at IS NULL
         -- Uncertainty x impact ordering: a wrong label on a large transaction
         -- costs more than one on a small one, so weight by log-amount instead of
         -- ranking purely by confidence.
@@ -291,7 +302,7 @@ def queue_counts(conn: sqlite3.Connection, threshold: float) -> dict:
           COALESCE(SUM(t.review_snoozed_at IS NOT NULL AND {unsorted_sql('a')}), 0) AS set_aside_unsorted
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE {condition} AND {OUTSIDE_CLOSED_MONTHS_SQL}
+        WHERE {condition}
         """,
         params,
     ).fetchone()
@@ -344,7 +355,11 @@ def count_snoozed(conn: sqlite3.Connection, threshold: float) -> int:
 def unsnooze_all(conn: sqlite3.Connection, threshold: float) -> int:
     """Clear every snooze so skipped payments return to the queue. Returns how
     many came back (a snoozed payment that has since been answered is cleared
-    too but not counted). Caller commits."""
+    too but not counted). A closed month's payments are left as they are, so a
+    reopen finds them as they were. Caller commits."""
     came_back = count_snoozed(conn, threshold)
-    conn.execute("UPDATE transactions SET review_snoozed_at = NULL WHERE review_snoozed_at IS NOT NULL")
+    conn.execute(
+        f"UPDATE transactions AS t SET review_snoozed_at = NULL "
+        f"WHERE review_snoozed_at IS NOT NULL AND {OUTSIDE_CLOSED_MONTHS_SQL}"
+    )
     return came_back

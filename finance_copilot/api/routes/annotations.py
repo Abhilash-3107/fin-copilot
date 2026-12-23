@@ -9,15 +9,18 @@ from typing import Literal
 
 import ulid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.api.live_jobs import JobRunner, live_job_ids, tracks_live_job
 from finance_copilot.config import settings
+from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import with_account
 from finance_copilot.db.queries.annotations import (
     get_annotation,
     get_annotation_by_transaction,
+    guess_condition,
     insert_annotation,
     list_review_queue,
     queue_counts,
@@ -56,6 +59,7 @@ from finance_copilot.models.annotation import (
 from finance_copilot.pipeline.annotate import (
     auto_annotate,
     reevaluate_after_teaching,
+    reevaluate_after_undo,
     reevaluation_candidates,
     rescore_review_queue,
 )
@@ -562,26 +566,37 @@ def confirm_annotation(
     then sets confidence=1.0 and source='manual'. 409 when the stored category
     is no longer the one the user confirmed.
     """
-    existing = get_annotation(conn, annotation_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
-    if existing["category"] != body.category:
-        raise HTTPException(status_code=409, detail=f"This payment is now sorted as {existing['category']}")
+    with write_transaction(conn):
+        existing = get_annotation(conn, annotation_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
+        if existing["category"] != body.category:
+            raise HTTPException(status_code=409, detail=f"This payment is now sorted as {existing['category']}")
+        taught = [existing["transaction_id"]]
+        capture = UndoCapture(conn, taught)
+        _apply_confirmation(conn, existing, capture)
+        token = capture.save(conn)
 
-    taught = [existing["transaction_id"]]
-    capture = UndoCapture(conn, taught)
-    _apply_confirmation(conn, existing, capture)
-    conn.commit()
-    embed_transaction(conn, existing["transaction_id"])
+    def teach():
+        embed_transaction(conn, taught[0])
+        # Only now: the neighbours of a payment that was never embedded are found by
+        # the vector the line above just stored.
+        return reevaluate_after_teaching(conn, taught, reevaluation_candidates(conn, taught), capture)
 
-    updated = _as_response(get_annotation(conn, annotation_id))
-    # Only now: the neighbours of a payment that was never embedded are found by
-    # the vector the line above just stored.
-    candidates = reevaluation_candidates(conn, taught)
-    capture.include(conn, candidates)
-    updated["reevaluated"] = reevaluate_after_teaching(conn, taught, candidates)
-    updated["undo_token"] = capture.finish(conn)
-    return updated
+    decided = _after_commit(conn, teach)
+    return {**_as_response(get_annotation(conn, annotation_id)), **decided, "undo_token": token}
+
+
+def _after_commit(conn: sqlite3.Connection, decide) -> dict:
+    """What follows an answer that is already committed with its undo record: deciding
+    other payments again. A failure here must not read as a failed answer, which would
+    lose the undo token, so the response says it did not run."""
+    try:
+        return {"reevaluated": decide(), "reevaluation_failed": False}
+    except Exception:
+        logger.exception("re-evaluation after a saved answer failed")
+        conn.rollback()
+        return {"reevaluated": [], "reevaluation_failed": True}
 
 
 class GroupLabel(BaseModel):
@@ -642,26 +657,97 @@ def bulk_label(body: BulkLabelRequest, conn: sqlite3.Connection = Depends(get_db
     answered = list(dict.fromkeys(body.transaction_ids))
     # One answer for a group applies to all of it or none: a payment in a closed month
     # refuses the whole request, before anything is written.
-    refuse_closed_payments(conn, answered, action="change these payments", with_partners=True)
-    capture = UndoCapture(conn, answered)
-    taught = []
-    for transaction_id in answered:
-        existing = get_annotation_by_transaction(conn, transaction_id)
-        if existing is None and _label_by_hand(conn, transaction_id, patch):
+    with write_transaction(conn):
+        refuse_closed_payments(conn, answered, action="change these payments", with_partners=True)
+        capture = UndoCapture(conn, answered)
+        taught = []
+        for transaction_id in answered:
+            existing = get_annotation_by_transaction(conn, transaction_id)
+            if existing is None and _label_by_hand(conn, transaction_id, patch):
+                taught.append(transaction_id)
+                continue
+            existing = existing or get_annotation_by_transaction(conn, transaction_id)
+            if existing is None:
+                continue  # the payment is gone
+            _apply_correction(conn, existing, patch, capture)
             taught.append(transaction_id)
-            continue
-        existing = existing or get_annotation_by_transaction(conn, transaction_id)
-        if existing is None:
-            continue  # the payment is gone
-        _apply_correction(conn, existing, patch, capture)
-        taught.append(transaction_id)
-    conn.commit()
-    embed_transactions(conn, taught)
-    # After the embed: a payment that was never embedded has no neighbours until it has a vector.
-    candidates = reevaluation_candidates(conn, taught)
-    capture.include(conn, candidates)
-    reevaluated = reevaluate_after_teaching(conn, taught, candidates)
-    return {"updated": len(taught), "reevaluated": reevaluated, "undo_token": capture.finish(conn)}
+        token = capture.save(conn)
+
+    def teach():
+        embed_transactions(conn, taught)
+        # After the embed: a payment that was never embedded has no neighbours until it has a vector.
+        return reevaluate_after_teaching(conn, taught, reevaluation_candidates(conn, taught), capture)
+
+    return {"updated": len(taught), **_after_commit(conn, teach), "undo_token": token}
+
+
+class SeenGuess(BaseModel):
+    transaction_id: str
+    # The label the person saw on it, which is the label they are vouching for.
+    category: str
+    subcategory: str | None = None
+
+
+class ConfirmGuessesRequest(BaseModel):
+    items: list[SeenGuess] = Field(min_length=1)
+
+
+def _changed_guesses(conn: sqlite3.Connection, items: list[SeenGuess]) -> list[str]:
+    """The ids that are no longer a best guess carrying the label that was seen."""
+    condition, params = guess_condition(get_confidence_threshold(conn))
+    ids = [i.transaction_id for i in items]
+    current: dict[str, tuple] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        for row in conn.execute(
+            f"SELECT t.id, a.category, a.subcategory FROM transactions t "
+            f"LEFT JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE t.id IN ({','.join('?' * len(chunk))}) AND {condition}",
+            (*chunk, *params),
+        ):
+            current[row["id"]] = (row["category"], row["subcategory"])
+    return list(dict.fromkeys(
+        i.transaction_id for i in items if current.get(i.transaction_id) != (i.category, i.subcategory)
+    ))
+
+
+@router.post("/confirm-guesses")
+def confirm_guesses(body: ConfirmGuessesRequest, conn: sqlite3.Connection = Depends(get_db)):
+    """Confirm many best guesses in one answer, each keeping its own label, all of them
+    or none. All rows are confirmed first and only then are other payments decided again,
+    once, so machine labels elsewhere can differ from confirming one at a time.
+
+    409 `guesses_changed` names the ids that are no longer a guess with the label sent,
+    and 409 `month_closed` refuses a closed month; either way nothing is written. The one
+    undo_token takes back all of it through POST /review-queue/undo. The confirmations
+    and their undo record are one transaction. A payment linked to one in a closed month
+    can be confirmed (its category stays, so no figure moves), though relabelling it is
+    refused."""
+    ids = list(dict.fromkeys(i.transaction_id for i in body.items))
+    # The write lock is held from the check to the commit, so no label can change between.
+    with write_transaction(conn):
+        refuse_closed_payments(conn, ids, action="change these payments")
+        changed = _changed_guesses(conn, body.items)
+        if changed:
+            return JSONResponse(status_code=409, content={
+                "detail": "Some of these guesses have changed since they were shown. Nothing was confirmed.",
+                "code": "guesses_changed", "changed": changed,
+            })
+        capture = UndoCapture(conn, ids)
+        for transaction_id in ids:
+            _apply_confirmation(conn, get_annotation_by_transaction(conn, transaction_id), capture)
+        token = capture.save(conn)
+
+    def teach():
+        embed_transactions(conn, ids)
+        # Searched one payment at a time, as single confirms do: a lone payment's
+        # neighbours are looked for too, not only its payee's other payments.
+        candidates = dict.fromkeys(
+            c for transaction_id in ids for c in reevaluation_candidates(conn, [transaction_id])
+        )
+        return reevaluate_after_teaching(conn, ids, [c for c in candidates if c not in ids], capture)
+
+    return {"updated": len(ids), **_after_commit(conn, teach), "undo_token": token}
 
 
 class BulkCategoryRequest(BaseModel):
@@ -853,9 +939,9 @@ def apply_to_similar(
         capture.feedback(conn, target["source"], target["category"], feedback_type)
         update_annotation(conn, target["id"], patch)
         applied += 1
-    conn.commit()
+    token = capture.finish(conn)
     background_tasks.add_task(_embed_in_background, list(body.transaction_ids))
-    return {"applied": applied, "skipped": skipped, "undo_token": capture.finish(conn)}
+    return {"applied": applied, "skipped": skipped, "undo_token": token}
 
 
 @router.get("/run-summary")
@@ -1021,14 +1107,25 @@ class UndoRequest(BaseModel):
 @router.post("/review-queue/undo", status_code=200)
 def undo_review_answer(body: UndoRequest, conn: sqlite3.Connection = Depends(get_db)):
     """Take back one Teach Me answer: every payment it touched goes back to
-    exactly what it was (annotation, set-aside state, review counters). 409 with
-    a plain message when the answer is too old, was already undone, or one of
-    its payments has changed since."""
+    exactly what it was (annotation, set-aside state, review counters), except one a
+    later answer has since decided again, which that answer's undo puts back. Then the
+    labels made since that rested on this answer are decided again (`reevaluated`;
+    `reevaluation_failed` when that could not run). 409 with a plain message when the
+    answer is too old or was already undone, and 409 `undo_changed` with the `changed`
+    ids when one of its payments has changed since."""
     try:
-        restored = undo(conn, body.token)
+        undone = undo(conn, body.token)
     except UndoError as e:
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    return {"restored": restored}
+        content = {"detail": str(e)}
+        if e.changed:
+            content.update(code="undo_changed", changed=e.changed)
+        return JSONResponse(status_code=409, content=content)
+    return {
+        "restored": undone["restored"],
+        **_after_commit(conn, lambda: reevaluate_after_undo(
+            conn, undone["taught"], undone["since"], undone["restored"]
+        )),
+    }
 
 
 def _classify_feedback(existing: dict, patch: dict) -> str:
