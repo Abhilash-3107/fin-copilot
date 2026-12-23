@@ -11,11 +11,16 @@ and the rows add up to its Out. What is worked out here, on top of those:
 - Averages are rounded to the cent, and the average rows are rounded so that they add
   up to the average Out exactly.
 - The lookback is the last twelve months, whatever the window. `enough` counts its
-  complete months; `recent` is the mean of the last three of them, `earlier` of the ones
-  before, and `moved` measures the change against its average month. So what has changed
-  is the same in both windows.
-- A month's `unusual` rows add up to its difference from the window's average: the five
-  largest and one `rest` row for the others.
+  complete months. So what has changed is the same in both windows.
+- Only months with statements from the same accounts are compared, or an account added
+  lately would read as a habit. The complete months of the lookback that have the accounts
+  of the latest one are cut in two (`compared`): the last three against the ones before, or,
+  with three or two, the latest against the others. `moved` measures the change against
+  their average month; a change is `sustained` when each recent month is on the same side
+  of the earlier average, and only such a one is said to have gone up.
+- A month is `unusual` against the complete months of the window that have its accounts,
+  itself among them, and only when there are two others. Its rows add up to its difference
+  from their average: the five largest and one `rest` row for the others.
 - Payees are merged within each list by itself (insights.top_merchants).
 - Every finding is a plain rule and carries its numbers. No sentences: the page words them.
 """
@@ -25,6 +30,7 @@ import sqlite3
 from datetime import date
 
 from finance_copilot import clock
+from finance_copilot.db.queries.accounts import account_labels
 from finance_copilot.db.queries.common import ALL_ACCOUNTS, UNCATEGORIZED, account_scope_sql
 from finance_copilot.db.queries.coverage import covered_ranges, statement_spans
 from finance_copilot.db.queries.insights import (
@@ -135,17 +141,27 @@ def _average(complete: list[dict], labels: dict) -> dict | None:
     }
 
 
+def _split(comparable: list[dict]) -> tuple[list[dict], list[dict]] | None:
+    """The months a change is measured over, and those it is measured against."""
+    if len(comparable) < 2:
+        return None
+    recent = _RECENT if len(comparable) > _RECENT else 1
+    return comparable[-recent:], comparable[:-recent]
+
+
 def _category_trends(
-    window: list[dict], lookback: list[dict], average: dict | None, labels: dict
+    window: list[dict], comparable: list[dict], average: dict | None, labels: dict
 ) -> list[dict]:
-    """Each kind of spending with its window average and what changed lately. `lookback` is
-    the complete months of the last twelve."""
-    recent_months, earlier_months = lookback[-_RECENT:], lookback[:-_RECENT]
+    """Each kind of spending with its window average and what changed lately. `comparable`
+    is the complete months of the last twelve that may be set against each other."""
+    # Two months are shown side by side, which needs no figure of a change.
+    recent_months, earlier_months = _split(comparable) if len(comparable) > 2 else ([], [])
     averages = {(r["kind"], r["key"]): r["total"] for r in average["rows"]} if average else {}
-    keys = set(_row_totals(window)) | (set(_row_totals(lookback)) if earlier_months else set())
+    keys = set(_row_totals(window)) | set(_row_totals(comparable))
     keys.discard(_PAID_BACK)
     recent_totals, earlier_totals = _row_totals(recent_months), _row_totals(earlier_months)
-    usual_out = _mean(sum(_cents(m["money_out"]) for m in lookback), len(lookback)) if earlier_months else 0
+    by_month = [(m["month"], _row_totals([m])) for m in recent_months]
+    usual_out = _mean(sum(_cents(m["money_out"]) for m in comparable), len(comparable)) if earlier_months else 0
 
     items = []
     for kind, key in keys:
@@ -153,6 +169,7 @@ def _category_trends(
             "key": key, "label": labels[kind, key], "kind": kind,
             "average": averages.get((kind, key), 0.0) if average else None,
             "recent": None, "earlier": None, "change": None, "moved": None,
+            "sustained": None, "stood_out": None,
         }
         if earlier_months:  # so there are three recent ones too
             recent = _mean(recent_totals.get((kind, key), 0), len(recent_months))
@@ -164,6 +181,13 @@ def _category_trends(
             item["moved"] = (
                 change != 0 and abs(change) * 10 >= abs(earlier) and abs(change) * 100 >= usual_out
             )
+            if change and len(by_month) > 1:  # one month cannot be said to last
+                side = 1 if change > 0 else -1
+                values = [(month, totals.get((kind, key), 0)) for month, totals in by_month]
+                item["sustained"] = all((value - earlier) * side > 0 for _, value in values)
+                if not item["sustained"]:
+                    month, value = max(values, key=lambda pair: pair[1] * side)
+                    item["stood_out"] = {"month": month, "total": value / 100}
         if average is None or item["average"] or item["recent"] or item["earlier"]:
             items.append(item)
     items.sort(key=lambda i: (-(i["average"] or 0.0), i["key"]))
@@ -197,42 +221,81 @@ def _with_rest(rows: list[dict]) -> list[dict]:
     return rows[:_LISTED] + [{"key": _REST[1], "label": "Everything else", "kind": _REST[0], **rest}]
 
 
-def _unusual(complete: list[dict], average: dict | None, labels: dict) -> list[dict]:
-    """For each complete month, how far it is from the average and every row that differs."""
-    if len(complete) < 2:
-        return []
-    return [
-        {
+def _unusual(complete: list[dict], accounts: dict, labels: dict) -> list[dict]:
+    """For each complete month with two others of the same accounts, how far it is from
+    their average and every row that differs."""
+    found = []
+    for month in complete:
+        alike = [m for m in complete if accounts[m["month"]] == accounts[month["month"]]]
+        if len(alike) < 3:
+            continue
+        average = _average(alike, labels)
+        found.append({
             "month": month["month"],
             "money_out": month["money_out"],
+            "average": average["money_out"],
             "difference": (_cents(month["money_out"]) - _cents(average["money_out"])) / 100,
             "rows": _moves(month, average, labels),
-        }
-        for month in complete
-    ]
+        })
+    return found
 
 
-def _findings(
-    categories: list[dict], unusual: list[dict], average: dict | None, recurring: list[dict]
-) -> list[dict]:
+def _reasons(rows: list[dict]) -> list[dict]:
+    """The one or two rows a month above average is put down to: those that went up and
+    have money spent in them. None when it is refunds that moved most, as they are no kind
+    of spending."""
+    up = [r for r in rows if r["difference"] > 0]
+    if up and up[0]["kind"] == _PAID_BACK[0] and up[0]["key"] == _PAID_BACK[1]:
+        return []
+    return [r for r in up if r["total"] > 0 and r["key"] != _PAID_BACK[1]][:2]
+
+
+def _accounts_changed(year: list[dict], accounts: dict, names: dict) -> dict:
+    """The month from which the latest complete month's accounts hold, and how they differ
+    from those of the month before it."""
+    current = accounts[year[-1]["month"]]
+    since = year[-1]
+    for month in reversed(year):
+        before = accounts[month["month"]]
+        if before != current:
+            named = lambda ids: sorted(names.get(i, "") for i in ids if i in names)  # noqa: E731
+            return {"month": since["month"], "added": named(current - before), "without": named(before - current)}
+        since = month
+    raise ValueError("every month has the same accounts")
+
+
+def _places(payees: list[dict], recurring: list[dict]) -> list[dict]:
+    """The payees gone to, without those that are a repeating charge: paid no more than one
+    and a half times as often as the charge repeats."""
+    repeats: dict[str, int] = {}
+    for item in recurring:
+        for key in item["keys"]:
+            repeats[key.upper()] = repeats.get(key.upper(), 0) + item["months_seen"]
+    kept = []
+    for payee in payees:
+        times = sum(repeats.get(key.upper(), 0) for key in payee["keys"])
+        if not times or payee["count"] * 2 > times * 3:
+            kept.append(payee)
+    return kept
+
+
+def _findings(categories: list[dict], unusual: list[dict], recurring: list[dict]) -> list[dict]:
     findings = []
     rising = [
         c for c in categories
-        if c["moved"] and c["change"] > 0 and c["kind"] == "category" and c["key"] != UNCATEGORIZED
+        if c["moved"] and c["sustained"] and c["change"] > 0 and c["kind"] == "category" and c["key"] != UNCATEGORIZED
     ]
     if rising:
         top = max(rising, key=lambda c: c["change"])
         findings.append({"type": "rising", **{k: top[k] for k in ("key", "label", "recent", "earlier", "change")}})
-    if unusual and average["money_out"] > 0:
-        for month in reversed(unusual):
-            if _cents(month["money_out"]) * 10 >= _cents(average["money_out"]) * 11:
-                findings.append({
-                    "type": "unusual_month", "month": month["month"], "money_out": month["money_out"],
-                    "average": average["money_out"], "difference": month["difference"],
-                    # The month is above average, so these are rows that went up too.
-                    "rows": [r for r in month["rows"] if r["difference"] > 0][:2],
-                })
-                break
+    for month in reversed(unusual):
+        if month["average"] > 0 and _cents(month["money_out"]) * 10 >= _cents(month["average"]) * 11:
+            findings.append({
+                "type": "unusual_month", "month": month["month"], "money_out": month["money_out"],
+                "average": month["average"], "difference": month["difference"],
+                "rows": _reasons(month["rows"]),
+            })
+            break
     committed = [i for i in recurring if i["spending"] and i["yearly"] is not None]
     if committed:
         monthly = sum(_cents(i["amount"]) for i in committed)
@@ -255,6 +318,7 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
         return {
             "months": [], "average": None, "categories": [], "unusual": [], "recurring": [], "frequent": [],
             "findings": [], "enough": {"complete": 0, "compare": False, "trends": False},
+            "history": 0, "compared": None, "accounts_changed": None,
         }
     latest = max(paid)
     spans = statement_spans(conn, account_id)
@@ -269,9 +333,15 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
     complete = [m for m in window if m["status"] == "complete"]
     year = [m for m in lookback if m["status"] == "complete"]
     labels = {(r["kind"], r["key"]): r["label"] for m in lookback for r in m["rows"]}
+    accounts = {
+        m["month"]: frozenset(a for a, items in spans.items() if covered_ranges(items, *month_bounds(m["month"])))
+        for m in lookback
+    }
+    comparable = [m for m in year if accounts[m["month"]] == accounts[year[-1]["month"]]]
+    split = _split(comparable)
 
     average = _average(complete, labels)
-    categories = _category_trends(window, year, average, labels)
+    categories = _category_trends(window, comparable, average, labels)
     start, end = month_bounds(window[0]["month"])[0], month_bounds(latest)[1]
     for item in categories:
         names = (item["key"],) if item["kind"] == "category" else EXTRA_ROWS[item["key"]]
@@ -281,6 +351,7 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
         ]
 
     newest = conn.execute(f"SELECT MAX(t.txn_date) FROM transactions t WHERE 1 = 1{scope}", scope_params).fetchone()[0]
+    charges = recurring_charges(conn, newest, account_id, latest)
     recurring = [
         {
             **item,
@@ -288,9 +359,9 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
             # An investment is a commitment but not spending, so no total of spending takes it.
             "spending": item["category"] not in OUT_EXCLUDED_CATEGORIES,
         }
-        for item in recurring_charges(conn, newest, account_id, latest)
+        for item in charges
     ]
-    unusual = _unusual(complete, average, labels)
+    unusual = _unusual(complete, accounts, labels)
     return {
         "months": window,
         "average": average,
@@ -299,8 +370,16 @@ def habits(conn: sqlite3.Connection, months: int = 6, account_id: str | None = N
         "recurring": recurring,
         "frequent": [
             {"label": p["name"], "keys": p["keys"], "count": p["count"], "total": p["total"]}
-            for p in top_merchants(conn, start, end, account_id, by="count")
+            for p in _places(top_merchants(conn, start, end, account_id, by="count", limit=50), charges)[:10]
         ],
-        "findings": _findings(categories, unusual, average, recurring),
+        "findings": _findings(categories, unusual, recurring),
         "enough": {"complete": len(year), "compare": len(year) >= 2, "trends": len(year) >= 3},
+        "history": len(lookback),
+        "compared": split and {
+            "recent": [m["month"] for m in split[0]], "earlier": [m["month"] for m in split[1]],
+        },
+        # Why there is nothing to compare, when there would be but for the accounts.
+        "accounts_changed": (
+            _accounts_changed(year, accounts, account_labels(conn)) if not split and len(year) >= 2 else None
+        ),
     }
