@@ -121,6 +121,23 @@ describe('Transactions', () => {
     )).toBeInTheDocument()
   })
 
+  it('says what of a month out was not spent, when nothing but the account narrows it', async () => {
+    const base = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (path.startsWith('/insights')
+      ? Promise.resolve({ month: '2026-11', verdict: { money_out: 180, invested: 100 } })
+      : base(path)))
+    renderPage(['/transactions?month=2026-11'])
+    expect(await screen.findByText(
+      (_, el) => el.tagName === 'SPAN' && el.textContent === '2 transactions · ₹300 out, including ₹100 invested and ₹20 moved between your accounts · ₹250 in'
+    )).toBeInTheDocument()
+  })
+
+  it('says nothing of it for a list narrowed further, which Spent is not about', async () => {
+    renderPage(['/transactions?category=Uncategorized&month=2026-11'])
+    await screen.findByText(/2 transactions/)
+    expect(callsTo('/insights')).toEqual([])
+  })
+
   it('asks for the summary with the same filters as the list', async () => {
     renderPage(['/transactions?category=Uncategorized&month=2026-11'])
     await screen.findByText(/2 transactions/)
