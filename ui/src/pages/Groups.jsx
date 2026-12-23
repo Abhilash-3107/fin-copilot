@@ -107,7 +107,7 @@ export default function Groups({ onSubtitle }) {
       ) : groups.length === 0 ? (
         <EmptyState
           title="No groups yet"
-          description="Create a group to organize related payments: trips, shared expenses, recurring splits."
+          description="Create a group to organise related transactions: trips, shared expenses, recurring splits."
         />
       ) : (
         <div ref={listRef} className="space-y-3">

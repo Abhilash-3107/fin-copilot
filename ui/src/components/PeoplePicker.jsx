@@ -89,7 +89,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
     <div ref={ref} className="relative">
       <div className={`flex flex-wrap items-center rounded-control border border-control bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${compact ? 'min-h-7 gap-1 px-1.5 py-0.5' : 'min-h-9 gap-1.5 px-2 py-1'}`}>
         {selected.map(p => (
-          <span key={p.id} className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-raised font-medium text-ink ${compact ? 'h-5 pl-1.5 pr-0.5 text-xs' : 'h-6 pl-2 pr-0.5 text-xs'}`}>
+          <span key={p.id} className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-raised font-medium text-ink ${compact ? 'h-6 pl-2 pr-0.5 text-sm' : 'h-7 pl-2 pr-0.5 text-sm'}`}>
             {p.name}
             <button
               type="button"
@@ -113,7 +113,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
           aria-activedescendant={menuOpen && active >= 0 ? optionId(active) : undefined}
           placeholder={selected.length === 0 ? (compact ? 'Tag people…' : 'Search people…') : ''}
           aria-label="Search people"
-          className={`min-w-16 flex-1 border-none bg-transparent text-ink outline-none ${compact ? 'text-xs' : 'text-sm'}`}
+          className={"min-w-16 flex-1 border-none bg-transparent text-sm text-ink outline-none"}
         />
       </div>
       {menuOpen && (
@@ -137,7 +137,7 @@ export default function PeoplePicker({ selectedIds = [], allPeople = [], onChang
               {option.kind === 'person' ? (
                 <>
                   {option.person.name}
-                  {option.person.upi && <span className="ml-2 text-xs text-muted">{option.person.upi}</span>}
+                  {option.person.upi && <span className="ml-2 text-sm text-muted">{option.person.upi}</span>}
                 </>
               ) : (
                 <>+ Create "{query.trim()}"</>

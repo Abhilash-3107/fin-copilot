@@ -62,7 +62,7 @@ describe('GroupCard', () => {
       summary: { ...GROUP.summary, has_people: true, settle_up: [{ person: 'Alice', net: 150 }] },
     })
     render(<PrivacyProvider><GroupCard group={GROUP} defaultOpen /></PrivacyProvider>)
-    expect(screen.queryByText(/No payments yet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No transactions yet/)).not.toBeInTheDocument()
     expect(await screen.findByText(/owes you/)).toHaveTextContent('owes you ₹150 in this group')
     expect(screen.getByText(/part of each person's balance/)).toBeInTheDocument()
   })
@@ -71,7 +71,7 @@ describe('GroupCard', () => {
     renderCard(GROUP)
     expect(screen.getByText('Goa Trip')).toBeInTheDocument()
     expect(screen.getByText('05 - 20 Jan 2026')).toBeInTheDocument()
-    expect(screen.getByText('2 payments')).toBeInTheDocument()
+    expect(screen.getByText('2 transactions')).toBeInTheDocument()
     expect(screen.getByText('Your share')).toBeInTheDocument()
     expect(screen.getByText('₹200')).toBeInTheDocument()
     // The gross outflow is not a "net", and nobody is tagged so nothing is settled yet.
@@ -157,7 +157,7 @@ describe('GroupCard', () => {
 
   it('uses the singular for one payment', () => {
     renderCard({ ...GROUP, summary: { ...GROUP.summary, member_count: 1 } })
-    expect(screen.getByText('1 payment')).toBeInTheDocument()
+    expect(screen.getByText('1 transaction')).toBeInTheDocument()
   })
 
   it('refreshes the header from the server after adding a payment', async () => {
@@ -175,14 +175,14 @@ describe('GroupCard', () => {
     })
     mockApi.post.mockImplementation(() => { added = true; return Promise.resolve({}) })
     renderCard(empty)
-    expect(screen.getByText('0 payments')).toBeInTheDocument()
+    expect(screen.getByText('0 transactions')).toBeInTheDocument()
     fireEvent.click(screen.getByText('Goa Trip'))
-    await waitFor(() => expect(screen.getByPlaceholderText(/Add a payment/)).toBeInTheDocument())
-    fireEvent.change(screen.getByPlaceholderText(/Add a payment/), { target: { value: 'dinner' } })
+    await waitFor(() => expect(screen.getByPlaceholderText(/Add a transaction/)).toBeInTheDocument())
+    fireEvent.change(screen.getByPlaceholderText(/Add a transaction/), { target: { value: 'dinner' } })
     fireEvent.click(await screen.findByText('DINNER', {}, { timeout: 2000 }))
-    await waitFor(() => expect(screen.getByText('1 payment')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('1 transaction')).toBeInTheDocument())
     expect(screen.getByText('Your share')).toBeInTheDocument()
-    expect(screen.queryByText('0 payments')).not.toBeInTheDocument()
+    expect(screen.queryByText('0 transactions')).not.toBeInTheDocument()
   })
 
   it('marks a payment of a closed month locked and shows a refused add on the card', async () => {
@@ -200,7 +200,7 @@ describe('GroupCard', () => {
     expect(screen.getByRole('button', { name: 'Remove DINNER from group' })).toBeDisabled()
     mockApi.get.mockImplementation(url => Promise.resolve(url.startsWith('/transactions') ? [{ id: 't9', txn_date: '2026-01-06', amount: 5, debit_credit: 'debit', payee: 'CAB' }] : url === '/people' ? [] : { ...GROUP, members: [] }))
     mockApi.post.mockRejectedValue(Object.assign(new Error('That payment is already in Stay. Remove it there first.'), { status: 409 }))
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Add a payment to this group' }), { target: { value: 'cab' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Add a transaction to this group' }), { target: { value: 'cab' } })
     fireEvent.click(await screen.findByText('CAB'))
     expect(await screen.findByRole('alert')).toHaveTextContent('already in Stay. Remove it there first.')
   })
@@ -314,10 +314,10 @@ describe('GroupCard failures', () => {
     renderCard(GROUP)
     fireEvent.click(screen.getByRole('button', { name: 'Expand Goa Trip' }))
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this group.")
-    expect(screen.queryByText(/No payments yet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No transactions yet/)).not.toBeInTheDocument()
     mockDetail({ ...GROUP, members: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText(/No payments yet/)).toBeInTheDocument()
+    expect(await screen.findByText(/No transactions yet/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

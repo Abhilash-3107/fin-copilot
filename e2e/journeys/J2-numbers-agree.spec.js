@@ -202,7 +202,7 @@ test.describe('J2 numbers agree', () => {
 
   test('People says what each per-person figure counts and over what period', async ({ page }) => {
     await open(page, '/people')
-    await expect(page.getByRole('row').nth(1)).toBeVisible()
+    await expect(page.getByRole('list', { name: 'People' }).getByRole('listitem').first()).toBeVisible()
     await expect(page.getByRole('main')).toContainText(PERIOD_WORDS, { useInnerText: true })
   })
 
@@ -254,13 +254,14 @@ test.describe('J2 numbers agree', () => {
     }
     for (const p of people) {
       await open(page, '/people')
-      const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: p.name }) })
-      const listed = signed(await row.getByText(/owes you|You owe/).first().innerText())
-      await row.getByRole('button', { name: `Open ${p.name}` }).click()
-      const dialog = page.getByRole('dialog', { name: p.name })
-      await expect(dialog.getByRole('listitem').first()).toBeVisible()
-      const viewed = signed(await dialog.locator('p').first().innerText())
-      const parts = sum((await dialog.locator('li').allInnerTexts()).map(signed))
+      const opener = page.getByRole('button', { name: `Open ${p.name}` })
+      const listed = signed(await opener.getByText(/owes you|you owe/i).innerText())
+      await opener.click()
+      // Beside the list on a wide window, over it on a narrow one.
+      const detail = page.getByRole(page.viewportSize().width >= 1024 ? 'region' : 'dialog', { name: p.name })
+      await expect(detail.getByRole('listitem').first()).toBeVisible()
+      const viewed = signed(await detail.locator('p').first().innerText())
+      const parts = sum((await detail.locator('li').allInnerTexts()).map(signed))
       expect({ listed, viewed, parts, cards: fromCards[p.name] }).toEqual({ listed: p.balance, viewed: p.balance, parts: p.balance, cards: p.balance })
     }
   })

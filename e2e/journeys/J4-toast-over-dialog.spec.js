@@ -16,6 +16,9 @@ async function hitAt(locator) {
   })
 }
 
+// Beside the list on a wide window, over it on a narrow one.
+const openFirstPerson = (page) => page.getByRole('list', { name: 'People' }).getByRole('button').first().click()
+
 test.describe('J4 toast over a dialog', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
@@ -31,6 +34,7 @@ test.describe('J4 toast over a dialog', () => {
     const undo = toasts(page).getByRole('button', { name: 'Undo' })
     await expect(undo).toBeVisible()
     await open(page, '/people')
+    await openFirstPerson(page)
     await page.getByRole('button', { name: /^Delete / }).first().click()
     const dialog = page.getByRole('dialog', { name: 'Delete person?' })
     await expect(dialog).toBeVisible()
@@ -50,9 +54,10 @@ test.describe('J4 toast over a dialog', () => {
     await expect(undo).toHaveCount(0)
     await expect(dialog).toBeVisible()
 
-    // Closing the dialog hands the stack back to the page.
+    // Closing the dialogs hands the stack back to the page: below 1024px the person is one too.
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
+    if (page.viewportSize().width < 1024) await page.keyboard.press('Escape')
     await expect(page.locator('body > [data-toast-stack]')).toHaveCount(1)
   })
 
@@ -80,6 +85,7 @@ test.describe('J4 toast over a dialog', () => {
         : route.fallback(),
     )
     await open(page, '/people')
+    await page.getByRole('button', { name: 'Open Toast Test' }).click()
     await page.getByRole('button', { name: 'Delete Toast Test' }).click()
     const dialog = page.getByRole('dialog', { name: 'Delete person?' })
     await dialog.getByRole('button', { name: 'Delete' }).click()
