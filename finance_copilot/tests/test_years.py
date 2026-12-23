@@ -8,6 +8,7 @@ import io
 import pytest
 from fastapi.testclient import TestClient
 from test_insights_accounts import add_account, add_statement, link, seed
+from test_insights_accounts import group as expense_group
 
 from finance_copilot.clock import today
 from finance_copilot.db.connection import get_connection, init_db
@@ -399,6 +400,71 @@ def test_a_link_across_the_years_end(client, conn, acct):
     assert came_back(result, "rent") == ([refund], 700.0)
     after = year(client, "2027-28")
     assert groups(after)["rent"]["total"] == 0 and came_back(after, "rent") == ([later], 800.0)
+
+
+# --- money back through an expense group ------------------------------------
+
+
+@pytest.mark.parametrize("txn_type", ["refund", "reimbursement", "split"])
+def test_a_deposit_returned_in_an_expense_group(client, conn, acct, txn_type):
+    deposit = rent(conn, "2026-05-01", 60000)
+    returned = pay(conn, "2026-08-01", 55000, "Income", "Refund", dc="credit")
+    expense_group(conn, [(deposit, None), (returned, txn_type)])
+    conn.commit()
+    result = year(client)
+    assert groups(result)["rent"]["total"] == 60000
+    assert came_back(result, "rent") == ([returned], 55000.0)
+    check_group(client, result, groups(result)["rent"])
+    assert [(r[3], r[4], r[6]) for r in rows_of(client)[1:]] == [
+        ("60000.0", "Out", "Rent"), ("55000.0", "In", "Refund")]
+
+
+@pytest.mark.parametrize("other", ["Food & Dining", None])
+def test_a_mixed_expense_group_claims_nothing(client, conn, acct, other):
+    paid = rent(conn, "2026-05-01", 20000)
+    dinner = pay(conn, "2026-05-02", 3000, other)
+    returned = pay(conn, "2026-05-03", 1500, "Income", "Refund", dc="credit")
+    expense_group(conn, [(paid, None), (dinner, None), (returned, "split")])
+    conn.commit()
+    assert "came_back" not in groups(year(client))["rent"]
+
+
+def test_an_expense_group_across_two_evidence_groups_claims_nothing(client, conn, acct):
+    paid = rent(conn, "2026-05-01", 20000)
+    fees = pay(conn, "2026-05-02", 3000, "Education", "Tuition & Fees")
+    returned = pay(conn, "2026-05-03", 1500, "Income", "Refund", dc="credit")
+    expense_group(conn, [(paid, None), (fees, None), (returned, "split")])
+    conn.commit()
+    assert all("came_back" not in g for g in year(client)["evidence"])
+
+
+@pytest.mark.parametrize("txn_type", ["event", "transfer", None])
+def test_a_credit_not_typed_as_paying_back_is_not_claimed(client, conn, acct, txn_type):
+    paid = rent(conn, "2026-05-01", 20000)
+    credit = pay(conn, "2026-05-03", 1500, "Income", "Refund", dc="credit")
+    expense_group(conn, [(paid, None), (credit, txn_type)])
+    conn.commit()
+    assert "came_back" not in groups(year(client))["rent"]
+
+
+def test_a_credit_grouped_linked_and_in_the_subcategory_counts_once(client, conn, acct):
+    first, second = rent(conn, "2026-05-01"), rent(conn, "2026-06-01")
+    returned = rent(conn, "2026-07-01", 900, dc="credit")
+    expense_group(conn, [(first, None), (second, None), (returned, "refund")])
+    link(conn, first, returned)
+    conn.commit()
+    assert came_back(year(client), "rent") == ([returned], 900.0)
+
+
+def test_an_expense_group_across_the_years_end(client, conn, acct):
+    paid = rent(conn, "2026-03-20", 700)
+    refund = pay(conn, "2026-04-05", 700, "Income", "Refund", dc="credit")
+    expense_group(conn, [(paid, None), (refund, "refund")])
+    conn.commit()
+    assert "came_back" not in groups(year(client, "2025-26"))["rent"]
+    result = year(client)
+    assert groups(result)["rent"]["total"] == 0
+    assert came_back(result, "rent") == ([refund], 700.0)
 
 
 def test_a_renamed_category_stays_in_its_group(client, conn, acct):
