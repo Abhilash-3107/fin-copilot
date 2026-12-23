@@ -84,7 +84,7 @@ export default function SortCard({
         />
         {/* The printed line is the heading when no payee could be read from it. */}
         {item.payee && (
-          <p className="mt-3 break-all rounded-control bg-raised px-3 py-2 text-sm text-muted">On your statement: {item.raw_description}</p>
+          <p className="mt-3 break-words rounded-control bg-raised px-3 py-2 text-sm text-muted">On your statement: {item.raw_description}</p>
         )}
         {/* A pair answers for this transaction alone: the group box has nothing to say then. */}
         {groupSize > 1 && !chosen?.pairWith && (
