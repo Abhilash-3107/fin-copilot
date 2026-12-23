@@ -210,7 +210,7 @@ test.describe('J3 spreadsheets', () => {
     // The same month again as an old .xls: the balances say every payment is already in.
     await page.locator('input[type=file]').setInputFiles(asFile('older.xls', FIXTURE_XLS, 'application/vnd.ms-excel'))
     await page.getByRole('button', { name: ADD }).click()
-    await expect(fileRow(page, 'older.xls')).toContainText('Nothing new: all 8 payments in this file are already in Main.')
+    await expect(fileRow(page, 'older.xls')).toContainText('Nothing new: all 8 transactions in this file are already in Main.')
     expect((await app.api.get('/statements')).length).toBe(1)
   })
 })

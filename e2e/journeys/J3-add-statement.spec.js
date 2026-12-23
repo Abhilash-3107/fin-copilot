@@ -455,7 +455,7 @@ test.describe('J3 overlapping statements', () => {
     await drop(page, [FIXTURE_PDF, FIXTURE_PDF_NOV])
     await expect(fileRow(page, 'sample_statement.pdf')).toContainText('1 Oct to 8 Oct - 4 new payments, 4 already in your ledger')
     const refused = fileRow(page, 'sample_statement_nov.pdf')
-    await expect(refused).toContainText('Nothing new: all 8 payments in this file are already in Bank ··0000.')
+    await expect(refused).toContainText('Nothing new: all 8 transactions in this file are already in Bank ··0000.')
     await expect(refused).not.toContainText("Couldn't read this file")
 
     // No statement was made for the refused file, and nothing is doubled.
