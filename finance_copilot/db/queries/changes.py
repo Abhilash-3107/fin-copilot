@@ -1,36 +1,43 @@
-"""What changed in a month: commitments since the last close, payments that look paid twice,
-and the bank's fees. Plain rules over the ledger; nothing is written and no sentences are
-made (the page words them).
+"""What changed in a month: commitments since the last close, payments that look paid twice and the
+bank's fees. Plain rules over the ledger; nothing is written and no sentences are made. Where a
+rule cannot tell, it says nothing. A closed month answers with what was kept at its close.
 
-What a commitment is comes from insights (recurring_charges: monthly and still active, as of
-the end of a month), who was paid from payee.payee_groups, and the month's Spent from
-insights.cash_verdict. All accounts together.
+A commitment is insights' (recurring_charges: monthly and still active as of a month's end), a
+payee payee.payee_groups', Spent insights.cash_verdict's. All accounts together. A bank fee line
+(is_bank_fee) is no commitment and is never paid twice. "Charged" is a payment to the same payee;
+amounts within 1% are the same. `since` is the last closed month before this one, else the month
+before.
 
-Commitment findings, comparing the month with `since` (the last closed month before it, else
-the month before). "Charged" is a payment to the same payee; amounts within 1% are the same.
-
-price, a commitment of `since` whose amount was not charged in the month, when all hold:
+price: a commitment of `since` whose amount was not charged in the month, when
   - the payee has exactly one charge in the month that is not another commitment's amount;
-  - in the last three months the payee was paid in up to `since` (fewer if there are not
-    three), the old amount was charged in each and the new amount in none;
-  - a new amount that was charged before those months was once charged in three paid months
-    running (a price returning, as after a discount);
-  - the charge is within 7 days of the usual day, counted round the month's end. A new price
-    billed on a day further off is not said (accepted).
+  - in the last three months the payee was paid in up to `since` (or as many as there are), the
+    old amount was charged in each and the new one in none;
+  - a new amount charged before those months was once charged in three paid months running
+    (a price coming back, as after a discount);
+  - the charge is within 7 days of the usual day, counted round the month's end;
+  - the statements of the old amount's account cover the usual day of the month.
+  Its date is the first charge at the new amount after `since`.
 
-new, a commitment of the month that was none in `since` and is no price change, when all hold:
-  - its first charge is after the first month its account has statements for;
-  - no charge of the payee in the month before its first charge counts against it, or one of
-    those amounts is also charged in the month (a second plan or SIP). Such an earlier charge
-    counts when it is at least half the new amount, or its amount was charged in two months
-    or more.
+new: a commitment of the month that was none in `since` and is no price change, when
+  - its first charge is 31 days or more after the first day its account's statements cover;
+  - it was not already charged in three months up to `since` (two for Subscriptions and
+    Investments), as after a skipped or late payment;
+  - no charge of the payee in the month before its first one counts against it, or that one's
+    amount is also charged in this month (a second plan). One counts when it is at least half
+    the new amount, or its amount was charged in two months or more.
 
-not_paid, a commitment of `since` with no charge from the payee in the month, when both hold:
-  - the statements of the account it was last paid from cover every day from that charge to
-    the last covered day of the month;
-  - that day is more than 35 days after the charge.
+not_paid: a commitment of `since` with no charge from the payee in the month, when the statements
+of the account it was last paid from cover every day from that charge to the last covered day of
+the month, that day is more than 35 days after the charge, and `since` did not yet reach so far.
 
-A closed month answers with what was kept in its summary at the close.
+paid twice: the same amount to the same payee twice or more on one day of the month, when
+  - fewer of them came back: a credit of that amount within 60 days that reverses one's UPI
+    reference, is from the payee or is linked to one (a credit takes back one);
+  - no earlier month has such a day for this payee and amount that never came back;
+  - the payee is not otherwise paid this amount more than 1.5 times a month (a habit);
+  - the amount is at least a thousandth of the month's Spent.
+
+fees: the month's bank fee lines, less those given back within 60 days in the same account.
 """
 from __future__ import annotations
 
@@ -44,6 +51,7 @@ from datetime import date, timedelta
 from finance_copilot.db.queries.common import ALL_ACCOUNTS
 from finance_copilot.db.queries.coverage import covered_ranges, statement_spans
 from finance_copilot.db.queries.insights import (
+    COMMITMENT_CATEGORIES,
     HABIT_PER_MONTH,
     cash_verdict,
     payee_charges,
@@ -54,10 +62,78 @@ from finance_copilot.db.queries.payee import PayeeGroups, payee_groups
 from finance_copilot.parsers.description import parse_description
 
 NOT_PAID_AFTER_DAYS = 35  # more than this since the last charge, on covered days
-STEADY_MONTHS = 3  # months paid that must have the old amount before a new one is a new price
+NEW_AFTER_DAYS = 31  # a commitment seen sooner after its account's first day may be old
+STEADY_MONTHS = 3  # paid months that say what a price has been
 NEAR_USUAL_DAYS = 7  # a new price is charged this close to the day the old one usually was
 CAME_BACK_WITHIN_DAYS = 60  # a repeat or a fee given back later than this is not looked for
 SMALL_SHARE_OF_SPENT = 1000  # a repeated amount under 1/this of the month's Spent says nothing
+
+
+# --- bank fee lines ------------------------------------------------------------------------
+
+# A bank's fee line is made of these words alone, once dates, numbers and masked account
+# numbers are gone: any other word (a merchant, a flat, a city, a biller) says it is not one.
+_CHARGE_PHRASES = ("AMC", "CHARGE", "CHARGES", "CHG", "CHGS", "CHRG", "CHRGS", "FEE", "FEES", "PENALTY", "LOCKER RENT")
+# At least one of these says which service of the bank the charge is for.
+_SERVICE_PHRASES = tuple((
+    "SMS|ALERT|ALERTS|INSTAALERT|EMAIL STATEMENT|STATEMENT|FOLIO|BAL|BALANCE|AMB|MAB|AQB|NMMAB|FALL BELOW|"
+    "SHORTFALL|CARD|DC|ATM|CASH DEPOSIT|CASH HANDLING|CASH TXN|CASH ADVANCE|CHEQUE|CHQ|DD|DEMAND DRAFT|"
+    "RETURNED DD|RETURNED ITEM|UNPAID|BOUNCE|DISHONOUR|DISHONOR|MANDATE|ECS|NACH|ACH|SI FAILURE|"
+    "STANDING INSTRUCTION|EMI BOUNCE|EMI RETURN|NEFT|IMPS|RTGS|UPI|DECLINE|WIRE|STOP PAYMENT|INTERAC|"
+    "ACCOUNT|ACCT|BANK|CONSOLIDATED|MONTHLY SERVICE|PENAL|LATE PAYMENT|OVERDRAFT|OVERLIMIT|OD|NSF|"
+    "INSUFFICIENT FUNDS|FOREIGN|FOREX|FCY|FX|DCC|MARKUP|INTERNATIONAL|INTL|CROSS BORDER|CROSS CURRENCY|"
+    "NON STERLING|NON GBP|DEMAT|DP|CDSL|LOCKER RENT|GST ON|GST FOR|CGST ON|SGST ON|IGST ON|TAX ON"
+).split("|"))
+# Words that may stand beside them and say nothing on their own.
+_FILLER_WORDS = """
+    A AND ANNUAL ARRANGED AT AVERAGE AVG BANKING BEYOND BOOK BY CA CASH CGST CLOSURE CONTINUOUS
+    CREDIT CURRENCY D DATE DEBIT DEPOSIT DOMESTIC DR DUPLICATE E ECOM ENDED EXCESS EXCHANGE
+    EXTENDED FAILED FAILURE FOR FREE FROM FY GBP GST IGST INC INCL INCLUDING INCOMING INWARD
+    ISSUANCE ISSUE ITEM JOINING KEEPING LATE LEDGER LIMIT MAINT MAINTAINANCE MAINTENANCE
+    MEMBERSHIP MIN MINIMUM MISC MOBILE MONTH MONTHLY NETWORK NFS NON OF ON OPERATOR OTHER OUT
+    OUTGOING OUTWARD P PACK PAID PAPER PAYMENT PERIODICAL PLUS POS PURCHASE Q QTR QTRLY QUARTER
+    QUARTERLY REGISTRATION REISSUANCE REISSUE RENEWAL REPLACEMENT RETURN RETURNED RTN SB
+    SERVICE SGST STOP TAX THE TO TRANS TRANSACTION TRANSFER TXN TXNS UNARRANGED USAGE VALUE
+    WDL WITH WITHDRAWAL
+""".split()
+_GIVE_BACK_WORDS = frozenset("REBATE REFUND REFUNDED REV REVERSAL REVERSED REVSL RVSL WAIVED WAIVER".split())
+_FEE_WORDS = frozenset(_FILLER_WORDS).union(*(p.split() for p in _CHARGE_PHRASES + _SERVICE_PHRASES))
+_CHARGE = re.compile(rf"\b(?:{'|'.join(_CHARGE_PHRASES)})\b")
+_SERVICE = re.compile(rf"\b(?:{'|'.join(_SERVICE_PHRASES)})\b")
+_MONTH_NAMES = frozenset(n.upper() for n in (*calendar.month_abbr, *calendar.month_name, "Sept") if n)
+# Spellings a bank runs together or abbreviates with a slash. "AC" alone stays as it is.
+_SPELLED = tuple((re.compile(pattern), words) for pattern, words in (
+    (r"\bA/C\b", "ACCOUNT"), (r"\bI/W\b", "INWARD"), (r"\bO/W\b", "OUTWARD"),
+    (r"\bSMS(?=CH)", "SMS "), (r"\bDCARDFEE", "DC CARD FEE "),
+    (r"\bNON[ -](?:[A-Z]+ ){1,2}(?=ATM\b)", ""),  # "NON-<bank> ATM"
+    (r"\b[A-Z]{0,4}\d{6,}\b", " "),  # a reference
+))
+_AND_ITS_CHARGE = re.compile(rf"\+ *{_CHARGE.pattern}")  # "ATM CASH 5000 + CHARGES" is a withdrawal
+
+
+def _fee_words(line: str) -> list[str]:
+    """The line's words; none for a UPI line, which names a payee."""
+    if parse_description(line).rail != "other":
+        return []
+    text = line.upper()
+    for pattern, words in _SPELLED:
+        text = pattern.sub(words, text)
+    return [w for w in re.findall(r"[^\W\d_]+", text) if w not in _MONTH_NAMES and w.strip("X")]
+
+
+def is_bank_fee(line: str) -> bool:
+    """Whether a debit's printed line says it is a charge by the bank."""
+    if _AND_ITS_CHARGE.search(line.upper()):
+        return False
+    words = _fee_words(line)
+    text = " ".join(words)
+    return _FEE_WORDS.issuperset(words) and bool(_CHARGE.search(text) and _SERVICE.search(text))
+
+
+def _gives_a_fee_back(line: str) -> bool:
+    """Whether a credit's printed line could be a fee coming back."""
+    words = set(_fee_words(line))
+    return words <= _FEE_WORDS | _GIVE_BACK_WORDS and bool(words & _GIVE_BACK_WORDS or is_bank_fee(line))
 
 
 def _cents(amount: float) -> int:
@@ -72,7 +148,6 @@ def _about(charge: sqlite3.Row, amount: float) -> bool:
     """Within 1% of `amount`: recurring_charges' rule for "the same price"."""
     return abs(_cents(charge["charged"]) - _cents(amount)) * 100 <= abs(_cents(amount))
 
-
 # --- commitments ---------------------------------------------------------------------------
 
 
@@ -86,18 +161,25 @@ def _days_from_usual(day: str, usual: int) -> int:
     )
 
 
+def _covered(spans: list[dict], first: str, last: str) -> str | None:
+    """The last day of `spans` from `first` to `last`, when they cover it without a hole."""
+    ranges = covered_ranges(spans, first, last)
+    return ranges[0][1] if len(ranges) == 1 else None
+
+
 def _new_price(item: dict, history: list[sqlite3.Row], charge: sqlite3.Row, since: str) -> bool:
-    """Whether `charge` is a new price of `item`, news since the month `since`, by the price
-    rules of the module docstring. `history` is the payee's charges."""
+    """Whether `charge` reads as a new price of `item` (the module docstring's price rules).
+    `history` is the payee's charges."""
     then = [c for c in history if c["month"] <= since]
     months = sorted({c["month"] for c in then})
-    paid = months[-STEADY_MONTHS:]
-    had = {c["month"] for c in then if _about(c, charge["charged"])}
-    once_steady = any(had.issuperset(months[i:i + STEADY_MONTHS]) for i in range(len(months) - STEADY_MONTHS + 1))
-    if had.intersection(paid) or (had and not once_steady):
-        return False
-    steady = {c["month"] for c in then if _about(c, item["amount"])}
-    return steady.issuperset(paid) and _days_from_usual(charge["txn_date"], item["usual_day"]) <= NEAR_USUAL_DAYS
+    recent = months[-STEADY_MONTHS:]
+    old = {c["month"] for c in then if _about(c, item["amount"])}
+    new = {c["month"] for c in then if _about(c, charge["charged"])}
+    once_steady = any(new.issuperset(months[i:i + STEADY_MONTHS]) for i in range(len(months) - STEADY_MONTHS + 1))
+    return (
+        old.issuperset(recent) and not new.intersection(recent) and (not new or once_steady)
+        and _days_from_usual(charge["txn_date"], item["usual_day"]) <= NEAR_USUAL_DAYS
+    )
 
 
 def _month_before(month: str) -> str:
@@ -120,14 +202,17 @@ def _newest_payment(conn: sqlite3.Connection, through: str) -> str | None:
     ).fetchone()[0]
 
 
-def _committed(conn: sqlite3.Connection, groups: PayeeGroups, month: str) -> tuple[list, dict]:
+def _committed(conn: sqlite3.Connection, groups: PayeeGroups, month: str, fees: set[str]) -> tuple[list, dict]:
     """The commitments as of the end of `month`, as (item, charges), and every payee's charges
     up to then."""
     end = month_bounds(month)[1]
     newest = _newest_payment(conn, end)
     if newest is None:
         return [], {}
-    payees = payee_charges(conn, groups, through=end)
+    payees = {
+        key: [c for c in mine if c["id"] not in fees]
+        for key, mine in payee_charges(conn, groups, through=end).items()
+    }
     units = [
         (item, charges) for item, charges in recurring_units(payees, groups, newest)
         if item["active"] and item["cadence"] == "monthly"
@@ -144,45 +229,54 @@ def _counts_against_new(prior: sqlite3.Row, amount: float, history: list[sqlite3
     )
 
 
-def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, since: str) -> list[dict]:
-    before, _ = _committed(conn, groups, since)
-    now, payees = _committed(conn, groups, month)
+def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, since: str, fees: set[str]) -> list[dict]:
+    before, _ = _committed(conn, groups, since, fees)
+    now, payees = _committed(conn, groups, month, fees)
     in_month = {key: [c for c in mine if c["month"] == month] for key, mine in payees.items()}
+    spans = statement_spans(conn)
+    account_of = dict(conn.execute("SELECT id, account_id FROM statements").fetchall())
+    start, end = month_bounds(month)
+    found = []
+
+    def say(kind: str, item: dict, **figures) -> None:
+        named = {key: item[key] for key in ("name", "keys", "category")}
+        found.append({"type": kind, **named, **figures})
 
     # price. Each charge is the new price of one commitment only, the nearest.
     claims = []
-    for index, (item, _charges) in enumerate(before):
+    for index, (item, charges) in enumerate(before):
         key = item["keys"][0]
         mine = in_month.get(key, [])
-        if any(_about(c, item["amount"]) for c in mine):
-            continue
         others = [i["amount"] for n, (i, _) in enumerate(before) if n != index and i["keys"][0] == key]
         left = [c for c in mine if not any(_about(c, amount) for amount in others)]
-        if len(left) == 1 and _new_price(item, payees[key], left[0], since):
+        if len(left) != 1 or not _new_price(item, payees[key], left[0], since):
+            continue
+        year, number = int(month[:4]), int(month[5:7])
+        usual = date(year, number, min(item["usual_day"], calendar.monthrange(year, number)[1])).isoformat()
+        if _covered(spans.get(account_of.get(charges[-1]["statement_id"]), []), usual, usual):
             claims.append((abs(_cents(left[0]["charged"]) - _cents(item["amount"])), index, left[0]))
-    found, repriced = [], set()
+    repriced = set()
     for _gap, index, charge in sorted(claims, key=lambda c: c[:2]):
         if charge["id"] in repriced:
             continue
         repriced.add(charge["id"])
         item = before[index][0]
-        found.append({
-            "type": "price", "name": item["name"], "keys": item["keys"], "category": item["category"],
-            "before": item["amount"], "after": charge["charged"],
-            "difference": (_cents(charge["charged"]) - _cents(item["amount"])) / 100,
-            "date": charge["txn_date"][:10],
-        })
+        first = next(c for c in payees[item["keys"][0]] if c["month"] > since and _about(c, charge["charged"]))
+        difference = (_cents(charge["charged"]) - _cents(item["amount"])) / 100
+        say("price", item, before=item["amount"], after=charge["charged"], difference=difference,
+            date=first["txn_date"][:10])
 
     # new
-    spans = statement_spans(conn)
-    account_of = dict(conn.execute("SELECT id, account_id FROM statements").fetchall())
     known = {c["id"] for _item, charges in before for c in charges} | repriced
     for item, charges in now:
         if any(c["id"] in known for c in charges):
             continue
         first = charges[0]
         history = spans.get(account_of.get(first["statement_id"]))
-        if not history or first["month"] <= history[0]["start"][:7]:
+        if not history or (_day(first["txn_date"]) - _day(history[0]["start"])).days < NEW_AFTER_DAYS:
+            continue
+        enough = 2 if item["category"] in COMMITMENT_CATEGORIES else 3
+        if len({c["month"] for c in charges if c["month"] <= since}) >= enough:
             continue
         key = item["keys"][0]
         prior = [
@@ -191,13 +285,9 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         ]
         if prior and not any(_about(c, p["charged"]) for p in prior for c in in_month.get(key, [])):
             continue
-        found.append({
-            "type": "new", "name": item["name"], "keys": item["keys"], "category": item["category"],
-            "amount": item["amount"], "first_month": first["month"], "date": charges[-1]["txn_date"][:10],
-        })
+        say("new", item, amount=item["amount"], first_month=first["month"], date=charges[-1]["txn_date"][:10])
 
     # not_paid
-    start, end = month_bounds(month)
     for item, charges in before:
         key = item["keys"][0]
         if in_month.get(key):
@@ -205,14 +295,12 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         ids = {c["id"] for c in charges}
         last = [c for c in payees[key] if c["id"] in ids or _about(c, item["amount"])][-1]
         paid_on = last["txn_date"][:10]
-        covered = covered_ranges(spans.get(account_of.get(last["statement_id"]), []), paid_on, end)
-        if len(covered) != 1 or covered[0][0] != paid_on or covered[0][1] < start:
+        reach = _covered(spans.get(account_of.get(last["statement_id"]), []), paid_on, end)
+        if reach is None or reach < start:
             continue
-        if (_day(covered[0][1]) - _day(paid_on)).days > NOT_PAID_AFTER_DAYS:
-            found.append({
-                "type": "not_paid", "name": item["name"], "keys": item["keys"], "category": item["category"],
-                "amount": item["amount"], "last_date": paid_on,
-            })
+        was = min(reach, month_bounds(since)[1])
+        if (_day(was) - _day(paid_on)).days <= NOT_PAID_AFTER_DAYS < (_day(reach) - _day(paid_on)).days:
+            say("not_paid", item, amount=item["amount"], last_date=paid_on)
 
     order = {"price": 0, "new": 1, "not_paid": 2}
     found.sort(key=lambda c: (order[c["type"]], -c.get("amount", c.get("after")), c["name"].lower()))
@@ -226,18 +314,7 @@ def _upi_ref(row: sqlite3.Row) -> str | None:
     return json.loads(row["upi_meta"]).get("ref") if row["upi_meta"] else None
 
 
-def _runs(payments: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
-    """Payments, oldest first, cut where more than a day passes; only runs of two or more."""
-    runs: list[list[sqlite3.Row]] = []
-    for row in payments:
-        if runs and (_day(row["day"]) - _day(runs[-1][-1]["day"])).days <= 1:
-            runs[-1].append(row)
-        else:
-            runs.append([row])
-    return [run for run in runs if len(run) > 1]
-
-
-def _paid_twice(conn: sqlite3.Connection, groups: PayeeGroups, month: str) -> list[dict]:
+def _paid_twice(conn: sqlite3.Connection, groups: PayeeGroups, month: str, fees: set[str]) -> list[dict]:
     start, end = month_bounds(month)
     spent = cash_verdict(conn, [(ALL_ACCOUNTS, start, end)])["money_out"]
     rows = conn.execute(
@@ -245,52 +322,24 @@ def _paid_twice(conn: sqlite3.Connection, groups: PayeeGroups, month: str) -> li
         "LEFT JOIN annotations a ON a.transaction_id = t.id "
         "WHERE t.debit_credit = 'debit' AND date(t.txn_date) <= ? "
         "AND COALESCE(a.category, '') != 'Self Transfers' "
-        "AND NOT EXISTS (SELECT 1 FROM transaction_links l WHERE l.link_type = 'transfer' "
-        "AND (l.txn_a = t.id OR l.txn_b = t.id)) "
         "ORDER BY t.txn_date, t.id",
         (end,),
     ).fetchall()
-    # {(payee, paise): payments}, one row per UPI reference (the same one twice is one payment
-    # recorded twice).
-    alike: dict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
+    # One row per UPI reference: the same one twice is one payment recorded twice.
+    paid: dict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
+    same_day: dict[tuple[str, str, int], list[sqlite3.Row]] = defaultdict(list)
     refs: set[tuple[str, int, str]] = set()
     for row in rows:
-        if not (key := groups.keys.get(row["id"])):
+        if row["id"] in fees or not (key := groups.keys.get(row["id"])):
             continue
-        same = (key, _cents(row["amount"]))
+        cents = _cents(row["amount"])
         if ref := _upi_ref(row):
-            if (*same, ref) in refs:
+            if (key, cents, ref) in refs:
                 continue
-            refs.add((*same, ref))
-        alike[same].append(row)
+            refs.add((key, cents, ref))
+        paid[(key, cents)].append(row)
+        same_day[(row["day"], key, cents)].append(row)
 
-    runs = []  # (payee, paise, run), earlier months' too: they take their credits first
-    for (key, amount), payments in alike.items():
-        months_paid = len({p["day"][:7] for p in payments})
-        for run in _runs(payments):
-            if (len(payments) - (len(run) - 1)) / months_paid <= HABIT_PER_MONTH:
-                runs.append((key, amount, run))
-    runs.sort(key=lambda r: (r[2][0]["day"], r[2][0]["id"]))
-    returned = _came_back(conn, groups, runs)
-
-    found = []
-    for index, (key, amount, run) in enumerate(runs):
-        extra = len(run) - 1 - returned[index]
-        if run[-1]["day"] < start or extra <= 0 or amount * SMALL_SHARE_OF_SPENT < _cents(spent):
-            continue
-        found.append({
-            "name": groups.labels[key], "keys": [key], "amount": run[0]["amount"], "extra": extra,
-            "total": extra * amount / 100,
-            "payments": [{"id": p["id"], "date": p["day"], "ref": _upi_ref(p)} for p in run],
-        })
-    found.sort(key=lambda f: (-f["total"], f["name"].lower(), f["payments"][0]["date"]))
-    return found
-
-
-def _came_back(conn: sqlite3.Connection, groups: PayeeGroups, runs: list) -> list[int]:
-    """How many repeats of each run a credit of the same amount took back. A credit counts
-    once: first as the reversal that carries a payment's reference, else as money from the
-    same payee or linked to one of the payments."""
     credits = defaultdict(list)
     for row in conn.execute(
         "SELECT id, amount, date(txn_date) AS day, raw_description, upi_meta FROM transactions "
@@ -302,124 +351,72 @@ def _came_back(conn: sqlite3.Connection, groups: PayeeGroups, runs: list) -> lis
         linked[a].add(b)
         linked[b].add(a)
 
-    def reverses(credit, key, ids, refs) -> bool:
-        return _upi_ref(credit) in refs and parse_description(credit["raw_description"]).rail == "upi_reversal"
-
-    def returns(credit, key, ids, refs) -> bool:
-        return groups.keys.get(credit["id"]) == key or bool(linked.get(credit["id"], set()) & ids)
-
-    taken, used = [0] * len(runs), set()
-    for matches in (reverses, returns):
-        for index, (key, amount, run) in enumerate(runs):
-            ids = {p["id"] for p in run}
-            refs = {ref for p in run if (ref := _upi_ref(p))}
-            first = run[0]["day"]
-            latest = (_day(run[-1]["day"]) + timedelta(days=CAME_BACK_WITHIN_DAYS)).isoformat()
-            for credit in credits.get(amount, []):
-                if taken[index] == len(run) - 1:
-                    break
-                if credit["id"] not in used and first <= credit["day"] <= latest and matches(credit, key, ids, refs):
-                    used.add(credit["id"])
-                    taken[index] += 1
-    return taken
+    found, used, usual = [], set(), set()
+    # Oldest first, so an earlier day takes its credits, and is remembered, before a later one.
+    for (day, key, cents), run in sorted((k, v) for k, v in same_day.items() if len(v) > 1):
+        ids = {p["id"] for p in run}
+        sent = {ref for p in run if (ref := _upi_ref(p))}
+        latest = (_day(day) + timedelta(days=CAME_BACK_WITHIN_DAYS)).isoformat()
+        back = [
+            c["id"] for c in credits.get(cents, [])
+            if c["id"] not in used and day <= c["day"] <= latest and (
+                groups.keys.get(c["id"]) == key
+                or linked.get(c["id"], set()) & ids
+                or (_upi_ref(c) in sent and parse_description(c["raw_description"]).rail == "upi_reversal")
+            )
+        ][:len(run) - 1]
+        used.update(back)
+        extra = len(run) - 1 - len(back)
+        if extra == 0:
+            continue
+        if day < start:
+            usual.add((key, cents))
+            continue
+        payments = paid[(key, cents)]
+        a_month = (len(payments) - (len(run) - 1)) / len({p["day"][:7] for p in payments})
+        if (key, cents) in usual or a_month > HABIT_PER_MONTH or cents * SMALL_SHARE_OF_SPENT < _cents(spent):
+            continue
+        found.append({
+            "name": groups.labels[key], "keys": [key], "amount": run[0]["amount"], "extra": extra,
+            "total": extra * cents / 100,
+            "payments": [{"id": p["id"], "date": p["day"], "ref": _upi_ref(p)} for p in run],
+        })
+    found.sort(key=lambda f: (-f["total"], f["name"].lower(), f["payments"][0]["date"]))
+    return found
 
 
 # --- bank fees -----------------------------------------------------------------------------
 
-_CHARGE = r"(?:CHARGES?|CHRGS?|CHGS?|CHG|FEES?)"
-# Words a bank may print before what the charge is for.
-_LEAD = r"(?:(?:\d+|CHRG|CHARGES?|FEE|DR|DEBIT|BANK|SB|MONTHLY|QUARTERLY|QTRLY|ANNUAL|CONSOLIDATED) )*"
 
-# The charges a bank takes for itself, matched from the start of the line (in capitals, with
-# punctuation read as spaces), so that "ELECTRICITY CHARGES" or "CLUB ANNUAL FEE" is not one.
-_BANK_FEES = tuple(re.compile(pattern) for pattern in (
-    # minimum or average balance
-    rf"{_LEAD}(?:NON MAINT\w* (?:OF )?)?(?:MIN(?:IMUM)?|AVG|AVERAGE|MONTHLY AVERAGE) BAL(?:ANCE)?\b.*{_CHARGE}",
-    rf"{_LEAD}NON MAINT\w* (?:OF )?(?:MIN(?:IMUM)?|AVG|AVERAGE)\b",
-    rf"{_LEAD}(?:AMB|MAB|AQB) (?:NON MAINT\w* )?{_CHARGE}",
-    r"(?:\d+ )*FALL BELOW (?:SERVICE )?FEE",
-    # SMS and alerts
-    rf"{_LEAD}(?:SMS|INSTA ?ALERT)S? ?(?:ALERTS? )?{_CHARGE}",
-    # the card's own fees
-    rf"{_LEAD}(?:(?:DEBIT|CREDIT|ATM|DC)(?: CUM ATM)? )?CARD (?:ANNUAL |JOINING )?"
-    rf"(?:(?:ISSUE|ISSUANCE|REPLACEMENT|REISSUE|RENEWAL|MEMBERSHIP) )?{_CHARGE}",
-    r"(?:\d+ )*DC ?(?:ARD)? ?(?:ANNUAL )?FEE",
-    rf"(?:\d+ )*ANNUAL (?:CARD )?FEE(?: (?:GST|{_CHARGE}|\w*\d\w*))*$",
-    # the account's upkeep
-    rf"{_LEAD}(?:ACCOUNT|ACCT|A C|AC) (?:MAINT\w*|KEEPING|SERVICE) {_CHARGE}",
-    rf"(?:\d+ )*MONTHLY (?:SERVICE|MAINTENANCE) {_CHARGE}",
-    # returned cheques and mandates
-    rf"{_LEAD}(?:CHQ|CHEQUE|ECS|NACH|ACH|EMI|SI|MANDATE|ITEM)\b.*\b(?:RETURN(?:ED)?|RETRN|RTN|BOUNCE)\b.*{_CHARGE}",
-    rf"(?:\d+ )*(?:RETURNED ITEM|RETURN|DISHONOU?R|NSF|INSUFFICIENT FUNDS) {_CHARGE}",
-    # cash machines
-    r"(?:\d+ )*(?:CHRG|CHARGES?|FEES?) (?:FOR )?ATM\b",
-    rf"{_LEAD}(?:NON (?:\w+ )?)?ATM\b.*\b{_CHARGE}\b",
-    # overdrafts and foreign use
-    rf"{_LEAD}(?:(?:UN)?ARRANGED )?OVERDRAFT\b.*\b{_CHARGE}",
-    rf"{_LEAD}(?:FOREIGN|INTERNATIONAL|INTL|NON STERLING|CROSS CURRENCY|FX) (?:CURRENCY )?"
-    rf"(?:(?:TRANSACTION|TXN) )?(?:MARKUP )?{_CHARGE}",
-    # late payment
-    rf"{_LEAD}LATE PAYMENT {_CHARGE}",
-    # tax on any of them
-    rf"(?:\d+ )*(?:[CSI]?GST|TAX) (?:\d+ )?ON (?:BANK )?{_CHARGE}",
-))
-# A transfer or card line names who was paid, except one that is the bank's fee for making it
-# ("IMPS CHRG", "NEFT CHARGES 12/11"): only dates, references and tax words may follow.
-_RAIL_FEE = re.compile(
-    rf"(?:NEFT|IMPS|RTGS|POS) (?:(?:TXN|TRANSACTION|SERVICE|DECLINE) )?(?:{_CHARGE}|COMMISSION)"
-    rf"(?: (?:INCL?|INCLUDING|PLUS|GST|DT|REF|\w*\d\w*))*$"
-)
-_RAILS = ("NEFT", "IMPS", "RTGS", "POS", "UPI")
-_REVERSAL = re.compile(r"\b(?:REVERSAL|REVERSED|RVSL|REV)\b")
+def _fee_ids(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT id, raw_description FROM transactions WHERE debit_credit = 'debit'")
+    return {r["id"] for r in rows if is_bank_fee(r["raw_description"])}
 
 
-def _words(line: str) -> str:
-    return " ".join(re.sub(r"[^A-Z0-9]+", " ", line.upper()).split())
-
-
-def is_bank_fee(line: str) -> bool:
-    """Whether a debit's printed line says it is a charge by the bank."""
-    if parse_description(line).rail != "other":
-        return False
-    words = _words(line)
-    if words.split(" ", 1)[0] in _RAILS:
-        return bool(_RAIL_FEE.match(words))
-    return any(pattern.match(words) for pattern in _BANK_FEES)
-
-
-def _fees(conn: sqlite3.Connection, month: str) -> dict:
+def _fees(conn: sqlite3.Connection, month: str, fees: set[str]) -> dict:
     """The month's fees that were not given back: a credit of the same amount in the same
-    account within CAME_BACK_WITHIN_DAYS, whose line is a fee's or says reversal, takes back
-    the latest one before it."""
+    account within CAME_BACK_WITHIN_DAYS takes back the latest fee before it."""
     start, end = month_bounds(month)
-    since = (_day(start) - timedelta(days=CAME_BACK_WITHIN_DAYS)).isoformat()
     rows = conn.execute(
         "SELECT t.id, t.amount, t.debit_credit, date(t.txn_date) AS day, t.raw_description, s.account_id "
         "FROM transactions t JOIN statements s ON s.id = t.statement_id "
         "WHERE date(t.txn_date) >= ? ORDER BY t.txn_date, t.id",
-        (since,),
+        (start,),
     ).fetchall()
     charged: dict[tuple, list[sqlite3.Row]] = defaultdict(list)
     for row in rows:
-        if row["debit_credit"] == "debit" and is_bank_fee(row["raw_description"]):
+        if row["id"] in fees:
             charged[(row["account_id"], _cents(row["amount"]))].append(row)
     for row in rows:
-        if row["debit_credit"] != "credit":
-            continue
-        line = row["raw_description"]
-        if parse_description(line).rail != "other":
-            continue
-        if not (is_bank_fee(line) or _REVERSAL.search(_words(line))):
+        if row["debit_credit"] != "credit" or not _gives_a_fee_back(row["raw_description"]):
             continue
         waiting = charged.get((row["account_id"], _cents(row["amount"])), [])
         for fee in reversed(waiting):
             if 0 <= (_day(row["day"]) - _day(fee["day"])).days <= CAME_BACK_WITHIN_DAYS:
                 waiting.remove(fee)
                 break
-    items = sorted(
-        (fee for fees in charged.values() for fee in fees if start <= fee["day"] <= end),
-        key=lambda f: (f["day"], f["id"]),
-    )
+    kept = (fee for group in charged.values() for fee in group if fee["day"] <= end)
+    items = sorted(kept, key=lambda f: (f["day"], f["id"]))
     return {
         "total": sum(_cents(f["amount"]) for f in items) / 100,
         "items": [
@@ -447,11 +444,12 @@ def month_changes(conn: sqlite3.Connection, month: str) -> dict:
     if closed:
         return json.loads(closed["summary"]).get("changes") or _nothing(False)
     groups = payee_groups(conn)
+    fees = _fee_ids(conn)
     since = _since(conn, month)
     return {
         **_nothing(True),
         "since": since,
-        "commitments": _commitments(conn, groups, month, since["month"]) if since else [],
-        "paid_twice": _paid_twice(conn, groups, month),
-        "fees": _fees(conn, month),
+        "commitments": _commitments(conn, groups, month, since["month"], fees) if since else [],
+        "paid_twice": _paid_twice(conn, groups, month, fees),
+        "fees": _fees(conn, month, fees),
     }
