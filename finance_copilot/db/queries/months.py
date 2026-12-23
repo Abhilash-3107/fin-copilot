@@ -20,8 +20,9 @@ whether a month is ready and whether it can be closed.
                  question of another month has its other side here: a payment waiting
                  on a pair (common.waiting_on_pair_sql) counts in the months of both
                  payments, once each, because closing either would settle it and move
-                 the other month's figures. `other_months`, present only then, names
-                 the months the questions are answered in.
+                 the other month's figures. `elsewhere`, present only then, is how
+                 many of `count` those are, and `other_months` names the months
+                 they are answered in.
   to_confirm     not required. No payment of the month is a best guess waiting to be
                  checked (annotations.guess_condition; skipped ones included). The queue's
                  other items have no category: they are `uncategorised`. Guesses still
@@ -242,6 +243,7 @@ def _open_checklist(ctx: _Context, month: str) -> dict:
             "count": uncategorised["count"] + len(asked),
             "amount": round(uncategorised["amount"] + sum(amount for _, amount in asked.values()), 2),
             "other_months": sorted({other for other, _ in asked.values()}),
+            "elsewhere": len(asked),
         }
     queued = ctx.queued.get(month, 0)
     last = date.fromisoformat(month_bounds(month)[1])

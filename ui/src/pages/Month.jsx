@@ -19,7 +19,7 @@ import SpendBars from '../components/SpendBars.jsx'
 import { Button, Card, InlineError, Page, PageHeader, Pill, Skeleton } from '../components/ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { checkPath, closedDay, closeBlocker, learnedSentence, monthName, monthTitle, MONTH_PATTERN } from '../lib/months.js'
+import { checkPath, closedDay, closeBlocker, learnedSentence, monthName, monthTitle, MONTH_PATTERN, uncategorisedParts } from '../lib/months.js'
 import { shownLeft, spendRows } from '../lib/spend.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { useLoad } from '../lib/useLoad.js'
@@ -203,11 +203,19 @@ export default function Month() {
   const setAside = figures?.guesses?.set_aside ?? 0
   const inAll = waiting.data ? (waiting.data.unsorted ?? 0) + (waiting.data.guesses ?? 0) : null
   const many = n => (n === 1 ? 'has' : 'have')
+  // What has no category in this month, and apart from it what is asked in another.
+  const parts = uncategorisedParts(checklist?.uncategorised)
+  const andElsewhere = parts.elsewhere && parts.here ? `, and ${parts.elsewhere} in ${parts.where}` : ''
+  const noCategory = parts.here || !parts.elsewhere
+    ? `${parts.here} ${many(parts.here)} no category${andElsewhere}`
+    : `${parts.elsewhere} in ${parts.where} ${many(parts.elsewhere)} no category`
   const openTitle = guesses === 0
-    ? `${count(uncategorised, 'transaction')} ${many(uncategorised)} no category`
+    ? (parts.here || !parts.elsewhere
+      ? `${count(parts.here, 'transaction')} ${many(parts.here)} no category${andElsewhere}`
+      : `${count(parts.elsewhere, 'transaction')} in ${parts.where} ${many(parts.elsewhere)} no category`)
     : uncategorised === 0
       ? `${count(guesses, 'transaction')} ${guesses === 1 ? 'is' : 'are'} our best guess`
-      : `${guesses} ${guesses === 1 ? 'is' : 'are'} our best guess, ${uncategorised} ${many(uncategorised)} no category`
+      : `${guesses} ${guesses === 1 ? 'is' : 'are'} our best guess, ${noCategory}`
   const elsewhereCount = setAside > 0
     ? `${setAside} ${setAside === 1 ? 'is' : 'are'} set aside for later.`
     : inAll != null && inAll !== guesses + uncategorised && inAll > 0 ? `Check shows every month, ${inAll} in all.` : null
@@ -220,7 +228,7 @@ export default function Month() {
     <>
       {count(summary.data.count, 'transaction')}
       {uncategorised === 0 ? (state.data ? ', all categorised' : '') : !open && (
-        <>, <Link to={uncategorisedPath} className={LINK}>{uncategorised} {many(uncategorised)} no category</Link></>
+        <>, <Link to={uncategorisedPath} className={LINK}>{noCategory}</Link></>
       )}
       {short && `, up to ${short}`}
     </>
