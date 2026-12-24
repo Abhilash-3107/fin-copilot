@@ -15,7 +15,7 @@ import { Button, Drawer, Field, Input, InlineError, Pill, IconButton } from './u
 import { couldnt } from '../lib/errors.js'
 import { noteLabel } from './PayeeHeading.jsx'
 import { WAITING_WORDS, categoryText } from './CategoryPill.jsx'
-import { capCharacters, shortName } from '../lib/text.js'
+import { capCharacters, shortName, renamedWords } from '../lib/text.js'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import { closedMessage, monthOf } from '../lib/months.js'
 import { labelOf } from '../lib/categoryOptions.js'
@@ -208,7 +208,7 @@ function RenameForm({ txn, onRenamed, onCancel }) {
       const updated = await api.put(`/transactions/${txn.id}/${path}`, { name: value })
       onRenamed(updated, to)
       const was = shortName(txn.payee || txn.raw_description)
-      say(value ? `Renamed ${was} to ${shortName(value.trim())}` : `Name cleared for ${was}`, updated.change_id, { onlyIfChanged: true })
+      say(value ? renamedWords(txn.payee || txn.raw_description, value.trim()) : `Name cleared for ${was}`, updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     } finally {

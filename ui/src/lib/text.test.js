@@ -1,3 +1,4 @@
+import { renamedWords } from './text.js'
 import { describe, it, expect } from 'vitest'
 import { capCharacters } from './text.js'
 
@@ -19,5 +20,13 @@ describe('capCharacters', () => {
   it('never cuts an emoji in half', () => {
     const cut = capCharacters('ab\u{1F600}cd', 3)
     expect(cut).toBe('ab\u{1F600}')
+  })
+})
+
+describe('a rename said in a message', () => {
+  it('names both, unless cut they read the same', () => {
+    expect(renamedWords('Cafes', 'R1')).toBe('Renamed Cafes to R1')
+    const long = 'SRI VENKATESHWARA SUPERSPECIALITY HOSPITAL'
+    expect(renamedWords(long, `${long} ANNEXE`)).toBe('Renamed to SRI VENKATESHWARA SUPERSPECIA\u2026')
   })
 })
