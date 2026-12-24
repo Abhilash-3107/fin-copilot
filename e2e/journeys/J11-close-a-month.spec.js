@@ -196,6 +196,15 @@ test.describe('J11 close a month', () => {
     await open(page, `/month/${MONTH}/summary`)
     await expect(block).toContainText('Netflix charged')
     await expect(block).not.toContainText('Possibly paid')
+
+    // Undoing a reopen from its message brings the kept changes back, with no reload.
+    const closedWith = await kept()
+    await open(page, `/month/${MONTH}`)
+    await reopenFromTheMenu(page)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: /Closed/ })).toBeVisible()
+    await expectLines(lines.slice(1))
+    expect(await kept()).toEqual(closedWith)
   })
 
   test('best guesses never block the close: the dialog says how many, and they stay', async ({ page, app }) => {

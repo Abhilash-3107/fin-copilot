@@ -506,7 +506,7 @@ def api(tmp_path, monkeypatch):
             c.close()
 
     app.dependency_overrides[api_get_db] = override
-    with patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
+    with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
             patch("finance_copilot.api.routes.annotations._embed_in_background"):
         yield TestClient(app), conn
     app.dependency_overrides.pop(api_get_db, None)
@@ -1231,12 +1231,12 @@ class TestMoveCarriesPairs:
         client, conn = api
         a, b, at, partner = self._setup(conn)
         self._pair(conn, at(b, 2), partner)
-        token = client.post("/api/transfers/unpair", json={"transaction_id": at(b, 2)}).json()["undo_token"]
+        token = client.post("/api/transfers/unpair", json={"transaction_id": at(b, 2)}).json()["change_id"]
         self._move(client, a, b)
         before = [tuple(r) for r in conn.execute("SELECT txn_a, txn_b FROM transfer_unpaired")]
-        r = client.post("/api/annotations/review-queue/undo", json={"token": token})
+        r = client.post(f"/api/changes/{token}/undo")
         assert r.status_code == 409
-        assert "can't be undone" in r.json()["detail"]
+        assert "nothing to undo" in r.json()["detail"]
         # Refused cleanly: nothing was written for the payment that is gone.
         assert self._links(conn) == []
         assert [tuple(r) for r in conn.execute("SELECT txn_a, txn_b FROM transfer_unpaired")] == before

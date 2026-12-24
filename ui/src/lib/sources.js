@@ -11,7 +11,7 @@ const SOURCE_LABEL = {
   learned_rule: 'remembered payee',
   rule:         'rule',
   user_rule:    'your rule',
-  policy:       'your policy',
+  policy:       'your rule for small payments',
   manual:       'you',
   imported:     'imported',
   pair:         'paired',

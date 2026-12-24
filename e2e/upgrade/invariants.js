@@ -10,6 +10,7 @@
 
 import { isDeepStrictEqual } from 'node:util'
 import { expectedAccounts, lastFour } from './accounts-oracle.js'
+import { diff } from './diff.js'
 
 const cents = (n) => Math.round(n * 100) / 100
 const sum = (rows, pick) => cents(rows.reduce((total, row) => total + pick(row), 0))
@@ -831,11 +832,92 @@ function ordersDoNotChange(before, after) {
   return problems
 }
 
-/** Migration 047 adds the statement bin. Only a delete the user makes fills it, so an upgrade starts with it empty. */
-function nothingIsInTheBinOnUpgrade(before, after) {
+/**
+ * Migration 047 adds the statement bin. Only a delete the user makes fills it, so an upgrade leaves in
+ * it what was there, the saved rows included, and nothing where the old release had no bin.
+ */
+function theBinIsLeftAlone(before, after) {
   const rows = after.facts.schema?.tableRows?.statement_bin
   if (rows === null || rows === undefined) return ['the statement_bin table does not exist after the upgrade']
-  return rows === 0 ? [] : [`${rows} statements in the bin after the upgrade, the user deleted none`]
+  const had = before.facts.schema?.tableRows?.statement_bin ?? 0
+  const problems = rows === had ? [] : [`${rows} statements in the bin after the upgrade, ${had} before`]
+  if (!isDeepStrictEqual(after.facts.statementBin ?? [], before.facts.statementBin ?? [])) {
+    problems.push('what the statement bin holds changed in the upgrade')
+  }
+  return problems
+}
+
+/**
+ * Migration 048 adds the list of changes. It starts with one change for each statement already in the
+ * bin, applied, dated when the statement was deleted, and with nothing else in it: no edit made
+ * before the upgrade is in the list, and there is no row by row record of one.
+ * The sentence is written out here, apart from the migration and the app.
+ */
+function theChangeListStartsWithTheBin(before, after) {
+  const tables = after.facts.schema?.tableRows ?? {}
+  const problems = ['change_sets', 'change_log']
+    .filter((table) => tables[table] === null || tables[table] === undefined)
+    .map((table) => `the ${table} table does not exist after the upgrade`)
+  if (tables.review_undo !== null && tables.review_undo !== undefined) problems.push('the review_undo table is still there after the upgrade')
+  if (problems.length > 0) return problems
+  if (tables.change_log !== (before.facts.schema?.tableRows?.change_log ?? 0)) problems.push(`${tables.change_log} rows in change_log after the upgrade`)
+  const had = before.facts.schema?.tableRows?.change_sets ?? null
+  const want = had === null
+    ? (before.facts.statementBin ?? []).map((b) => ({
+      id: `bin_${b.id}`, action: 'delete_statement', input_json: { statement_id: b.id },
+      summary: `Deleted ${b.account_label} (${b.span}), ${b.payments} transaction${b.payments === 1 ? '' : 's'}`,
+      actor: 'ui', status: 'applied', transactions: b.payments, created_at: b.deleted_at, decided_at: b.deleted_at,
+      reverted_at: null, expires_at: null, fingerprint: null, remember_json: null, forgotten: 0,
+    }))
+    : before.facts.changeSets
+  const have = (after.facts.changeSets ?? []).map((c) => (had === null ? { ...c, input_json: JSON.parse(c.input_json) } : c))
+  if (tables.change_sets !== want.length) problems.push(`${tables.change_sets} changes in change_sets after the upgrade, ${want.length} expected`)
+  for (const change of want) {
+    const found = have.find((c) => c.id === change.id)
+    if (!found) problems.push(`the change ${change.id} is not in the list after the upgrade`)
+    else {
+      for (const key of new Set([...Object.keys(change), ...Object.keys(found)])) {
+        if (!isDeepStrictEqual(found[key], change[key])) problems.push(`the change ${change.id}: ${key} is ${JSON.stringify(found[key])}, not ${JSON.stringify(change[key])}`)
+      }
+    }
+  }
+  for (const change of have) if (!want.some((c) => c.id === change.id)) problems.push(`the change ${change.id} is in the list and nothing deleted it`)
+  return problems
+}
+
+/** The bin keeps a statement this long, and its delete can be undone for as long. */
+const BIN_DAYS = 30
+
+/**
+ * A statement deleted before the upgrade can be put back from the list of changes, and the ledger is
+ * then the one there was before the delete: every stored fact, its payments' labels and notes, its
+ * account and the pairs the delete took apart.
+ */
+function aDeleteCanStillBeUndone(before, after) {
+  const binned = before.facts.statementBin ?? []
+  if (binned.length === 0) return []
+  const undo = after.copies?.binUndo
+  if (!undo || !before.copies?.beforeDelete) return ['the delete made before the upgrade was not tried from the list of changes']
+  const problems = []
+  if (undo.listed.length !== binned.length) problems.push(`${undo.listed.length} changes in the list the app shows, ${binned.length} expected`)
+  for (const b of binned) {
+    const change = undo.listed.find((c) => c.id === `bin_${b.id}`)
+    if (!change) {
+      problems.push(`the delete of ${b.account_label} is not in the list of changes the app shows`)
+      continue
+    }
+    const until = new Date(Date.parse(`${b.deleted_at.replace(' ', 'T')}Z`) + BIN_DAYS * 86_400_000).toISOString().slice(0, 19).replace('T', ' ')
+    if (change.status !== 'applied' || change.can_undo !== true) problems.push(`the delete of ${b.account_label} is ${change.status} and can_undo is ${change.can_undo}`)
+    if (change.undo_until !== until) problems.push(`the delete of ${b.account_label} can be undone until ${change.undo_until}, the bin keeps it until ${until}`)
+    const answer = undo.answer ?? {}
+    if (answer.restored !== b.payments || answer.already_there !== 0 || answer.groups_missing !== 0 || answer.left?.length !== 0) {
+      problems.push(`undoing the delete of ${b.account_label} answered ${JSON.stringify({ ...answer, transactions: undefined })}, ${b.payments} transactions were deleted`)
+    }
+  }
+  for (const change of diff(before.copies.beforeDelete, undo.ledger)) {
+    problems.push(`after undoing the delete, ${change.path} is not as it was before it: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`)
+  }
+  return problems
 }
 
 /** The kept trend lists exactly the ledger's months, each with that month's Kept. */
@@ -898,7 +980,9 @@ export function checkLedgerInvariants(before, after) {
     ...everyLockTriggerIsInPlace(before, after),
     ...personBalanceIsTheSumOfItsGroups(before, after),
     ...paceAgreesWithTheVerdict(before, after),
-    ...nothingIsInTheBinOnUpgrade(before, after),
+    ...theBinIsLeftAlone(before, after),
+    ...theChangeListStartsWithTheBin(before, after),
+    ...aDeleteCanStillBeUndone(before, after),
     ...keptTrendAgreesWithTheVerdict(before, after),
     ...guessFollowsTheLabel(before, after),
     ...everyExtraRowSaysItsGuess(before, after),

@@ -9,12 +9,14 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
-from collections.abc import Collection
-from contextlib import closing
+import threading
+from collections.abc import Collection, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
@@ -22,9 +24,14 @@ from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
     FOLDER,
+    UPLOAD_PREFIX,
+    changes_lost,
+    clear_traces,
     create_restore_point,
+    delete_saved_copies,
     forget_marker,
     list_restore_points,
+    note_pending_cleanup,
     restore_point_path,
     write_copy,
 )
@@ -46,12 +53,13 @@ _WIPE_ORDER = (
     "month_closes",
     "month_events",
     "statement_bin",
+    "change_log",
+    "change_sets",
     "transaction_links",
     "transfer_unpaired",
     "transaction_group_members",
     "transaction_groups",
     "annotation_jobs",
-    "review_undo",
     "embedding_meta",
     "annotations",
     "feedback_stats",
@@ -68,6 +76,22 @@ _WIPE_ORDER = (
 
 
 BUSY_SORTING = "Finance Copilot is busy categorising. Try again when it finishes."
+BUSY_REPLACING = "Finance Copilot is busy restoring or deleting your data. Try again when it finishes."
+
+# Restore and delete-all take turns: a delete can remove the very file a restore is
+# about to read, and SQLite would open an empty database in its place. One process
+# serves a data folder (db/folder_lock.py), so a lock in memory is enough.
+_replacing = threading.Lock()
+
+
+@contextmanager
+def _one_replacement_at_a_time() -> Iterator[None]:
+    if not _replacing.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail=BUSY_REPLACING)
+    try:
+        yield
+    finally:
+        _replacing.release()
 
 
 def _refuse_while_job_running(conn: sqlite3.Connection) -> None:
@@ -191,23 +215,24 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
 def restore_database(file: UploadFile):
     """Replace the ledger with an uploaded backup. A restore point of the current
     ledger is saved first, so a wrong restore is recoverable."""
-    data_dir = Path(settings.db_path).resolve().parent
-    fd, upload_path = tempfile.mkstemp(suffix=".db", prefix="restore-", dir=data_dir)
-    try:
-        with os.fdopen(fd, "wb") as out:
-            size = 0
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_RESTORE_BYTES:
-                    raise HTTPException(status_code=413, detail="That file is too large to be a backup.")
-                out.write(chunk)
-        return _replace_ledger(upload_path, label="Before restoring a backup")
-    finally:
-        for suffix in ("", "-wal", "-shm", "-journal"):
-            try:
-                os.unlink(upload_path + suffix)
-            except FileNotFoundError:
-                pass
+    with _one_replacement_at_a_time():
+        data_dir = Path(settings.db_path).resolve().parent
+        fd, upload_path = tempfile.mkstemp(suffix=".db", prefix=UPLOAD_PREFIX, dir=data_dir)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                size = 0
+                while chunk := file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_RESTORE_BYTES:
+                        raise HTTPException(status_code=413, detail="That file is too large to be a backup.")
+                    out.write(chunk)
+            return _replace_ledger(upload_path, label="Before restoring a backup")
+        finally:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                try:
+                    os.unlink(upload_path + suffix)
+                except FileNotFoundError:
+                    pass
 
 
 @router.get("/restore-points")
@@ -216,14 +241,26 @@ def get_restore_points():
     return list_restore_points()
 
 
+@router.get("/restore-points/{point_id}/lost")
+def lost_by_going_back(point_id: str, conn: sqlite3.Connection = Depends(get_db)):
+    """`changes`: how many of the person's changes going back to the point would take away,
+    null when that cannot be known. Asked for one point, when the person wants to go back:
+    it reads the whole copy's log."""
+    path = restore_point_path(point_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
+    return {"changes": changes_lost(conn, path)}
+
+
 @router.post("/restore-points/{point_id}/restore")
 def restore_from_point(point_id: str):
     """Take the whole ledger back to a restore point. Everything done since is lost from
     the ledger, but a fresh restore point is saved first, so this can be reversed too."""
-    path = restore_point_path(point_id)
-    if path is None:
-        raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
-    return _replace_ledger(path, label="Before going back to a restore point", keep={point_id})
+    with _one_replacement_at_a_time():
+        path = restore_point_path(point_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
+        return _replace_ledger(path, label="Before going back to a restore point", keep={point_id})
 
 
 @router.get("/demo")
@@ -270,14 +307,30 @@ def remove_demo_data(conn: sqlite3.Connection = Depends(get_db)):
     return {"transactions": wipe(conn)}
 
 
+class DeleteAllRequest(BaseModel):
+    delete_saved_copies: bool = False
+
+
 @router.post("/delete-all")
-def delete_all(conn: sqlite3.Connection = Depends(get_db)):
+def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = Depends(get_db)):
     """Remove all user data (statements, transactions, annotations, groups, people,
     embeddings, settings, the statement bin), keeping only the seeded category taxonomy.
     A restore point is saved first. Vacuum afterward so the file actually shrinks.
 
+    With `delete_saved_copies` there is no way back: no restore point is saved, and the
+    ones there, with the copies older versions made, go too. They go last, so a wipe
+    that fails leaves them. `copies_left` names any that could not be removed, and
+    `traces_left` says that another program kept the ledger file from being cleared of
+    what was deleted; the next start does it.
+
     Refused while any job is waiting or running: a sort writing into rows that
     vanish under it dies with a foreign-key error."""
+    with _one_replacement_at_a_time():
+        return _wipe_everything(conn, forget_copies=body is not None and body.delete_saved_copies)
+
+
+def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
+    point = None
     deleted: dict[str, int] = {}
     conn.commit()
     # Defer FK enforcement so the wipe order can't trip on a transient dangling
@@ -287,7 +340,8 @@ def delete_all(conn: sqlite3.Connection = Depends(get_db)):
     try:
         with write_transaction(conn):
             _refuse_while_job_running(conn)
-            point = create_restore_point(conn, reason="delete_all", label="Before deleting all data")
+            if not forget_copies:
+                point = create_restore_point(conn, reason="delete_all", label="Before deleting all data")
             for table in _WIPE_ORDER:
                 deleted[table] = conn.execute(f"DELETE FROM {table}").rowcount
             # Virtual vector table may not exist without the sqlite-vec extension.
@@ -297,5 +351,17 @@ def delete_all(conn: sqlite3.Connection = Depends(get_db)):
                 pass
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("VACUUM")
-    return {"deleted": deleted, "restore_point": point}
+    # The wipe is committed: nothing from here may turn the answer into a failure.
+    cleared = clear_traces(conn)
+    copies_left = delete_saved_copies() if forget_copies else []
+    # Only someone who asked for the copies to go is told of traces, and has them cleared
+    # at the next start.
+    traces_left = forget_copies and not cleared
+    if cleared or traces_left:
+        note_pending_cleanup(traces_left)
+    return {
+        "deleted": deleted,
+        "restore_point": point,
+        "copies_left": copies_left,
+        "traces_left": traces_left,
+    }

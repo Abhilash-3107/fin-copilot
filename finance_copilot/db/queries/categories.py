@@ -180,3 +180,15 @@ def merge_subcategory(conn: sqlite3.Connection, source_id: str, target_id: str) 
     )
     conn.execute("DELETE FROM categories WHERE id = ?", (source_id,))
     return {"merged_into": target_id, "moved": moved}
+
+
+def with_current_category(conn: sqlite3.Connection, row: dict) -> dict:
+    """A saved label, rule or policy with its subcategory as it is now: the name it has now,
+    where the row holds one. One merged away since keeps its words without an id, which
+    Settings > Categories offers to map."""
+    if row.get("subcategory_id") is None:
+        return row
+    now = conn.execute("SELECT name FROM categories WHERE id = ?", (row["subcategory_id"],)).fetchone()
+    if now is None:
+        return {**row, "subcategory_id": None}
+    return {**row, "subcategory": now["name"]} if "subcategory" in row else row

@@ -6,10 +6,13 @@ import json
 import logging
 import sqlite3
 from collections import Counter
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 
 import httpx
 
+from finance_copilot import changes
 from finance_copilot.config import settings
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.annotations import (
@@ -43,7 +46,6 @@ from finance_copilot.db.queries.review_policies import (
     list_policies,
     match_policy,
 )
-from finance_copilot.db.queries.review_undo import CarriedRecords, UndoCapture
 from finance_copilot.db.queries.transactions import list_transactions
 from finance_copilot.db.queries.user_rules import annotation_for as user_rule_annotation
 from finance_copilot.db.queries.user_rules import list_user_rules, match_user_rule
@@ -79,6 +81,9 @@ from finance_copilot.pipeline.sources import MACHINE_SOURCES
 from finance_copilot.pipeline.sources import TRUSTED_SOURCES as _TRUSTED_SOURCES
 
 logger = logging.getLogger(__name__)
+
+# What puts a block's writes into a change (Change.extend, changes.carrying).
+_Recording = Callable[[sqlite3.Connection], AbstractContextManager[None]]
 
 
 def _normalize_category(category: str, category_list: list[str]) -> str:
@@ -293,7 +298,7 @@ def rule_annotation(
             trace = ReasoningTrace(
                 stage="policy",
                 final_confidence=ann.confidence,
-                matched_rule=f"your policy: payments up to {policy['max_amount']:,.0f} to people -> {label}",
+                matched_rule=f"your rule for small payments: up to {policy['max_amount']:,.0f} to people -> {label}",
                 skips=["rule: no person/keyword match", "learned_rule: no established rule"],
             )
             return ann, trace
@@ -1487,7 +1492,7 @@ def _label_tuple(source, category, subcategory, merchant, confidence) -> tuple:
 
 def reevaluate_machine_labels(
     conn: sqlite3.Connection, transaction_ids: list[str], *, reason: str, retrieval: bool = True,
-    withdrawn: bool = False, capture: UndoCapture | CarriedRecords | None = None,
+    withdrawn: bool = False, record: _Recording | None = None,
 ) -> list[dict]:
     """Re-decide existing machine labels with the deterministic stages only.
 
@@ -1506,8 +1511,9 @@ def reevaluate_machine_labels(
     then the only demotion is of a policy label no policy covers any more.
     withdrawn=True says the evidence these labels rest on has been taken back (an
     undo): any new decision supersedes them, and with none they are demoted, stored
-    vector or not. With `capture`, what is rewritten is added to that answer's undo
-    record in the same transaction.
+    vector or not. `record` puts what is written into a change, in the same
+    transaction: change.extend for the change that caused this, changes.carrying after
+    an undo.
     Decisions are made first; the writes then run in one short write transaction that
     looks at the closed months again (a month may have closed meanwhile), and
     replace_machine_annotation refuses rows a human labeled meanwhile.
@@ -1560,12 +1566,12 @@ def reevaluate_machine_labels(
             decisions.append((txn, result, trace))
 
     changed: list[dict] = []
-    with write_transaction(conn):
+    if not decisions:
+        return changed
+    with write_transaction(conn), record(conn) if record else nullcontext():
         # A month can close while the decisions above were being made (vectors, rules). Look again
         # inside the write lock: a close cannot land after this point, so what is skipped here stays out.
         frozen = ids_touching_closed(conn, [txn["id"] for txn, _, _ in decisions])
-        if capture is not None:
-            capture.include(conn, [txn["id"] for txn, _, _ in decisions])
         for txn, result, trace in decisions:
             if txn["id"] in frozen:
                 continue
@@ -1598,8 +1604,6 @@ def reevaluate_machine_labels(
                     "merchant": result.merchant, "confidence": result.confidence, "source": result.source,
                     "resolved": result.confidence >= threshold,
                 })
-        if capture is not None:
-            capture.save(conn, [txn["id"] for txn, _, _ in decisions])
     if changed:
         logger.info("reevaluate (%s) | %d candidates  changed=%d", reason, len(transaction_ids), len(changed))
     return changed
@@ -1607,15 +1611,15 @@ def reevaluate_machine_labels(
 
 def reevaluate_after_teaching(
     conn: sqlite3.Connection, taught_ids: list[str], candidates: list[str] | None = None,
-    capture: UndoCapture | None = None,
+    record: _Recording | None = None,
 ) -> list[dict]:
     """Propagate fresh human labels: re-decide the machine labels they could change.
 
-    `candidates` saves the search when the caller has made it. `capture` is the undo
-    record of the answer that taught."""
+    `candidates` saves the search when the caller has made it. `record` puts the new
+    decisions into the change that taught."""
     if candidates is None:
         candidates = reevaluation_candidates(conn, taught_ids)
-    return reevaluate_machine_labels(conn, candidates, reason="teaching", capture=capture)
+    return reevaluate_machine_labels(conn, candidates, reason="teaching", record=record)
 
 
 def _rested_by_retrieval(conn: sqlite3.Connection, undone: list[str], since: str) -> list[str]:
@@ -1675,7 +1679,7 @@ def reevaluate_after_undo(
         _rested_by_retrieval(conn, [t for t, _ in taught], since) + _rested_on_a_rule(conn, taught, since)
     )
     ids = [t for t in found if t not in set(restored)]
-    return reevaluate_machine_labels(conn, ids, reason="undo", withdrawn=True, capture=CarriedRecords())
+    return reevaluate_machine_labels(conn, ids, reason="undo", withdrawn=True, record=changes.carrying)
 
 
 def rescore_review_queue(conn: sqlite3.Connection) -> list[dict]:

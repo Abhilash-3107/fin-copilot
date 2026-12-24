@@ -5,6 +5,8 @@ import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { useDevMode } from '../contexts/DevModeContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import ActionMenu from '../components/ActionMenu.jsx'
@@ -23,6 +25,7 @@ import { couldnt } from '../lib/errors.js'
 import { deleteDescription } from '../lib/statementDelete.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { UNDATED, monthsWithStatements } from '../lib/statementMonths.js'
+import { shortName } from '../lib/text.js'
 
 // A link inside a sentence: underlined, so it does not lean on colour to be found.
 const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
@@ -72,6 +75,7 @@ function NewAccountForm({ onMove }) {
 
 export default function Upload() {
   const toast = useToast()
+  const say = useChangeMessage()
   const devMode = useDevMode()
   const { refresh: refreshDemoData } = useDemoData()
   // job is non-null while any run is tracked (here, another page, or
@@ -143,14 +147,16 @@ export default function Upload() {
 
   useEffect(() => { loadStatements(); loadAccounts(); loadBooks() }, [loadStatements, loadAccounts, loadBooks])
 
+  useOnUndone(() => { refresh() })
+
   async function deleteStatement() {
     if (!deleteTarget) return
     try {
-      await api.delete(`/statements/${deleteTarget.id}`)
+      const gone = await api.delete(`/statements/${deleteTarget.id}`)
       const files = chosen?.statements ?? []
       const at = files.findIndex(s => s.id === deleteTarget.id)
       focusAfterDelete.current = { gone: deleteTarget.id, next: (files[at + 1] ?? files[at - 1])?.id }
-      toast(`Deleted ${deleteTarget.account_label} - ${statementSpan(deleteTarget)}`, 'info')
+      say(`Deleted ${shortName(deleteTarget.account_label)} - ${statementSpan(deleteTarget)}`, gone?.change_id, { type: 'info' })
       setDeleteTarget(null)
       refresh()
       refreshDemoData()
@@ -162,8 +168,8 @@ export default function Upload() {
   async function resetStatementData() {
     if (!resetTarget) return
     try {
-      await api.delete(`/statements/${resetTarget.id}/data`)
-      toast(`Started over with ${resetTarget.account_label} - ${statementSpan(resetTarget)}`, 'info')
+      const cleared = await api.delete(`/statements/${resetTarget.id}/data`)
+      say(`Started over with ${shortName(resetTarget.account_label)} - ${statementSpan(resetTarget)}`, cleared?.change_id, { type: 'info' })
       setResetTarget(null)
       loadStatements()
       refreshDemoData()
@@ -194,7 +200,8 @@ export default function Upload() {
   // true when it was saved, so the caller knows whether to close its input.
   async function nameAccount(accountId, name) {
     try {
-      await api.patch(`/accounts/${accountId}`, { name })
+      const named = await api.patch(`/accounts/${accountId}`, { name })
+      say(`Account named ${shortName(name)}`, named?.change_id, { onlyIfChanged: true })
       await refresh()
       return true
     } catch (e) {
@@ -235,7 +242,7 @@ export default function Upload() {
         `/statements/${s.id}`,
         target.id ? { account_id: target.id } : { new_account: true, name: target.name },
       )
-      toast(moveMessage(s, made, target), 'info')
+      say(moveMessage(s, made, target), made?.change_id, { type: 'info' })
       refresh()
     } catch (e) {
       toast(couldnt('move this statement', e), 'error')
@@ -559,7 +566,7 @@ export default function Upload() {
       <ConfirmDialog
         open={!!resetTarget}
         title="Start over with this statement?"
-        description={`This removes every category and tag on "${resetTarget?.account_label} - ${spanOf(resetTarget)}". Your transactions stay, and you can categorise them again any time. This can't be undone.`}
+        description={`This removes every category and tag on "${resetTarget?.account_label} - ${spanOf(resetTarget)}". Your transactions stay, and you can categorise them again any time. You can undo this from the message or from Settings > Changes.`}
         confirmLabel="Start over"
         onConfirm={resetStatementData}
         onCancel={() => setResetTarget(null)}

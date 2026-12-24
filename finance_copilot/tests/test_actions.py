@@ -98,6 +98,46 @@ class TestRegistry:
         """What a model or an external agent calls. A change here breaks them: make it on purpose."""
         surface = {a.name: (a.effect, sorted(a.input_schema.get("properties", {}))) for a in actions()}
         assert surface == {
+            "add_note": ("write", ["note", "transaction_id"]),
+            "apply_to_similar": ("write", ["annotation_id", "transaction_ids"]),
+            "confirm_guess": ("write", ["guesses_only", "items"]),
+            "forget_payee": ("write", ["counterparty_key", "direction"]),
+            "pair_movements": ("write", ["transaction_id", "with_transaction_id"]),
+            "set_category": ("write", ["how", "source", "transaction_ids", "values"]),
+            "set_tags": ("write", ["tags", "transaction_id"]),
+            "skip_item": ("write", ["transaction_id"]),
+            "unpair_movements": ("write", ["transaction_id"]),
+            "unsnooze": ("write", []),
+            "rename_transaction": ("write", ["name", "transaction_id"]),
+            "add_person": ("write", ["name", "relationship", "upi"]),
+            "add_to_group": ("write", ["group_id", "people", "role", "transaction_id", "txn_type"]),
+            "apply_rule": ("write", ["rule_id"]),
+            "clear_statement_labels": ("write", ["statement_id"]),
+            "close_month": ("write", ["month"]),
+            "create_category": ("write", ["name"]),
+            "create_group": ("write", ["labels", "name", "note"]),
+            "create_policy": ("write", ["category", "kind", "max_amount", "subcategory"]),
+            "create_rule": ("write", ["category", "merchant", "pattern", "subcategory"]),
+            "create_subcategory": ("write", ["name", "parent_id"]),
+            "delete_group": ("write", ["group_id"]),
+            "delete_person": ("write", ["person_id"]),
+            "delete_policy": ("write", ["policy_id"]),
+            "delete_rule": ("write", ["rule_id"]),
+            "delete_statement": ("write", ["statement_id"]),
+            "dismiss_lookalike": ("write", ["keep_id", "merge_id"]),
+            "map_orphan": ("write", ["category_id", "name", "target_id"]),
+            "merge_subcategories": ("write", ["source_id", "target_id"]),
+            "move_statement": ("write", ["account_id", "name", "new_account", "statement_id"]),
+            "remove_from_group": ("write", ["group_id", "transaction_id"]),
+            "rename_account": ("write", ["account_id", "name"]),
+            "rename_payee": ("write", ["name", "transaction_id"]),
+            "rename_subcategory": ("write", ["category_id", "name"]),
+            "reopen_month": ("write", ["month"]),
+            "update_group": ("write", ["group_id", "labels", "name", "note"]),
+            "update_group_member": ("write", ["group_id", "labels", "people", "role", "transaction_id", "txn_type"]),
+            "update_person": ("write", ["name", "person_id", "relationship", "upi"]),
+            "update_policy": ("write", ["category", "enabled", "max_amount", "policy_id", "subcategory"]),
+            "update_rule": ("write", ["category", "enabled", "merchant", "pattern", "rule_id", "subcategory"]),
             "get_group": ("read", ["id", "limit"]),
             "get_month_status": ("read", ["month"]),
             "get_overview": ("read", ["account", "period"]),
@@ -127,7 +167,8 @@ class TestRegistry:
             # Tool formats take an object at the top, never a union.
             assert schema["type"] == "object" and "anyOf" not in schema
             assert schema["additionalProperties"] is False
-            assert {"facts", "rows", "more", "link", "ref"} <= set(a.output_schema["properties"])
+            if a.effect == "read":
+                assert {"facts", "rows", "more", "link", "ref"} <= set(a.output_schema["properties"])
             assert '"title": "' not in json.dumps([schema, a.output_schema])
 
     def test_an_action_must_be_whole(self, monkeypatch):
@@ -146,14 +187,18 @@ class TestRegistry:
         action(name="a", effect="read", summary="A")(Read)
         with pytest.raises(ValueError, match="already"):
             action(name="a", effect="read", summary="A")(Read)
-        with pytest.raises(TypeError, match="preview"):
+        with pytest.raises(TypeError, match="apply"):
             action(name="b", effect="write", summary="B")(Read)
+        unrecorded = type("D", (), {"Input": Model, "Output": Model, "recorded": False,
+                                    "apply": staticmethod(lambda *a: Model())})
+        with pytest.raises(TypeError, match="undo"):
+            action(name="d", effect="write", summary="D")(unrecorded)
         with pytest.raises(TypeError, match="Output"):
             action(name="c", effect="read", summary="C")(type("C", (), {"Input": Model}))
 
     def test_a_write_never_runs_as_a_read(self, conn, monkeypatch):
         monkeypatch.setattr(registry, "_registry", {})
-        steps = {m: staticmethod(lambda *a: pytest.fail("ran")) for m in ("run", "preview", "apply", "inverse")}
+        steps = {m: staticmethod(lambda *a: pytest.fail("ran")) for m in ("run", "apply")}
         action(name="w", effect="write", summary="W")(type("W", (), {"Input": BaseModel, "Output": BaseModel, **steps}))
         with pytest.raises(TypeError, match="cannot be run as a read"):
             run(conn, "w", {})

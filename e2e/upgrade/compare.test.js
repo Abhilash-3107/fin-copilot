@@ -897,12 +897,14 @@ function ledgerOfStatements() {
     settings: { config: { confidence_threshold: 0.85 }, llm: {} },
     schema: {
       appliedMigrations: ['044_transfer_pairing', '045_import_layouts'],
-      tableRows: { payee_names: 1, review_undo: 0, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0 },
+      tableRows: { payee_names: 1, review_undo: null, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0, change_sets: 0, change_log: 0 },
       addedColumns: ['transactions.display_name', 'transactions.user_note'],
       jobAttempts: [],
       lockTriggers: [...LOCK_TRIGGERS],
     },
     snoozedAt: [],
+    changeSets: [],
+    statementBin: [],
   }
   const figure = (over) => ({
     in: 2000, out: 1000, invested: 500, kept: 500, keptHeadline: 500, otherIn: 0, unsortedIn: 0, comparison: null, comparisonNote: [], whatChanged: [],
@@ -952,6 +954,8 @@ for (const [name, damage, message] of [
   ['a figure moves', (a) => { a.figures.months['2026-11'].kept += 1 }, /months\.2026-11\.kept/],
   ['a month event is written by the upgrade', (a) => { a.facts.schema.tableRows.month_events = 2 }, /2 rows in month_events after the upgrade, 0 before/],
   ['a month is closed by the upgrade', (a) => { a.facts.schema.tableRows.month_closes = 1 }, /1 rows in month_closes after the upgrade, 0 before/],
+  ['a statement is in the bin after the upgrade', (a) => { a.facts.schema.tableRows.statement_bin = 1 }, /1 statements in the bin after the upgrade, 0 before/],
+  ['the upgrade lists a change nobody made', (a) => { a.facts.changeSets = [{ id: 'c1' }]; a.facts.schema.tableRows.change_sets = 1 }, /the change c1 is in the list and nothing deleted it/],
 ]) {
   test(`on a ledger of statements, ${name}: the comparison fails`, () => {
     const before = ledgerOfStatements()
@@ -1046,7 +1050,6 @@ for (const [name, damage, message] of [
   ['a learned rule shows a payee its payments are not called', (l) => { l.facts.learnedRules[0].payee = 'Another name' }, /the learned rule for GROCER shows "Another name"/],
   ['the Kept headline is not Kept', (l) => { l.figures.months['2026-10'].keptHeadline = 1 }, /2026-10: the headline says 1 kept/],
   ['the month table is missing', (l) => { l.facts.schema.tableRows.month_closes = null }, /the month_closes table does not exist/],
-  ['a statement is in the bin after the upgrade', (l) => { l.facts.schema.tableRows.statement_bin = 1 }, /1 statements in the bin after the upgrade/],
   ['the bin table is missing', (l) => { l.facts.schema.tableRows.statement_bin = null }, /the statement_bin table does not exist/],
   ['a lock trigger is missing', (l) => { l.facts.schema.lockTriggers = l.facts.schema.lockTriggers.filter((n) => n !== 'lock_closed_links_update') }, /the trigger lock_closed_links_update is missing/],
   ['all lock triggers are missing', (l) => { l.facts.schema.lockTriggers = [] }, /the trigger lock_closed_transactions_insert is missing/],
@@ -1246,3 +1249,84 @@ test('an entry may describe several ledgers, and is not looked for on another', 
   assert.deepEqual(problems('closed', before), [])
   assert.ok(problems('closed', after).some((p) => /unexpected stored change: rules\[r1\]: removed/.test(p)))
 })
+
+// ---------------------------------------------------------------------------------------------
+// A ledger with a deleted statement ("bin" in run.js), made by a release that has the statement bin.
+// The upgrade starts the list of changes from the bin, and the delete can be undone from it.
+// ---------------------------------------------------------------------------------------------
+
+const DELETED_AT = '2026-11-15 10:00:00'
+const listed = { id: 'bin_s_gone', summary: 'Deleted SBI savings (Oct 2026), 2 transactions', status: 'applied', can_undo: true, undo_until: '2026-12-15 10:00:00' }
+
+/** The ledger as the old release leaves it after the delete, and the same ledger upgraded, the delete then undone. */
+function ledgerWithABin() {
+  const before = ledgerOfStatements()
+  const whole = {
+    transactions: [txn('G1'), txn('G2')], accounts: [{ id: 'acc_gone' }],
+    feedbackStats: [{ source: 'llm', category: 'Shopping', confirmed: 1, refined: 0, corrected: 0, updated_at: DELETED_AT }],
+    matchingVectors: 2,
+  }
+  Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2 })
+  before.facts.statementBin = [{ id: 's_gone', account_label: 'SBI savings', span: 'Oct 2026', payments: 2, deleted_at: DELETED_AT, contents: 'abc' }]
+  before.copies.beforeDelete = structuredClone(whole)
+  const after = structuredClone(before)
+  delete after.copies.beforeDelete
+  after.facts.schema.appliedMigrations.push('048_change_sets', '049_drop_review_undo')
+  Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null })
+  after.facts.changeSets = [{
+    id: 'bin_s_gone', action: 'delete_statement', input_json: '{"statement_id":"s_gone"}', summary: listed.summary, actor: 'ui', status: 'applied',
+    transactions: 2, created_at: DELETED_AT, decided_at: DELETED_AT, reverted_at: null, expires_at: null, fingerprint: null, remember_json: null, forgotten: 0,
+  }]
+  after.copies.binUndo = { listed: [{ ...listed }], answer: { restored: 2, already_there: 0, groups_missing: 0, left: [] }, ledger: structuredClone(whole) }
+  return { before, after }
+}
+
+const compareBin = (before, after) =>
+  compareSnapshots(before, after, releaseFile, { planted: { ids: { binned: 's_gone' }, typedMerchant: null }, ledger: 'bin' }).problems
+
+test('a ledger with a deleted statement, upgraded as this release declares, passes', () => {
+  const { before, after } = ledgerWithABin()
+  assert.deepEqual(compareBin(before, after), [])
+})
+
+const change = (a) => a.facts.changeSets[0]
+const shown = (a) => a.copies.binUndo.listed[0]
+for (const [name, damage, message] of [
+  ['the deleted statement gets no change', (a) => { a.facts.changeSets = []; a.facts.schema.tableRows.change_sets = 0 }, /the change bin_s_gone is not in the list after the upgrade/],
+  ['the change says something else', (a) => { change(a).summary = 'Deleted SBI savings, Oct 2026 (2 transactions)' }, /bin_s_gone: summary is/],
+  ['the change names another action', (a) => { change(a).action = 'add_note' }, /bin_s_gone: action is "add_note"/],
+  ['the change names another statement', (a) => { change(a).input_json = '{"statement_id":"s_oct"}' }, /bin_s_gone: input_json is/],
+  ['the change counts other transactions', (a) => { change(a).transactions = 0 }, /bin_s_gone: transactions is 0, not 2/],
+  ['the change is dated at the upgrade', (a) => { change(a).decided_at = '2026-12-01 09:00:00' }, /bin_s_gone: decided_at is/],
+  ['the change is not applied', (a) => { change(a).status = 'pending' }, /bin_s_gone: status is "pending"/],
+  ['the change is not the person\'s', (a) => { change(a).actor = 'mcp' }, /bin_s_gone: actor is "mcp"/],
+  ['a second change is invented', (a) => { a.facts.changeSets.push({ ...change(a), id: 'bin_other' }) }, /the change bin_other is in the list and nothing deleted it/],
+  ['the upgrade records changed rows', (a) => { a.facts.schema.tableRows.change_log = 3 }, /3 rows in change_log after the upgrade/],
+  ['the list of changes table is missing', (a) => { a.facts.schema.tableRows.change_sets = null }, /the change_sets table does not exist/],
+  ['the record of rows table is missing', (a) => { a.facts.schema.tableRows.change_log = null }, /the change_log table does not exist/],
+  ["Check's undo table stays", (a) => { a.facts.schema.tableRows.review_undo = 2 }, /the review_undo table is still there/],
+  ['migration 048 does not run', (a) => { a.facts.schema.appliedMigrations = a.facts.schema.appliedMigrations.filter((m) => !m.startsWith('048')) }, /"stored-migration-048" \(stored\) did not happen/],
+  ['migration 049 does not run', (a) => { a.facts.schema.appliedMigrations = a.facts.schema.appliedMigrations.filter((m) => !m.startsWith('049')) }, /"stored-migration-049" \(stored\) did not happen/],
+  ['the upgrade empties the bin', (a) => { a.facts.statementBin = []; a.facts.schema.tableRows.statement_bin = 0 }, /0 statements in the bin after the upgrade, 1 before/],
+  ['the upgrade rewrites what the bin holds', (a) => { a.facts.statementBin[0].contents = 'abd' }, /what the statement bin holds changed/],
+  ['the delete is not tried', (a) => { delete a.copies.binUndo }, /was not tried from the list of changes/],
+  ['the app does not list the delete', (a) => { a.copies.binUndo.listed = [] }, /is not in the list of changes the app shows/],
+  ['the delete cannot be undone', (a) => { shown(a).can_undo = false }, /can_undo is false/],
+  ['the delete can be undone for longer than the bin keeps it', (a) => { shown(a).undo_until = '2027-11-15 10:00:00' }, /can be undone until 2027-11-15/],
+  ['the undo brings back fewer transactions', (a) => { a.copies.binUndo.answer.restored = 1 }, /2 transactions were deleted/],
+  ['the undo leaves a transaction behind', (a) => { a.copies.binUndo.answer.left = [{ name: 'x' }] }, /undoing the delete of SBI savings answered/],
+  ['the undo gets no answer', (a) => { a.copies.binUndo.answer = null }, /undoing the delete of SBI savings answered/],
+  ['a label does not come back', (a) => { a.copies.binUndo.ledger.transactions[0].category = null }, /after undoing the delete, transactions\[G1\]\.category/],
+  ['a transaction does not come back', (a) => { a.copies.binUndo.ledger.transactions.pop() }, /after undoing the delete, transactions\[G2\]/],
+  ['the account does not come back', (a) => { a.copies.binUndo.ledger.accounts = [] }, /after undoing the delete, accounts\[acc_gone\]/],
+  ['the app lists a second change', (a) => { a.copies.binUndo.listed.push({ ...listed, id: 'chg_other' }) }, /2 changes in the list the app shows, 1 expected/],
+  ['the undo leaves what was learned changed', (a) => { a.copies.binUndo.ledger.feedbackStats[0].confirmed = 2 }, /after undoing the delete, feedbackStats/],
+  ['the undo loses a matching vector', (a) => { a.copies.binUndo.ledger.matchingVectors = 1 }, /after undoing the delete, matchingVectors/],
+]) {
+  test(`with a deleted statement, ${name}: the comparison fails`, () => {
+    const { before, after } = ledgerWithABin()
+    damage(after)
+    const problems = compareBin(before, after)
+    assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
+  })
+}

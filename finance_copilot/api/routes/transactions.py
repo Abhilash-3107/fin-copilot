@@ -16,15 +16,13 @@ from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.filters import TransactionFilter
 from finance_copilot.api.csv_cells import csv_cell
 from finance_copilot.api.deps import get_db
+from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.accounts import with_account
 from finance_copilot.db.queries.app_settings import get_dev_mode
 from finance_copilot.db.queries.common import UNCATEGORIZED, parse_string_list
 from finance_copilot.db.queries.payee import (
     MAX_NAME_LENGTH,
     MAX_NOTE_LENGTH,
-    set_payee_name,
-    set_payment_name,
-    set_payment_note,
     with_payee,
 )
 from finance_copilot.db.queries.transactions import (
@@ -282,6 +280,13 @@ def _within(value: str | None, cap: int) -> str | None:
     return value
 
 
+def _changed(conn: sqlite3.Connection, action: str, data: dict) -> dict:
+    """Apply an edit of one transaction: the transaction as it is now, with the change to
+    undo it by (null when nothing changed)."""
+    _, change_id = apply_now(conn, action, data)
+    return {**get_transaction(data["transaction_id"], conn), "change_id": change_id}
+
+
 class NameBody(BaseModel):
     """A name for a payment or a payee; null or blank clears it."""
     name: str | None = None
@@ -292,24 +297,12 @@ class NameBody(BaseModel):
         return _within(value, MAX_NAME_LENGTH)
 
 
-def _payment_or_404(conn: sqlite3.Connection, transaction_id: str):
-    row = conn.execute(
-        "SELECT id, counterparty_key FROM transactions WHERE id = ?", (transaction_id,)
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Transaction not found")
-    return row
-
-
 @router.put("/{transaction_id}/name")
 def rename_payment(
     transaction_id: str, body: NameBody, conn: sqlite3.Connection = Depends(get_db),
 ):
     """Name this one payment. Clearing it falls back to the payee's name."""
-    _payment_or_404(conn, transaction_id)
-    set_payment_name(conn, transaction_id, body.name)
-    conn.commit()
-    return get_transaction(transaction_id, conn)
+    return _changed(conn, "rename_transaction", {"transaction_id": transaction_id, "name": body.name})
 
 
 class NoteBody(BaseModel):
@@ -328,10 +321,7 @@ def write_payment_note(
 ):
     """Write a note on this one payment. It shows wherever the UPI note does;
     clearing it brings the UPI note back."""
-    _payment_or_404(conn, transaction_id)
-    set_payment_note(conn, transaction_id, body.note)
-    conn.commit()
-    return get_transaction(transaction_id, conn)
+    return _changed(conn, "add_note", {"transaction_id": transaction_id, "note": body.note})
 
 
 @router.put("/{transaction_id}/payee-name")
@@ -343,9 +333,4 @@ def rename_payee(
     A payment's own name, this one's included, keeps winning: the payee name
     never clears a name the user gave one payment.
     """
-    row = _payment_or_404(conn, transaction_id)
-    if row["counterparty_key"] is None:
-        raise HTTPException(status_code=409, detail="This transaction has no payee to rename.")
-    set_payee_name(conn, row["counterparty_key"], body.name)
-    conn.commit()
-    return get_transaction(transaction_id, conn)
+    return _changed(conn, "rename_payee", {"transaction_id": transaction_id, "name": body.name})
