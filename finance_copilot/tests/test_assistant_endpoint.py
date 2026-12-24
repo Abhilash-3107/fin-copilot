@@ -197,9 +197,10 @@ def test_the_names_of_this_computer_are_accepted(port, token, host):
 
 
 def test_two_host_headers_are_refused(port, token):
-    # The server underneath refuses some of these itself (400), before the guard.
+    # The server underneath refuses some of these itself (400), before the guard, and closes
+    # the connection. A body still on its way would then reset it before the answer is read.
     for hosts in ([f"127.0.0.1:{port}", "evil.example"], ["evil.example", "localhost"], []):
-        assert status_of(port, bearer(token), host=hosts)[0] in (400, 403), hosts
+        assert status_of(port, bearer(token), host=hosts, hold_body=True)[0] in (400, 403), hosts
 
 
 @pytest.mark.parametrize(
