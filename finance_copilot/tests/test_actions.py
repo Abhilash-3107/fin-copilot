@@ -546,7 +546,8 @@ class TestLedger:
             f = (out := run(conn, "get_month_status", {"month": month})).facts
             steps = want["checklist"]
             assert f.state == want["state"] == state
-            assert f.closed_at == want["closed_at"]
+            at = want["closed_at"]
+            assert f.closed_at == (at and at.replace(" ", "T") + "Z")
             assert (f.unsorted, f.unsorted_total, f.to_confirm, f.days_left) == (
                 steps["uncategorised"]["count"], steps["uncategorised"]["amount"],
                 steps["to_confirm"]["count"], steps["month_over"]["days_left"])

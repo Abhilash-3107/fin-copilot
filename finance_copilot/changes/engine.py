@@ -579,6 +579,8 @@ def _apply_pending(
         said = clean_text(why, SUMMARY_LENGTH) if why else _NOT_PENDING["stale"]
         conn.execute("UPDATE change_sets SET error = ? WHERE id = ?", (said, change.id))
         return "stale", None, said
+    if without:  # told to the assistant that asked, so it does not take them for forgotten
+        change.remember["left_out"] = sorted(without)
     if remember is not None:
         origin = permissions.origin_of(change.actor)
         if not permissions.fits(conn, found.name, proposed):

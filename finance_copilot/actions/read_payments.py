@@ -15,6 +15,7 @@ from finance_copilot.actions.results import (
     MoneyFacts,
     PaymentRow,
     Result,
+    UtcTime,
     capped,
     payment_fields,
 )
@@ -153,7 +154,7 @@ class PairedWith(BaseModel):
 
 
 class HistoryEntry(BaseModel):
-    at: str
+    at: UtcTime
     what: Literal["added", "sorted"]
     by: str = Field(description="Who or what did it, in the words the app uses")
 

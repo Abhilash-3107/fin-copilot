@@ -250,7 +250,7 @@ def waiting(
 
 def outcome(conn: sqlite3.Connection, change_id: str, origin: str) -> dict:
     """How a change that `origin` asked for stands: {change_id, status, summary, consequence,
-    request (while waiting), reason, result}. Status is waiting, applied, undone, declined, lapsed, stale or failed.
+    request (while waiting), reason, result, left_out (transactions the person unticked)}. Status is waiting, applied, undone, declined, lapsed, stale or failed.
     Raises ActionError `not_found`, also for another origin's change."""
     row = conn.execute(
         "SELECT *, expires_at <= datetime('now') AS past FROM change_sets WHERE id = ?", (change_id,)).fetchone()
@@ -269,6 +269,7 @@ def outcome(conn: sqlite3.Connection, change_id: str, origin: str) -> dict:
         "change_id": change_id, "status": status, "summary": row["summary"], "consequence": row["consequence"],
         "request": as_request(row["summary"]) if status == "waiting" else None,
         "reason": reason, "result": json.loads(row["result_json"]) if row["result_json"] else None,
+        "left_out": json.loads(row["remember_json"] or "{}").get("left_out", []),
     }
 
 
