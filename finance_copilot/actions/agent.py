@@ -251,7 +251,10 @@ def _message(submitted, origin: str) -> str:
             f"there. {look}Do not ask again."
         )
     if submitted.status == "applied":
-        return f"Done at once, because the person allows this kind of change. Change id {submitted.change_id}."
+        return (
+            "Done at once: the person always allows this for this payee or thing, and for no other. "
+            f"Change id {submitted.change_id}."
+        )
     return "Nothing to change: it is already like that."
 
 
