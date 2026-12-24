@@ -23,13 +23,15 @@ const isPast = time => time != null && parseStoredTime(time).getTime() <= Date.n
 
 // What an answer asked to be remembered, and how to say it.
 const REMEMBERED = { always: 'always allowed', conversation: 'allowed in this conversation' }
+const FROM_NOW_ON = { always: 'always allowed from now on', conversation: 'allowed from now on in this conversation' }
 
 // How a request that is no longer waiting reads. `reason` is the server's own.
+// `remembered` is { how, covers }.
 function endedWords({ status, answered, remembered, undone, reason }) {
-  if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered]}.` : 'Undone.'
+  if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered.how]} for ${remembered.covers}.` : 'Undone.'
   if (answered === 'applied') {
     if (!remembered) return 'Done.'
-    return `Done. This is ${remembered === 'always' ? 'always allowed from now on' : 'allowed from now on in this conversation'}.`
+    return `Done. This is ${FROM_NOW_ON[remembered.how]} for ${remembered.covers}.`
   }
   if (answered === 'cancelled') return 'Declined. Nothing was changed.'
   switch (status) {
@@ -185,16 +187,17 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
     setRefusal(null)
     onSending?.(true)
     hadFocus.current = root.current.contains(document.activeElement)
+    const kept = remember ? { how: remember, covers: detail.always_covers } : null
     try {
       const body = { approve, without: approve ? [...without] : [], ...(remember && { remember }) }
       const done = await api.post(`/changes/${id}/decide`, body)
       setAnswered(done.status)
-      setRemembered(remember ?? null)
+      setRemembered(kept)
       const now = await fetchDetail().catch(() => ({ ...detail, status: done.status, can_undo: false }))
       take(now)
       settled(done.status)
       if (!alive.current) {
-        lateMessage(toast, undo, { id, status: done.status, answered: done.status, remembered: remember, canUndo: now.can_undo, reason: now.reason })
+        lateMessage(toast, undo, { id, status: done.status, answered: done.status, remembered: kept, canUndo: now.can_undo, reason: now.reason })
       }
     } catch (e) {
       const unheard = !e.status || e.status >= 500
@@ -287,6 +290,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
   const sentence = status === 'applied' || status === 'reverted' ? detail.summary : detail.request ?? detail.summary
   // A request that has ended names its asker as the list of changes does.
   const who = detail.actor ?? detail.asked_by
+  const covers = said(detail.always_covers ?? '', hidden)
   const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
@@ -330,9 +334,9 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
 
       {pending && detail.can_always && (
         <p id={coverId} className="mt-3 text-sm text-muted">
-          Always allow covers: {detail.kind ?? 'this kind of change'}. For any payee, one at a time, for{' '}
-          {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
-          You can remove it in Settings, under Assistant.
+          Always allow covers: {detail.kind ?? 'This kind of change'}, for {covers} only, whatever the new value is.
+          It is for {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
+          Anything else still asks. You can remove it in Settings, under Assistant.
           {conversation && ' Allow in this conversation covers the same, here only.'}
         </p>
       )}
@@ -351,8 +355,8 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
                 </Button>
               )}
               {detail.can_always && (
-                <Button className="max-sm:flex-1" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
-                  Always allow
+                <Button className="min-w-0 max-w-full max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+                  <span className="truncate">Always allow for {covers}</span>
                 </Button>
               )}
               <Button

@@ -7,9 +7,12 @@ vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class extends Error {}
 vi.mock('../contexts/ToastContext.jsx', () => ({ ToastProvider: ({ children }) => children, useToast: () => toast }))
 
 import PermissionList from './PermissionList.jsx'
+import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+
+const show = () => render(<PermissionList />, { wrapper: PrivacyProvider })
 
 const permission = (id, extra = {}) => ({
-  id, action: 'add_note', summary: 'Write a note on one transaction', origin: 'mcp', conversation_id: null,
+  id, action: 'add_note', summary: 'Write a note on one transaction', covers: 'Uber', origin: 'mcp', conversation_id: null,
   created_at: '2025-01-05 10:00:00', last_used_at: null, ...extra,
 })
 let list
@@ -28,16 +31,16 @@ beforeEach(() => {
 
 describe('what is always allowed', () => {
   it('says what, for whom, since when and when it was last used', async () => {
-    render(<PermissionList />)
+    show()
     const [first, second] = await screen.findAllByRole('listitem')
-    expect(first).toHaveTextContent('Write a note on one transaction')
+    expect(first).toHaveTextContent('Write a note on one transaction, for Uber')
     expect(first).toHaveTextContent('Every connected assistant · Since 05 Jan 2025 · Not used yet')
     expect(second).toHaveTextContent('In one conversation · Since 05 Jan 2025 · Last used 01 Feb 2025')
   })
 
   it('removes one, and keeps the keyboard in the list', async () => {
-    render(<PermissionList />)
-    await userEvent.click(await screen.findByRole('button', { name: 'Remove: Write a note on one transaction' }))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove: Write a note on one transaction, for Uber' }))
     expect(mockApi.delete).toHaveBeenCalledWith('/assistant/permissions/p1')
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
     expect(screen.getByRole('heading', { name: 'Always allowed' })).toHaveFocus()
@@ -45,13 +48,13 @@ describe('what is always allowed', () => {
 
   it('says when there is nothing', async () => {
     list = []
-    render(<PermissionList />)
+    show()
     expect(await screen.findByText('Nothing is always allowed')).toBeInTheDocument()
   })
 
   it('never reads a failed load as nothing', async () => {
     mockApi.get.mockRejectedValue(Object.assign(new Error('x'), { status: 500 }))
-    render(<PermissionList />)
+    show()
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(screen.queryByText('Nothing is always allowed')).toBeNull()
   })

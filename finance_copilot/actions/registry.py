@@ -69,7 +69,7 @@ A write also says how it is approved (finance_copilot/changes/engine.py, permiss
 `tier` "change" (undone row by row), "heavy" (only a restore point brings it back) or
 "access" (who may do what); `destructive` (it removes or merges something) and
 `idempotent` (asking twice does no more than asking once), which tools tell an agent; and
-`always=True` when a standing permission may cover it.
+`always=True` when a standing permission may cover it: a change to something that is there.
 
 An action whose work is not rows of the ledger (deleting everything, the model, access)
 sets `outside = True` and, in place of `apply`, has

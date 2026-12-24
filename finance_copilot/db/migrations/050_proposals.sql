@@ -9,17 +9,21 @@ ALTER TABLE change_sets ADD COLUMN error TEXT;
 -- A proposal is compared row by row now.
 ALTER TABLE change_sets DROP COLUMN fingerprint;
 
--- "Always allow": one kind of change, for one front door. No conversation: always.
+-- "Always allow": one kind of change to one payee, person, group or rule, for one front
+-- door. No conversation: always. `subjects` is what it is for, by id and never by name:
+-- a JSON list of [kind, id].
 CREATE TABLE assistant_permissions (
     id              TEXT PRIMARY KEY,
     action          TEXT NOT NULL,
     origin          TEXT NOT NULL CHECK(origin IN ('mcp', 'chat')),
+    subjects        TEXT NOT NULL,
     conversation_id TEXT CHECK(conversation_id IS NULL OR origin = 'chat'),
     created_at      TIMESTAMP NOT NULL DEFAULT (datetime('now')),
     last_used_at    TIMESTAMP
 );
 
-CREATE UNIQUE INDEX idx_assistant_permissions ON assistant_permissions(action, origin, COALESCE(conversation_id, ''));
+CREATE UNIQUE INDEX idx_assistant_permissions ON assistant_permissions(
+    action, origin, subjects, COALESCE(conversation_id, ''));
 
 -- As in 048, for bin rows that have lost their change since: removing the sample data used
 -- to empty the list of changes and leave the bin.

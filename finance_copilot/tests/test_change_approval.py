@@ -55,10 +55,8 @@ def labelled(conn):
 
 ALWAYS = {
     "set_category", "set_tags", "add_note", "confirm_guess", "skip_item", "rename_transaction", "rename_payee",
-    "forget_payee", "pair_movements", "unpair_movements", "add_person", "update_person", "delete_person",
-    "create_group", "update_group", "delete_group", "add_to_group", "update_group_member", "remove_from_group",
-    "create_rule", "update_rule", "delete_rule", "create_category", "create_subcategory", "rename_subcategory",
-    "rename_account",
+    "forget_payee", "pair_movements", "unpair_movements", "update_person", "update_group", "add_to_group",
+    "update_group_member", "remove_from_group", "update_rule", "rename_subcategory", "rename_account",
 }
 
 
