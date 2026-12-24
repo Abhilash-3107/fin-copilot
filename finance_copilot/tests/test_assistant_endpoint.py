@@ -395,12 +395,8 @@ def test_a_write_by_name_is_refused_in_read_mode(port, token, mode):
 
 
 @pytest.mark.parametrize("mode", PROTOCOLS)
-def test_change_mode_lists_every_action_and_writes_are_not_built_yet(port, mode):
+def test_change_mode_lists_every_action_and_a_write_waits(port, mode):
     token = turn("change")
-
-    def notes():
-        with closing(get_connection()) as conn:
-            return conn.execute("SELECT COUNT(*) FROM change_sets").fetchone()[0]
 
     async def work(client):
         tools = (await client.list_tools()).tools
@@ -408,13 +404,24 @@ def test_change_mode_lists_every_action_and_writes_are_not_built_yet(port, mode)
         writes = [t for t in tools if t.name not in READS]
         assert writes and all(t.annotations.read_only_hint is False for t in writes)
         txn = (await client.call_tool("search_payments", {"limit": 1})).structured_content["rows"][0]["id"]
-        result = await client.call_tool("add_note", {"transaction_id": txn, "note": "hi"})
-        assert result.is_error
-        assert "cannot be asked for yet" in result.content[0].text
+        asked = (await client.call_tool("add_note", {"transaction_id": txn, "note": "over the wire"}))
+        assert not asked.is_error, asked.content[0].text
+        answer = asked.structured_content
+        assert answer["status"] == "waiting" and answer["change_id"]
 
-    before = notes()
+        async with httpx2.AsyncClient(headers={"Origin": f"http://127.0.0.1:{port}"}) as app:
+            waiting = (await app.get(f"http://127.0.0.1:{port}/api/changes/waiting")).json()
+            assert [(w["id"], w["actor"]) for w in waiting] == [(answer["change_id"], "Another app")]
+            decided = await app.post(
+                f"http://127.0.0.1:{port}/api/changes/{answer['change_id']}/decide", json={"approve": True})
+            assert decided.status_code == 200, decided.text
+        got = (await client.call_tool("get_change", {"id": answer["change_id"]})).structured_content
+        assert got["facts"]["status"] == "applied"
+        assert got["link"] == f"http://127.0.0.1:{port}/#/settings/changes"
+        row = (await client.call_tool("get_payment", {"id": txn})).structured_content["rows"][0]
+        assert row["note"] == "over the wire"
+
     session(port, token, mode, work)
-    assert notes() == before
 
 
 @pytest.mark.parametrize("mode", PROTOCOLS)
@@ -459,12 +466,14 @@ def test_every_read_answers_over_the_wire(port, token, mode):
 
         payment = (await rows("search_payments"))[0]["id"]
         given = {"get_payment": {"id": payment}, "get_month_status": {"month": "2026-11"},
-                 "summarise_payments": {"group_by": "category"}}
+                 "summarise_payments": {"group_by": "category"}, "show": {"view": "check"}}
         for name, listing in (("get_person", "list_people"), ("get_group", "list_groups")):
             found = await rows(listing)
             if found:
                 given[name] = {"id": found[0]["id"]}
         for name in READS:
+            if name in ("get_change", "get_job"):  # nothing has been asked for or started
+                continue
             if name in ("get_person", "get_group") and name not in given:
                 continue
             await rows(name, given.get(name))

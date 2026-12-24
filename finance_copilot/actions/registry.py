@@ -42,6 +42,10 @@ set, do nothing outside the database. See actions/write_transactions.py.
 
 Optional, on the same class (all static methods or class attributes):
 
+  AgentInput, from_agent(conn, inp)  what an assistant gives instead of Input, and how it
+                                     becomes one (actions/agent.py). Every argument of
+                                     either that an assistant sees has a description.
+
   follow_up(conn, inp, out, change)  work after the commit (embedding, deciding others
                                      again). Writes that belong to the change go inside
                                      `with write_transaction(conn), change.extend(conn):`.
@@ -138,12 +142,22 @@ class Action:
         return self.handler.Output
 
     @property
+    def agent_input_model(self) -> type[BaseModel]:
+        """What an assistant gives: `AgentInput` when the action's own Input is made for a
+        screen, and then `from_agent(conn, inp)` turns it into one, fixing ids then."""
+        return getattr(self.handler, "AgentInput", self.handler.Input)
+
+    @property
     def input_schema(self) -> dict[str, Any]:
-        return _untitled(self.input_model.model_json_schema())
+        return schema_of(self.input_model)
 
     @property
     def output_schema(self) -> dict[str, Any]:
         return _untitled(self.output_model.model_json_schema(mode="serialization"))
+
+
+def schema_of(model: type[BaseModel]) -> dict[str, Any]:
+    return _untitled(model.model_json_schema())
 
 
 def _untitled(schema: Any) -> Any:
@@ -295,10 +309,14 @@ def get_action(name: str) -> Action:
 
 def parse_input(found: Action, data: BaseModel | dict | None) -> BaseModel:
     """`data` as the action's Input, or an ActionError naming each argument that is wrong."""
-    if isinstance(data, found.input_model):
+    return validate(found.input_model, data)
+
+
+def validate(model: type[BaseModel], data: BaseModel | dict | None) -> BaseModel:
+    if isinstance(data, model):
         return data
     try:
-        return found.input_model.model_validate(data or {})
+        return model.model_validate(data or {})
     except ValidationError as e:
         problems = "; ".join(
             f"{'.'.join(str(part) for part in err['loc']) or 'input'}: {err['msg'].removeprefix('Value error, ')}"
