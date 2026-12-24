@@ -684,6 +684,10 @@ class SetModel:
     """No argument takes an API key: that is typed into the app."""
 
     outside = True
+    unclearable = dict.fromkeys(
+        ("llm_provider", "llm_base_url", "llm_model", "ollama_url", "ollama_model", "local_llm_model",
+         "embedding_provider"),
+        "A model setting cannot be emptied here. Give the new value, or leave it out.")
 
     class Input(ActionInput):
         llm_provider: Literal["ollama", "openai", "local", "none"] | None = Field(

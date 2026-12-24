@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.replacing import one_replacement_at_a_time
 from finance_copilot.config import Settings, settings
-from finance_copilot.db.connection import get_connection, write_transaction
+from finance_copilot.db.connection import app_guards, get_connection, write_transaction
 from finance_copilot.db.queries.app_settings import KEY_FIRST, get_llm_config
 from finance_copilot.db.restore_points import (
     ACCESS_KEYS,
@@ -248,11 +248,28 @@ def _stripped(source_path: str | Path) -> Iterator[str]:
         with closing(sqlite3.connect(source_path)) as source, closing(sqlite3.connect(path)) as copy:
             source.backup(copy)
             copy.execute("PRAGMA journal_mode=DELETE")
+            _keep_only_own_guards(copy)
             strip_copy(copy, ACCESS_KEYS)
             copy.commit()
         yield path
     finally:
         _remove_database(path)
+
+
+def _keep_only_own_guards(copy: sqlite3.Connection) -> None:
+    """A file can carry triggers and views of anybody's making, and they would run in the
+    live ledger: one that plants a token, say. Every one is dropped, before anything is
+    written that could set it off, and the app's own for the copy's version are put back
+    (the closed months' locks). The caller commits."""
+    try:
+        for kind in ("trigger", "view"):  # a view's own triggers go before it does
+            for (name,) in copy.execute("SELECT name FROM sqlite_master WHERE type = ?", (kind,)).fetchall():
+                quoted = name.replace('"', '""')
+                copy.execute(f'DROP {kind.upper()} "{quoted}"')
+        for sql in app_guards([r[0] for r in copy.execute("SELECT version FROM schema_migrations")]):
+            copy.execute(sql)
+    except sqlite3.Error as e:
+        raise HTTPException(status_code=422, detail="That backup is damaged and can't be restored.") from e
 
 
 def _remove_database(path: str) -> None:

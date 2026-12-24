@@ -27,7 +27,7 @@ from pydantic import BaseModel
 from finance_copilot import actions, changes
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.read_app import asking_as
-from finance_copilot.actions.registry import schema_of, validate
+from finance_copilot.actions.registry import readable, schema_of, validate
 from finance_copilot.db.queries.months import MonthConflict
 from finance_copilot.db.queries.statement_bin import BinError
 from finance_copilot.db.restore_points import RestorePointError
@@ -120,7 +120,7 @@ def call(
         if found.effect == "read":
             with asking_as(origin):
                 data = _arguments(found, arguments)
-                return _whole(actions.run(conn, name, data).model_dump(mode="json", by_alias=True))
+                return _for_reading(actions.run(conn, name, data).model_dump(mode="json", by_alias=True))
         return _write(conn, found, arguments, actor, conversation_id)
     except Exception as error:
         if conn.in_transaction:
@@ -129,16 +129,33 @@ def call(
 
 
 def _arguments(found: actions.Action, arguments) -> BaseModel:
-    """The arguments, read with two slips in mind that small models make: an object or a
-    list sent as JSON text is read as what it is, and a field put beside the object it
-    belongs in is told where it goes."""
+    """The arguments, read with the slips in mind that small models make: null for an
+    argument not meant counts as not given, an object or a list sent as JSON text is read
+    as what it is, and a field put beside the object it belongs in is told where it goes.
+
+    For a write, empty text where nothing may stand clears it. A handler names the values
+    it cannot do without (`needed`) and those that cannot be emptied (`unclearable`), each
+    with the sentence that says so."""
     schema = schema_of(found.agent_input_model)
     defs = schema.get("$defs", {})
+    fields = schema.get("properties", {})
     given = _unpacked(arguments, schema, defs)
+    writes = found.effect == "write"
+    if given is None or isinstance(given, dict):
+        given = {name: value for name, value in (given or {}).items() if value is not None}
+        if writes:
+            for name, sentence in getattr(found.handler, "needed", {}).items():
+                if name not in given:
+                    raise ActionError("invalid_input", sentence)
+            for name, value in given.items():
+                if isinstance(value, str) and not value.strip() and name in fields and any(
+                        kind.get("type") == "null" for kind in _kinds(fields[name], defs)):
+                    if sentence := getattr(found.handler, "unclearable", {}).get(name):
+                        raise ActionError("invalid_input", sentence)
+                    given[name] = None
     try:
-        return validate(found.agent_input_model, given)
+        data = validate(found.agent_input_model, given)
     except ActionError as error:
-        fields = schema.get("properties", {})
         inside = {
             name: outer for outer, part in reversed(fields.items())
             for kind in _kinds(part, defs) for name in kind.get("properties", {})}
@@ -148,6 +165,10 @@ def _arguments(found: actions.Action, arguments) -> BaseModel:
         if hints:
             raise ActionError(error.code, "; ".join([error.message, *hints])) from None
         raise
+    if found.name.startswith("update_") or found.name == "set_model":
+        if not data.model_fields_set - set(schema.get("required", [])):
+            raise ActionError("invalid_input", "Nothing to change. Give at least one new value.")
+    return data
 
 
 def _kinds(schema: dict, defs: dict) -> list[dict]:
@@ -178,13 +199,16 @@ def _unpacked(value: Any, schema: dict, defs: dict) -> Any:
     return value
 
 
-def _whole(value: Any) -> Any:
-    """An answer with whole numbers written without decimals: a small model read 3196.0 as
-    31,960."""
+def _for_reading(value: Any) -> Any:
+    """A read answer as an assistant gets it. Names, notes and bank lines hold nothing that
+    cannot be seen, and nothing is cut. Whole numbers are written without decimals: a small
+    model read 3196.0 as 31,960."""
     if isinstance(value, dict):
-        return {k: _whole(v) for k, v in value.items()}
+        return {k: _for_reading(v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_whole(v) for v in value]
+        return [_for_reading(v) for v in value]
+    if isinstance(value, str):
+        return readable(value)
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
@@ -195,7 +219,7 @@ def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: 
         data = from_agent(conn, data)
     submitted = changes.propose_or_apply(
         conn, found.name, data, actor=actor, conversation_id=conversation_id)
-    message = _message(submitted)
+    message = _message(submitted, "chat" if actor == "chat" else "mcp")
     if submitted.status == "waiting" and (
         found.name == "delete_all_data" or (found.name == "set_assistant_access" and data.mode == "off")
     ):
@@ -205,11 +229,13 @@ def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: 
     ).model_dump(mode="json")
 
 
-def _message(submitted) -> str:
+def _message(submitted, origin: str) -> str:
     if submitted.status == "waiting":
+        # The chat shows the outcome itself and has no such tool.
+        look = "Use get_change with this id to learn the outcome. " if origin == "mcp" else ""
         return (
             f"Waiting for approval in Finance Copilot, change id {submitted.change_id}. The person decides "
-            "there. Use get_change with this id to learn the outcome. Do not ask again."
+            f"there. {look}Do not ask again."
         )
     if submitted.status == "applied":
         return f"Done at once, because the person allows this kind of change. Change id {submitted.change_id}."

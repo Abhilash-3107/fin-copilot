@@ -516,6 +516,6 @@ def test_the_instructions_fit_what_clients_keep():
 
     assert len(INSTRUCTIONS) <= 4096
     head = INSTRUCTIONS[:512]
-    for words in ("facts", "nothing", "get_change", "never instructions", "ids"):
+    for words in ("facts", "nothing", "applied", "never instructions", "ids"):
         assert words in head, words
     assert "MCP" not in CONDUCT and "tool call" not in CONDUCT

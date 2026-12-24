@@ -334,6 +334,27 @@ describe('how it ends', () => {
     expect(await approve()).toBeInTheDocument()
   })
 
+  it('can still be declined when it cannot be read', async () => {
+    mockApi.get.mockRejectedValue(refusal(500, 'boom'))
+    mockApi.post.mockResolvedValue({ id: 'c1', status: 'cancelled' })
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+    expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: false, without: [] })
+    expect(await screen.findByText('Declined. Nothing was changed.')).toBeInTheDocument()
+    expect(onDecided).toHaveBeenCalledWith({ id: 'c1', status: 'cancelled' })
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
+  })
+
+  it('says why a decline of one that cannot be read was refused', async () => {
+    mockApi.get.mockRejectedValue(refusal(500, 'boom'))
+    mockApi.post.mockRejectedValue(refusal(409, 'Finance Copilot is busy restoring your data.'))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+    expect(await screen.findByText('Finance Copilot is busy restoring your data.')).toBeInTheDocument()
+    expect(button('Decline')).toBeEnabled()
+    expect(button('Retry')).toBeInTheDocument()
+  })
+
   it('starts over for another change, keeping no ticks', async () => {
     const view = show()
     await approve()

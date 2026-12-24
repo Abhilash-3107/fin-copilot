@@ -86,6 +86,7 @@ sets `outside = True` and, in place of `apply`, has
 """
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import unicodedata
@@ -93,7 +94,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.queries.accounts import MASK
@@ -112,6 +113,26 @@ class ActionInput(BaseModel):
     misspelt filter that was ignored would answer a wider question with total confidence."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _finite_numbers(self):
+        """No Infinity and no NaN, however deep: they are no amount, and an answer or a
+        stored change that holds one cannot be written as JSON."""
+        _refuse_unfinite(self, "input")
+        return self
+
+
+def _refuse_unfinite(value: Any, where: str) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{where} has to be an ordinary number")
+    if isinstance(value, BaseModel):
+        value = value.__dict__
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            _refuse_unfinite(inner, str(key))
+    elif isinstance(value, (list, tuple, set)):
+        for inner in value:
+            _refuse_unfinite(inner, where)
 
 
 @dataclass(frozen=True)
@@ -207,6 +228,20 @@ def _emoji_base(c: str) -> bool:
     return not c.isascii() and unicodedata.category(c)[0] in "SP"
 
 
+def readable(text: str) -> str:
+    """`text` whole, with what cannot be seen taken out. Lines and tabs stay."""
+    return "".join(part if part in ("\n", "\t") else _visible(part) for part in re.split("([\n\t])", text))
+
+
+def spelled(text: str) -> str:
+    """`text` with what cannot be told apart by eye written out: for showing two values
+    that would otherwise read the same."""
+    return "".join(
+        "\u2423" if c == " " else "\u21b5" if c == "\n"
+        else f"[U+{ord(c):04X}]" if not c.isprintable() or _BLANK.match(c) or c == "\ufe0f" else c
+        for c in text)
+
+
 def _visible(text: str) -> str:
     text = "".join(
         c for c in _BLANK.sub("", text)
@@ -227,11 +262,13 @@ def _visible(text: str) -> str:
     return "".join(out)
 
 
-def clean_text(text: str, limit: int | None = NAME_LENGTH) -> str:
+def clean_text(text: str, limit: int | None = NAME_LENGTH, *, mask: bool = True) -> str:
     """`text` as it may be shown: what cannot be seen taken out, on one line, account
-    numbers masked, at most `limit` characters with an ellipsis."""
+    numbers masked (unless told not to), at most `limit` characters with an ellipsis."""
     # Lines and tabs become spaces before the rest of the control characters go.
-    text = mask_numbers(" ".join(_visible(" ".join(text.split())).split()))
+    text = " ".join(_visible(" ".join(text.split())).split())
+    if mask:
+        text = mask_numbers(text)
     if limit is not None and len(text) > limit:
         text = text[: limit - 1].rstrip(" " + _JOINERS) + "\u2026"
     return text
@@ -251,11 +288,11 @@ def quoted(text: str) -> str:
     return f'"{said}"'
 
 
-def in_summary(name: str | None) -> str:
+def in_summary(name: str | None, limit: int | None = NAME_LENGTH, *, mask: bool = True) -> str:
     """A name as a summary says it: cleaned, and in quotes when it could read as part of
     the sentence around it: it holds the end of a sentence, a comma or a quote mark, or it
     is more than four words."""
-    name = clean_text(name or "")
+    name = clean_text(name or "", limit, mask=mask)
     if _SENTENCE.search(name) or "," in name or _QUOTES.search(name) or len(name.split()) > 4:
         return quoted(name)
     return name

@@ -258,6 +258,28 @@ def delete_saved_copies() -> list[str]:
         return sorted(p.name for p in copies if p.exists())
 
 
+# The names a restore gives its working copies (api/routes/data.py), sidecars included.
+_UPLOAD = re.compile(rf"{UPLOAD_PREFIX}[a-z0-9_]+\.db(-wal|-shm|-journal)?")
+
+
+def remove_left_uploads() -> None:
+    """Remove the copies of a ledger that a restore cut off by a crash left in the data
+    folder. Nothing while a restore runs: they are its own."""
+    from finance_copilot.actions.errors import ActionError
+    from finance_copilot.changes.replacing import one_replacement_at_a_time
+
+    try:
+        with one_replacement_at_a_time():
+            for path in folder().parent.glob(f"{UPLOAD_PREFIX}*"):
+                if _UPLOAD.fullmatch(path.name):
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("could not remove %s, left by a restore", path.name, exc_info=True)
+    except ActionError:
+        pass  # the turn is taken
+
+
 def clear_traces(conn: sqlite3.Connection) -> bool:
     """Rebuild the ledger file and empty its write-ahead log, so that nothing deleted can
     still be read from either. False when another connection is in the way."""

@@ -1,11 +1,68 @@
 # Changelog
 
-## Unreleased
+## 0.8.0rc1 - 2026-12-24
 
-Two reasons to come back: what changed since you last looked, and your year on one page.
+A release candidate: an assistant app can use your ledger, and you approve what it changes.
+It also brings what changed since you last looked, and your year on one page.
+Run it on a copy of your ledger for a few days before 0.8.0.
+
+### Assistant apps
+
+This is for Claude Code, Codex, Cursor and other apps that speak MCP.
+It is off until you turn it on in Settings > Assistant.
+
+What an assistant can do:
+
+- With "Read", it can look things up: transactions, month figures, repeating payments, accounts, categories, groups, people and rules.
+- With "Read and change", it can also ask for changes, such as a category, a name, a note, a group or a rule.
+  It can ask to add a statement from a file on this computer, delete a statement, save or go back to a restore point, or delete all data.
+  It can ask to change your settings, which AI model the app asks, and what assistants may do.
+  Each of these waits for you in Finance Copilot, unless you have chosen "Always allow" for that kind.
+- A card says that something is waiting, on any screen.
+  It does not take the keyboard from you.
+  "Review" shows what would change, before and after.
+  You approve or decline it, and for some changes you can leave transactions out.
+  A request lapses after a day.
+- A change to your transactions, groups, people or rules can be undone, from the message or from Settings > Changes.
+  Some cannot be undone there, such as adding a statement, deleting all data and changing settings.
+
+What an assistant cannot do:
+
+- It cannot approve, decline or undo anything.
+- It cannot see or set your AI provider's key.
+- It cannot turn access on, and it cannot see the token.
+- It cannot read or write a backup file.
+- Short of deleting all data or going back to a restore point, it cannot change the amounts, categories, pairs or groups of a closed month.
+  It can ask you to reopen one, and names, notes and tags in it can still change, as in the app.
+- When it changes the category of several payees at once, the app does not learn those payees from it.
+
+What leaves your computer:
+
+- What an assistant reads here goes to the company that runs its model.
+  That includes names, notes, amounts, dates and bank descriptions.
+  It is that company's terms that apply to it.
+- Finance Copilot itself sends nothing new anywhere.
+
+Always allow:
+
+- For some small changes you can choose "Always allow".
+  It covers one kind of change, for one payee at a time.
+  A change across several payees still asks.
+  Deleting a statement, deleting all data and changing settings ask every time.
+  The app may then categorise similar transactions of other payees again, as it does after your own changes.
+- Settings > Assistant lists what is always allowed, and you can remove each one.
+  "Delete all data" removes them all and turns access off.
+
+Who can connect:
+
+- Only programs on this computer, with the token. Web pages are refused.
+- The token is shown once. A new one stops the old one at once.
+- Approval covers what an assistant does through this connection.
+  An assistant that can run commands on your computer could change your files without asking here.
+
+### What changed, and your year
+
 Nothing here changes your data, and no AI is involved.
-
-### What you will notice
 
 - This month and the month summary say what changed since the last month you closed, or since the month before: a repeating payment charged a new amount, a new one, one that was not paid, a transaction that may have been paid twice on one day (with the UPI references to take to your bank), and the bank's own fees.
   Nothing shows when there is nothing to say, and closing a month keeps what it said in its summary.
@@ -16,6 +73,36 @@ Nothing here changes your data, and no AI is involved.
   They are what your statements show: what counts for tax is for you or your accountant to decide.
 - Printing with amounts hidden now leaves every hidden figure off the paper: dots stand in its place, or nothing where you were typing or adding a file.
 - The sample data shows a price change, a new repeating payment, a possible double payment, a bank fee and a year with tax totals.
+
+### Fixes
+
+- A month chosen while the page was still loading could be replaced by the newest month.
+  Your choice now stays.
+- With amounts hidden, more ways of writing money are hidden inside sentences: "Rs", "INR", "rupees", "lakh", "crore" and "/-".
+- Restoring a backup that names another AI provider address now removes your saved key, and says so before and after.
+  The key is not sent to an address it was not saved for.
+- Removing the sample data could take away the way to put back a statement of your own that you had deleted before loading it.
+  Settings > Changes keeps it now.
+- A rule for small payments identical to one you already have is refused.
+- Deleting the rule for small payments now says that transactions may be categorised again.
+- Other web pages can no longer reach the app.
+  Before, a page you had open could erase or replace your data, and one that pointed its own name at your computer could read it.
+  If you open the app under a domain name (one with a dot that does not end in `.local`), for example through a reverse proxy or a VPN, set `API_TOKEN` now, or open it at `127.0.0.1` or `localhost`.
+  A proxy in front has to pass the `Host` header on unchanged.
+
+### Before you upgrade
+
+This release adds migrations 050 and 051.
+It installs one more Python package, `mcp`.
+Download a backup first: Settings > Your data > Download backup.
+
+A backup or a restore point never holds who may connect or what is always allowed.
+Going back to one keeps what you have now.
+
+### Figures that change in this release
+
+None.
+Your transactions, amounts, categories and every month's figures are the same.
 
 ## 0.7.0rc1 - 2026-12-24
 
