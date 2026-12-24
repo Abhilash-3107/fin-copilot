@@ -695,7 +695,14 @@ export default function ReviewQueue() {
         }
         return
       }
-      const kept = new Set(outcome.left.map(item => item.transaction_id))
+      // A refused change's payments stay answered too. Where changes and payments match one
+      // to one (set aside from the list) only those of a refused change; else the step's all.
+      const refused = new Set(outcome.refused)
+      const stayed = entries.flatMap(e => {
+        if (e.changes.length === e.ids.length) return e.ids.filter((_, i) => refused.has(e.changes[i]))
+        return e.changes.some(c => refused.has(c)) ? e.ids : []
+      })
+      const kept = new Set([...outcome.left.map(item => item.transaction_id), ...stayed])
       const back = ids.filter(id => !kept.has(id))
       const came = new Set(back)
       setOutcomes(o => without(o, back))

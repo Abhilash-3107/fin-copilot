@@ -265,3 +265,28 @@ def test_a_move_that_finds_no_copies_saves_none(monkeypatch):
                         lambda conn, **kw: saved.append(kw["reason"]))
     changes.apply_now(ledger(), "move_statement", {"statement_id": "s2", "account_id": "a1"})
     assert saved == []
+
+
+# --- 7: what an undo of a rule decides again is said ------------------------------------------
+
+
+@pytest.mark.parametrize("action", ["create_policy", "apply_rule"])
+def test_undoing_a_rule_says_what_was_categorised_again(monkeypatch, action):
+    def decided(conn, ids, **kw):
+        return [{"transaction_id": "t3", "resolved": True}] if kw["reason"] in ("policy", "undo") else []
+
+    monkeypatch.setattr("finance_copilot.pipeline.annotate.reevaluate_machine_labels", decided)
+    monkeypatch.setattr("finance_copilot.pipeline.embed.embed_transactions", lambda conn, ids: 0)
+    monkeypatch.setattr("finance_copilot.pipeline.annotate.reevaluate_after_undo",
+                        lambda conn, *a: decided(conn, [], reason="undo"))
+    conn = ledger()
+    if action == "create_policy":
+        data = {"max_amount": 100, "category": "Travel"}
+    else:
+        conn.execute("INSERT INTO user_rules (id, pattern, category_id) VALUES ('r', 'shop', ?)", (FOOD,))
+        conn.commit()
+        data = {"rule_id": "r"}
+    change = changes.apply_now(conn, action, data)[1]
+    done = changes.undo(conn, change)
+    assert [c["transaction_id"] for c in done.extra["reevaluated"]] == ["t3"]
+    assert done.extra["reevaluation_failed"] is False

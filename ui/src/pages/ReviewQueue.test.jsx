@@ -779,6 +779,23 @@ describe('undoing a correction and the similar payments it fixed', () => {
     expect(message).toMatch(/changed since/)
     expect(toastSpy).not.toHaveBeenCalledWith('Undone', expect.anything())
   })
+
+  it('counts a refused answer as still answered', async () => {
+    await correctAndApply()
+    const done = () => screen.getByRole('progressbar', { name: 'Check progress' }).getAttribute('aria-valuenow')
+    expect(done()).toBe('1')
+    mockApi.post.mockImplementation(path => (
+      path === '/changes/tok-ans/undo'
+        ? Promise.reject(Object.assign(new Error('That was edited since.'), { status: 409 }))
+        : Promise.resolve({ restored: 1, transactions: [], left: [] })
+    ))
+    stubGet([uber()])
+    key('z')
+    await waitFor(() => expect(lastToast()[1]).toBe('error'))
+    await act(async () => {})
+    expect(done()).toBe('1')
+    expect(screen.queryByRole('heading', { name: 'SWIGGY' })).not.toBeInTheDocument()
+  })
 })
 
 describe('the Undo on a message of Check', () => {
