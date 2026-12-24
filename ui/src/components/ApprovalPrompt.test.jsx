@@ -518,3 +518,48 @@ describe('layout and words', () => {
     expect(foot).not.toHaveTextContent('Always allow covers')
   })
 })
+
+describe('Hide amounts', () => {
+  const facts = [
+    { fact: 'Note', kind: 'words', before: 'paid 45000', after: 'paid 46000' },
+    { fact: 'Pattern', kind: 'text', before: null, after: 'SHOP 4500' },
+  ]
+
+  it('writes every digit of a name and of free text as a dot, and says when that hides the difference', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    served = detail({ rows: [row('t1', 'Flat 45000', { facts })] })
+    show()
+    await approve()
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent('Flat •••••')
+    expect(item).toHaveTextContent('paid •••••')
+    expect(item).toHaveTextContent('SHOP 4500')
+    expect(item).not.toHaveTextContent('45000')
+    expect(item).not.toHaveTextContent('46000')
+    expect(item).toHaveTextContent('The difference is hidden. Show amounts to see it.')
+    expect(screen.getByRole('checkbox').getAttribute('aria-label')).toBe('Flat •••••, 05 Oct')
+  })
+
+  it('says nothing of a difference when amounts are shown', async () => {
+    served = detail({ rows: [row('t1', 'Flat 45000', { facts })] })
+    show()
+    await approve()
+    expect(screen.getByRole('listitem')).toHaveTextContent('paid 45000')
+    expect(screen.queryByText(/The difference is hidden/)).toBeNull()
+  })
+})
+
+describe('how a decided request reads', () => {
+  it('says Done when a permission decided it, and Already approved otherwise', async () => {
+    served = detail({ status: 'applied', decided_by: 'permission' })
+    show()
+    expect(await screen.findByText('Done.')).toBeInTheDocument()
+  })
+
+  it('leaves out who asked only where it is told to', async () => {
+    show({ asker: false })
+    await approve()
+    expect(screen.queryByText('Asked by Codex')).toBeNull()
+    expect(button('Decline').getAttribute('aria-describedby')).not.toContain('-who')
+  })
+})

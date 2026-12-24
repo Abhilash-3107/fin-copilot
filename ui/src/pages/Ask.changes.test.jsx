@@ -11,6 +11,7 @@ import { ChatProvider } from '../contexts/ChatContext.jsx'
 import ApprovalCard from '../components/ApprovalCard.jsx'
 import ChatPanel from '../components/chat/ChatPanel.jsx'
 import { SEEN_MS } from '../components/ApprovalPrompt.jsx'
+import { UNDONE_EVENT } from '../lib/undone.js'
 import { useOpenAsk } from '../lib/useOpenAsk.js'
 import Ask from './Ask.jsx'
 
@@ -39,7 +40,7 @@ const change = (id, more) => ({
   })),
   ...more,
 })
-const block = (id, at_once = false) => ({ kind: 'change', id, at_once })
+const block = (id, at_once = false, summary = 'Put 2 transactions in Home') => ({ kind: 'change', id, at_once, summary })
 
 function Panel() {
   const openAsk = useOpenAsk()
@@ -54,6 +55,7 @@ async function app(path = '/ask') {
           <ChatProvider>
             <MemoryRouter initialEntries={[path]}>
               <Link to="/month">Go to the month</Link>
+              <Link to="/ask/c9">Open another</Link>
               <Routes>
                 <Route path="/ask/:id?" element={<Ask />} />
                 <Route path="/month" element={<main id="main" tabIndex={-1}><Panel /></main>} />
@@ -205,6 +207,32 @@ describe('a change from chat', () => {
   })
 })
 
+describe('what the review found no test for', () => {
+  it('tells the other screens to read again when something was made at once', async () => {
+    const server = chatServer()
+    await app()
+    const told = vi.fn()
+    window.addEventListener(UNDONE_EVENT, told)
+    await userEvent.type(await box(), 'Note it{Enter}')
+    server.changes.ch9 = change('ch9', { status: 'applied', can_undo: true })
+    await server.turns[0].done({ text: 'Noted.', blocks: [block('ch9', true)] })
+    expect(told).toHaveBeenCalled()
+    window.removeEventListener(UNDONE_EVENT, told)
+  })
+
+  it('tries again with the approval when going on never reached the server', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    later()
+    server.refuse = { status: 500, detail: 'Something broke.' }
+    await userEvent.click(await approveButton())
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts(server)).toHaveLength(3))
+    expect(posts(server)[2]).toEqual({ after: 'ch1' })
+  })
+})
+
 describe('the mode', () => {
   it('is a button in the box, kept, and the default for the next chat', async () => {
     const server = chatServer()
@@ -226,5 +254,216 @@ describe('the mode', () => {
     await app()
     expect(await screen.findByRole('button', { name: 'Make a group called Holiday' })).toBeInTheDocument()
     expect(await box()).toHaveAttribute('placeholder', 'Ask about your money, or ask for a change')
+  })
+})
+
+const question = { id: 'u', role: 'user', text: 'Move both to Home', created_at: '2026-12-25T10:00:00Z', blocks: [] }
+const answer = (id, change_id) => ({ id, role: 'assistant', text: '', blocks: [block(change_id)], stopped: null })
+const kept = (server, more) => ({
+  id: 'c1', title: 'A title', mode: 'ask', running: false, go_on: null, messages: [question, answer('a-ch1', 'ch1')], ...more,
+})
+const elsewhere = async server => {
+  server.changes.ch1 = { ...server.changes.ch1, status: 'applied', can_undo: true }
+  server.stored.c1 = kept(server, { go_on: 'ch1' })
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+}
+const focused = () => document.activeElement
+
+describe('a change decided somewhere else', () => {
+  it('is offered to go on from, and never gone on from by itself', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await elsewhere(server)
+    const on = await within(log()).findByRole('button', { name: 'Continue' })
+    expect(posts(server)).toHaveLength(1)
+    await userEvent.click(on)
+    await waitFor(() => expect(posts(server)).toHaveLength(2))
+    expect(posts(server)[1]).toEqual({ after: 'ch1' })
+    expect(within(log()).queryByRole('button', { name: 'Continue' })).toBeNull()
+  })
+
+  it('is not gone on from while another tab is answering', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    server.stored.c1 = kept(server, { running: true })
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    later()
+    await userEvent.click(await approveButton())
+    await waitFor(() => expect(decisions(server)).toHaveLength(1))
+    expect(posts(server)).toHaveLength(1)
+  })
+
+  it('is not gone on from when something was said since', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await userEvent.type(await box(), 'Is it done?{Enter}')
+    await server.turns[1].done({ id: 'a2', text: 'It waits.' })
+    await userEvent.click(within(log()).getByRole('button', { name: /Review the change/ }))
+    later()
+    await userEvent.click(await approveButton())
+    await waitFor(() => expect(decisions(server)).toHaveLength(1))
+    expect(posts(server)).toHaveLength(2)
+  })
+})
+
+describe('what stays with the person', () => {
+  it('keeps their words, and sends nothing, when the decline fails', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await userEvent.click(await screen.findByRole('button', { name: 'Suggest something else' }))
+    server.changes.ch1.status = 'applied'
+    await userEvent.type(screen.getByRole('textbox', { name: 'Suggest something else' }), 'Only the internet one{Enter}')
+    await waitFor(async () => expect(await box()).toHaveValue('Only the internet one'))
+    expect(posts(server)).toHaveLength(1)
+    expect(await box()).toHaveFocus()
+  })
+
+  it('puts the keyboard in the message box once a suggestion is sent', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await userEvent.click(await screen.findByRole('button', { name: 'Suggest something else' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Suggest something else' }), 'Only one{Enter}')
+    await waitFor(() => expect(posts(server)).toHaveLength(2))
+    expect(await box()).toHaveFocus()
+  })
+
+  it('moves the keyboard into the pane and back to what opened it', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await userEvent.click(within(pane()).getByRole('button', { name: 'Close' }))
+    const review = within(log()).getByRole('button', { name: /Review the change/ })
+    expect(focused()).toBe(review)
+    await userEvent.click(review)
+    expect(focused()).toBe(within(pane()).getByRole('heading', { name: 'Change to review' }))
+  })
+
+  it('closes the pane when another conversation is opened', async () => {
+    const server = chatServer({ stored: { c9: { id: 'c9', title: 'Other', mode: 'ask', messages: [question] } } })
+    await app()
+    await asked(server)
+    expect(pane()).not.toBeNull()
+    await userEvent.click(screen.getByRole('link', { name: 'Open another' }))
+    await screen.findByText('This question was not answered.')
+    expect(pane()).toBeNull()
+  })
+
+  it('names the change that was decided, and hides its amounts', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Move both to Home{Enter}')
+    server.changes.ch1 = change('ch1', { status: 'cancelled' })
+    await server.turns[0].done({ id: 'a1', text: '', blocks: [block('ch1', false, 'Added a rule for Rs 4500 rent')] })
+    const see = within(log()).getByRole('button', { name: /See the change/ })
+    expect(see).toHaveTextContent('Added a rule for •••• rent')
+    expect(see).not.toHaveTextContent('4500')
+  })
+
+  it('says to a screen reader that a change waits', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    expect(screen.getByTestId('chat-announcement')).toHaveTextContent('A change is waiting for your approval.')
+  })
+
+  it('does not put the card up as the conversation with a waiting change is deleted', async () => {
+    side = false
+    const server = chatServer({ conversations: [{ id: 'c1', title: 'A title', updated_at: '2026-12-25T10:00:00Z' }] })
+    await app()
+    await asked(server)
+    const real = fetch
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const response = await real(url, options)
+      if (options?.method === 'DELETE') server.changes.ch1.status = 'cancelled'
+      return response
+    }))
+    const said = []
+    const watch = new MutationObserver(() => { if (card()) said.push(card().textContent) })
+    watch.observe(document.body, { childList: true, subtree: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Recent' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Delete A title/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(server.sent('DELETE /chat/conversations/c1')).toHaveLength(1))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    watch.disconnect()
+    expect(said).toEqual([])
+  })
+})
+
+describe('the card and the conversation on screen', () => {
+  const chatOf = (id, more) => change(id, { summary: `Change ${id}`, request: `Change ${id}`, ...more })
+
+  it('keeps a change of another conversation, and one of this one that is not drawn', async () => {
+    room = false
+    const server = chatServer({ changes: { far: chatOf('far', { conversation_id: 'c9' }) } })
+    await app()
+    await asked(server)
+    expect(card()).toHaveTextContent('Change far')
+    expect(card()).not.toHaveTextContent('1 of 2')
+  })
+
+  it('keeps one of this conversation that no answer on screen draws', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Hi{Enter}')
+    await server.turns[0].done({ text: 'Hello.' })
+    server.changes.lost = chatOf('lost')
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(card()).toHaveTextContent('Change lost'))
+  })
+
+  it('says nothing of one being asked for while the turn runs', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Hi{Enter}')
+    await server.turns[0].send('step', { id: 's1', label: 'Prepared a change', state: 'started' })
+    server.changes.ch1 = chatOf('ch1')
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(card()).toBeNull()
+    // Another conversation's is still said.
+    server.changes.far = chatOf('far', { conversation_id: 'c9' })
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(card()).toHaveTextContent('Change far'))
+  })
+})
+
+describe('a switch of mode', () => {
+  const answering = method => {
+    const real = fetch
+    const held = {}
+    vi.stubGlobal('fetch', vi.fn((url, options) => (options?.method === 'PATCH'
+      ? new Promise(resolve => { held.go = () => resolve(method(real, url, options)) })
+      : real(url, options))))
+    return held
+  }
+
+  it('is put back when it could not be saved', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Hi{Enter}')
+    await server.turns[0].done({ text: 'Hello.' })
+    const held = answering(() => new Response('{"detail":"Your data is busy."}', { status: 409 }))
+    await userEvent.click(screen.getByRole('button', { name: /Mode: Asks before changes/ }))
+    await act(async () => { held.go() })
+    expect(await screen.findByRole('button', { name: /Mode: Asks before changes/ })).toBeInTheDocument()
+  })
+
+  it('is kept before the next question goes', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Hi{Enter}')
+    await server.turns[0].done({ text: 'Hello.' })
+    const held = answering((real, url, options) => real(url, options))
+    await userEvent.click(screen.getByRole('button', { name: /Mode: Asks before changes/ }))
+    await userEvent.type(await box(), 'Again{Enter}')
+    expect(posts(server)).toHaveLength(1)
+    await act(async () => { held.go() })
+    await waitFor(() => expect(posts(server)).toHaveLength(2))
   })
 })

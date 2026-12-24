@@ -39,6 +39,7 @@ const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = fals
     <form onSubmit={submit} className="rounded-[1.125rem] border border-control bg-surface px-3 pb-2 pt-3 text-left has-[textarea:focus]:border-accent">
       <textarea
         ref={box}
+        data-composer
         rows={1}
         value={value}
         maxLength={4000}
