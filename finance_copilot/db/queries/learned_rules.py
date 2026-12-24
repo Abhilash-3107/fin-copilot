@@ -102,7 +102,7 @@ def verified_labels(
             FROM annotations a
             JOIN transactions t ON t.id = a.transaction_id
             WHERE t.counterparty_key = ? AND t.debit_credit = ? AND (? IS NULL OR t.txn_date < ?)
-              AND a.source IN ({",".join("?" * len(_SOURCES))})
+              AND a.source IN ({",".join("?" * len(_SOURCES))}) AND NOT a.no_teach
               AND t.id IS NOT ?
             """,
             (counterparty_key, direction, before_txn_date, before_txn_date, *_SOURCES, exclude_transaction_id),
@@ -184,7 +184,7 @@ def list_learned_rules(conn: sqlite3.Connection) -> list[LearnedRule]:
         FROM annotations a
         JOIN transactions t ON t.id = a.transaction_id
         WHERE t.counterparty_key IS NOT NULL
-          AND a.source IN ({",".join("?" * len(_SOURCES))})
+          AND a.source IN ({",".join("?" * len(_SOURCES))}) AND NOT a.no_teach
         """,
         _SOURCES,
     ).fetchall()

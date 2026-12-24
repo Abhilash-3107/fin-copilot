@@ -133,7 +133,7 @@ def action_of(record: Record) -> Action | None:
 def undo_until(conn: sqlite3.Connection, record: Record) -> str | None:
     """Until when the change can be undone (UTC), None when it cannot be."""
     found = action_of(record)
-    if found is None:
+    if found is None or found.outside:
         return None
     own = getattr(found.handler, "undo_until", None)
     if own is not None:

@@ -26,7 +26,8 @@ class _Category(BaseModel):
     parent_id: str | None
 
 
-@action(name="create_category", effect="write", summary="Add a category")
+@action(name="create_category", effect="write", summary="Add a category",
+        tier="change", destructive=False, idempotent=True, always=True)
 class CreateCategory:
     class Input(ActionInput):
         name: str
@@ -41,7 +42,8 @@ class CreateCategory:
         return _Category(**created)
 
 
-@action(name="create_subcategory", effect="write", summary="Add a subcategory under a category")
+@action(name="create_subcategory", effect="write", summary="Add a subcategory under a category",
+        tier="change", destructive=False, idempotent=True, always=True)
 class CreateSubcategory:
     class Input(ActionInput):
         parent_id: str
@@ -57,7 +59,8 @@ class CreateSubcategory:
         return _Category(**created)
 
 
-@action(name="rename_subcategory", effect="write", summary="Rename a subcategory")
+@action(name="rename_subcategory", effect="write", summary="Rename a subcategory",
+        tier="change", destructive=False, idempotent=True, always=True)
 class RenameSubcategory:
     class Input(ActionInput):
         category_id: str
@@ -74,7 +77,8 @@ class RenameSubcategory:
         return _Category(**updated)
 
 
-@action(name="merge_subcategories", effect="write", summary="Merge one subcategory into another")
+@action(name="merge_subcategories", effect="write", summary="Merge one subcategory into another",
+        tier="change", destructive=True, idempotent=True)
 class MergeSubcategories:
     class Input(ActionInput):
         source_id: str
@@ -93,7 +97,8 @@ class MergeSubcategories:
         return MergeSubcategories.Output(**result)
 
 
-@action(name="dismiss_lookalike", effect="write", summary="Keep two look-alike subcategories apart")
+@action(name="dismiss_lookalike", effect="write", summary="Keep two look-alike subcategories apart",
+        tier="change", destructive=False, idempotent=True)
 class DismissLookalike:
     class Input(ActionInput):
         keep_id: str
@@ -112,7 +117,8 @@ class DismissLookalike:
         return DismissLookalike.Output()
 
 
-@action(name="map_orphan", effect="write", summary="File transactions with a missing subcategory under a real one")
+@action(name="map_orphan", effect="write", summary="File transactions with a missing subcategory under a real one",
+        tier="change", destructive=True, idempotent=True)
 class MapOrphan:
     class Input(ActionInput):
         category_id: str

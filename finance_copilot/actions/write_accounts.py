@@ -13,7 +13,8 @@ from finance_copilot.db.queries.accounts import (
 )
 
 
-@action(name="rename_account", effect="write", summary="Name an account")
+@action(name="rename_account", effect="write", summary="Name an account",
+        tier="change", destructive=False, idempotent=True, always=True)
 class RenameAccount:
     class Input(ActionInput):
         account_id: str

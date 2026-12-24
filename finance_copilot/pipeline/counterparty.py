@@ -214,7 +214,7 @@ def counterparty_history(
         FROM annotations a
         JOIN transactions t ON t.id = a.transaction_id
         WHERE t.counterparty_key = ? AND t.debit_credit = ? AND (? IS NULL OR t.txn_date < ?)
-          AND t.id IS NOT ?
+          AND t.id IS NOT ? AND NOT a.no_teach
         """,
         (identity, direction, before_txn_date, before_txn_date, exclude_transaction_id),
     ).fetchall()
