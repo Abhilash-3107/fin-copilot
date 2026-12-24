@@ -4,6 +4,8 @@ import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { NOT_AGAIN } from '../lib/words.js'
 import Amount from './Amount.jsx'
 import CategoryPicker from './CategoryPicker.jsx'
 import { Button, Card, Checkbox, EmptyState, Field, IconButton, InlineError, Input, Pill, Skeleton, Switch } from './ui'
@@ -50,6 +52,7 @@ function PreviewSummary({ preview }) {
 
 export default function UserRules() {
   const toast = useToast()
+  const say = useChangeMessage()
   const { data, error, reload, setData: setRules } = useLoad(useCallback(() => api.get('/rules'), []))
   const rules = data ?? []
   const [draft, setDraft] = useState(EMPTY)
@@ -100,11 +103,14 @@ export default function UserRules() {
       })
       setRules(rs => [...rs, rule])
       let msg = `Rule added: "${rule.pattern}" → ${rule.category}${rule.subcategory ? ` › ${rule.subcategory}` : ''}`
+      const changes = [rule.change_id]
       if (applyNow && applicable > 0) {
         const r = await api.post(`/rules/${rule.id}/apply`)
+        changes.push(r.change_id)
         msg += `. Categorised ${count(r.relabeled + r.labeled, 'existing transaction')}`
+        if (r.reevaluation_failed) msg += `. ${NOT_AGAIN}`
       }
-      toast(msg, 'success')
+      say(msg, changes)
       setDraft(EMPTY)
       setApplyNow(false)
     } catch (err) {
@@ -118,6 +124,7 @@ export default function UserRules() {
     try {
       const updated = await api.patch(`/rules/${rule.id}`, { enabled: !rule.enabled })
       setRules(rs => rs.map(r => (r.id === rule.id ? updated : r)))
+      say(`Rule for "${rule.pattern}" switched ${updated.enabled ? 'on' : 'off'}`, updated.change_id, { onlyIfChanged: true })
     } catch (err) {
       toast(couldnt('update rule', err), 'error')
     }
@@ -127,7 +134,10 @@ export default function UserRules() {
     try {
       const r = await api.post(`/rules/${rule.id}/apply`)
       const n = r.relabeled + r.labeled
-      toast(n ? `Categorised ${count(n, 'transaction')} with "${rule.pattern}"` : 'Nothing to change - matching transactions already agree', n ? 'success' : 'info')
+      const done = n ? `Categorised ${count(n, 'transaction')} with "${rule.pattern}"` : 'Nothing to change - matching transactions already agree'
+      say(r.reevaluation_failed ? `${done}. ${NOT_AGAIN}` : done, r.change_id, {
+        type: n && !r.reevaluation_failed ? 'success' : 'info',
+      })
     } catch (err) {
       toast(couldnt('apply rule', err), 'error')
     }
@@ -135,11 +145,11 @@ export default function UserRules() {
 
   const remove = rule => run(rule.id, async () => {
     try {
-      await api.delete(`/rules/${rule.id}`)
+      const removed = await api.delete(`/rules/${rule.id}`)
       const at = rules.findIndex(r => r.id === rule.id)
       focusAfterRemove.current = { id: (rules[at + 1] ?? rules[at - 1])?.id }
       setRules(rs => rs.filter(r => r.id !== rule.id))
-      toast(`Removed "${rule.pattern}". Transactions it already categorised keep their category.`, 'info')
+      say(`Removed "${rule.pattern}". Transactions it already categorised keep their category.`, removed?.change_id, { type: 'info' })
     } catch (err) {
       toast(couldnt('remove rule', err), 'error')
     }

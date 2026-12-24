@@ -4,6 +4,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import Balance, { Money, isSettled } from '../components/Balance.jsx'
@@ -183,6 +184,7 @@ function Total({ label, value }) {
 
 function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
   const toast = useToast()
+  const say = useChangeMessage()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [newName, setNewName] = useState('')
@@ -217,13 +219,13 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     setCreating(true)
     setCreateError('')
     try {
-      await api.post('/people', { name: newName.trim(), upi: newUpi.trim() || null, relationship: newRel || null })
+      const made = await api.post('/people', { name: newName.trim(), upi: newUpi.trim() || null, relationship: newRel || null })
       setNewName('')
       setNewUpi('')
       setNewRel('')
       onCloseAdd()
       reload()
-      toast('Person added', 'success')
+      say('Person added', made?.change_id)
     } catch (e) {
       // Shown in the dialog beside the fields that caused it, e.g. a duplicate.
       setCreateError(e.message)
@@ -259,13 +261,13 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
   async function confirmDelete() {
     if (!deleteTarget) return
     try {
-      await api.delete(`/people/${deleteTarget.id}`)
+      const removed = await api.delete(`/people/${deleteTarget.id}`)
       const at = shown.findIndex(p => p.id === deleteTarget.id)
       const next = (shown[at + 1] ?? shown[at - 1])?.id
       focusAfterDelete.current = { gone: deleteTarget.id, next }
       // Their name stays on the group payments they were tagged on, so the list is asked again.
       reload()
-      toast(`Deleted "${deleteTarget.name}"`, 'info')
+      say(`Deleted "${deleteTarget.name}"`, removed?.change_id, { type: 'info' })
       setDeleteTarget(null)
       // Beside the list the neighbour is shown; over it, the dialog just closes.
       setChosenId(wide ? next ?? null : null)
@@ -278,7 +280,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     try {
       const updated = await api.patch(`/people/${p.id}`, { upi })
       setPeople(ps => ps.map(x => x.id === p.id ? { ...updated, stats: x.stats, balance: x.balance, balance_by_group: x.balance_by_group } : x))
-      toast('Saved', 'success')
+      say('Saved', updated.change_id)
     } catch (e) {
       toast(couldnt('save', e), 'error')
     }
@@ -290,6 +292,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     try {
       const updated = await api.patch(`/people/${p.id}`, { relationship: val })
       setPeople(ps => ps.map(x => x.id === p.id ? { ...updated, stats: x.stats, balance: x.balance, balance_by_group: x.balance_by_group } : x))
+      say('Saved', updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('save', e), 'error')
     }

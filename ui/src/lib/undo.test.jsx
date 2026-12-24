@@ -73,7 +73,7 @@ describe('undoWords', () => {
 
   it('says when the others were not categorised again', () => {
     expect(words({ reevaluationFailed: true }).message)
-      .toBe('Undone. The other transactions it affects were not categorised again.')
+      .toBe('Undone. The other transactions it affects could not be categorised again.')
   })
 
   it('says a part was refused', () => {
@@ -110,7 +110,7 @@ describe('useChangeMessage', () => {
     const { result } = renderHook(() => useChangeMessage())
     act(() => result.current('Saved', null))
     act(() => result.current('Saved', [null, undefined]))
-    expect(toastSpy.mock.calls.map(c => c[2].action)).toEqual([undefined, undefined])
+    expect(toastSpy.mock.calls).toEqual([['Saved', 'success'], ['Saved', 'success']])
   })
 
   it('says nothing for a quiet edit that changed nothing', () => {

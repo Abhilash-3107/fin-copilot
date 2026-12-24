@@ -9,6 +9,8 @@ import { useLedger } from '../contexts/LedgerContext.jsx'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import ImportMapping from './ImportMapping.jsx'
 import LiveCategorising from './LiveCategorising.jsx'
 import NameField from './NameField.jsx'
@@ -177,6 +179,7 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
 
 export default function AddStatements() {
   const toast = useToast()
+  const say = useChangeMessage()
   const navigate = useNavigate()
   const { removable, hosted, refresh: refreshDemoData } = useDemoData()
   const { job } = useAnnotationJob()
@@ -212,10 +215,12 @@ export default function AddStatements() {
   }, [])
   const addedCount = entries.filter(e => e.statement).length
   useEffect(() => { loadAccounts() }, [loadAccounts, addedCount])
+  useOnUndone(loadAccounts)
 
   async function nameAccount(accountId, name) {
     try {
-      await api.patch(`/accounts/${accountId}`, { name })
+      const named = await api.patch(`/accounts/${accountId}`, { name })
+      say('Account named', named?.change_id, { onlyIfChanged: true })
       await loadAccounts()
       reloadLedger()
       return true

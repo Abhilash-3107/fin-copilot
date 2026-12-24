@@ -5,6 +5,8 @@ import { api } from '../lib/api.js'
 import { formatDateRange } from '../lib/dates.js'
 import { count } from '../lib/plural.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import Amount from './Amount.jsx'
 import { Money } from './Balance.jsx'
 import PeoplePicker from './PeoplePicker.jsx'
@@ -216,6 +218,7 @@ function Members({ members, people, onUpdate, onRemove, onCreatePerson }) {
 
 export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = false }) {
   const toast = useToast()
+  const say = useChangeMessage()
   const [expanded, setExpanded] = useState(defaultOpen)
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(defaultOpen)
@@ -242,10 +245,14 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
     return data
   }
 
+  // What an undo put back in this group, or took out of it.
+  useOnUndone(() => { if (detail) reload().catch(() => {}) })
+
   async function createPerson(name) {
     try {
       const person = await api.post('/people', { name })
       setPeople(prev => [...prev, person])
+      say(`Added ${person.name} to People`, person.change_id, { onlyIfChanged: true })
       return person
     } catch (e) {
       toast(couldnt(`add ${name}`, e), 'error')
@@ -296,6 +303,7 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
       const updated = await api.patch(`/groups/${group.id}`, { name, note, labels: draft.labels })
       onUpdate?.(updated)
       setEditing(false)
+      say('Group saved', updated?.change_id, { onlyIfChanged: true })
     } catch (e) {
       // Shown in the form beside the field that caused it, e.g. a name already taken.
       setSaveError(e.message)
@@ -315,8 +323,9 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
   async function updateMember(txnId, patch) {
     setActionError('')
     try {
-      await api.patch(`/groups/${group.id}/members/${txnId}`, patch)
+      const changed = await api.patch(`/groups/${group.id}/members/${txnId}`, patch)
       await reload()
+      say('Saved', changed?.change_id, { onlyIfChanged: true })
     } catch (e) {
       setActionError(couldnt('update it', e))
     }
@@ -325,8 +334,9 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
   async function removeMember(txnId) {
     setActionError('')
     try {
-      await api.delete(`/groups/${group.id}/members/${txnId}`)
+      const removed = await api.delete(`/groups/${group.id}/members/${txnId}`)
       await reload()
+      say('Removed from the group', removed?.change_id, { type: 'info', onlyIfChanged: true })
     } catch (e) {
       setActionError(couldnt('remove it from the group', e))
     }
@@ -335,9 +345,9 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
   async function addMember(txnId) {
     setActionError('')
     try {
-      await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
+      const added = await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       await reload()
-      toast('Added to group', 'success')
+      say('Added to group', added?.change_id)
     } catch (e) {
       setActionError(couldnt('add it to the group', e))
     }

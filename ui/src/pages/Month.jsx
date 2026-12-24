@@ -18,6 +18,7 @@ import OtherInNote from '../components/OtherInNote.jsx'
 import SpendBars from '../components/SpendBars.jsx'
 import { Button, Card, InlineError, Page, PageHeader, Pill, Skeleton } from '../components/ui'
 import { couldnt } from '../lib/errors.js'
+import { undoChanges, undoWords, useChangeMessage } from '../lib/undo.js'
 import { count } from '../lib/plural.js'
 import { checkPath, closedDay, closeBlocker, learnedSentence, monthName, monthTitle, MONTH_PATTERN, uncategorisedParts } from '../lib/months.js'
 import { shownLeft, spendRows } from '../lib/spend.js'
@@ -53,6 +54,7 @@ const LINK = 'rounded-control text-ink underline underline-offset-4 hover:text-m
 
 export default function Month() {
   const toast = useToast()
+  const say = useChangeMessage()
   const navigate = useNavigate()
   const location = useLocation()
   const { month: urlMonth } = useParams()
@@ -140,8 +142,7 @@ export default function Month() {
       state.setData(next)
       monthStates.reload()
       insights.reload()
-      if (action === 'close') toast(`${name} is closed. Reopen it from the menu if you need to change it.`, 'success', 6000)
-      else toast(`${name} is open again.`, 'success', 4000)
+      say(action === 'close' ? `${name} is closed. Reopen it from the menu if you need to change it.` : `${name} is open again.`, next.change_id)
     } catch (e) {
       toast(couldnt(`${action} ${name}`, e), 'error', { duration: 0 })
       // Someone else (or another tab) may have changed the month: ask again for every screen.
@@ -158,13 +159,16 @@ export default function Month() {
   // is refused cannot be taken back later either, so the button goes and the note says why.
   async function undoChecked(tokens) {
     setUndoing(true)
-    try {
-      for (const token of [...tokens].reverse()) await api.post('/annotations/review-queue/undo', { token })
-      navigate('/check')
-    } catch (e) {
-      setSaid(s => ({ ...s, tokens: [], refused: e.message }))
+    const outcome = await undoChanges(tokens)
+    const { message, type, stays } = undoWords(outcome)
+    if (!outcome.undone.length) {
+      setSaid(s => ({ ...s, tokens: [], refused: message }))
       setUndoing(false)
+      return
     }
+    // What stayed has to be read: it goes to Check with the person.
+    if (stays) toast(message, type, { duration: 0 })
+    navigate('/check')
   }
 
   const pick = useCallback(next => navigate(`/month/${next}`), [navigate])

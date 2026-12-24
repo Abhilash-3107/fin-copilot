@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
+import { NOT_AGAIN } from '../lib/words.js'
 import CategoryPicker from './CategoryPicker.jsx'
 import { Button, Card, EmptyState, Field, IconButton, InlineError, Input, Pill, Skeleton, Switch } from './ui'
 import { cx } from './ui/cx.js'
@@ -18,16 +21,19 @@ function policyName(p) {
   return p.subcategory ? `${p.category} › ${p.subcategory}` : p.category
 }
 
-function sortedMessage(resolved) {
-  return resolved
-    ? ` It categorised ${count(resolved, 'waiting transaction')}.`
-    : ''
+function sortedMessage({ resolved, reevaluation_failed: failed }) {
+  const did = resolved ? ` It categorised ${count(resolved, 'waiting transaction')}.` : ''
+  return failed ? `${did} ${NOT_AGAIN}` : did
 }
 
 // Standing answers to a whole class of review questions (POST /policies). The
 // one kind today: small payments to people who aren't on the People page.
 export default function ReviewPolicies() {
   const toast = useToast()
+  const say = useChangeMessage()
+  // The limit field holds what was typed: after an undo it starts again from the saved one.
+  const [undone, setUndone] = useState(0)
+  useOnUndone(() => setUndone(n => n + 1))
   const { data, error, reload, setData: setPolicies } = useLoad(useCallback(() => api.get('/policies'), []))
   const policies = data ?? []
   const [draft, setDraft] = useState(EMPTY)
@@ -60,7 +66,7 @@ export default function ReviewPolicies() {
       })
       setPolicies(ps => [...ps, created])
       setDraft(EMPTY)
-      toast(`Policy added.${sortedMessage(created.resolved)}`, 'success')
+      say(`Policy added.${sortedMessage(created)}`, created.change_id, { type: created.reevaluation_failed ? 'info' : 'success' })
     } catch (err) {
       toast(couldnt('add policy', err), 'error')
     } finally {
@@ -72,7 +78,13 @@ export default function ReviewPolicies() {
     try {
       const updated = await api.patch(`/policies/${p.id}`, { enabled: !p.enabled })
       setPolicies(ps => ps.map(x => (x.id === p.id ? updated : x)))
-      if (updated.enabled) toast(`Policy resumed.${sortedMessage(updated.resolved)}`, 'success')
+      say(
+        updated.enabled
+          ? `Policy resumed.${sortedMessage(updated)}`
+          : `Policy paused.${updated.reevaluation_failed ? ` ${NOT_AGAIN}` : ''}`,
+        updated.change_id,
+        { type: updated.reevaluation_failed ? 'info' : 'success' },
+      )
     } catch (err) {
       toast(couldnt('update policy', err), 'error')
     }
@@ -88,7 +100,9 @@ export default function ReviewPolicies() {
         // A policy limit is a rule setting, not a money figure, so it stays
         // visible in privacy mode like the field it came from. A message that is
         // not a string is shown as written (see ToastContext).
-        toast(<>{`Limit set to ${formatRupees(amount, { decimals: 0 })}.${sortedMessage(updated.resolved)}`}</>, 'success')
+        say(<>{`Limit set to ${formatRupees(amount, { decimals: 0 })}.${sortedMessage(updated)}`}</>, updated.change_id, {
+          type: updated.reevaluation_failed ? 'info' : 'success',
+        })
       } catch (err) {
         toast(couldnt('update policy', err), 'error')
       }
@@ -97,16 +111,14 @@ export default function ReviewPolicies() {
 
   const remove = p => run(p.id, async () => {
     try {
-      const { returned_to_review: back } = await api.delete(`/policies/${p.id}`)
+      const { returned_to_review: back, reevaluation_failed: failed, change_id: change } = await api.delete(`/policies/${p.id}`)
       const at = policies.findIndex(x => x.id === p.id)
       focusAfterRemove.current = { id: (policies[at + 1] ?? policies[at - 1])?.id }
       setPolicies(ps => ps.filter(x => x.id !== p.id))
-      toast(
-        back
-          ? `Policy removed. ${count(back, 'transaction')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
-          : 'Policy removed.',
-        'info',
-      )
+      const removed = back
+        ? `Policy removed. ${count(back, 'transaction')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
+        : 'Policy removed.'
+      say(failed ? `${removed} ${NOT_AGAIN}` : removed, change, { type: 'info' })
     } catch (err) {
       toast(couldnt('remove policy', err), 'error')
     }
@@ -162,6 +174,7 @@ export default function ReviewPolicies() {
                   Payments to people up to ₹
                   <span className="block w-24">
                     <Input
+                      key={undone && `${undone}-${p.max_amount}`}
                       type="number"
                       min="1"
                       defaultValue={p.max_amount}

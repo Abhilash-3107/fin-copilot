@@ -75,12 +75,12 @@ export function undoWords(outcome, done = 'Undone') {
       + `been deleted since, and ${g === 1 ? 'is' : 'are'} in no group now.`)
   }
   more.push(...leftWords(outcome.left))
-  if (outcome.reevaluationFailed) more.push('The other transactions it affects were not categorised again.')
+  if (outcome.reevaluationFailed) more.push('The other transactions it affects could not be categorised again.')
   if (outcome.error) more.unshift(refusalWords(outcome.error))
   let first = outcome.putBack ? `Put back ${count(outcome.restored, 'transaction')}` : done
   if (outcome.error) first = 'Only part of that was undone'
   if (!more.length) return { message: first, type: 'info', stays: false }
-  return { message: [`${first}.`, ...more].join(' '), type: 'info', stays: true }
+  return { message: [`${first}.`, ...more].join(' '), type: outcome.error ? 'error' : 'info', stays: true }
 }
 
 /** Undo and say what happened: `run(ids, { done: 'Paired again' })`. */
@@ -108,6 +108,7 @@ export function useChangeMessage() {
     const ids = [changes].flat().filter(Boolean)
     if (!ids.length && onlyIfChanged) return
     const action = ids.length ? { label: 'Undo', onClick: onUndo ?? (() => undo(ids, { done })) } : undefined
-    toast(message, type, { key, action })
+    if (action || key) toast(message, type, { key, action })
+    else toast(message, type)
   }, [toast, undo])
 }

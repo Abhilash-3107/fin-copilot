@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import { useSetDevMode } from '../contexts/DevModeContext.jsx'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
 import { DeveloperInsights } from '../components/RunSummary.jsx'
 import ModelSettings from '../components/ModelSettings.jsx'
 import DataSettings from '../components/DataSettings.jsx'
@@ -26,6 +27,7 @@ const ruleId = r => `${r.counterparty_key}|${r.direction}`
 // own choices, so choosing differently for a payee is how you change one.
 function RememberedPayees() {
   const toast = useToast()
+  const say = useChangeMessage()
   const { data, error, reload, setData: setRules } = useLoad(useCallback(() => api.get('/annotations/learned-rules'), []))
   const rules = data ?? []
   const [dismissing, setDismissing] = useState(null)
@@ -33,12 +35,12 @@ function RememberedPayees() {
   async function dismiss(rule) {
     setDismissing(ruleId(rule))
     try {
-      await api.delete(
+      const forgot = await api.delete(
         `/annotations/learned-rules/${encodeURIComponent(rule.counterparty_key)}?direction=${rule.direction}`
       )
       setRules(rs => rs.filter(r => ruleId(r) !== ruleId(rule)))
       const which = rule.direction === 'credit' ? ' (money in)' : ''
-      toast(`Stopped categorising "${rule.payee}"${which} on its own`, 'info')
+      say(`Stopped categorising "${rule.payee}"${which} on its own`, forgot?.change_id, { type: 'info' })
     } catch (e) {
       toast(couldnt('stop that', e), 'error')
     } finally {

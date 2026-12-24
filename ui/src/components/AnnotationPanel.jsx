@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, Plus, Trash2, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import CategoryPicker from './CategoryPicker.jsx'
 import TagInput from './TagInput.jsx'
 import { sourceLabel } from '../lib/sources.js'
@@ -25,6 +27,10 @@ const MAX_NOTE = 500
 
 function GroupsSection({ txnId, locked = false }) {
   const toast = useToast()
+  const say = useChangeMessage()
+  // An undo can put the transaction back in a group, or take it out: ask again.
+  const [undone, setUndone] = useState(0)
+  useOnUndone(() => setUndone(n => n + 1))
   const [groups, setGroups] = useState([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(true)
@@ -40,7 +46,7 @@ function GroupsSection({ txnId, locked = false }) {
       if (!cancelled) { setGroups(data); setLoading(false) }
     }).catch(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [txnId])
+  }, [txnId, undone])
 
   async function searchGroups(q) {
     setSearch(q)
@@ -55,9 +61,9 @@ function GroupsSection({ txnId, locked = false }) {
 
   async function addToGroup(group) {
     try {
-      await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
+      const added = await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       setGroups(prev => [...prev, group])
-      toast(`Added to "${group.name}"`, 'success')
+      say(`Added to "${group.name}"`, added?.change_id)
     } catch (e) {
       toast(couldnt('add it to the group', e), 'error')
     }
@@ -69,9 +75,9 @@ function GroupsSection({ txnId, locked = false }) {
   async function createAndAdd(name) {
     try {
       const group = await api.post('/groups', { name })
-      await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
+      const added = await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       setGroups(prev => [...prev, group])
-      toast(`Created and added to "${group.name}"`, 'success')
+      say(`Created and added to "${group.name}"`, [group.change_id, added?.change_id])
     } catch (e) {
       toast(couldnt('create the group', e), 'error')
     }
@@ -82,9 +88,9 @@ function GroupsSection({ txnId, locked = false }) {
 
   async function removeFromGroup(groupId, groupName) {
     try {
-      await api.delete(`/groups/${groupId}/members/${txnId}`)
+      const removed = await api.delete(`/groups/${groupId}/members/${txnId}`)
       setGroups(prev => prev.filter(g => g.id !== groupId))
-      toast(`Removed from "${groupName}"`, 'info')
+      say(`Removed from "${groupName}"`, removed?.change_id, { type: 'info' })
     } catch (e) {
       toast(couldnt('remove it from the group', e), 'error')
     }
@@ -177,6 +183,7 @@ function GroupsSection({ txnId, locked = false }) {
 // (payment, payee, merchant, the payee as printed).
 function RenameForm({ txn, onRenamed, onCancel }) {
   const toast = useToast()
+  const say = useChangeMessage()
   const canRenamePayee = Boolean(txn.counterparty_key)
   const [scope, setScope] = useState(canRenamePayee && !txn.display_name ? 'payee' : 'payment')
   // What the field starts with: the payment's current name, or for the payee
@@ -199,6 +206,7 @@ function RenameForm({ txn, onRenamed, onCancel }) {
       const path = to === 'payee' ? 'payee-name' : 'name'
       const updated = await api.put(`/transactions/${txn.id}/${path}`, { name: value })
       onRenamed(updated, to)
+      say(value ? 'Name saved' : 'Name cleared', updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     } finally {
@@ -263,6 +271,7 @@ function RenameForm({ txn, onRenamed, onCancel }) {
 // name it is a label: the printed line, category and learned rules are untouched.
 function NoteForm({ txn, onNoted, onCancel }) {
   const toast = useToast()
+  const say = useChangeMessage()
   const [note, setNote] = useState(txn.note ?? '')
   const [saving, setSaving] = useState(false)
 
@@ -273,7 +282,9 @@ function NoteForm({ txn, onNoted, onCancel }) {
     if (text === (txn.note ?? '') || (!text && !txn.note_is_yours)) { onCancel(); return }
     setSaving(true)
     try {
-      onNoted(await api.put(`/transactions/${txn.id}/note`, { note: text || null }))
+      const updated = await api.put(`/transactions/${txn.id}/note`, { note: text || null })
+      onNoted(updated)
+      say(text ? 'Note saved' : 'Note cleared', updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('save the note', e), 'error')
     } finally {
@@ -367,6 +378,7 @@ export default function AnnotationPanel(props) {
 
 function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, onUnpair, onConfirm, loadError = null, onRetryLoad }) {
   const toast = useToast()
+  const say = useChangeMessage()
   const devMode = useDevMode()
   // A closed month keeps its figures: the category, tags and groups wait for a reopen. The
   // name and the note are words, and still change.
@@ -436,7 +448,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
           source: 'manual',
         })
       }
-      toast('Saved', 'success')
+      say('Saved', saved.change_id)
       onSaved?.(txn.id, saved)
       onClose?.()
     } catch (e) {

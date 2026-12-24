@@ -21,6 +21,8 @@ import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import { useLoad } from '../lib/useLoad.js'
+import { useOnUndone } from '../lib/undone.js'
+import { useChangeMessage } from '../lib/undo.js'
 import { closedMessage, monthName, monthOf, monthTitle } from '../lib/months.js'
 
 const PAGE_SIZE = 500
@@ -106,6 +108,7 @@ const categoryName = c => (c === 'Uncategorized' ? 'No category' : c)
 
 export default function Transactions() {
   const toast = useToast()
+  const say = useChangeMessage()
   const { hidden: amountsHidden } = usePrivacy()
   const { accounts, multiple, accountId, setAccountId, loading: ledgerLoading } = useLedger()
   const { month: periodMonth, setMonth, ready: periodReady } = usePeriod()
@@ -327,13 +330,13 @@ export default function Transactions() {
     if (!category) return
     setBulkApplying(true)
     try {
-      const { updated, skipped = [] } = await api.post('/annotations/bulk-category', {
+      const { updated, skipped = [], change_id: change } = await api.post('/annotations/bulk-category', {
         transaction_ids: [...selected], category, subcategory: subcategory || null,
       })
       const gone = skipped.length
         ? ` · ${skipped.length} skipped (no longer exist${skipped.length === 1 ? 's' : ''})`
         : ''
-      toast(`Categorised ${count(updated, 'transaction')}${gone}`, skipped.length ? 'info' : 'success')
+      say(`Categorised ${count(updated, 'transaction')}${gone}`, change, { type: skipped.length ? 'info' : 'success' })
       refocus.current = true
       setSelected(new Set())
       setBulkCategory('')
@@ -667,6 +670,20 @@ export default function Transactions() {
     guessCountLatest.current()
   }
 
+  // After any undo. A few rows that are all on screen are patched where they stand; anything
+  // else (a deleted statement coming back, a bulk change) is read again with the filters.
+  useOnUndone(({ transactions: ids }) => {
+    const loaded = new Set(transactions.map(t => t.id))
+    if (ids.length > 0 && ids.length <= 20 && ids.every(id => loaded.has(id))) {
+      refreshPayments(ids)
+      return
+    }
+    loadTransactions()
+    loadFacets()
+    guessCountLatest.current()
+    if (ids.includes(activeIdRef.current)) refreshPayments([activeIdRef.current])
+  })
+
   // "Yes, that's right" from a guess's own panel: the single confirm, which can be taken back.
   async function confirmGuess(txn, annotation) {
     try {
@@ -675,23 +692,11 @@ export default function Transactions() {
       const ids = [txn.id, ...(res.reevaluated ?? []).map(r => r.transaction_id)]
       closePanel()
       await refreshPayments(ids)
-      toast(`Confirmed as ${annotation.category}`, 'success', {
-        action: { label: 'Undo', onClick: () => undoConfirm(res.undo_token, ids) },
-      })
+      say(`Confirmed as ${annotation.category}`, res.change_id, { done: 'Back to a best guess' })
     } catch (e) {
       // 409: the category changed under the panel. Show what it is now.
       if (e.status === 409) await refreshPayments([txn.id])
       toast(couldnt('confirm it', e, monthOf(txn.txn_date)), 'error')
-    }
-  }
-
-  async function undoConfirm(token, ids) {
-    try {
-      await api.post('/annotations/review-queue/undo', { token })
-      await refreshPayments(ids)
-      toast('Back to a best guess', 'info')
-    } catch (e) {
-      toast(e.message, 'error')
     }
   }
 
@@ -702,21 +707,9 @@ export default function Transactions() {
     try {
       const res = await api.post('/transfers/unpair', { transaction_id: txn.id })
       await refreshPayments(res.unpaired)
-      toast(unpairMessage(res), 'success', {
-        action: { label: 'Undo', onClick: () => undoUnpair(res) },
-      })
+      say(unpairMessage(res), res.change_id, { done: 'Paired again' })
     } catch (e) {
       toast(couldnt('unpair', e), 'error')
-    }
-  }
-
-  async function undoUnpair(res) {
-    try {
-      await api.post('/annotations/review-queue/undo', { token: res.undo_token })
-      await refreshPayments(res.unpaired)
-      toast('Paired again', 'info')
-    } catch (e) {
-      toast(e.message, 'error')
     }
   }
 
