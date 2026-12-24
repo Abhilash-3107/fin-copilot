@@ -264,3 +264,53 @@ def test_the_chat_is_not_told_of_a_tool_it_does_not_have(conn):
     assert "Waiting for approval" in said and "get_change" not in said and "Do not ask again" in said
     assert "get_change" in ask(conn, "add_note", {**arguments, "note": "ho"})["message"]
     assert "until a result says it was applied" in CONDUCT and "get_change" not in CONDUCT
+
+
+# --- a blank that means nothing is refused, never read as something ----------------------
+
+
+@pytest.mark.parametrize("name,field", [
+    ("update_rule", "enabled"), ("update_policy", "enabled"), ("update_policy", "max_amount"),
+    ("update_settings", "developer_mode"), ("update_settings", "confidence_percent"),
+])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_switch_or_number_is_refused(name, field, blank):
+    found = next(a for a in actions() if a.name == name)
+    schema = schema_of(found.agent_input_model)
+    needed = {n: _required_value(schema["properties"][n]) for n in schema.get("required", [])}
+    with pytest.raises(ActionError) as refused:
+        agent._arguments(found, {**needed, field: blank})
+    assert refused.value.code == "invalid_input" and field in refused.value.message
+
+
+def test_a_blank_does_not_switch_a_rule_off(conn):
+    rule = changes.apply_now(conn, "create_rule", {"pattern": "corner", "category": "Shopping"})[0].rule_id
+    with pytest.raises(ActionError):
+        ask(conn, "update_rule", {"rule_id": rule, "enabled": ""})
+    assert changes.waiting(conn) == []
+
+
+LISTS = [
+    (a.name, field) for a in actions() if a.effect == "write"
+    for field, part in schema_of(a.agent_input_model).get("properties", {}).items()
+    if "array" in {k.get("type") for k in part.get("anyOf", [part])}
+]
+
+
+@pytest.mark.parametrize("name,field", LISTS)
+def test_a_blank_list_is_refused_with_what_to_send(name, field):
+    found = next(a for a in actions() if a.name == name)
+    schema = schema_of(found.agent_input_model)
+    needed = {n: _required_value(schema["properties"][n]) for n in schema.get("required", [])}
+    for blank in ("", " "):
+        with pytest.raises(ActionError) as refused:
+            agent._arguments(found, {**needed, field: blank})
+        assert "empty list" in refused.value.message and field in refused.value.message
+
+
+# --- the keys of an answer -----------------------------------------------------------------
+
+
+def test_names_used_as_keys_are_cleaned_and_none_is_lost():
+    said = agent._for_reading({"Caf\u00e9\u200b": 1, "a": 2, "a\u200b": 3, "b\u200b": 4, "b\u200c": 5})
+    assert said["Caf\u00e9"] == 1 and said["a"] == 2 and sorted(said.values()) == [1, 2, 3, 4, 5]

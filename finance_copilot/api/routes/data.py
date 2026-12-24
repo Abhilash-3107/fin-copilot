@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.replacing import one_replacement_at_a_time
 from finance_copilot.config import Settings, settings
-from finance_copilot.db.connection import app_guards, get_connection, write_transaction
+from finance_copilot.db.connection import app_schema, get_connection, write_transaction
 from finance_copilot.db.queries.app_settings import KEY_FIRST, get_llm_config
 from finance_copilot.db.restore_points import (
     ACCESS_KEYS,
@@ -266,7 +266,12 @@ def _keep_only_own_guards(copy: sqlite3.Connection) -> None:
             for (name,) in copy.execute("SELECT name FROM sqlite_master WHERE type = ?", (kind,)).fetchall():
                 quoted = name.replace('"', '""')
                 copy.execute(f'DROP {kind.upper()} "{quoted}"')
-        for sql in app_guards([r[0] for r in copy.execute("SELECT version FROM schema_migrations")]):
+        tables, guards = app_schema([r[0] for r in copy.execute("SELECT version FROM schema_migrations")])
+        # Checked here, before the live ledger is touched: a view may have stood for one.
+        if tables - {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}:
+            raise HTTPException(
+                status_code=422, detail="That backup is missing part of its data and can't be restored.")
+        for sql in guards:
             copy.execute(sql)
     except sqlite3.Error as e:
         raise HTTPException(status_code=422, detail="That backup is damaged and can't be restored.") from e

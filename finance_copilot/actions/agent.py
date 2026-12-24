@@ -148,8 +148,15 @@ def _arguments(found: actions.Action, arguments) -> BaseModel:
                 if name not in given:
                     raise ActionError("invalid_input", sentence)
             for name, value in given.items():
-                if isinstance(value, str) and not value.strip() and name in fields and any(
-                        kind.get("type") == "null" for kind in _kinds(fields[name], defs)):
+                if not isinstance(value, str) or value.strip() or name not in fields:
+                    continue
+                kinds = {kind.get("type") for kind in _kinds(fields[name], defs)}
+                if "array" in kinds and "string" not in kinds:
+                    raise ActionError(
+                        "invalid_input", f"{name} takes a list. Send an empty list for none, or leave it out.")
+                # Blank text clears only what text can be put in; a switch or a number
+                # refuses it.
+                if {"null", "string"} <= kinds:
                     if sentence := getattr(found.handler, "unclearable", {}).get(name):
                         raise ActionError("invalid_input", sentence)
                     given[name] = None
@@ -204,7 +211,13 @@ def _for_reading(value: Any) -> Any:
     cannot be seen, and nothing is cut. Whole numbers are written without decimals: a small
     model read 3196.0 as 31,960."""
     if isinstance(value, dict):
-        return {k: _for_reading(v) for k, v in value.items()}
+        cleaned: dict = {}
+        for key, item in value.items():
+            said = readable(key) if isinstance(key, str) else key
+            # Two keys that clean to one must not lose a value: the second stays as it is.
+            taken = said in cleaned or (said != key and said in value)
+            cleaned[key if taken else said] = _for_reading(item)
+        return cleaned
     if isinstance(value, list):
         return [_for_reading(v) for v in value]
     if isinstance(value, str):

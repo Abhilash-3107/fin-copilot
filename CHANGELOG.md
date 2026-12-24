@@ -32,8 +32,9 @@ What an assistant cannot do:
 - It cannot see or set your AI provider's key.
 - It cannot turn access on, and it cannot see the token.
 - It cannot read or write a backup file.
-- Short of deleting all data or going back to a restore point, it cannot change the amounts, categories, pairs or groups of a closed month.
-  It can ask you to reopen one, and names, notes and tags in it can still change, as in the app.
+- Short of deleting all data or going back to a restore point, it cannot change the amounts or categories of a closed month, or which of its payments are paired or grouped, and as what type.
+  It can ask you to reopen one.
+  Names, notes and tags in it can still change, as can a group member's role, people and labels, and the name of a subcategory, as in the app.
 - When it changes the category of several payees at once, the app does not learn those payees from it.
 
 What leaves your computer:
