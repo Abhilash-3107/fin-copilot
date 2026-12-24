@@ -65,12 +65,14 @@ def _totals(conn: sqlite3.Connection, query: dict, wanted: TransactionFilter) ->
 
 @action(
     name="search_payments", effect="read",
-    summary="Find transactions: how many match, what they total in and out, and the transactions themselves",
+    summary="Find transactions: how many match, their totals in and out, and the transactions themselves. "
+            "Totals are before refunds: for what was spent, use get_overview, whose rows hold each category",
 )
 class SearchPayments:
     class Input(ActionInput):
-        filter: TransactionFilter = Field(default_factory=TransactionFilter)
-        sort: Literal["newest", "largest"] = "newest"
+        filter: TransactionFilter = Field(
+            default_factory=TransactionFilter, description="Which transactions. Left out: all of them")
+        sort: Literal["newest", "largest"] = Field("newest", description="Which come first")
         limit: Limit = DEFAULT_ROWS
 
     Output = Result[PaymentTotals, PaymentRow]
@@ -104,13 +106,19 @@ class GroupRow(BaseModel):
 
 @action(
     name="summarise_payments", effect="read",
-    summary="Total the transactions that match, grouped by category, payee, month, account or person",
+    summary="Total the transactions that match, by category, payee, month, account or person. "
+            "Totals are before refunds: for what was spent, use get_overview, whose rows hold each category",
 )
 class SummarisePayments:
     class Input(ActionInput):
-        filter: TransactionFilter = Field(default_factory=TransactionFilter)
+        filter: TransactionFilter = Field(
+            default_factory=TransactionFilter, description="Which transactions. Left out: all of them")
         group_by: Literal["category", "payee", "month", "account", "person"] = Field(
             description="By person, a transaction that matches two people is counted under both",
+        )
+        sort: Literal["largest", "most"] = Field(
+            "largest", description="Which groups come first, and are kept when the list is cut: largest is the "
+                                   "most money (months: the newest), most is the most transactions",
         )
         limit: Limit = DEFAULT_ROWS
 
@@ -123,6 +131,8 @@ class SummarisePayments:
             GroupRow(id=g["id"], name=g["name"], count=g["count"], total_in=g["money_in"], total_out=g["money_out"])
             for g in group_payments(conn, inp.group_by, **query)
         ]
+        if inp.sort == "most":
+            rows.sort(key=lambda g: -g.count)  # stable: equal counts keep the order by money
         link, omits = ledger_link(conn, inp.filter)
         return SummarisePayments.Output(
             facts=GroupTotals(**_totals(conn, query, inp.filter), groups=len(rows)),

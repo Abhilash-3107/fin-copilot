@@ -9,11 +9,12 @@ import json
 import logging
 import sqlite3
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import count, later
+from finance_copilot.config import settings
 from finance_copilot.db.queries.accounts import (
     NAME_MAX_LENGTH,
     account_labels,
@@ -79,6 +80,12 @@ def _embed_again(conn: sqlite3.Connection, transaction_ids: list[str]) -> None:
         later(conn, lambda own: embed_transactions(own, labelled))
 
 
+def refuse_in_demo(change) -> None:
+    """The demo's guard is on the app's routes; an assistant's approval does not pass them."""
+    if settings.demo_mode and change.actor != "ui":
+        raise ActionError("conflict", "The demo does not allow this.")
+
+
 # --- move --------------------------------------------------------------------------------
 
 
@@ -129,10 +136,10 @@ class MoveStatement:
     """An account left with no statements goes away."""
 
     class Input(ActionInput):
-        statement_id: str
-        account_id: str | None = None
-        new_account: bool = False  # start one (bank and number taken from the statement)
-        name: str | None = None  # what to call the new account
+        statement_id: str = Field(description="A statement's id, from list_accounts")
+        account_id: str | None = Field(None, description="The account to move it to, from list_accounts")
+        new_account: bool = Field(False, description="true starts a new account for it instead")
+        name: str | None = Field(None, description="What to call the new account")
 
     class Output(BaseModel):
         id: str
@@ -272,7 +279,7 @@ class ClearStatementLabels:
     and its transactions."""
 
     class Input(ActionInput):
-        statement_id: str
+        statement_id: str = Field(description="A statement's id, from list_accounts")
 
     class Output(BaseModel):
         reset: str
@@ -280,6 +287,7 @@ class ClearStatementLabels:
 
     @staticmethod
     def apply(conn, inp, change) -> ClearStatementLabels.Output:
+        refuse_in_demo(change)
         statement = _statement(conn, inp.statement_id)
         _refuse_while_sorting(conn, inp.statement_id, "Start over")
         txn_ids = _ids(conn, inp.statement_id)
@@ -375,7 +383,7 @@ class DeleteStatement:
     saves_point = True
 
     class Input(ActionInput):
-        statement_id: str
+        statement_id: str = Field(description="A statement's id, from list_accounts")
 
     class Output(BaseModel):
         deleted: str
@@ -383,6 +391,7 @@ class DeleteStatement:
 
     @staticmethod
     def apply(conn, inp, change) -> DeleteStatement.Output:
+        refuse_in_demo(change)
         statement = _statement(conn, inp.statement_id)
         _refuse_while_sorting(conn, inp.statement_id, "Delete it")
         txn_ids = _ids(conn, inp.statement_id)

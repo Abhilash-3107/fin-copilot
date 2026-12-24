@@ -46,7 +46,9 @@ from finance_copilot.db.queries.transactions import payment_months, statement_ba
 from finance_copilot.db.queries.transfers import fits_sql
 
 SNAPSHOT_VERSION = 1
-MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+# Years a statement can be from. `[0-9]`, not `\d`: the pattern is shown to models, some of
+# whose runtimes cannot read `\d`, and `\d` takes digits of other scripts.
+MONTH_PATTERN = r"^(19|20)[0-9]{2}-(0[1-9]|1[0-2])$"
 
 # Appended to the WHERE of any query that picks payments for a bulk or background write
 # (alias `t` is the transaction): such a job leaves closed months alone instead of

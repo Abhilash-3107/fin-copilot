@@ -1,7 +1,7 @@
 """The name of a payee, shared by every transaction to it."""
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action, in_summary
@@ -13,8 +13,8 @@ from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, set_payee_name
         tier="change", destructive=False, idempotent=True, always=True)
 class RenamePayee:
     class Input(ActionInput):
-        transaction_id: str  # any transaction to the payee
-        name: str | None = None  # null or blank goes back to the printed name
+        transaction_id: str = Field(description="Any transaction to the payee, from search_payments")
+        name: str | None = Field(None, description="The new name. null or blank goes back to the printed name")
 
         @field_validator("name")
         @classmethod
