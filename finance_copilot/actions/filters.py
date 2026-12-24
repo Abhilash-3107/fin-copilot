@@ -101,7 +101,8 @@ class TransactionFilter(_Part):
     amount: AmountRange | None = Field(None, description="Smallest and largest amount")
     state: Literal["sorted", "unsorted", "guessed"] | None = Field(
         None,
-        description="unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest",
+        description="Leave out unless asked about: each value hides the other transactions. unsorted has no "
+                    "category yet, guessed has a guess waiting to be checked, sorted is the rest",
     )
     tags: list[Text] | None = Field(None, description="Tags on the transaction")
 
