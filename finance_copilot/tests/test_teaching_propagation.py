@@ -158,7 +158,7 @@ class TestApi:
         from finance_copilot.main import app
 
         app.dependency_overrides[api_get_db] = lambda: conn
-        with patch("finance_copilot.api.routes.annotations.embed_transaction"):
+        with patch("finance_copilot.actions.write_labels.embed_transaction"):
             yield TestClient(app)
         app.dependency_overrides.clear()
 

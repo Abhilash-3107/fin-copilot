@@ -18,7 +18,7 @@ NOT_RECORDED = (
     "embedding_meta", "vec_items",                   # embeddings: derived from the text
     "statement_bin",                                 # deleting a statement is undone by put-back
     "month_events",                                  # a history: undo appends to it
-    "change_sets", "change_log", "review_undo",      # the records themselves
+    "change_sets", "change_log",                     # the records themselves
     "schema_migrations",
 )
 

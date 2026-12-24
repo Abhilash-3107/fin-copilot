@@ -10,6 +10,7 @@ from finance_copilot.actions import (  # noqa: F401
     read_ledger,
     read_payments,
     read_people,
+    write_labels,
     write_transactions,
 )
 from finance_copilot.actions.errors import ActionError

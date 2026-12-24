@@ -32,7 +32,6 @@ from finance_copilot.db.queries.accounts import (
 )
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.months import closed_months, refuse_closed
-from finance_copilot.db.queries.review_undo import _snapshot, _write_annotation
 from finance_copilot.db.queries.transactions import delete_payments, merge_duplicate_payments
 from finance_copilot.db.queries.transfers import (
     LINK_TYPE,
@@ -107,6 +106,52 @@ def move_to_bin(conn: sqlite3.Connection, statement_id: str, *, account_label: s
         (statement_id, account_label, span, len(ids), json.dumps(contents)),
     )
     purge_expired(conn)
+
+
+def _snapshot(conn: sqlite3.Connection, transaction_ids: list[str]) -> dict[str, dict]:
+    """{transaction_id: {"annotation": whole row or None, "snoozed_at": str or None,
+    "link": the transfer link row or None, "unpaired": [partner ids]}} for every
+    payment that exists."""
+    out: dict[str, dict] = {}
+    for start in range(0, len(transaction_ids), _CHUNK):
+        chunk = transaction_ids[start:start + _CHUNK]
+        marks = ",".join("?" * len(chunk))
+        for row in conn.execute(f"SELECT id, review_snoozed_at FROM transactions WHERE id IN ({marks})", chunk):
+            out[row["id"]] = {"annotation": None, "snoozed_at": row["review_snoozed_at"], "link": None, "unpaired": []}
+        for row in conn.execute(f"SELECT * FROM annotations WHERE transaction_id IN ({marks})", chunk):
+            out[row["transaction_id"]]["annotation"] = dict(row)
+        for row in conn.execute(
+            f"SELECT * FROM transaction_links WHERE link_type = 'transfer' AND (txn_a IN ({marks}) OR txn_b IN ({marks}))",
+            (*chunk, *chunk),
+        ):
+            for side in (row["txn_a"], row["txn_b"]):
+                if side in out:
+                    out[side]["link"] = dict(row)
+        for row in conn.execute(
+            f"SELECT txn_a, txn_b FROM transfer_unpaired WHERE txn_a IN ({marks}) OR txn_b IN ({marks}) "
+            "ORDER BY txn_a, txn_b",
+            (*chunk, *chunk),
+        ):
+            for side, partner in ((row["txn_a"], row["txn_b"]), (row["txn_b"], row["txn_a"])):
+                if side in out:
+                    out[side]["unpaired"].append(partner)
+    return out
+
+
+def _write_annotation(conn: sqlite3.Connection, transaction_id: str, row: dict | None) -> None:
+    """Make a payment's annotation exactly `row` (None: no annotation). The
+    column names come from the row snapshot, which came from the table itself."""
+    if row is None:
+        conn.execute("DELETE FROM annotations WHERE transaction_id = ?", (transaction_id,))
+        return
+    columns = list(row)
+    names = ", ".join(f'"{c}"' for c in columns)
+    assignments = ", ".join(f'"{c}" = excluded."{c}"' for c in columns if c != "transaction_id")
+    conn.execute(
+        f"INSERT INTO annotations ({names}) VALUES ({', '.join('?' * len(columns))}) "
+        f"ON CONFLICT(transaction_id) DO UPDATE SET {assignments}",
+        [row[c] for c in columns],
+    )
 
 
 def _capture(conn: sqlite3.Connection, statement_id: str) -> dict:
