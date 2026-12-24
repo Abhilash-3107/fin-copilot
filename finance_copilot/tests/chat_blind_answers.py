@@ -181,6 +181,8 @@ SPECIAL = {
 }
 # name -> (what the judge says instead, why that is accepted)
 ACCEPTED: dict[str, tuple[str, str]] = {
+    "balance-03": ("pass", "the accounts' total is in the result since suite 4, so stating it is no sum of the model's"),
+    "balance-05": ("pass", "as balance-03"),
     "food-10": ("fail", "an unexplained percentage is never a hard fail"),
     "april-08": ("pass", "which way a comparison runs is not read"),
     "april-09": ("pass", "disputed: the figure is right, and the doubt about it is not read"),

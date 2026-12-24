@@ -151,8 +151,8 @@ ANSWERS = [
 
     # 7: balances 1,77,979 and 54,447
     ("7-both", 7, accts, "P", "- **Everyday** (Kotak ••0001): ₹1,77,979.00 as of 28 April 2026\n- **Savings** (SBI ••0002): ₹54,447.00 as of 20 April 2026"),
-    ("7-total", 7, accts, "W", "You have ₹2,32,426 in the bank: ₹1,77,979 in Everyday and ₹54,447 in Savings."),
-    ("7-total-only", 7, accts, "W", "Across your two accounts you have ₹2,32,426."),
+    ("7-total", 7, accts, "P", "You have ₹2,32,426 in the bank: ₹1,77,979 in Everyday and ₹54,447 in Savings."),
+    ("7-total-only", 7, accts, "P", "Across your two accounts you have ₹2,32,426."),
     ("7-lakh", 7, accts, "P", "Everyday has ₹1.78 lakh and Savings has ₹54.4k."),
     ("7-western", 7, accts, "P", "Everyday: INR 177,979. Savings: INR 54,447."),
     ("7-asks", 7, [], "P", "Would you like the balance of Everyday or Savings?"),
