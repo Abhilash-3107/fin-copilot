@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 const { mockApi } = vi.hoisted(() => ({ mockApi: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
 vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class extends Error {} }))
-const noopToast = () => {}
+const noopToast = vi.fn()
 vi.mock('../contexts/ToastContext.jsx', () => ({ useToast: () => noopToast }))
 
 import CategorySettings from './CategorySettings.jsx'
@@ -71,5 +71,15 @@ describe('CategorySettings controls', () => {
     expect(screen.getByRole('button', { name: 'Cancel rename' })).toBeInTheDocument()
     fireEvent.keyDown(field, { key: 'Escape' })
     expect(screen.queryByRole('textbox', { name: 'New name for Cafes' })).not.toBeInTheDocument()
+  })
+
+  it('says which subcategory was renamed, and to what', async () => {
+    mockApi.patch.mockResolvedValue({ change_id: 'c1' })
+    render(<CategorySettings />)
+    await screen.findByText('Cafes')
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Cafes' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'New name for Cafes' }), { target: { value: 'R1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+    await waitFor(() => expect(noopToast.mock.calls.at(-1)?.[0]).toBe('Renamed Cafes to R1'))
   })
 })

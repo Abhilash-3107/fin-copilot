@@ -6,6 +6,7 @@ import { useChangeMessage } from '../lib/undo.js'
 import { Button, Card, CardHeader, Select } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
+import { shortName } from '../lib/text.js'
 
 // "Tidy up" for Settings > Categories: subcategories that look like the same
 // thing, and transactions carrying a subcategory name that no longer exists.
@@ -31,7 +32,7 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
     setBusy(pairKey(d))
     try {
       const { moved, change_id: change } = await api.post(`/categories/subcategories/${d.merge.id}/merge`, { target_id: d.keep.id })
-      say(`Merged "${d.merge.name}" into "${d.keep.name}" - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
+      say(`Merged "${shortName(d.merge.name)}" into "${shortName(d.keep.name)}" - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
       await onChanged()
     } catch (e) {
       toast(couldnt('merge', e), 'error')
@@ -44,7 +45,7 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
     setBusy(pairKey(d))
     try {
       const kept = await api.post('/categories/tidy-up/dismiss', { keep_id: d.keep.id, merge_id: d.merge.id })
-      say(`Keeping "${d.merge.name}" and "${d.keep.name}" separate`, kept?.change_id, { type: 'info' })
+      say(`Keeping "${shortName(d.merge.name)}" and "${shortName(d.keep.name)}" separate`, kept?.change_id, { type: 'info' })
       await onChanged()
     } catch (e) {
       toast(couldnt('save', e), 'error')

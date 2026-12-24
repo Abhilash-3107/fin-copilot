@@ -8,6 +8,7 @@ import TaxonomyHealth from './TaxonomyHealth.jsx'
 import { Button, Card, IconButton, InlineError, Input, Select, Skeleton } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
+import { shortName } from '../lib/text.js'
 
 // Category management (4.13): add / rename / merge subcategories under each
 // top-level category. Top-level categories are fixed; subcategories are the
@@ -50,20 +51,20 @@ export default function CategorySettings() {
       const made = await api.post('/categories/subcategories', { parent_id: parentId, name })
       setAdding(null); setAddName('')
       await load()
-      say(`Added "${name}"`, made?.change_id)
+      say(`Added "${shortName(name)}"`, made?.change_id)
     } catch (e) {
       toast(couldnt('add', e), 'error')
     }
   }
 
-  async function renameSub(id) {
+  async function renameSub(id, was) {
     const name = editName.trim()
     if (!name) return
     try {
       const renamed = await api.patch(`/categories/subcategories/${id}`, { name })
       setEditing(null); setEditName('')
       await load()
-      say('Renamed', renamed?.change_id)
+      say(`Renamed ${shortName(was)} to ${shortName(name)}`, renamed?.change_id)
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     }
@@ -149,10 +150,10 @@ export default function CategorySettings() {
                             aria-label={`New name for ${sub.name}`}
                             value={editName}
                             onChange={e => setEditName(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') renameSub(sub.id); if (e.key === 'Escape') setEditing(null) }}
+                            onKeyDown={e => { if (e.key === 'Enter') renameSub(sub.id, sub.name); if (e.key === 'Escape') setEditing(null) }}
                           />
                         </div>
-                        <IconButton size="sm" icon={Check} label="Save name" onClick={() => renameSub(sub.id)} />
+                        <IconButton size="sm" icon={Check} label="Save name" onClick={() => renameSub(sub.id, sub.name)} />
                         <IconButton size="sm" icon={X} label="Cancel rename" onClick={() => setEditing(null)} />
                       </>
                     ) : merging === sub.id ? (

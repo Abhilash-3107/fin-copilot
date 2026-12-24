@@ -20,6 +20,7 @@ import { useLoad } from '../lib/useLoad.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { couldnt } from '../lib/errors.js'
 import { SETTINGS_VIEWS, settingsViewFor } from '../lib/legacyRoutes.jsx'
+import { shortName } from '../lib/text.js'
 
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
@@ -41,7 +42,7 @@ function RememberedPayees() {
       )
       setRules(rs => rs.filter(r => ruleId(r) !== ruleId(rule)))
       const which = rule.direction === 'credit' ? ' (money in)' : ''
-      say(`Stopped categorising "${rule.payee}"${which} on its own`, forgot?.change_id, { type: 'info' })
+      say(`Stopped categorising "${shortName(rule.payee)}"${which} on its own`, forgot?.change_id, { type: 'info' })
     } catch (e) {
       toast(couldnt('stop that', e), 'error')
     } finally {

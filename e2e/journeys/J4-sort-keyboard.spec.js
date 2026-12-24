@@ -118,7 +118,7 @@ test.describe('J4 sort from the keyboard', () => {
     const first = await card(page).getAttribute('aria-label')
     await page.keyboard.press('s')
     await expect(card(page)).not.toHaveAttribute('aria-label', first)
-    await expect(page.getByText('Set aside for later')).toBeVisible()
+    await expect(page.getByText(/^Set .+ aside for later$/)).toBeVisible()
     await page.keyboard.press('z')
     await expect(card(page)).toHaveAttribute('aria-label', first)
     await expectProgress(page, 0, few)

@@ -15,9 +15,10 @@ import { Button, Drawer, Field, Input, InlineError, Pill, IconButton } from './u
 import { couldnt } from '../lib/errors.js'
 import { noteLabel } from './PayeeHeading.jsx'
 import { WAITING_WORDS, categoryText } from './CategoryPill.jsx'
-import { capCharacters } from '../lib/text.js'
+import { capCharacters, shortName } from '../lib/text.js'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import { closedMessage, monthOf } from '../lib/months.js'
+import { labelOf } from '../lib/categoryOptions.js'
 
 // Same limits as the API, counted in characters the same way.
 const MAX_NAME = 80
@@ -63,7 +64,7 @@ function GroupsSection({ txnId, locked = false }) {
     try {
       const added = await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       setGroups(prev => [...prev, group])
-      say(`Added to "${group.name}"`, added?.change_id)
+      say(`Added to "${shortName(group.name)}"`, added?.change_id)
     } catch (e) {
       toast(couldnt('add it to the group', e), 'error')
     }
@@ -77,7 +78,7 @@ function GroupsSection({ txnId, locked = false }) {
       const group = await api.post('/groups', { name })
       const added = await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       setGroups(prev => [...prev, group])
-      say(`Created and added to "${group.name}"`, [group.change_id, added?.change_id])
+      say(`Created and added to "${shortName(group.name)}"`, [group.change_id, added?.change_id])
     } catch (e) {
       toast(couldnt('create the group', e), 'error')
     }
@@ -90,7 +91,7 @@ function GroupsSection({ txnId, locked = false }) {
     try {
       const removed = await api.delete(`/groups/${groupId}/members/${txnId}`)
       setGroups(prev => prev.filter(g => g.id !== groupId))
-      say(`Removed from "${groupName}"`, removed?.change_id, { type: 'info' })
+      say(`Removed from "${shortName(groupName)}"`, removed?.change_id, { type: 'info' })
     } catch (e) {
       toast(couldnt('remove it from the group', e), 'error')
     }
@@ -206,7 +207,8 @@ function RenameForm({ txn, onRenamed, onCancel }) {
       const path = to === 'payee' ? 'payee-name' : 'name'
       const updated = await api.put(`/transactions/${txn.id}/${path}`, { name: value })
       onRenamed(updated, to)
-      say(value ? 'Name saved' : 'Name cleared', updated.change_id, { onlyIfChanged: true })
+      const was = shortName(txn.payee || txn.raw_description)
+      say(value ? `Renamed ${was} to ${shortName(value.trim())}` : `Name cleared for ${was}`, updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     } finally {
@@ -284,7 +286,7 @@ function NoteForm({ txn, onNoted, onCancel }) {
     try {
       const updated = await api.put(`/transactions/${txn.id}/note`, { note: text || null })
       onNoted(updated)
-      say(text ? 'Note saved' : 'Note cleared', updated.change_id, { onlyIfChanged: true })
+      say(`Note ${text ? 'saved' : 'cleared'} for ${shortName(txn.payee || txn.raw_description)}`, updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('save the note', e), 'error')
     } finally {
@@ -447,7 +449,7 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
           source: 'manual',
         })
       }
-      say('Saved', saved.change_id)
+      say(`Categorised ${shortName(txn.payee || txn.raw_description)} as ${labelOf(payload)}`, saved.change_id)
       onSaved?.(txn.id, saved)
       onClose?.()
     } catch (e) {
