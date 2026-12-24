@@ -1,0 +1,774 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, within, waitFor, fireEvent, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Link, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter } from '../test/router.jsx'
+import { chatServer, READY } from '../test/chatServer.js'
+import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { ToastProvider } from '../contexts/ToastContext.jsx'
+import { ChatProvider } from '../contexts/ChatContext.jsx'
+import { useOpenAsk } from '../lib/useOpenAsk.js'
+import ChatPanel from '../components/chat/ChatPanel.jsx'
+import RecentChats from '../components/chat/RecentChats.jsx'
+import { PageHeader } from '../components/ui'
+import Ask from './Ask.jsx'
+
+let wide
+beforeEach(() => {
+  wide = true
+  window.matchMedia = query => ({ matches: wide, media: query, addEventListener: () => {}, removeEventListener: () => {} })
+})
+afterEach(() => { vi.unstubAllGlobals(); delete window.matchMedia })
+
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>
+}
+
+// What choosing Ask AI in search does with the words typed there.
+function Search() {
+  const openAsk = useOpenAsk()
+  return <button type="button" onClick={event => openAsk(event.currentTarget.dataset.words)}>Search</button>
+}
+
+function app(path = '/ask') {
+  return render(
+    <PrivacyProvider>
+      <ToastProvider>
+        <ChatProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <Where />
+            <Link to="/month">Go to the month</Link>
+            <Link to="/ask">Go to chat</Link>
+            <RecentChats />
+            <Routes>
+              <Route path="/ask/:id?" element={<Ask />} />
+              <Route path="/month" element={<main id="main" tabIndex={-1}><PageHeader title="December" /></main>} />
+              <Route path="/settings/assistant" element={<p>Assistant settings</p>} />
+            </Routes>
+            <ChatPanel />
+            <Search />
+          </MemoryRouter>
+        </ChatProvider>
+      </ToastProvider>
+    </PrivacyProvider>,
+  )
+}
+
+const box = () => screen.findByRole('textbox', { name: 'Your message' })
+const where = () => screen.getByTestId('where').textContent
+const log = () => screen.getByTestId('chat-log')
+async function ask(text) {
+  await userEvent.type(await box(), `${text}{Enter}`)
+}
+
+const BLOCK = {
+  kind: 'payments', title: 'Food & Dining, March 2026', count: 14, total: 8404,
+  rows: [
+    { id: 't1', date: '2026-03-04', name: 'Corner Bakery', category: 'Food & Dining', amount: 240, direction: 'out' },
+    { id: 't2', date: '2026-03-02', name: 'Refund', category: 'Food & Dining', amount: 350, direction: 'in' },
+  ],
+  more: 12, link: '/transactions?category=Food+%26+Dining&month=2026-03',
+}
+
+describe('the empty state', () => {
+  it('asks, offers four examples that fit any ledger, and says where the model runs', async () => {
+    chatServer()
+    app()
+    expect(await screen.findByRole('heading', { name: 'What would you like to know?' })).toBeInTheDocument()
+    const examples = within(screen.getByRole('list', { name: 'Examples' })).getAllByRole('button')
+    expect(examples).toHaveLength(4)
+    for (const example of examples) expect(example.textContent).not.toMatch(/\bI\b|\bmy\b|January|February|March|April|May|June|July|August|September|October|November|December/)
+    expect(screen.getByRole('link', { name: 'api.openai.com' })).toHaveAttribute('href', '/settings/assistant')
+    expect(await box()).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+
+  it('says On this computer for a model that runs here', async () => {
+    chatServer({ status: { ...READY, hosted: false, host: null } })
+    app()
+    expect(await screen.findByRole('link', { name: 'On this computer' })).toBeInTheDocument()
+  })
+
+  it('sends an example as it is', async () => {
+    const server = chatServer()
+    app()
+    await userEvent.click(await screen.findByRole('button', { name: 'Which payments repeat every month?' }))
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'Which payments repeat every month?' })
+    expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'answer' })
+  })
+
+  it('has no trace of chat when it is not ready', async () => {
+    chatServer({ status: { ...READY, state: 'not_passed', reason: 'This model did not pass the check.' } })
+    app('/month')
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull()
+    await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
+    expect(await screen.findByText('Assistant settings')).toBeInTheDocument()
+  })
+})
+
+describe('the box', () => {
+  it('makes a new line on Shift+Enter, and waits for an input method', async () => {
+    const server = chatServer()
+    app()
+    await userEvent.type(await box(), 'one{Shift>}{Enter}{/Shift}two')
+    expect(await box()).toHaveValue('one\ntwo')
+    fireEvent.keyDown(await box(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(await box(), { key: 'Enter', keyCode: 229 })
+    expect(server.turns).toHaveLength(0)
+    expect(await box()).toHaveAttribute('maxlength', '4000')
+  })
+})
+
+describe('an answer', () => {
+  it('shows the step while waiting, the words as they arrive, then the block and the steps folded', async () => {
+    const server = chatServer()
+    app()
+    await ask('How much on food?')
+    expect(where()).toBe('/ask/c1')
+    expect(within(log()).getByText('How much on food?')).toBeInTheDocument()
+    expect(within(log()).getByText('Looking through your transactions')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+    const turn = server.turns[0]
+
+    await turn.send('text', { delta: 'Let me look.' })
+    await turn.send('reset', {})
+    expect(log().textContent).not.toContain('Let me look')
+    await turn.send('step', { id: '1', label: 'Looked at March 2026', state: 'started' })
+    expect(within(log()).getByText('Looked at March 2026')).toBeInTheDocument()
+    await turn.send('step', { id: '1', label: 'Looked at March 2026', state: 'finished' })
+    const bytes = new TextEncoder().encode('event: text\ndata: {"delta":"You spent ₹8,"}\n\n')
+    await turn.raw(bytes.slice(0, bytes.length - 6))
+    await turn.raw(bytes.slice(bytes.length - 6))
+    await turn.send('text', { delta: '054 on food.' })
+    expect(log().textContent).toContain('You spent ₹8,054 on food.')
+
+    const announced = screen.getByTestId('chat-announcement')
+    expect(announced.textContent).toBe('Writing an answer')
+
+    await turn.done({
+      text: 'You spent ₹8,054 on food.', figures: [{ start: 10, end: 16, found: true }],
+      steps: [{ label: 'Looked at March 2026', failed: false }, { label: 'Searched food', failed: true }],
+      blocks: [BLOCK],
+    }, 'Food in March')
+
+    expect(announced.textContent).toBe('You spent ₹8,054 on food.')
+    expect(screen.getByRole('heading', { level: 1, name: 'Food in March' })).toBeInTheDocument()
+    const steps = log().querySelector('details')
+    expect(steps.open).toBe(false)
+    expect(steps.textContent).toContain('Searched food')
+    expect(steps.textContent).toContain('did not work')
+    const block = within(log()).getByRole('region', { name: 'Food & Dining, March 2026' })
+    expect(block.textContent).toContain('14 transactions')
+    expect(block.textContent).toContain('₹8,404')
+    expect(block.textContent).toContain('+₹350')
+    expect(block.textContent).toContain('12 more')
+    expect(within(block).getByRole('link', { name: 'See in Transactions' })).toHaveAttribute('href', BLOCK.link)
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    expect(within(screen.getByTestId('recent')).getByRole('link', { name: 'Food in March' })).toBeInTheDocument()
+  })
+
+  it('draws a totals block, and never links outside the app', async () => {
+    const server = chatServer()
+    app()
+    await ask('Where does it go?')
+    await server.turns[0].done({
+      text: 'Mostly rent.',
+      blocks: [{ kind: 'totals', title: 'By category', rows: [{ name: 'Rent', amount: 25000, count: 1 }], more: 0, link: '//evil.example' }],
+    })
+    const block = within(log()).getByRole('region', { name: 'By category' })
+    expect(block.textContent).toContain('Rent')
+    expect(block.textContent).toContain('1 transaction')
+    expect(within(block).queryByRole('link')).toBeNull()
+  })
+
+  it('draws no HTML, image or outside link from the answer', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hello')
+    await server.turns[0].done({ text: '<img src=x onerror=alert(1)> <script>x</script> ![p](https://evil.example/p) [go](https://evil.example)' })
+    expect(log().querySelector('img, script, a')).toBeNull()
+  })
+
+  it('says what went wrong in the middle, and tries the same question again', async () => {
+    const server = chatServer()
+    app()
+    await ask('How much on food?')
+    await server.turns[0].send('text', { delta: 'You spent' })
+    await server.turns[0].send('error', { message: 'The model could not be reached.', can_retry: true })
+    await server.turns[0].close()
+    expect(within(log()).getByText('The model could not be reached.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+    await userEvent.click(within(log()).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(server.turns).toHaveLength(2))
+    expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ text: 'How much on food?' }, { retry: true }])
+    expect(within(log()).getAllByText('How much on food?')).toHaveLength(1)
+    expect(within(log()).queryByText('The model could not be reached.')).toBeNull()
+  })
+
+  it('offers no retry when the server says it would not help', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('error', { message: 'This could not be answered.', can_retry: false })
+    expect(within(log()).queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('says so when the connection ends without a last event', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'Half an' })
+    await server.turns[0].close()
+    expect(within(log()).getByText('The answer was cut off.')).toBeInTheDocument()
+    expect(within(log()).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('shows why a message was refused', async () => {
+    const server = chatServer()
+    server.refuse = { status: 409, detail: 'An answer is already being written here.' }
+    app()
+    await ask('Hi')
+    expect(await within(log()).findByText('An answer is already being written here.')).toBeInTheDocument()
+  })
+
+  it('stops when asked, keeping what had arrived', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'Half an answer' })
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(server.turns[0].signal.aborted).toBe(true)
+    expect(log().textContent).toContain('Half an answer')
+    expect(within(log()).getByText('You stopped this answer.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+    expect(await box()).toHaveFocus()
+  })
+
+  it('goes on while the person is on another page', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'One ' })
+    await userEvent.click(screen.getByRole('link', { name: 'Go to the month' }))
+    expect(screen.queryByTestId('chat-log')).toBeNull()
+    await server.turns[0].send('text', { delta: 'two ' })
+    await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
+    expect(where()).toBe('/ask/c1')
+    expect(log().textContent).toContain('One two')
+    await server.turns[0].done({ text: 'One two three.' })
+    expect(log().textContent).toContain('One two three.')
+    expect(server.turns[0].signal.aborted).toBe(false)
+  })
+
+  it('keeps the conversation when stopped before it was made', async () => {
+    const server = chatServer()
+    app()
+    const answer = window.fetch.getMockImplementation()
+    let make
+    window.fetch.mockImplementation((url, options) => (url === '/api/chat/conversations' && options?.method === 'POST'
+      ? new Promise(resolve => { make = () => resolve(answer(url, options)) })
+      : answer(url, options)))
+    await ask('Hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await act(async () => make())
+    await waitFor(() => expect(where()).toBe('/ask/c1'))
+    expect(server.turns).toHaveLength(0)
+    await ask('Again')
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+    expect(server.sent('POST /chat/conversations')).toHaveLength(1)
+  })
+
+  it('stays at the end when the room for the thread changes', async () => {
+    let resized
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback) { resized = callback }
+      observe() {}
+      disconnect() {}
+    })
+    chatServer()
+    app()
+    await ask('Hi')
+    const el = log()
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 1000 })
+    el.scrollTop = 0
+    act(() => resized())
+    expect(el.scrollTop).toBe(1000)
+  })
+
+  it('keeps the view where the person scrolled to', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    const el = log()
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 1000 })
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 400 })
+    el.scrollTop = 600
+    fireEvent.scroll(el)
+    await server.turns[0].send('text', { delta: 'a' })
+    expect(el.scrollTop).toBe(1000)
+    el.scrollTop = 100
+    fireEvent.scroll(el)
+    await server.turns[0].send('text', { delta: 'b' })
+    expect(el.scrollTop).toBe(100)
+  })
+})
+
+describe('a block', () => {
+  const answered = async block => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].done({ text: 'Here.', blocks: [block] })
+    return screen.getByRole('region', { name: block.title === 'Uncategorized, March 2026' ? 'No category, March 2026' : block.title })
+  }
+
+  it('says what its total counts, and writes rows as the Transactions list does', async () => {
+    const block = await answered({
+      kind: 'payments', title: 'Uncategorized, March 2026', count: 14, total: 8404, total_note: 'before refunds', more: 0, link: null,
+      rows: [{ id: 't1', date: '2026-03-04', name: 'Corner Bakery', category: 'Uncategorized', amount: 240, direction: 'out' }],
+    })
+    expect(block).toHaveTextContent('14 transactions, total ₹8,404 before refunds')
+    expect(block).toHaveTextContent('4 Mar 2026, No category')
+    expect(block).toHaveTextContent('₹240.00')
+    expect(block.textContent).not.toMatch(/−|Uncategorized/)
+  })
+
+  it('shows nothing for a count that is not known', async () => {
+    const block = await answered({ kind: 'totals', title: 'Paid regularly', more: 0, link: '/money-map/2026-03',
+      rows: [{ name: 'Gym', amount: 900, count: null }] })
+    expect(block.textContent).not.toMatch(/null|transaction/)
+    expect(within(block).getByRole('link', { name: 'Money Map' })).toHaveAttribute('href', '/money-map/2026-03')
+  })
+
+  it.each([
+    ['/transactions?txn=t1', 'See in Transactions'], ['/month/2026-03', 'This month'], ['/statements', 'Statements'],
+    ['/people/groups?group=g', 'People'], ['/check', 'Check'], ['/settings/rules', null], ['/monthly', null],
+  ])('names the link to %s by where it goes', async (link, name) => {
+    const block = await answered({ kind: 'totals', title: 'Totals', more: 0, link, rows: [{ name: 'A', amount: 1, count: 1 }] })
+    expect(block.textContent).toMatch(/1 transaction(?!s)/)
+    const found = within(block).queryByRole('link')
+    expect(found?.textContent ?? null).toBe(name)
+  })
+})
+
+describe('hidden amounts', () => {
+  beforeEach(() => localStorage.setItem('fc_privacy_hidden', '1'))
+  const readable = () => {
+    const copy = document.body.cloneNode(true)
+    copy.querySelector('[data-testid="where"]')?.remove()
+    return copy.textContent + [...copy.querySelectorAll('[aria-label]')].map(n => n.getAttribute('aria-label')).join(' ')
+  }
+
+  it('shows every digit as a dot while the answer arrives and after', async () => {
+    const server = chatServer()
+    app()
+    await ask('Is 8054 a lot?')
+    expect(readable()).not.toMatch(/\d/)
+    await server.turns[0].send('step', { id: '1', label: 'Looking for 23685', state: 'started' })
+    expect(readable()).not.toMatch(/\d/)
+    await server.turns[0].send('text', { delta: 'You spent 41200 in 14 payments' })
+    expect(readable()).not.toMatch(/\d/)
+    await server.turns[0].done({
+      text: '41200 and ₹8,054.\n\n8054. The first\n\n| Month | Total |\n|---|---|\n| March 2026 | 23685 |',
+      figures: [{ start: 10, end: 16, found: false }],
+      steps: [{ label: 'Looked for 23685', failed: false }],
+      blocks: [BLOCK],
+    }, 'Over 500')
+    for (const node of document.querySelectorAll('[data-privacy-mask]')) node.remove()
+    expect(log().textContent.replace(/\d+ (Mar|transactions?|more)( \d{4})?/g, '')).not.toMatch(/\d/)
+    for (const list of log().querySelectorAll('ol')) expect(list.getAttribute('start')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Over •••')
+    expect(screen.getByTestId('chat-announcement').textContent).not.toMatch(/\d/)
+  })
+
+  it('covers a figure in the name of a row', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].done({ text: '.', blocks: [{ ...BLOCK, rows: [{ ...BLOCK.rows[0], name: 'Voucher ₹500' }] }] })
+    expect(log().textContent).not.toContain('₹500')
+  })
+
+  it('covers a kept conversation, its title in the list and the question to delete it', async () => {
+    const message = (role, text, more) => ({ id: role, role, created_at: '', text, figures: [], steps: [], blocks: [], stopped: null, ...more })
+    chatServer({
+      conversations: [{ id: 'a', title: 'Is 8054 a lot?', updated_at: '' }],
+      stored: { a: { id: 'a', title: 'Is 8054 a lot?', mode: 'answer', messages: [
+        message('user', 'Is 8054 a lot?'),
+        message('assistant', 'Not 23685.', { steps: [{ label: 'Looked for 8054', failed: false }, { label: 'Looked for 2', failed: false }] }),
+      ] } },
+    })
+    app('/ask/a')
+    await within(await screen.findByTestId('chat-log')).findByText(/Not/)
+    expect(readable().replace('and 1 more', '')).not.toMatch(/\d/) // a count of steps
+    await userEvent.click(screen.getByRole('button', { name: /^Delete Is/ }))
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/\d/)
+  })
+})
+
+describe('what a screen reader is told', () => {
+  it('says which figure was not found, and reads a table as its cells', async () => {
+    const server = chatServer()
+    app()
+    await ask('Spending?')
+    await server.turns[0].done({
+      text: '**About** ₹900 in all.\n\n| Month | Total |\n|---|--:|\n| March | ₹400 |\n\n- one\n- two',
+      figures: [{ start: 10, end: 14, found: false }],
+    })
+    expect(screen.getByTestId('chat-announcement').textContent).toBe(
+      'About ₹900 (not found in your transactions) in all. Month, Total. March, ₹400. one. two.')
+  })
+})
+
+async function fromSearch(text) {
+  const search = screen.getByRole('button', { name: 'Search' })
+  search.dataset.words = text
+  await userEvent.click(search)
+}
+const msg = (id, role, text, more) => ({ id, role, created_at: new Date().toISOString(), text, figures: [], steps: [], blocks: [], stopped: null, ...more })
+const kept = messages => ({ id: 'c1', title: 'Hi', mode: 'answer', messages })
+const posts = server => server.sent('POST /chat/conversations/c1/messages').map(c => c.body)
+const focusWindow = () => act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
+
+describe('try again', () => {
+  const failed = 'The model could not be reached.'
+
+  it('asks the server to answer the stored question again, and replaces the failed answer', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Half an ans', { stopped: failed })])
+    await server.turns[0].send('text', { delta: 'Half an ans' })
+    await server.turns[0].send('error', { message: failed, can_retry: true })
+    await within(log()).findByText('Half an ans')
+    expect(within(log()).getAllByText(failed)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await box()).toHaveFocus()
+    expect(posts(server)).toEqual([{ text: 'Hi' }, { retry: true }])
+    expect(log().textContent).not.toContain('Half an ans')
+    expect(within(log()).queryByText(failed)).toBeNull()
+    await server.turns[1].done({ text: 'Whole.' })
+    expect(within(log()).getAllByText('Hi')).toHaveLength(1)
+  })
+
+  it('sends the words again when the question was never stored', async () => {
+    const server = chatServer()
+    app()
+    server.refuse = { status: 409, detail: 'The built-in model is answering another question.' }
+    server.stored.c1 = kept([])
+    await ask('Hi')
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'Hi' }, { text: 'Hi' }]))
+    expect(within(log()).getAllByText('Hi')).toHaveLength(1)
+  })
+})
+
+describe('after a stop or an error', () => {
+  it('loads the kept conversation again, figures marked and title with it', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'About ₹900' })
+    server.stored.c1 = { ...kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'About ₹900', { figures: [{ start: 6, end: 10, found: false }], stopped: 'You stopped this answer.' })]), title: 'The kept title' }
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(document.querySelector('[data-unfound]')).not.toBeNull())
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('The kept title')
+    expect(server.turns[0].signal.aborted).toBe(true)
+  })
+
+  it('waits for the server to have kept the stopped answer', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'Partly' })
+    server.stored.c1 = kept([msg('1', 'user', 'Hi')])
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(server.sent('GET /chat/conversations/c1')).not.toHaveLength(0))
+    expect(within(log()).getByText('Partly')).toBeInTheDocument()
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Partly kept', { stopped: 'You stopped this answer.' })])
+    expect(await within(log()).findByText('Partly kept', {}, { timeout: 3000 })).toBeInTheDocument()
+  })
+})
+
+describe('two tabs', () => {
+  it('says an answer is being written elsewhere, without Try again, and shows it on coming back', async () => {
+    const server = chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi')]) } })
+    app('/ask/c1')
+    expect(await screen.findByText('An answer to this is still being written.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'From the other tab.')])
+    await focusWindow()
+    expect(within(log()).getByText('From the other tab.')).toBeInTheDocument()
+    expect(screen.queryByText('An answer to this is still being written.')).toBeNull()
+  })
+
+  it('does not say so of a question left unanswered long ago', async () => {
+    chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi', { created_at: '2026-01-01T00:00:00Z' })]) } })
+    app('/ask/c1')
+    await within(await screen.findByTestId('chat-log')).findByText('Hi')
+    expect(screen.queryByText('An answer to this is still being written.')).toBeNull()
+  })
+
+  it('loads again after a 409, keeping the words that were not taken', async () => {
+    const server = chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Hello.')]) } })
+    app('/ask/c1')
+    await within(await screen.findByTestId('chat-log')).findByText('Hello.')
+    server.stored.c1 = kept([...server.stored.c1.messages, msg('3', 'user', 'Asked in the other tab')])
+    server.refuse = { status: 409, detail: 'This conversation is still answering.' }
+    const before = server.sent('GET /chat/status').length
+    await ask('Mine')
+    expect(await within(log()).findByText('Asked in the other tab')).toBeInTheDocument()
+    expect(await box()).toHaveValue('Mine')
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(server.sent('GET /chat/status').length).toBeGreaterThan(before)
+  })
+
+  it('asks for the status again when the window is come back to', async () => {
+    const server = chatServer()
+    app()
+    await box()
+    server.status = { ...READY, hosted: false, host: null }
+    await focusWindow()
+    expect(screen.getByRole('link', { name: 'On this computer' })).toBeInTheDocument()
+  })
+})
+
+describe('a question from search', () => {
+  it('leaves a half written message in the box', async () => {
+    const server = chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.type(await box(), 'half written')
+    await fromSearch('zzq')
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq' }]))
+    expect(await box()).toHaveValue('half written')
+  })
+
+  it('is not sent while an answer is being written, and waits in the box with the draft', async () => {
+    const server = chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await ask('Hi')
+    await userEvent.type(await box(), 'draft{Enter}')
+    await fromSearch('zzq')
+    expect(server.turns).toHaveLength(1)
+    expect(await box()).toHaveValue('draft\nzzq')
+  })
+})
+
+it('closes the panel when chat stops being ready, and leaves it closed', async () => {
+  const server = chatServer()
+  app('/month')
+  await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+  server.status = { ...READY, state: 'not_checked' }
+  await focusWindow()
+  server.status = { ...READY }
+  await focusWindow()
+  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
+  expect(screen.queryByRole('complementary')).toBeNull()
+})
+
+it('opens no conversation for an address that names part of the app', async () => {
+  chatServer()
+  app('/ask/constructor')
+  expect(await screen.findByText(/This conversation is no longer here/)).toBeInTheDocument()
+})
+
+describe('the side panel', () => {
+  async function open(server) {
+    app('/month')
+    const button = await screen.findByRole('button', { name: 'Ask AI' })
+    await userEvent.click(button)
+    return { server, button }
+  }
+
+  it('opens beside the page with the keyboard in its box, and gives it back on Close', async () => {
+    const { button } = await open(chatServer())
+    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    expect(within(panel).getByRole('textbox', { name: 'Your message' })).toHaveFocus()
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(button).toHaveFocus()
+  })
+
+  it('closes on Escape', async () => {
+    const { button } = await open(chatServer())
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(button).toHaveFocus()
+  })
+
+  it('goes full screen with the same conversation while it is being written', async () => {
+    const { server } = await open(chatServer())
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'One ' })
+    await userEvent.click(screen.getByRole('button', { name: 'Open full' }))
+    expect(where()).toBe('/ask/c1')
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(await box()).toHaveFocus()
+    await server.turns[0].send('text', { delta: 'two' })
+    expect(log().textContent).toContain('One two')
+    expect(server.turns[0].signal.aborted).toBe(false)
+  })
+
+  it('is not shown on the Ask screen, keeps clear of the approval card and is left off paper', async () => {
+    await open(chatServer())
+    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    expect(panel).toHaveAttribute('data-print-hide')
+    expect(panel.getAttribute('style')).toContain('var(--approval-space, 0px)')
+    await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('is the full screen on a narrow window', async () => {
+    wide = false
+    chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    expect(where()).toBe('/ask')
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+})
+
+describe('the first time with a hosted model', () => {
+  const NEW = { ...READY, consent_needed: true }
+
+  it('names the host and what is sent, and takes the place of the box', async () => {
+    chatServer({ status: NEW })
+    app()
+    const consent = await screen.findByRole('region', { name: 'Before your first question' })
+    expect(consent.textContent).toContain('api.openai.com')
+    const said = consent.querySelector('p').textContent.replace(/\s+/g, ' ')
+    expect(said).toBe('Ask AI uses gpt-6-luna at api.openai.com. It is sent your question as you type it, your category and account names, and the names, dates and notes of the transactions it finds. Numbers in those are replaced before sending and filled in here. A provider that tried could still work some amounts out.')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()
+  })
+
+  it('can send amounts too, then agrees', async () => {
+    const server = chatServer({ status: NEW })
+    app()
+    await userEvent.click(await screen.findByRole('switch', { name: 'Hide amounts from this online model' }))
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Before your first question' }).textContent).toMatch(/sent as they are/))
+    await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
+    expect(await box()).toHaveFocus()
+    expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ hide_amounts: false }, { agree: true }])
+  })
+
+  it('leaves the chat on Not now', async () => {
+    chatServer({ status: NEW })
+    app()
+    await userEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    expect(where()).toBe('/month')
+  })
+
+  it('shows the waiting question, and sends it as edited', async () => {
+    const server = chatServer({ status: NEW })
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await fromSearch('zzq')
+    const question = await screen.findByRole('textbox', { name: 'Your question' })
+    expect(question).toHaveValue('zzq')
+    await userEvent.type(question, ' edited')
+    expect(server.turns).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq edited' }]))
+  })
+
+  it('drops the waiting question on Not now, and puts its words back in the box', async () => {
+    const server = chatServer({ status: NEW })
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await fromSearch('zzq')
+    await userEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }))
+    expect(screen.queryByRole('textbox', { name: 'Your question' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
+    expect(await box()).toHaveValue('zzq')
+    expect(server.turns).toHaveLength(0)
+  })
+})
+
+describe('conversations', () => {
+  const conversations = [{ id: 'a', title: 'Food in March', updated_at: '2026-12-24T10:00:00Z' }]
+  const stored = { a: { id: 'a', title: 'Food in March', mode: 'answer', messages: [
+    { id: '1', role: 'user', created_at: '', text: 'How much on food?', figures: [], steps: [], blocks: [], stopped: null },
+    { id: '2', role: 'assistant', created_at: '', text: 'A lot.', figures: [], steps: [], blocks: [], stopped: 'This took too long.' },
+  ] } }
+
+  it('opens a stored one, with why it stopped', async () => {
+    chatServer({ conversations, stored })
+    app()
+    await userEvent.click(await within(screen.getByTestId('recent')).findByRole('link', { name: 'Food in March' }))
+    expect(await within(log()).findByText('A lot.')).toBeInTheDocument()
+    expect(within(log()).getByText('This took too long.')).toBeInTheDocument()
+  })
+
+  it('says when one is gone', async () => {
+    chatServer({ conversations })
+    app('/ask/zzz')
+    expect(await screen.findByText(/This conversation is no longer here/)).toBeInTheDocument()
+  })
+
+  it('deletes one from its row, after asking', async () => {
+    const server = chatServer({ conversations, stored })
+    app('/ask/a')
+    await within(await screen.findByTestId('chat-log')).findByText('A lot.')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Food in March' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete this conversation?' })
+    expect(server.sent('DELETE /chat/conversations/a')).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(server.sent('DELETE /chat/conversations/a')).toHaveLength(1))
+    expect(where()).toBe('/ask')
+    expect(screen.queryByRole('link', { name: 'Food in March' })).toBeNull()
+    await waitFor(async () => expect(await box()).toHaveFocus())
+    expect(screen.getByRole('heading', { name: 'What would you like to know?' })).toBeInTheDocument()
+  })
+
+  it('stops the answer being written when its conversation is deleted', async () => {
+    const server = chatServer({ conversations: [{ id: 'c1', title: 'Hi', updated_at: '' }] })
+    app()
+    await ask('Hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Hi' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(server.turns[0].signal.aborted).toBe(true))
+  })
+
+  it.each([404, 422])('offers no Try again after a %i', async status => {
+    const server = chatServer()
+    app()
+    server.refuse = { status, detail: 'Not that.' }
+    await ask('Hi')
+    expect(await within(await screen.findByTestId('chat-log')).findByText('Not that.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('takes direction marks out of a step', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].done({ text: '.', steps: [{ label: 'Looked at \u202eabc', failed: false }] })
+    expect(log().textContent).toContain('Looked at abc')
+  })
+
+  it('gives the keyboard to the list when one that is not open is deleted', async () => {
+    chatServer({ conversations, stored })
+    app()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Food in March' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(within(screen.getByTestId('recent')).getByRole('button', { name: 'New chat' })).toHaveFocus())
+  })
+
+  it('starts a new one from New chat', async () => {
+    chatServer({ conversations, stored })
+    app('/ask/a')
+    await within(await screen.findByTestId('chat-log')).findByText('A lot.')
+    await userEvent.click(within(screen.getByTestId('recent')).getByRole('button', { name: 'New chat' }))
+    expect(where()).toBe('/ask')
+    expect(screen.getByRole('heading', { name: 'What would you like to know?' })).toBeInTheDocument()
+  })
+})

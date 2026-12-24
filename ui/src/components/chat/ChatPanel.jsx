@@ -1,0 +1,43 @@
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Button } from '../ui'
+import { useChat } from '../../contexts/ChatContext.jsx'
+import { useSideMenu } from '../../lib/useSideMenu.js'
+import { askPath } from '../../lib/useOpenAsk.js'
+import Conversation from './Conversation.jsx'
+
+// Ask AI beside another screen, on a wide window. Below 1240px it lies over the page's right
+// edge (under the approval card), above that it takes its own column.
+export default function ChatPanel() {
+  const { ready, panelOpen, panelAsked, closePanel, currentKey } = useChat()
+  const wide = useSideMenu()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  if (!ready || !panelOpen || !wide || /^\/ask(\/|$)/.test(pathname)) return null
+
+  function onKeyDown(event) {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.stopPropagation()
+    closePanel()
+  }
+
+  return (
+    <aside
+      aria-label="Ask AI"
+      data-chat-panel
+      data-print-hide
+      onKeyDown={onKeyDown}
+      // The approval card sits in the corner, over the panel's foot: the box stays above it.
+      style={{ paddingBottom: 'var(--approval-space, 0px)' }}
+      className="flex w-[23.75rem] shrink-0 flex-col border-l border-rule bg-ground max-[77.5rem]:fixed max-[77.5rem]:inset-y-0 max-[77.5rem]:right-0 max-[77.5rem]:z-dropdown max-[77.5rem]:shadow-dialog"
+    >
+      <div className="flex shrink-0 items-center gap-1 px-4 pb-2 pt-5">
+        <h2 className="mr-auto text-lg font-medium text-ink">Ask AI</h2>
+        <Button size="sm" variant="ghost" onClick={() => { closePanel({ keepFocus: true }); navigate(askPath(currentKey)) }}>
+          Open full
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => closePanel()}>Close</Button>
+      </div>
+      <Conversation threadKey={currentKey} panel focusRequest={panelAsked} onNotNow={() => closePanel()} />
+    </aside>
+  )
+}

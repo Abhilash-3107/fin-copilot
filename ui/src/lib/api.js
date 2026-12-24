@@ -43,6 +43,34 @@ export function setApiToken(token) {
   } catch { /* storage unavailable; token just won't persist */ }
 }
 
+// What a refused request is thrown as.
+async function refusal(res) {
+  const text = await res.text()
+  let detail = text
+  let body = null
+  try {
+    const parsed = JSON.parse(text)
+    detail = parsed.detail ?? text
+    body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch (_) {}
+  // A write into a closed month means this screen's idea of the month is stale: tell the screens
+  // that keep month states, so a drawer locks at once instead of failing again.
+  if (res.status === 409 && body?.code === 'month_closed' && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('fc:month-closed'))
+  }
+  return new ApiError(res.status, detail, body)
+}
+
+// A POST whose answer is read as it arrives: the response itself, once it is not a refusal.
+export async function apiStream(path, json, signal) {
+  const headers = { 'Content-Type': 'application/json' }
+  const token = getApiToken()
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  const res = await fetch(BASE + path, { method: 'POST', headers, body: JSON.stringify(json), signal })
+  if (!res.ok) throw await refusal(res)
+  return res
+}
+
 export async function apiFetch(path, options = {}) {
   const { json, ...rest } = options
   const headers = { ...rest.headers }
@@ -56,23 +84,7 @@ export async function apiFetch(path, options = {}) {
   if (token) headers['Authorization'] = `Bearer ${token}`
 
   const res = await fetch(BASE + path, { ...rest, headers })
-
-  if (!res.ok) {
-    const text = await res.text()
-    let detail = text
-    let body = null
-    try {
-      const parsed = JSON.parse(text)
-      detail = parsed.detail ?? text
-      body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
-    } catch (_) {}
-    // A write into a closed month means this screen's idea of the month is stale: tell the screens
-    // that keep month states, so a drawer locks at once instead of failing again.
-    if (res.status === 409 && body?.code === 'month_closed' && typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('fc:month-closed'))
-    }
-    throw new ApiError(res.status, detail, body)
-  }
+  if (!res.ok) throw await refusal(res)
 
   const contentType = res.headers.get('content-type') ?? ''
   if (res.status === 204 || !contentType.includes('application/json')) {
