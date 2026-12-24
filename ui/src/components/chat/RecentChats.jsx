@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useMatch, useNavigate } from 'react-router-dom'
 import { Trash2 } from 'lucide-react'
 import { IconButton, InlineError } from '../ui'
@@ -21,6 +21,12 @@ export default function RecentChats({ className, onChoose }) {
   const [asking, setAsking] = useState(null)
   const [removing, setRemoving] = useState(false)
   const [refused, setRefused] = useState(null)
+  // The deleted row takes its button with it: the keyboard goes back to the list.
+  const list = useRef(null)
+  const [removed, setRemoved] = useState(0)
+  useEffect(() => {
+    if (removed) list.current?.focus()
+  }, [removed])
   const title = c => {
     const plain = plainDirection(c.title) || 'Untitled'
     return hidden ? dotDigits(plain) : plain
@@ -30,9 +36,11 @@ export default function RecentChats({ className, onChoose }) {
     if (removing) return
     setRemoving(true)
     try {
+      const onScreen = Boolean(onAsk) && (onAsk.params.id ?? currentKey) === asking.id
       await remove(asking.id)
-      // The one on screen is gone: its address goes with it.
-      if (onAsk && (onAsk.params.id ?? currentKey) === asking.id) navigate('/ask', { replace: true })
+      // The one on screen is gone: its address goes with it, and the new chat takes the keyboard.
+      if (onScreen) navigate('/ask', { replace: true })
+      else setRemoved(n => n + 1)
       setAsking(null)
     } catch (e) {
       setRefused(couldnt('delete it', e))
@@ -43,7 +51,7 @@ export default function RecentChats({ className, onChoose }) {
 
   return (
     <div data-testid="recent" className={className}>
-      <button type="button" className={`${ROW} w-full`} onClick={() => { newChat(); navigate('/ask'); onChoose?.() }}>
+      <button ref={list} type="button" className={`${ROW} w-full`} onClick={() => { newChat(); navigate('/ask'); onChoose?.() }}>
         New chat
       </button>
       {conversationsError && (

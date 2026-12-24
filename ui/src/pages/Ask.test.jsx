@@ -317,6 +317,43 @@ describe('an answer', () => {
   })
 })
 
+describe('a block', () => {
+  const answered = async block => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].done({ text: 'Here.', blocks: [block] })
+    return screen.getByRole('region', { name: block.title === 'Uncategorized, March 2026' ? 'No category, March 2026' : block.title })
+  }
+
+  it('says what its total counts, and writes rows as the Transactions list does', async () => {
+    const block = await answered({
+      kind: 'payments', title: 'Uncategorized, March 2026', count: 14, total: 8404, total_note: 'before refunds', more: 0, link: null,
+      rows: [{ id: 't1', date: '2026-03-04', name: 'Corner Bakery', category: 'Uncategorized', amount: 240, direction: 'out' }],
+    })
+    expect(block).toHaveTextContent('14 transactions, total ₹8,404 before refunds')
+    expect(block).toHaveTextContent('4 Mar 2026, No category')
+    expect(block).toHaveTextContent('₹240.00')
+    expect(block.textContent).not.toMatch(/−|Uncategorized/)
+  })
+
+  it('shows nothing for a count that is not known', async () => {
+    const block = await answered({ kind: 'totals', title: 'Paid regularly', more: 0, link: '/money-map/2026-03',
+      rows: [{ name: 'Gym', amount: 900, count: null }] })
+    expect(block.textContent).not.toMatch(/null|transaction/)
+    expect(within(block).getByRole('link', { name: 'Money Map' })).toHaveAttribute('href', '/money-map/2026-03')
+  })
+
+  it.each([
+    ['/transactions?txn=t1', 'See in Transactions'], ['/month/2026-03', 'This month'], ['/statements', 'Statements'],
+    ['/people/groups?group=g', 'People'], ['/check', 'Check'], ['/settings/rules', null], ['/monthly', null],
+  ])('names the link to %s by where it goes', async (link, name) => {
+    const block = await answered({ kind: 'totals', title: 'Totals', more: 0, link, rows: [{ name: 'A', amount: 1, count: 1 }] })
+    const found = within(block).queryByRole('link')
+    expect(found?.textContent ?? null).toBe(name)
+  })
+})
+
 describe('hidden amounts', () => {
   beforeEach(() => localStorage.setItem('fc_privacy_hidden', '1'))
   const readable = () => {
@@ -670,7 +707,16 @@ describe('conversations', () => {
     await waitFor(() => expect(server.sent('DELETE /chat/conversations/a')).toHaveLength(1))
     expect(where()).toBe('/ask')
     expect(screen.queryByRole('link', { name: 'Food in March' })).toBeNull()
+    await waitFor(async () => expect(await box()).toHaveFocus())
     expect(screen.getByRole('heading', { name: 'What would you like to know?' })).toBeInTheDocument()
+  })
+
+  it('gives the keyboard to the list when one that is not open is deleted', async () => {
+    chatServer({ conversations, stored })
+    app()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Food in March' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(within(screen.getByTestId('recent')).getByRole('button', { name: 'New chat' })).toHaveFocus())
   })
 
   it('starts a new one from New chat', async () => {
