@@ -278,7 +278,7 @@ CASES = {
 
 
 def test_every_action_of_this_part_is_covered():
-    elsewhere = ("write_transactions", "write_labels")
+    elsewhere = ("write_transactions", "write_labels", "write_outside")  # the last: test_agent_outside.py
     here = {a.name for a in actions() if a.effect == "write" and not a.handler.__module__.endswith(elsewhere)}
     assert here == set(CASES)
 

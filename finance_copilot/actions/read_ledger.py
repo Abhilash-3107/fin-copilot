@@ -26,6 +26,8 @@ from finance_copilot.db.queries.coverage import covered_ranges, statement_spans
 from finance_copilot.db.queries.learned_rules import list_learned_rules
 from finance_copilot.db.queries.months import month_state, open_steps
 from finance_copilot.db.queries.payee import payee_groups, payee_labels, with_payee
+from finance_copilot.db.queries.review_policies import list_policies
+from finance_copilot.db.queries.taxonomy import taxonomy_health
 from finance_copilot.db.queries.transactions import statement_balance_checks
 from finance_copilot.db.queries.user_rules import list_user_rules
 from finance_copilot.pipeline.review_queue import group_review_queue
@@ -37,8 +39,12 @@ class Count(BaseModel):
 
 
 class CategoryRow(BaseModel):
+    id: str
     name: str
     subcategories: list[str]
+    subcategory_ids: dict[str, str] = Field(description="Each subcategory's id, by name")
+    missing_subcategories: list[str] = Field(
+        description="Names transactions are filed under that are not in the list: map_orphan files them")
 
 
 @action(name="list_categories", effect="read", summary="Every category with its subcategories")
@@ -51,10 +57,14 @@ class ListCategories:
     @staticmethod
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
         tree = get_category_tree(conn)
-        rows = [
-            CategoryRow(name=top["name"], subcategories=[c["name"] for c in tree if c["parent_id"] == top["id"]])
-            for top in tree if top["parent_id"] is None
-        ]
+        orphans = taxonomy_health(conn)["orphans"]
+        rows = []
+        for top in (c for c in tree if c["parent_id"] is None):
+            under = [c for c in tree if c["parent_id"] == top["id"]]
+            rows.append(CategoryRow(
+                id=top["id"], name=top["name"], subcategories=[c["name"] for c in under],
+                subcategory_ids={c["name"]: c["id"] for c in under},
+                missing_subcategories=[o["subcategory"] for o in orphans if o["category_id"] == top["id"]]))
         return ListCategories.Output(facts=Count(count=len(rows)), **capped(rows), link="#/settings/categories")
 
 
@@ -65,12 +75,19 @@ class Stretch(BaseModel):
     end: str = Field(serialization_alias="to")
 
 
+class StatementFile(BaseModel):
+    id: str
+    covers: Stretch | None
+    transactions: int
+
+
 class AccountRow(BaseModel):
     id: str
     name: str
     bank: str
     number_ends: str | None
     statements: int
+    statement_files: list[StatementFile] = Field(description="Each statement, with the id the changes take")
     balance: float | None
     balance_as_of: str | None
     covered: list[Stretch] = Field(description="The days its statements cover")
@@ -105,6 +122,14 @@ class ListAccounts:
     @staticmethod
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
         spans, checks = statement_spans(conn), statement_balance_checks(conn)
+        files: dict[str, list[StatementFile]] = {}
+        for s in conn.execute(
+            "SELECT s.id, s.account_id, s.period_start, s.period_end, COUNT(t.id) AS n FROM statements s "
+            "LEFT JOIN transactions t ON t.statement_id = s.id GROUP BY s.id ORDER BY s.period_start, s.id"
+        ):
+            covers = Stretch(start=s["period_start"], end=s["period_end"]) if s["period_start"] else None
+            files.setdefault(s["account_id"], []).append(
+                StatementFile(id=s["id"], covers=covers, transactions=s["n"]))
         rows = []
         for a in list_accounts(conn):
             mine = spans.get(a["id"], [])
@@ -112,7 +137,8 @@ class ListAccounts:
             checked = [checks[s["id"]]["balanced"] for s in mine if checks[s["id"]]["checked"]]
             rows.append(AccountRow(
                 id=a["id"], name=a["account_label"], bank=a["bank_name"], number_ends=a["account_ref_last4"],
-                statements=a["statement_count"], balance=a["balance"], balance_as_of=a["balance_as_of"],
+                statements=a["statement_count"],
+                statement_files=files.get(a["id"], []), balance=a["balance"], balance_as_of=a["balance_as_of"],
                 covered=[Stretch(start=start, end=end) for start, end in covered], gaps=_gaps(covered),
                 balanced=all(checked) if checked else None,
             ))
@@ -122,12 +148,15 @@ class ListAccounts:
 class RulesFacts(BaseModel):
     your_rules: int
     remembered_payees: int
+    small_payment_rules: int
 
 
 class RuleRow(BaseModel):
-    kind: Literal["your_rule", "remembered_payee"]
+    kind: Literal["your_rule", "remembered_payee", "small_payments"]
     id: str | None = Field(description="A rule's id. None for a remembered payee")
-    matches: str = Field(description="The words the rule looks for, or the payee")
+    matches: str = Field(description="The words the rule looks for, the payee, or what small payments it sorts")
+    payee_key: str | None = Field(None, description="What forget_payee takes, for a remembered payee")
+    max_amount: float | None = Field(None, description="For small_payments: the largest payment it sorts")
     category: str
     subcategory: str | None
     direction: Literal["in", "out"] | None = Field(description="The transactions it is for. None: both")
@@ -144,7 +173,7 @@ class ListRules:
 
     @staticmethod
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
-        rules, learned = list_user_rules(conn), list_learned_rules(conn)
+        rules, learned, policies = list_user_rules(conn), list_learned_rules(conn), list_policies(conn)
         names = payee_labels(conn, [r.counterparty_key for r in learned])
         rows = [
             RuleRow(kind="your_rule", id=r["id"], matches=r["pattern"], category=r["category"],
@@ -153,11 +182,18 @@ class ListRules:
         ] + [
             RuleRow(kind="remembered_payee", id=None, matches=names.get(r.counterparty_key, r.counterparty_key),
                     category=r.category, subcategory=r.subcategory,
-                    direction="out" if r.direction == "debit" else "in", enabled=True, times_sorted=r.support)
+                    direction="out" if r.direction == "debit" else "in", enabled=True, times_sorted=r.support,
+                    payee_key=r.counterparty_key)
             for r in learned
+        ] + [
+            RuleRow(kind="small_payments", id=p["id"], matches=f"Payments to people up to {p['max_amount']:g}",
+                    category=p["category"], subcategory=p["subcategory"], direction="out",
+                    enabled=bool(p["enabled"]), times_sorted=None, max_amount=p["max_amount"])
+            for p in policies
         ]
         return ListRules.Output(
-            facts=RulesFacts(your_rules=len(rules), remembered_payees=len(learned)), **capped(rows), link="#/settings/rules"
+            facts=RulesFacts(your_rules=len(rules), remembered_payees=len(learned),
+                             small_payment_rules=len(policies)), **capped(rows), link="#/settings/rules"
         )
 
 

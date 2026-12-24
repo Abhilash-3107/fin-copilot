@@ -1,0 +1,186 @@
+"""The actions as an assistant meets them: the one door for external agents and chat.
+
+    for tool in tools("mcp", mode="read"): ...
+    call(conn, "search_payments", {"limit": 5}, actor="mcp:Codex", origin="mcp")
+
+A read runs and answers with its Output as plain JSON values. A write never applies from
+here: it becomes a request the person approves, or is applied because the person already
+allowed exactly that (changes.propose_or_apply), and answers with a WriteAnswer. An
+action may give assistants arguments of its own (`AgentInput`, `from_agent`).
+
+`only` is the names a front door offers. Every other name is refused here, with the same
+words as a name that does not exist.
+"""
+from __future__ import annotations
+
+import errno
+import logging
+import sqlite3
+from collections.abc import Collection
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from finance_copilot import actions, changes
+from finance_copilot.actions.errors import ActionError
+from finance_copilot.actions.read_app import asking_as
+from finance_copilot.actions.registry import schema_of, validate
+from finance_copilot.db.queries.months import MonthConflict
+from finance_copilot.db.queries.statement_bin import BinError
+from finance_copilot.db.restore_points import RestorePointError
+
+logger = logging.getLogger(__name__)
+
+ORIGINS = ("mcp", "chat")
+
+
+class WriteAnswer(BaseModel):
+    """What asking for a change answers, at once, without waiting for the person."""
+
+    status: Literal["waiting", "applied", "unchanged"]
+    change_id: str | None
+    summary: str
+    message: str
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    summary: str
+    input_schema: dict[str, Any]
+    read_only: bool
+    destructive: bool
+    idempotent: bool
+    tier: str | None  # None for a read
+    action: actions.Action = field(repr=False)
+
+    @property
+    def output_schema(self) -> dict[str, Any]:
+        """What a call answers. Built only when read: listing tools does not need it."""
+        return self.action.output_schema if self.read_only else WriteAnswer.model_json_schema()
+
+
+def tools(origin: str, mode: str = "change", *, only: Collection[str] | None = None) -> list[Tool]:
+    """What `origin` ("mcp" or "chat") may call in `mode` ("read" or "change"), in a fixed
+    order. "off" has no tools."""
+    _check_offered(only)
+    if mode == "off":
+        return []
+    return [
+        _tool(a) for a in actions.actions()
+        if (a.effect == "read" or mode == "change") and (only is None or a.name in only)
+    ]
+
+
+def _check_offered(only: Collection[str] | None) -> None:
+    """A front door's list that names no action is a mistake in it, found at once."""
+    if only is not None and (unknown := set(only) - {a.name for a in actions.actions()}):
+        raise ValueError(f"no such actions: {', '.join(sorted(unknown))}")
+
+
+def _tool(found: actions.Action) -> Tool:
+    reads = found.effect == "read"
+    return Tool(
+        name=found.name,
+        summary=found.summary,
+        input_schema=schema_of(found.agent_input_model),
+        read_only=reads,
+        # A write that does not say is taken to be destructive and unsafe to repeat.
+        destructive=not reads and found.destructive is not False,
+        idempotent=reads or bool(found.idempotent),
+        tier=None if reads else found.tier,
+        action=found,
+    )
+
+
+def call(
+    conn: sqlite3.Connection,
+    name: str,
+    arguments: dict | None,
+    *,
+    actor: str,
+    origin: str,
+    conversation_id: str | None = None,
+    only: Collection[str] | None = None,
+) -> dict:
+    """Run one tool. Raises ActionError, and nothing else, with a message written for the
+    assistant.
+
+    Whether `origin` may call a write at all is its front door's check."""
+    _check_offered(only)
+    if origin not in ORIGINS or not (actor == "chat" if origin == "chat" else actor.startswith("mcp:")):
+        raise ValueError(f"an assistant is chat or mcp:<name>, not {actor!r} from {origin!r}")
+    try:
+        if only is not None and name not in only:
+            raise ActionError("unknown_action", f"There is no action called {name!r}.")
+        found = actions.get_action(name)
+        if found.effect == "read":
+            with asking_as(origin):
+                data = validate(found.agent_input_model, arguments)
+                return actions.run(conn, name, data).model_dump(mode="json", by_alias=True)
+        return _write(conn, found, arguments, actor, conversation_id)
+    except Exception as error:
+        if conn.in_transaction:
+            conn.rollback()
+        raise _told(error, name) from None
+
+
+def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: str | None) -> dict:
+    data = validate(found.agent_input_model, arguments)
+    from_agent = getattr(found.handler, "from_agent", None)
+    if from_agent is not None:
+        data = from_agent(conn, data)
+    submitted = changes.propose_or_apply(
+        conn, found.name, data, actor=actor, conversation_id=conversation_id)
+    message = _message(submitted)
+    if submitted.status == "waiting" and (
+        found.name == "delete_all_data" or (found.name == "set_assistant_access" and data.mode == "off")
+    ):
+        message += " If it is approved, access is turned off and you will not be able to read the outcome."
+    return WriteAnswer(
+        status=submitted.status, change_id=submitted.change_id, summary=submitted.request or submitted.summary, message=message,
+    ).model_dump(mode="json")
+
+
+def _message(submitted) -> str:
+    if submitted.status == "waiting":
+        return (
+            f"Waiting for approval in Finance Copilot, change id {submitted.change_id}. The person decides "
+            "there. Use get_change with this id to learn the outcome. Do not ask again."
+        )
+    if submitted.status == "applied":
+        return f"Done at once, because the person allows this kind of change. Change id {submitted.change_id}."
+    return "Nothing to change: it is already like that."
+
+
+_NO_POINT = (
+    "No restore point could be saved, so nothing was changed. The person should check the free space "
+    "on their disk. A change that was waiting still waits: do not ask for it again."
+)
+_BUSY = "Finance Copilot is busy. Try again in a moment."
+_DISK_FULL = "The disk is full, so nothing was changed."
+_FAILED = "That did not work. Finance Copilot's log has the detail."
+
+
+def _told(error: Exception, name: str) -> ActionError:
+    """Any failure as an ActionError. Words from the app's own refusals are passed on;
+    anything else could name a path or show a trace, so it is only logged."""
+    if isinstance(error, ActionError):
+        return error
+    if isinstance(error, MonthConflict):
+        return ActionError("month_closed", error.detail)
+    if isinstance(error, BinError):
+        return ActionError("conflict", error.detail)
+    if isinstance(error, HTTPException) and isinstance(error.detail, str):
+        return ActionError("conflict", error.detail)
+    if isinstance(error, RestorePointError):
+        logger.error("no restore point | tool=%r", name, exc_info=error)
+        return ActionError("conflict", _NO_POINT)
+    logger.error("an assistant's call failed | tool=%r", name, exc_info=error)
+    if getattr(error, "errno", None) == errno.ENOSPC or (
+            isinstance(error, sqlite3.OperationalError) and "disk is full" in str(error)):
+        return ActionError("conflict", _DISK_FULL)
+    busy = isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error))
+    return ActionError("conflict", _BUSY if busy else _FAILED)

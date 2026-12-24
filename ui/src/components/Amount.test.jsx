@@ -252,4 +252,22 @@ describe('maskRupees', () => {
   it('leaves text with no amount alone', () => {
     expect(maskRupees('Policy added.')).toBe('Policy added.')
   })
+
+  it.each([
+    'Rs 12,500', 'Rs. 12,500', 'Rs12500', 'rs 500', 'INR 900', 'INR-900', '12500/-', 'Rs 500/-', '₹500/-',
+    '₹५००', '₹௫௦௦', '₹1.5 lakh', '₹2 crore', '₹5L', '₹2.3Cr', '₹12k', '1.5 lakh', '2 crores', '900 rupees', '900 INR',
+    '500 ₹', '₹ -1,234.00', '+Rs 40',
+  ])('masks %s whole', amount => {
+    expect(maskRupees(`Paid ${amount}, then left`)).toBe(`Paid ${HIDDEN_FIGURE}, then left`)
+  })
+
+  it.each([
+    '12 transactions on 5 October 2026', 'Kotak 4321', 'cars 5', 'letters 40', '5 kg of rice', 'Rs', 'inr-only account',
+  ])('leaves %s alone', text => {
+    expect(maskRupees(text)).toBe(text)
+  })
+
+  it('keeps the word after an amount', () => {
+    expect(maskRupees('₹500 lunch and ₹40 kebab')).toBe(`${HIDDEN_FIGURE} lunch and ${HIDDEN_FIGURE} kebab`)
+  })
 })

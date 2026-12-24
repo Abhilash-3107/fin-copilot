@@ -94,3 +94,33 @@ test.describe('J4 toast over a dialog', () => {
     await expect(dialog).toBeVisible()
   })
 })
+
+// A request from an assistant waits in a card at the foot of the screen. The page and the
+// toast stack both leave room for it, so it covers neither.
+test.describe('J4 toast and the waiting card', () => {
+  test('neither the page nor a toast goes under the card', async ({ page, app }) => {
+    await app.loadDemo()
+    await fewWaiting(app)
+    await page.route('**/api/changes/waiting', (route) => route.fulfill({
+      json: [{ id: 'w1', actor: 'Codex', summary: 'Added a person', request: 'Add a person', count: 0 }],
+    }))
+    await open(page, '/check')
+    const card = page.getByRole('region', { name: 'Waiting for your approval' })
+    await expect(card).toBeVisible()
+    await expect(page.getByRole('group', { name: /^Payment to / })).toBeFocused()
+    await page.keyboard.press('s')
+    const toast = toasts(page).getByRole('button', { name: 'Undo' })
+    await expect(toast).toBeVisible()
+
+    // Above it, or beside it where the window is wide enough for both.
+    const over = await card.boundingBox()
+    await expect.poll(async () => {
+      // Its last button is the toast's right-hand end.
+      const box = await toasts(page).getByRole('button').last().boundingBox()
+      return box.y + box.height <= over.y || box.x + box.width <= over.x
+    }).toBe(true)
+    const usable = await page.getByRole('main').evaluate(
+      (el) => el.getBoundingClientRect().bottom - parseFloat(getComputedStyle(el).paddingBottom))
+    expect(usable).toBeLessThanOrEqual(over.y)
+  })
+})

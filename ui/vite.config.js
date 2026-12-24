@@ -14,7 +14,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': { target: 'http://localhost:8000', changeOrigin: true },
+      // The Host header stays the dev server's, so it matches the page's Origin: the
+      // API lets only its own page approve changes (finance_copilot/api/own_page.py).
+      '/api': { target: 'http://localhost:8000', changeOrigin: false },
     },
   },
   build: {

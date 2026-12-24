@@ -122,7 +122,7 @@ def test_every_label_edit_names_its_change(client, conn):
         "Put a transaction to CORNER SHOP in Health",
         "Put a transaction to CHAI WALA in Travel",
         "Tagged CHAI WALA: trip",
-        "Edited Chai",
+        "Edited CHAI WALA",  # the payee as it was, not the merchant the edit gave it
         "Set aside METRO CARD",
         "Brought back 1 transaction set aside",
     ]
@@ -480,4 +480,4 @@ def test_a_long_number_in_a_summary_keeps_its_last_four(client, conn):
     conn.execute("UPDATE transactions SET display_name = 'Rent to 000123456789 ref 12345678'")
     conn.commit()
     assert _summary(client, _label(client, ["t"], "Health")) == \
-        "Put a transaction to Rent to ··6789 ref 12345678 in Health"
+        'Put a transaction to "Rent to ··6789 ref 12345678" in Health'

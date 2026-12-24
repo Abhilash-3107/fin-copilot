@@ -87,6 +87,22 @@ describe('restore points', () => {
     await waitFor(() => expect(reload).toHaveBeenCalledWith(expect.stringMatching(/^Gone back to 24 Dec 2026/), 'success'))
   })
 
+  it('says the API key is kept unless the copy uses another address', async () => {
+    const dialog = await opened()
+    expect(dialog).toHaveTextContent('API key is kept, unless that copy uses another address.')
+  })
+
+  it('says when the key was removed, and where to enter it, until closed', async () => {
+    mockApi.post.mockResolvedValue({ key_removed: true })
+    const dialog = await opened()
+    const go = within(dialog).getByRole('button', { name: 'Go back' })
+    await waitFor(() => expect(go).toBeEnabled())
+    await userEvent.click(go)
+    await waitFor(() => expect(reload).toHaveBeenCalledWith(
+      expect.stringContaining('API key was removed because that copy uses another address. Enter it again in Settings > Categorising.'),
+      'info', 0))
+  })
+
   it('says why when it is refused', async () => {
     mockApi.post.mockRejectedValue(Object.assign(new Error('Finance Copilot is busy.'), { status: 409 }))
     render(<RestorePoints />)

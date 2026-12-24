@@ -4,10 +4,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import PatchInput, payee_of
 from finance_copilot.db.queries.common import dump_string_list
 from finance_copilot.db.queries.groups import (
@@ -53,12 +53,13 @@ class _Member(BaseModel):
     transaction_id: str
 
 
-@action(name="create_group", effect="write", summary="Make a group of transactions")
+@action(name="create_group", effect="write", summary="Make a group of transactions",
+        tier="change", destructive=False, idempotent=True, always=True)
 class CreateGroup:
     class Input(ActionInput):
-        name: str
-        note: str | None = None
-        labels: list[str] = []
+        name: str = Field(description="The group's name")
+        note: str | None = Field(None, description="A note on the group")
+        labels: list[str] = Field([], description="Words to label the group with")
 
     Output = _Group
 
@@ -66,17 +67,18 @@ class CreateGroup:
     def apply(conn, inp, change) -> _Group:
         name = _clean_name(conn, inp.name)
         group = create_group(conn, name, (inp.note or "").strip() or None, inp.labels or None)
-        change.summary = f"Made the group {name}"
+        change.summary = f"Made the group {in_summary(name)}"
         return _Group(group_id=group["id"])
 
 
-@action(name="update_group", effect="write", summary="Rename a group or change its note or labels")
+@action(name="update_group", effect="write", summary="Rename a group or change its note or labels",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroup:
     class Input(PatchInput):
-        group_id: str
-        name: str | None = None
-        note: str | None = None
-        labels: list[str] | None = None
+        group_id: str = Field(description="A group's id, from list_groups")
+        name: str | None = Field(None, description="The new name")
+        note: str | None = Field(None, description="The new note. null clears it")
+        labels: list[str] | None = Field(None, description="The new labels. An empty list clears them")
 
     Output = _Group
 
@@ -95,14 +97,16 @@ class UpdateGroup:
             conn.execute(
                 f"UPDATE transaction_groups SET {assignments} WHERE id = ?", [*sets.values(), inp.group_id])
         now = sets.get("name", was)
-        change.summary = f"Renamed the group {was} to {now}" if now != was else f"Changed the group {was}"
+        change.summary = f"Renamed the group {in_summary(was)} to {in_summary(now)}" if now != was \
+            else f"Changed the group {in_summary(was)}"
         return _Group(group_id=inp.group_id)
 
 
-@action(name="delete_group", effect="write", summary="Delete a group; its transactions stay")
+@action(name="delete_group", effect="write", summary="Delete a group; its transactions stay",
+        tier="change", destructive=True, idempotent=True, always=True)
 class DeleteGroup:
     class Input(ActionInput):
-        group_id: str
+        group_id: str = Field(description="A group's id, from list_groups")
 
     Output = _Group
 
@@ -110,18 +114,19 @@ class DeleteGroup:
     def apply(conn, inp, change) -> _Group:
         name = _group(conn, inp.group_id)["name"]
         delete_group(conn, inp.group_id)
-        change.summary = f"Deleted the group {name}"
+        change.summary = f"Deleted the group {in_summary(name)}"
         return _Group(group_id=inp.group_id)
 
 
-@action(name="add_to_group", effect="write", summary="Add a transaction to a group")
+@action(name="add_to_group", effect="write", summary="Add a transaction to a group",
+        tier="change", destructive=False, idempotent=True, always=True)
 class AddToGroup:
     class Input(ActionInput):
-        group_id: str
-        transaction_id: str
-        role: Role | None = None
-        people: list[str] = []
-        txn_type: GroupType | None = None
+        group_id: str = Field(description="A group's id, from list_groups")
+        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        role: Role | None = Field(None, description="Whether this side paid, received or covers part")
+        people: list[str] = Field([], description="The people it concerns: ids from list_people, or names")
+        txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
 
     Output = _Member
 
@@ -135,19 +140,22 @@ class AddToGroup:
             raise ActionError("conflict", f"That transaction is already in {other['name']}. Remove it there first.")
         add_member(
             conn, inp.group_id, inp.transaction_id, inp.role, inp.people or None, txn_type=inp.txn_type)
-        change.summary = f"Added {payee} to {name}"
+        change.summary = f"Added {in_summary(payee)} to {in_summary(name)}"
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
 
 
-@action(name="update_group_member", effect="write", summary="Change one transaction's part in a group")
+@action(name="update_group_member", effect="write", summary="Change one transaction's part in a group",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroupMember:
     class Input(ActionInput):
-        group_id: str
-        transaction_id: str
-        people: list[str] | None = None  # null leaves it, an empty list clears it
-        labels: list[str] | None = None
-        txn_type: GroupType | None = None
-        role: Role | None = None
+        group_id: str = Field(description="A group's id, from list_groups")
+        transaction_id: str = Field(description="A transaction in the group, from get_group")
+        people: list[str] | None = Field(
+            None, description="The people it concerns. null leaves them, an empty list clears them")
+        labels: list[str] | None = Field(
+            None, description="Words on this member. null leaves them, an empty list clears them")
+        txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
+        role: Role | None = Field(None, description="Whether this side paid, received or covers part")
 
     Output = _Member
 
@@ -159,15 +167,16 @@ class UpdateGroupMember:
         if update_member(
             conn, inp.group_id, inp.transaction_id, inp.people, inp.labels, inp.txn_type, inp.role
         ):
-            change.summary = f"Changed {payee_of(conn, inp.transaction_id)} in {name}"
+            change.summary = f"Changed {in_summary(payee_of(conn, inp.transaction_id))} in {in_summary(name)}"
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
 
 
-@action(name="remove_from_group", effect="write", summary="Take a transaction out of a group")
+@action(name="remove_from_group", effect="write", summary="Take a transaction out of a group",
+        tier="change", destructive=True, idempotent=True, always=True)
 class RemoveFromGroup:
     class Input(ActionInput):
-        group_id: str
-        transaction_id: str
+        group_id: str = Field(description="A group's id, from list_groups")
+        transaction_id: str = Field(description="A transaction in the group, from get_group")
 
     Output = _Member
 
@@ -177,5 +186,5 @@ class RemoveFromGroup:
         group = get_group(conn, inp.group_id)
         if not group or not remove_member(conn, inp.group_id, inp.transaction_id):
             raise ActionError("not_found", "Member not found")
-        change.summary = f"Took {payee_of(conn, inp.transaction_id)} out of {group['name']}"
+        change.summary = f"Took {in_summary(payee_of(conn, inp.transaction_id))} out of {in_summary(group['name'])}"
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)

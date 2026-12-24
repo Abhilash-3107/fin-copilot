@@ -2021,7 +2021,7 @@ class TestUploadStartsSorting:
     def test_a_job_queue_that_fails_does_not_fail_the_upload(self, file_db_client):
         client, conn = file_db_client
         with patch(
-            "finance_copilot.api.routes.statements.enqueue_annotation_job", side_effect=RuntimeError("boom")
+            "finance_copilot.api.routes.annotations.enqueue_annotation_job", side_effect=RuntimeError("boom")
         ):
             resp = self._upload(client, self._parser([(5, "Netflix subscription")]))
         assert resp.status_code == 200
@@ -2317,7 +2317,7 @@ class TestStatementListSortedCount:
 
         parser = TestUploadStartsSorting._parser([(5, "Netflix subscription")])
         with patch("finance_copilot.pipeline.ingest.detect_parser", return_value=parser), \
-                patch("finance_copilot.api.routes.statements.statement_balance_checks",
+                patch("finance_copilot.pipeline.intake.statement_balance_checks",
                       wraps=statement_balance_checks) as spy:
             r = client.post("/api/statements/upload", files={"file": ("a.pdf", b"%PDF a", "application/pdf")})
         assert r.status_code == 200

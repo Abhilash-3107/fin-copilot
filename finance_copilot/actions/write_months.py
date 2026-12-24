@@ -18,7 +18,7 @@ from finance_copilot.db.queries.months import (
     reopen_month,
 )
 
-Month = Annotated[str, Field(pattern=MONTH_PATTERN, description="YYYY-MM")]
+Month = Annotated[str, Field(pattern=MONTH_PATTERN, description="The month, as YYYY-MM")]
 
 # A month's own figures. The rest of a snapshot compares it with other months.
 _OWN_FIGURES = ("verdict", "categories", "breakdown")
@@ -29,7 +29,8 @@ class _Month(BaseModel):
     month: str
 
 
-@action(name="close_month", effect="write", summary="Close a month")
+@action(name="close_month", effect="write", summary="Close a month",
+        tier="change", destructive=False, idempotent=True)
 class CloseMonth:
     class Input(ActionInput):
         month: Month
@@ -58,7 +59,8 @@ def _own(found: dict | None) -> dict | None:
     return None if found is None else json.loads(json.dumps({k: found[k] for k in _OWN_FIGURES if k in found}))
 
 
-@action(name="reopen_month", effect="write", summary="Reopen a closed month")
+@action(name="reopen_month", effect="write", summary="Reopen a closed month",
+        tier="change", destructive=False, idempotent=True)
 class ReopenMonth:
     class Input(ActionInput):
         month: Month
