@@ -493,6 +493,8 @@ def overlapping(client, conn, answers):
 
     def arrive(txn, category, day):
         _pay(conn, txn, "CHAI WALA", category, day=day)
+        # Long before the answers, so an undo that loses when it was sorted shows.
+        conn.execute("UPDATE annotations SET annotated_at = '2026-06-30 10:00:00' WHERE transaction_id = ?", (txn,))
         arrived[txn] = dict(conn.execute("SELECT * FROM annotations WHERE transaction_id = ?", (txn,)).fetchone())
 
     arrive("r", "Travel", 28)

@@ -14,7 +14,7 @@ from collections.abc import Iterable
 
 from finance_copilot.changes import store
 from finance_copilot.changes.recorder import key_json, read_row, same
-from finance_copilot.changes.rules import TOGETHER
+from finance_copilot.changes.rules import CLOCK_COLUMNS, TOGETHER
 from finance_copilot.changes.store import PAIRED, Entry
 
 # A set of columns that goes over as one; None is the whole row, which the change added or removed.
@@ -114,6 +114,8 @@ def _give(conn: sqlite3.Connection, step: Entry, entry: Entry, columns: Columns)
     if columns is None:
         before = entry.before
     else:
+        if _is_label(entry, columns):
+            columns = columns | CLOCK_COLUMNS  # when it was given goes with the label
         before = {**step.before, **{c: entry.before[c] for c in columns if c in entry.before}}
     store.save_entry(conn, step, before, full_after)
     step.before, step.after = before, full_after  # for the next group given to it
