@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import Sidebar from './Sidebar.jsx'
 import BottomBar from './BottomBar.jsx'
 import AnnotationProgress from './AnnotationProgress.jsx'
+import ApprovalCard from './ApprovalCard.jsx'
 import CommandPalette from './CommandPalette.jsx'
 import ShortcutSheet from './ShortcutSheet.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
@@ -46,7 +47,8 @@ export default function Layout() {
       {sideMenu && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <DemoBanner />
-        <main id="main" ref={mainRef} tabIndex={-1} className="relative flex-1 overflow-y-auto bg-ground [container-type:size] focus:outline-none">
+        {/* With the card in the corner, the page's last controls can be scrolled clear of it. */}
+        <main id="main" ref={mainRef} tabIndex={-1} style={sideMenu ? { paddingBottom: 'var(--approval-space, 0px)' } : undefined} className="relative flex-1 overflow-y-auto bg-ground [container-type:size] focus:outline-none">
           {/* Statements shows its own list, with its own Retry. */}
           {ledgerError && pathname !== '/statements' && (
             <InlineError what="your accounts" error={ledgerError} onRetry={reloadLedger} compact className="px-4 pt-3 nav:px-10" />
@@ -59,6 +61,7 @@ export default function Layout() {
         {/* The adding screen shows its own progress; away from it, this speaks for the
             files too. On a phone it is a line between the page and the bar. */}
         {(pathname !== '/add' || (entries.length === 0 && !job?.statement_id)) && <AnnotationProgress job={job} files={entries} slim={!sideMenu} />}
+        <ApprovalCard floating={sideMenu} />
         {!sideMenu && <BottomBar />}
       </div>
       <CommandPalette />

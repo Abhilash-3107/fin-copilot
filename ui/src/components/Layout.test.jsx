@@ -9,6 +9,7 @@ vi.mock('../contexts/AnnotationJobContext.jsx', () => ({ useAnnotationJob: () =>
 vi.mock('./Sidebar.jsx', () => ({ default: () => <nav /> }))
 vi.mock('./BottomBar.jsx', () => ({ default: () => <nav /> }))
 vi.mock('./AnnotationProgress.jsx', () => ({ default: () => null }))
+vi.mock('./ApprovalCard.jsx', () => ({ default: () => null }))
 vi.mock('./CommandPalette.jsx', () => ({ default: () => null }))
 vi.mock('./ShortcutSheet.jsx', () => ({ default: () => null }))
 vi.mock('./DemoBanner.jsx', () => ({ default: () => null }))
