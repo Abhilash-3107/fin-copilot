@@ -10,7 +10,6 @@ import { Button, Card, EmptyState, InlineError, Pill, Skeleton } from './ui'
 import { formatDate, parseStoredTime } from '../lib/dates.js'
 import { undoChanges, undoWords } from '../lib/undo.js'
 import { useOnUndone } from '../lib/undone.js'
-import { count } from '../lib/plural.js'
 
 const PAGE = 50
 
@@ -79,12 +78,10 @@ function ChangedRow({ row, hidden }) {
 
 // A deleted statement is kept whole, not row by row, so it has nothing to list.
 function nothingListed(change) {
-  if (change.transactions > 0 && change.status === 'reverted') return `${count(change.transactions, 'transaction')}, put back.`
-  if (change.transactions > 0 && change.can_undo) {
-    const until = dayjs(parseStoredTime(change.undo_until)).format('D MMMM YYYY')
-    return `${count(change.transactions, 'transaction')}. Undo puts them back, until ${until}.`
-  }
-  return 'There is nothing more to show.'
+  if (change.status === 'reverted') return 'It was put back.'
+  if (!change.can_undo) return 'There is nothing more to show.'
+  const until = dayjs(parseStoredTime(change.undo_until)).format('D MMMM YYYY')
+  return `Undo puts the statement and its transactions back. You can do that until ${until}.`
 }
 
 function Details({ change, hidden }) {
