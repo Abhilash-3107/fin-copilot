@@ -14,7 +14,7 @@ Nothing here changes your data, and no AI is involved.
 - A year page, from Money Map: April to March or January to December, with what came in, was spent, saved and left, each month, where it went and where you spent most.
   It lists the totals to take to your tax papers (rent, insurance, investments, donations, education, tax paid, salary, interest) with their transactions, to print or save as CSV.
   They are what your statements show: what counts for tax is for you or your accountant to decide.
-- Printing with amounts hidden now prints dots in place of every hidden figure.
+- Printing with amounts hidden now leaves every hidden figure off the paper: dots stand in its place, or nothing where you were typing or adding a file.
 - The sample data shows a price change, a new repeating payment, a possible double payment, a bank fee and a year with tax totals.
 
 ## 0.6.0rc1 - 2026-12-23
