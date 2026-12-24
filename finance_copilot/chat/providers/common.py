@@ -9,9 +9,11 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 
 import httpx
 
+from finance_copilot.chat import cancel
 from finance_copilot.chat.types import ToolCall
 from finance_copilot.config import settings
 from finance_copilot.pipeline import llm
@@ -108,19 +110,24 @@ def _refusal(response: httpx.Response, attempts: int, key: str) -> Exception:
 class _Watch:
     """One timer over a whole exchange. httpx's timeouts are for each read, so dripped
     headers or a dripped body would otherwise run far past the deadline: at the deadline
-    the socket is shut, which wakes whatever is waiting on it."""
+    the socket is shut, which wakes whatever is waiting on it. A turn that is stopped
+    (cancel.py) shuts it the same way."""
 
     def __init__(self, deadline: float):
         self.expired = False
         self._socket: socket.socket | None = None
         self._timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._expire)
         self._timer.daemon = True
+        stop = cancel.current()
+        self._hooked = stop.hook(self._expire) if stop else nullcontext()
 
     def __enter__(self) -> _Watch:
         self._timer.start()
+        self._hooked.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
+        self._hooked.__exit__(None, None, None)
         self._timer.cancel()
 
     def trace(self, event: str, info: dict) -> None:
@@ -185,6 +192,7 @@ def stream_lines(
     attempts = 0
     received = False
     while True:
+        _not_stopped()
         left = deadline - time.monotonic()
         if left <= 0:
             raise llm.LLMTimeout("no answer within the time limit")
@@ -210,11 +218,13 @@ def stream_lines(
                             break
                         received = True
                         yield line
+                    _not_stopped()
                     if time.monotonic() >= deadline:
                         raise llm.LLMTimeout("the answer did not finish within the time limit")
                     if received or attempts >= settings.llm_max_attempts:
                         return
         except (httpx.HTTPError, httpx.InvalidURL) as e:
+            _not_stopped()
             if isinstance(e, httpx.ReadTimeout) or time.monotonic() >= deadline:
                 raise llm.LLMTimeout("no answer within the time limit") from e
             if received:
@@ -227,7 +237,15 @@ def stream_lines(
         if time.monotonic() + wait >= deadline:
             raise llm.LLMUnavailableError(f"the provider did not answer after {attempts} attempt(s)")
         logger.warning("%s | attempt %d failed, retrying in %.1fs", log_prefix, attempts, wait)
-        time.sleep(wait)
+        if stop := cancel.current():
+            stop.event.wait(wait)
+        else:
+            time.sleep(wait)
+
+
+def _not_stopped() -> None:
+    if cancel.stopped():
+        raise llm.LLMUnavailableError("the request was stopped")
 
 
 class _Attempt:
