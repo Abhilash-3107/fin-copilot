@@ -51,6 +51,9 @@ const MONEY = new RegExp(
   String.raw`(?:[−+-]\s?)?${BEFORE}\s?[−-]?${NUMBER}${UNIT}(?:\/-)?|[−+-]?(?<![\p{Nd}.,])${NUMBER}${AFTER}`, 'giu',
 )
 export const maskRupees = text => text.replace(MONEY, HIDDEN_FIGURE)
+// Chat shows the model's and the person's own words, where an amount can be a bare number:
+// there every digit is a dot. The text keeps its length, so places in it still hold.
+export const dotDigits = text => text.replace(/\p{Nd}/gu, digit => '•'.repeat(digit.length))
 const HIDDEN_TITLE = 'Amounts hidden - press Shift+P to reveal'
 
 // A figure hidden in place. The blurred text keeps the layout (it reads as
