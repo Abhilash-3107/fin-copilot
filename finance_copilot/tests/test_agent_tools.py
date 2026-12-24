@@ -370,3 +370,8 @@ def test_every_read_takes_odd_input(conn):
 
 def test_patterns_every_runtime_can_read():
     assert "\\\\d" not in json.dumps([t.input_schema for t in agent.tools("mcp")])
+
+
+def test_an_answer_names_its_fields_as_its_schema_does(conn):
+    period = ask(conn, "search_payments", {"filter": {"period": {"month": "2026-11"}}})["facts"]["period"]
+    assert period == {"from": "2026-11-01", "to": "2026-11-30"}
