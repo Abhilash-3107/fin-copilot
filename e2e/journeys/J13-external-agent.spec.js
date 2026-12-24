@@ -150,6 +150,8 @@ test.describe('J13 external agent', () => {
     await expect(ending(dialog)).toHaveText('Done.')
     expect(await agent.outcome(id)).toBe('applied')
     expect(await categoriesOf(app, [left, ...moved])).toEqual(['Transport', 'Travel', 'Travel'])
+    // The assistant is told what was left out, so it neither reports it as done nor asks again.
+    expect((await agent.call('get_change', { id })).facts.left_out).toEqual([left])
 
     await dialog.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(ending(dialog)).toHaveText('Undone.')

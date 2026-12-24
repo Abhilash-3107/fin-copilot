@@ -5,7 +5,7 @@ import sqlite3
 from typing import Annotated, Generic, Literal, TypeVar
 
 import ulid
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from finance_copilot.db.queries.accounts import with_account
 from finance_copilot.db.queries.common import UNCATEGORIZED
@@ -24,6 +24,14 @@ class MoneyFacts(BaseModel):
     """Facts that include amounts say what the amounts are in."""
 
     currency: Literal["INR"] = "INR"
+
+
+def _with_zone(at: str) -> str:
+    return f"{at.replace(' ', 'T', 1)}Z" if len(at) == len("2026-12-24 16:44:06") and " " in at else at
+
+
+# A stored time, which is UTC, saying so: a model took 16:44 for the person's own clock.
+UtcTime = Annotated[str, AfterValidator(_with_zone)]
 
 
 class Result(BaseModel, Generic[F, R]):
