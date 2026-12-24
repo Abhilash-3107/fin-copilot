@@ -349,6 +349,7 @@ describe('a block', () => {
     ['/people/groups?group=g', 'People'], ['/check', 'Check'], ['/settings/rules', null], ['/monthly', null],
   ])('names the link to %s by where it goes', async (link, name) => {
     const block = await answered({ kind: 'totals', title: 'Totals', more: 0, link, rows: [{ name: 'A', amount: 1, count: 1 }] })
+    expect(block.textContent).toMatch(/1 transaction(?!s)/)
     const found = within(block).queryByRole('link')
     expect(found?.textContent ?? null).toBe(name)
   })

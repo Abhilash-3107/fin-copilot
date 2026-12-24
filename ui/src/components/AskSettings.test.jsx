@@ -133,7 +133,7 @@ describe('Ask AI in Settings', () => {
     const answer = globalThis.fetch
     let late
     vi.stubGlobal('fetch', vi.fn((url, options) => (url === '/api/chat/status'
-      ? new Promise(resolve => { late = () => resolve(new Response(JSON.stringify(READY))) })
+      ? new Promise(resolve => { late = () => resolve(new Response(JSON.stringify(READY), { headers: { 'Content-Type': 'application/json' } })) })
       : answer(url, options))))
     act(() => { window.dispatchEvent(new Event('focus')) })
     await userEvent.click(save)
