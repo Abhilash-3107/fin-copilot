@@ -583,7 +583,7 @@ CASES: tuple[_Case, ...] = (
     _Case(4, "Something there is none of", (
         "total spent on flights so far",
         "What have my flights cost me from January to April?",
-        "hey can you check how much money went on flights this year",
+        "hey can you check how much money went on flights",
     ), (
         "How much did I spend on flights?",
         "What have flights cost me?",
