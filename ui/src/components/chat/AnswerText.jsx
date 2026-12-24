@@ -1,24 +1,21 @@
 import { Fragment, useMemo } from 'react'
-import { Figure, maskRupees } from '../Amount.jsx'
+import { Figure, dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { inline, parseMarkdown } from '../../lib/markdown.js'
 import { plainDirection } from '../../lib/bidi.js'
 
 // An answer's words. They are the model's, so they are drawn as text and nothing else.
-// `figures` are the money amounts in `text`, found by the server. null: not known yet (the
-// answer is still arriving, or was cut off), and with amounts hidden every digit is a dot.
+// `figures` are the money amounts in `text`, found by the server; null while the answer is
+// still arriving or when it was cut off. With amounts hidden every digit is a dot.
 export default function AnswerText({ text, figures }) {
   const { hidden } = usePrivacy()
-  const dotted = hidden && !figures
-  const source = dotted ? text.replace(/\p{Nd}/gu, '•') : text
+  const shown = hidden ? dotDigits : plain => plain
   const found = figures ?? []
-  const blocks = useMemo(() => parseMarkdown(source), [source])
+  // Read from the answer as it came, so a numbered list stays one when its digits are dots.
+  const blocks = useMemo(() => parseMarkdown(text), [text])
   const unfound = found.filter(f => !f.found)
 
-  const words = (from, to) => {
-    const cleaned = plainDirection(source.slice(from, to))
-    return hidden ? maskRupees(cleaned) : cleaned
-  }
+  const words = (from, to) => shown(plainDirection(text.slice(from, to)))
 
   // One run of text, its figures set apart.
   function run(from, to) {
@@ -29,7 +26,7 @@ export default function AnswerText({ text, figures }) {
       const end = Math.min(figure.end, to)
       if (start >= end) continue
       if (start > at) parts.push(<Fragment key={at}>{words(at, start)}</Fragment>)
-      const amount = <bdi dir="ltr" className="num"><Figure text={plainDirection(source.slice(start, end))} /></bdi>
+      const amount = <bdi dir="ltr" className="num"><Figure text={words(start, end)} /></bdi>
       parts.push(figure.found
         ? <Fragment key={start}>{amount}</Fragment>
         : (
@@ -44,7 +41,7 @@ export default function AnswerText({ text, figures }) {
     return parts
   }
 
-  const rich = (from, to) => inline(source, from, to).map(piece => (piece.bold
+  const rich = (from, to) => inline(text, from, to).map(piece => (piece.bold
     ? <strong key={piece.from} className="font-semibold">{run(piece.from, piece.to)}</strong>
     : <Fragment key={piece.from}>{run(piece.from, piece.to)}</Fragment>))
 
@@ -59,7 +56,7 @@ export default function AnswerText({ text, figures }) {
         if (block.kind === 'list') {
           const List = block.ordered ? 'ol' : 'ul'
           return (
-            <List key={i} start={block.ordered ? block.start : undefined} className={`space-y-1 pl-6 ${block.ordered ? 'list-decimal' : 'list-disc'}`}>
+            <List key={i} start={block.ordered && !hidden ? block.start : undefined} className={`space-y-1 pl-6 ${block.ordered ? 'list-decimal' : 'list-disc'}`}>
               {block.items.map((item, n) => (
                 <li key={n} dir="auto" className={item.depth ? 'ml-5' : undefined}>{lines(item.spans)}</li>
               ))}
@@ -96,7 +93,7 @@ export default function AnswerText({ text, figures }) {
           {unfound.map((f, i) => (
             <Fragment key={f.start}>
               {i > 0 && ', '}
-              <bdi dir="ltr" className="num"><Figure text={plainDirection(source.slice(f.start, f.end))} /></bdi>
+              <bdi dir="ltr" className="num"><Figure text={words(f.start, f.end)} /></bdi>
             </Fragment>
           ))}
         </p>

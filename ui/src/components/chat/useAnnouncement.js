@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { HIDDEN_FIGURE, maskRupees } from '../Amount.jsx'
+import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
+import { spokenText } from '../../lib/markdown.js'
 
 function spoken(message, hidden) {
-  let text = message.text
-  if (hidden) {
-    if (!message.figures) text = text.replace(/\p{Nd}/gu, '•')
-    for (const f of [...(message.figures ?? [])].reverse()) text = text.slice(0, f.start) + HIDDEN_FIGURE + text.slice(f.end)
-    text = maskRupees(text)
-  }
-  return plainDirection([text.replaceAll('**', ''), message.stopped].filter(Boolean).join(' '))
+  const unfound = (message.figures ?? []).filter(f => !f.found).sort((a, b) => a.end - b.end)
+  const after = new Map(unfound.map(f => [f.end, ' (not found in your transactions)']))
+  const words = plainDirection([spokenText(message.text, after), message.stopped].filter(Boolean).join(' '))
+  return hidden ? dotDigits(words) : words
 }
 
 // What a screen reader is told about the answer: that it is being written, and then the whole
@@ -28,7 +26,8 @@ export function useAnnouncement(thread) {
     else if (running && !before.running) setWords('Writing an answer')
     else if (!running && before.running) {
       const last = thread.messages[thread.messages.length - 1]
-      setWords(thread.turn?.error ?? (last?.role === 'assistant' ? spoken(last, hidden) : ''))
+      const error = thread.turn?.error
+      setWords(error ? (hidden ? dotDigits(error) : error) : last?.role === 'assistant' ? spoken(last, hidden) : '')
     }
   }, [thread, running, hidden])
 

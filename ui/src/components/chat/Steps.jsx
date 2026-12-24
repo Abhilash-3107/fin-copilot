@@ -1,4 +1,4 @@
-import { maskRupees } from '../Amount.jsx'
+import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
 
@@ -8,7 +8,7 @@ export default function Steps({ steps }) {
   if (!steps.length) return null
   const words = step => {
     const label = plainDirection(step.label)
-    return <><bdi>{hidden ? maskRupees(label) : label}</bdi>{step.failed && ' (did not work)'}</>
+    return <><bdi>{hidden ? dotDigits(label) : label}</bdi>{step.failed && ' (did not work)'}</>
   }
   const [first, ...rest] = steps
   if (!rest.length) return <p className="mb-2 text-sm text-muted">{words(first)}</p>

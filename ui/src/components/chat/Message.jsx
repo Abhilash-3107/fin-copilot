@@ -1,4 +1,4 @@
-import { maskRupees } from '../Amount.jsx'
+import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
 import AnswerText from './AnswerText.jsx'
@@ -12,7 +12,7 @@ export default function Message({ message }) {
     return (
       <div className="max-w-[85%] self-end rounded-[1.125rem] bg-raised px-4 py-2.5 [overflow-wrap:anywhere]">
         <span className="sr-only">You asked: </span>
-        <p dir="auto" className="whitespace-pre-wrap">{hidden ? maskRupees(text) : text}</p>
+        <p dir="auto" className="whitespace-pre-wrap">{hidden ? dotDigits(text) : text}</p>
       </div>
     )
   }

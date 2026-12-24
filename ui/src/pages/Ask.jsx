@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Button, Drawer, InlineError, Skeleton } from '../components/ui'
-import { maskRupees } from '../components/Amount.jsx'
+import { dotDigits } from '../components/Amount.jsx'
 import { isDraft, useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useSideMenu } from '../lib/useSideMenu.js'
@@ -43,7 +43,7 @@ export default function Ask() {
   if (!ready) return <Navigate to="/settings/assistant" replace />
   const key = id ?? currentKey
   const plain = plainDirection(threads[key]?.title || '')
-  const title = hidden ? maskRupees(plain) : plain
+  const title = hidden ? dotDigits(plain) : plain
   const startNew = () => { newChat(); navigate('/ask') }
 
   return (

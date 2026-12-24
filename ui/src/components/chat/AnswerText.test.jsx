@@ -56,10 +56,11 @@ describe('AnswerText', () => {
     const text = 'You paid ₹8,054 and ₹9,999 on 3 March.'
     const { container } = show({ text, figures: [figure(text, '₹8,054'), figure(text, '₹9,999', false)] }, true)
     const masks = [...container.querySelectorAll('[data-privacy-mask]')].map(n => n.textContent)
-    expect(masks).toContain('₹8,054')
+    expect(masks).toContain('₹•,•••')
     for (const node of container.querySelectorAll('[data-privacy-mask]')) node.remove()
     expect(container.textContent).not.toMatch(/8,054|9,999/)
-    expect(container.textContent).toContain('3 March')
+    expect(container.textContent).toContain('• March')
+    expect(container.textContent).not.toMatch(/\d/)
   })
 
   it('hides money the figures list missed', () => {
