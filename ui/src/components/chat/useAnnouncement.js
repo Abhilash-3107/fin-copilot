@@ -7,7 +7,11 @@ import { spokenText } from '../../lib/markdown.js'
 function spoken(message, hidden) {
   const unfound = (message.figures ?? []).filter(f => !f.found).sort((a, b) => a.end - b.end)
   const after = new Map(unfound.map(f => [f.end, ' (not found in your transactions)']))
-  const words = plainDirection([spokenText(message.text, after), message.stopped].filter(Boolean).join(' '))
+  const changes = (message.blocks ?? []).filter(b => b.kind === 'change')
+  const asked = changes.some(c => !c.at_once)
+    ? 'A change is waiting for your approval.'
+    : changes.length > 0 && 'A change was made at once.'
+  const words = plainDirection([spokenText(message.text, after), message.stopped, asked].filter(Boolean).join(' '))
   return hidden ? dotDigits(words) : words
 }
 

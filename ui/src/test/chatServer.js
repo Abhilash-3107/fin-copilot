@@ -11,11 +11,14 @@ export const READY = {
 const enc = new TextEncoder()
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-export function chatServer({ status = READY, conversations = [], stored = {} } = {}) {
+// `changes`: what an assistant has asked for, by id, as GET /changes/{id} answers. Deciding one
+// changes it there.
+export function chatServer({ status = READY, conversations = [], stored = {}, changes = {} } = {}) {
   const server = {
     status: { ...status },
     conversations: [...conversations],
     stored,
+    changes,
     calls: [],
     turns: [],
     found: {}, // what a search outside chat finds, by path
@@ -46,6 +49,19 @@ export function chatServer({ status = READY, conversations = [], stored = {} } =
     const path = url.replace(/^\/api/, '')
     const body = options.body ? JSON.parse(options.body) : undefined
     server.calls.push({ method, path, body })
+    if (path === '/changes/waiting') {
+      return json(Object.values(server.changes).filter(c => c.status === 'pending'))
+    }
+    const change = path.match(/^\/changes\/([^/]+?)(\/decide)?$/)
+    if (change) {
+      const found = server.changes[change[1]]
+      if (!found) return json({ detail: 'There is no such change.' }, 404)
+      if (!change[2]) return json(found)
+      if (found.status !== 'pending') return json({ detail: 'That change was already decided.' }, 409)
+      found.status = body.approve ? 'applied' : 'cancelled'
+      found.can_undo = body.approve
+      return json({ id: found.id, status: found.status })
+    }
     if (path === '/chat/status') return json(server.status)
     if (path === '/chat/settings') {
       const { agree, ...rest } = body
@@ -77,6 +93,7 @@ export function chatServer({ status = READY, conversations = [], stored = {} } =
       server.conversations = server.conversations.filter(c => c.id !== one[1])
       return new Response(null, { status: 204 })
     }
+    if (one && method === 'PATCH') return json({ id: one[1], ...body })
     if (one) return Object.hasOwn(server.stored, one[1]) ? json(server.stored[one[1]]) : json({ detail: 'Not found' }, 404)
     return json(server.found[path.split('?')[0]] ?? [])
   }))

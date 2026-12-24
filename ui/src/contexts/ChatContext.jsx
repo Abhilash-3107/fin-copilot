@@ -1,6 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, apiStream } from '../lib/api.js'
 import { readEvents } from '../lib/chatStream.js'
+import { couldnt } from '../lib/errors.js'
+import { announceDecided } from '../lib/undone.js'
+import { useApprovals } from './ApprovalsContext.jsx'
+import { useToast } from './ToastContext.jsx'
 
 // Ask AI: whether it can be used, its conversations, and the answers being written. It lives
 // above the router, so an answer goes on while the person moves between the side panel, the
@@ -10,21 +14,39 @@ export const CHECK_POLL_MS = 1000
 // How long after a stop the server is waited for to have kept the answer.
 const SETTLE_MS = 300
 const SETTLE_TRIES = 20
-// A conversation can only answer until changes from chat arrive.
-const MODE = 'answer'
+// What the person last chose, for the next conversation: 'ask' (asks before changes) or
+// 'answer' (only answers).
+const MODE_KEY = 'fc-chat-mode'
+const lastMode = () => {
+  try { return localStorage.getItem(MODE_KEY) === 'answer' ? 'answer' : 'ask' } catch { return 'ask' }
+}
 
 const NONE = {
   status: null, statusError: null, ready: false, refreshStatus: () => {}, saveStatus: () => {},
-  panelOpen: false,
+  panelOpen: false, threads: new Map(), onScreen: null,
 }
 const ChatContext = createContext(NONE)
 
 export const isDraft = key => key.startsWith('draft-')
 
-const empty = uid => ({ uid, title: '', messages: [], loaded: true, loadError: null, turn: null, input: '', waiting: null })
+// `running`: the server says a turn is being run here, which may be another tab's.
+const empty = uid => ({
+  uid, title: '', mode: lastMode(), messages: [], loaded: true, loadError: null, turn: null, input: '', waiting: null,
+  running: false,
+})
 
-// `stored`: the server has kept the question, so asking again needs no words.
-const starting = (question, stored = false) => ({ question, stored, running: true, text: '', steps: [], error: null, canRetry: false })
+// `stored`: the server has kept the question, so asking again needs no words. A turn that
+// goes on after a change has no question, and `after` is that change.
+const starting = (question, { stored = false, after = null, goingOn = Boolean(after) } = {}) => ({
+  question, stored, after, goingOn, running: true, text: '', steps: [], error: null, canRetry: false,
+})
+
+export const changesOf = message => (message?.blocks ?? []).filter(b => b.kind === 'change')
+// The change the conversation ends on, which approving goes on from. None for one made at once.
+export const askedLast = thread => {
+  const last = changesOf(thread?.messages.at(-1)).at(-1)
+  return last && !last.at_once ? last.id : null
+}
 
 const said = (id, role, text, rest) => ({
   id, role, text, figures: [], steps: [], blocks: [], stopped: null, ...rest,
@@ -35,6 +57,15 @@ const together = (draft, question) => [...new Set([draft.trim(), question.trim()
 
 const asked = messages => messages.filter(m => m.role === 'user').length
 
+// Whether the server has an answer that was not on the screen when `messages` were.
+const answeredSince = messages => {
+  const known = new Set(messages.map(m => m.id))
+  return found => {
+    const last = found.messages.at(-1)
+    return last?.role === 'assistant' && !known.has(last.id)
+  }
+}
+
 // The thread with the conversation as the server keeps it. Nothing the person asked is taken
 // off the screen: with fewer questions there than here, the thread stays as it is.
 function keptAs(thread, found) {
@@ -42,7 +73,11 @@ function keptAs(thread, found) {
   const question = found.messages.findLast(m => m.role === 'user')
   let { turn } = thread
   let { messages } = found
-  if (turn) {
+  if (turn?.goingOn) {
+    if (asked(found.messages) < asked(thread.messages)) return thread
+    const fresh = answeredSince(thread.messages)(found)
+    turn = fresh && !last.stopped ? null : { ...turn, stored: turn.stored || fresh, text: '', steps: [] }
+  } else if (turn) {
     const kept = asked(found.messages) >= asked(thread.messages) && question?.text === turn.question
     if (!kept && turn.stored) turn = null
     else if (!kept) messages = [...messages, thread.messages.findLast(m => m.role === 'user')]
@@ -51,7 +86,8 @@ function keptAs(thread, found) {
   } else if (asked(found.messages) < asked(thread.messages)) {
     return thread
   }
-  return { ...thread, loaded: true, loadError: null, title: found.title, messages, turn }
+  const running = Boolean(found.running)
+  return { ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn }
 }
 
 export function ChatProvider({ children }) {
@@ -73,6 +109,11 @@ export function ChatProvider({ children }) {
   const opener = useRef(null)
   const latestStatus = useRef(0)
   const statusNow = useRef(status)
+  const modeSaves = useRef(new Map())
+  // The conversation now drawn, so that its changes are not also said by the card.
+  const [onScreen, setOnScreen] = useState(null)
+  const { refresh: refreshApprovals = () => {} } = useApprovals()
+  const toast = useToast()
 
   const write = useCallback(change => {
     held.current = change(held.current)
@@ -156,9 +197,9 @@ export function ChatProvider({ children }) {
 
   // The server keeps a stopped answer a moment after the request is closed.
   const settle = useCallback(async (id, question) => {
-    const kept = found => found.messages.at(-1)?.role === 'assistant'
+    const before = held.current.get(id)?.messages ?? []
+    const kept = question === null ? answeredSince(before) : found => found.messages.at(-1)?.role === 'assistant'
       && found.messages.findLast(m => m.role === 'user')?.text === question
-    const before = held.current.get(id)?.messages
     for (let tries = 0; tries < SETTLE_TRIES; tries++) {
       if (await reload(id, { until: kept })) return
       if (held.current.get(id)?.messages !== before) return
@@ -173,8 +214,11 @@ export function ChatProvider({ children }) {
     const now = held.current.get(id)
     if (!found || !now || now.turn !== before?.turn) return
     const last = found.messages.at(-1)
-    if (last?.role === 'user' && !(now.turn.stored && last.text === question)) {
-      put(id, { ...now, title: found.title, messages: found.messages, turn: null, input: together(now.input, question) })
+    if (question !== null && last?.role === 'user' && !(now.turn.stored && last.text === question)) {
+      put(id, {
+        ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null,
+        input: together(now.input, question),
+      })
     } else {
       put(id, keptAs(now, found))
     }
@@ -184,7 +228,9 @@ export function ChatProvider({ children }) {
     update(id, () => ({ loaded: false, loadError: null }))
     try {
       const found = await fetched(id)
-      update(id, () => ({ loaded: true, title: found.title, messages: found.messages }))
+      update(id, t => ({
+        loaded: true, title: found.title, mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
+      }))
     } catch (e) {
       update(id, () => ({ loadError: e }))
     }
@@ -216,7 +262,19 @@ export function ChatProvider({ children }) {
     setCurrentKey(key)
   }, [put])
 
-  const run = useCallback(async (key, question, { again = false } = {}) => {
+  const saveMode = useCallback((id, mode) => api.patch(`/chat/conversations/${encodeURIComponent(id)}`, { mode }).catch(e => {
+    update(id, () => ({ mode: mode === 'ask' ? 'answer' : 'ask' }))
+    toast(couldnt('switch that', e), 'error')
+  }), [update, toast])
+
+  const setMode = useCallback((key, mode) => {
+    try { localStorage.setItem(MODE_KEY, mode) } catch { /* kept for this conversation only */ }
+    update(key, () => ({ mode }))
+    // One after the other, so that the last one switched to is the one kept.
+    if (!isDraft(key)) modeSaves.current.set(key, Promise.resolve(modeSaves.current.get(key)).then(() => saveMode(key, mode)))
+  }, [update, saveMode])
+
+  const run = useCallback(async (key, question, { again = false, after = null } = {}) => {
     const controller = new AbortController()
     const { signal } = controller
     controllers.current.set(key, controller)
@@ -225,12 +283,15 @@ export function ChatProvider({ children }) {
     const fail = (error, canRetry) => turn(() => ({ running: false, error, canRetry }))
     try {
       if (isDraft(key)) {
-        const made = await api.post('/chat/conversations', { mode: MODE })
+        const made = await api.post('/chat/conversations', { mode: held.current.get(key).mode })
         id = made.id
         write(all => {
           if (!all.has(key)) return all
-          const next = new Map(all).set(id, all.get(key))
+          const now = all.get(key)
+          const next = new Map(all).set(id, now)
           next.delete(key)
+          // Switched while it was being made.
+          if (now.mode !== made.mode) modeSaves.current.set(id, saveMode(id, now.mode))
           return next
         })
         controllers.current.delete(key)
@@ -240,8 +301,12 @@ export function ChatProvider({ children }) {
         if (signal.aborted) return
         controllers.current.set(id, controller)
       }
+      // A switch of mode just made holds for this turn.
+      await modeSaves.current.get(id)
+      if (signal.aborted) return
       const path = `/chat/conversations/${encodeURIComponent(id)}/messages`
-      const response = await apiStream(path, again ? { retry: true } : { text: question }, signal)
+      const body = again ? { retry: true } : after ? { after } : { text: question }
+      const response = await apiStream(path, body, signal)
       turn(() => ({ stored: true }))
       for await (const { event, data } of readEvents(response.body)) {
         if (signal.aborted) return
@@ -255,13 +320,18 @@ export function ChatProvider({ children }) {
           }))
         } else if (event === 'done') {
           const title = data.title || question
-          update(id, t => ({ title, turn: null, messages: [...t.messages, data.message] }))
+          update(id, t => ({ title, turn: null, running: false, messages: [...t.messages, data.message] }))
           listed(id, title)
+          const changes = changesOf(data.message)
+          if (changes.length) refreshApprovals()
+          // Made already, because the person allows it: the screens read again.
+          if (changes.some(c => c.at_once)) announceDecided()
           // An answer stopped just before is still the copy made here: its figures are not marked.
           if (held.current.get(id)?.messages.some(m => m.figures === null)) reload(id)
           return
         } else if (event === 'error') {
           fail(data.message, Boolean(data.can_retry))
+          refreshApprovals()
           reload(id)
           return
         }
@@ -288,7 +358,7 @@ export function ChatProvider({ children }) {
     } finally {
       if (controllers.current.get(id) === controller) controllers.current.delete(id)
     }
-  }, [update, write, listed, refreshStatus, reload, refused])
+  }, [update, write, listed, refreshStatus, refreshApprovals, reload, refused, saveMode])
 
   // True when the message was taken. What else is in the box stays there.
   const send = useCallback((text, key = current.current) => {
@@ -307,22 +377,54 @@ export function ChatProvider({ children }) {
     }
     const id = `local-${++counter.current}`
     update(key, t => ({
-      input: rest, waiting: null, messages: [...t.messages, said(id, 'user', question)], turn: starting(question),
+      input: rest, waiting: null, running: false, messages: [...t.messages, said(id, 'user', question)],
+      turn: starting(question),
     }))
     run(key, question)
     return true
   }, [run, update])
 
-  // The failed answer gives way to the new one.
-  const retry = useCallback(key => {
-    const turn = held.current.get(key)?.turn
-    if (!turn || turn.running) return
-    update(key, t => ({
-      messages: t.messages.slice(0, t.messages.findLastIndex(m => m.role === 'user') + 1),
-      turn: starting(turn.question, turn.stored),
-    }))
-    run(key, turn.question, { again: turn.stored })
+  // Goes on from a change approved here, while it is still the last thing said.
+  const goOn = useCallback((key, id) => {
+    const thread = held.current.get(key)
+    if (!thread || thread.turn?.running || thread.running || askedLast(thread) !== id) return
+    update(key, () => ({ turn: starting(null, { after: id }) }))
+    run(key, null, { after: id })
   }, [run, update])
+
+  // The failed answer gives way to the new one. One that holds a change stays, as the server
+  // keeps it. With no failed turn, the question is one the server never answered.
+  const retry = useCallback(key => {
+    const thread = held.current.get(key)
+    const turn = thread?.turn
+    if (turn?.running) return
+    const messages = thread?.messages ?? []
+    const question = messages.findLastIndex(m => m.role === 'user')
+    const change = messages.findLastIndex(m => changesOf(m).length > 0)
+    const goingOn = change > question
+    const stored = turn ? turn.stored : true
+    const next = turn && !turn.stored && turn.after
+      ? starting(null, { after: turn.after })
+      : starting(goingOn ? null : turn?.question ?? messages[question]?.text, { stored, goingOn })
+    update(key, t => ({ messages: t.messages.slice(0, Math.max(question, change) + 1), running: false, turn: next }))
+    run(key, next.question, { again: stored, after: next.after })
+  }, [run, update])
+
+  // Declined, with what the person wants instead as their next message.
+  const suggest = useCallback(async (key, id, text) => {
+    try {
+      await api.post(`/changes/${id}/decide`, { approve: false, without: [] })
+    } catch (e) {
+      // Already decided or gone: the prompt says which, and the words stay theirs.
+      update(key, t => ({ input: together(t.input, text) }))
+      toast(couldnt('do that', e), 'error')
+      refreshApprovals()
+      return false
+    }
+    refreshApprovals()
+    send(text, key)
+    return true
+  }, [send, update, toast, refreshApprovals])
 
   const stop = useCallback(key => {
     const turn = held.current.get(key)?.turn
@@ -397,11 +499,12 @@ export function ChatProvider({ children }) {
   const value = useMemo(() => ({
     status, statusError, ready, refreshStatus, saveStatus, agree,
     conversations, conversationsError, loadConversations,
-    threads, currentKey, open, reload, newChat, send, stop, retry, setInput, setWaiting, notNow, remove, removeAll,
+    threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setMode, setInput, setWaiting,
+    notNow, remove, removeAll, onScreen, setOnScreen,
     panelOpen, panelAsked, openPanel, closePanel,
   }), [status, statusError, ready, refreshStatus, saveStatus, agree, conversations, conversationsError,
-    loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, setInput, setWaiting, notNow, remove, removeAll,
-    panelOpen, panelAsked, openPanel, closePanel])
+    loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setMode, setInput,
+    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel])
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
 }

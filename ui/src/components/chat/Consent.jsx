@@ -34,8 +34,9 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
         your category and account names, and the names, dates and notes of the transactions it
         finds.{' '}
         {status.hide_amounts
-          ? 'Numbers in those are replaced before sending and filled in here. A provider that tried could still work some amounts out.'
+          ? 'Numbers in those are replaced before sending and filled in here, though a provider that tried could still work some amounts out.'
           : 'Numbers in those are sent as they are.'}
+        {' '}It can prepare changes, and nothing changes without your approval.
       </p>
       {waiting != null && (
         <div className="mt-3">

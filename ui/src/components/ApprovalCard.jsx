@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Dialog } from './ui'
 import ApprovalPrompt from './ApprovalPrompt.jsx'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
+import { changesOf, useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { said } from '../lib/assistant.js'
 
@@ -15,7 +16,13 @@ const STAYS_MS = 10000
  * `floating` puts it in the corner; without it, it is a strip in the page's column (a phone).
  */
 export default function ApprovalCard({ floating = false }) {
-  const { waiting } = useApprovals()
+  const { waiting: all } = useApprovals()
+  const { onScreen, threads } = useChat()
+  // The conversation on the screen says its own changes, and one it is just asking for.
+  const here = onScreen ? threads.get(onScreen) : undefined
+  const drawn = new Set(here?.messages.flatMap(m => changesOf(m).map(c => c.id)))
+  const waiting = all.filter(w => !(here && w.origin === 'chat' && w.conversation_id === onScreen
+    && (here.turn?.running || here.running || drawn.has(w.id))))
   const { hidden } = usePrivacy()
   const [collapsed, setCollapsed] = useState(false)
   // The one being looked at: it does not move on when the queue does.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { Button, InlineError, Skeleton } from '../ui'
 import { dotDigits } from '../Amount.jsx'
@@ -12,13 +12,14 @@ import Message from './Message.jsx'
 import Steps from './Steps.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
-// They have to make sense for any ledger: no payee or month of one.
-export const EXAMPLES = [
+// They have to make sense for any ledger: no payee or month of one. The last asks for a
+// change, where the conversation can ask for one.
+const QUESTIONS = [
   'Where does most of the money go?',
   'Which payments repeat every month?',
-  'Who gets paid most often?',
   'How does the latest month compare with the one before?',
 ]
+export const examples = mode => [...QUESTIONS, mode === 'answer' ? 'Who gets paid most often?' : 'Make a group called Holiday']
 
 // How near the end still counts as being there.
 const AT_END = 40
@@ -51,31 +52,26 @@ function Turn({ turn, said, onRetry }) {
   )
 }
 
-// The server gives an answer this long at most, so a question older than that with no
-// answer is not getting one.
-const ELSEWHERE_MS = 200_000
 const LOOK_AGAIN_MS = 3000
 
-// Whether the last question is being answered somewhere else, such as another tab. It is
-// looked for again until the answer is there.
-function useElsewhere({ messages, turn }, look) {
-  const last = messages.at(-1)
-  const waiting = !turn && last?.role === 'user' && Date.now() - Date.parse(last.created_at) < ELSEWHERE_MS
+// Whether an answer is being written somewhere else, such as another tab. It is looked for
+// again until it is there.
+function useElsewhere({ running, turn }, look) {
+  const waiting = !turn && running
   const latest = useRef(look)
   latest.current = look
-  const [, setLooked] = useState(0)
   useEffect(() => {
     if (!waiting) return undefined
-    const timer = setInterval(() => { latest.current(); setLooked(n => n + 1) }, LOOK_AGAIN_MS)
+    const timer = setInterval(() => latest.current(), LOOK_AGAIN_MS)
     return () => clearInterval(timer)
   }, [waiting])
   return waiting
 }
 
-function Examples({ onPick, wide }) {
+function Examples({ onPick, wide, mode }) {
   return (
     <ul aria-label="Examples" className={cx('grid gap-2 text-left', wide && 'sm:grid-cols-2')}>
-      {EXAMPLES.map(example => (
+      {examples(mode).map(example => (
         <li key={example} className="flex">
           <button
             type="button"
@@ -92,15 +88,22 @@ function Examples({ onPick, wide }) {
 
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
-export default function Conversation({ threadKey, panel = false, focusRequest, onNotNow }) {
-  const { status, threads, send, retry, open, reload } = useChat()
+export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
+  const { status, threads, send, retry, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
+  const drawn = Boolean(thread?.loaded && !thread.loadError)
+  useEffect(() => {
+    if (!drawn) return undefined
+    setOnScreen(threadKey)
+    return () => setOnScreen(null)
+  }, [drawn, threadKey, setOnScreen])
   if (!thread) return <div className="px-4"><Skeleton lines={3} label="Loading the conversation" /></div>
   return (
     <Open
       thread={thread}
       threadKey={threadKey}
       panel={panel}
+      pane={pane}
       focusRequest={focusRequest}
       onNotNow={onNotNow}
       consent={Boolean(status?.consent_needed)}
@@ -112,7 +115,7 @@ export default function Conversation({ threadKey, panel = false, focusRequest, o
   )
 }
 
-function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send, retry, refresh, reload }) {
+function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent, send, retry, refresh, reload }) {
   const box = useRef(null)
   const scroll = useRef(null)
   const atEnd = useRef(true)
@@ -120,6 +123,8 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
   const announcement = useAnnouncement(thread)
   const { messages, turn } = thread
   const elsewhere = useElsewhere(thread, () => refresh(threadKey))
+  // Asked, and no answer is coming: the server ended on the way.
+  const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
 
@@ -177,7 +182,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
             What would you like to know?
           </h2>
           {composer}
-          {!consent && <div className="mt-4"><Examples wide onPick={text => send(text, threadKey)} /></div>}
+          {!consent && <div className="mt-4"><Examples wide mode={thread.mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
       </div>
     )
@@ -193,16 +198,26 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
           <div className={cx('flex flex-col gap-6', column)}>
             {!started && !consent && (
               <>
-                <p className="text-muted">Ask about your transactions.</p>
-                <Examples onPick={text => send(text, threadKey)} />
+                <p className="text-muted">
+                  {thread.mode === 'answer'
+                    ? 'Ask about your transactions.'
+                    : 'Ask about your transactions, or ask for a change. Nothing changes without your approval.'}
+                </p>
+                <Examples mode={thread.mode} onPick={text => send(text, threadKey)} />
               </>
             )}
-            {messages.map(message => <Message key={message.id} message={message} />)}
+            {messages.map(message => <Message key={message.id} message={message} threadKey={threadKey} pane={pane} />)}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
                 <MessageSquare size={20} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-pulse" />
-                An answer to this is still being written.
+                An answer is still being written.
               </p>
+            )}
+            {unanswered && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="text-muted">This question was not answered.</p>
+                <Button size="sm" onClick={() => { retry(threadKey); box.current?.focus() }}>Try again</Button>
+              </div>
             )}
             {turn && (
               <Turn

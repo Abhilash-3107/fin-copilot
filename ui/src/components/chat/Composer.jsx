@@ -10,11 +10,13 @@ const QUIET = 'rounded-full text-muted hover:bg-hover hover:text-ink'
 // The message box. Enter sends and Shift+Enter makes a new line; while an input method is
 // composing, Enter is its own. `canAdd` offers the way to add a statement.
 const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = false }, ref) {
-  const { status, send, stop, setInput } = useChat()
+  const { status, send, stop, setInput, setMode } = useChat()
   const box = useRef(null)
   useImperativeHandle(ref, () => box.current)
   const running = Boolean(thread.turn?.running)
   const value = thread.input
+  const answers = thread.mode === 'answer'
+  const mode = answers ? 'Only answers' : 'Asks before changes'
 
   useLayoutEffect(() => {
     const el = box.current
@@ -41,7 +43,7 @@ const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = fals
         value={value}
         maxLength={4000}
         aria-label="Your message"
-        placeholder={thread.messages.length ? 'Ask a follow-up' : 'Ask about your money'}
+        placeholder={thread.messages.length ? 'Ask a follow-up' : answers ? 'Ask about your money' : 'Ask about your money, or ask for a change'}
         onChange={event => setInput(threadKey, event.target.value)}
         onKeyDown={onKeyDown}
         // The box around it draws the focus: its border turns to the accent.
@@ -53,7 +55,16 @@ const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = fals
             <Plus size={20} aria-hidden="true" />
           </Link>
         )}
-        <Link to="/settings/assistant" className={cx('inline-flex min-h-11 min-w-0 items-center px-3 text-sm', QUIET)}>
+        <button
+          type="button"
+          aria-label={`Mode: ${mode}. Click to switch`}
+          onClick={() => setMode(threadKey, answers ? 'ask' : 'answer')}
+          className={cx('min-h-11 shrink-0 whitespace-nowrap px-3 text-sm', QUIET)}
+        >
+          {mode}
+        </button>
+        {/* A phone has no room for it beside the mode; Settings says it. */}
+        <Link to="/settings/assistant" className={cx('inline-flex min-h-11 min-w-0 items-center px-3 text-sm max-sm:hidden', QUIET)}>
           <span className="truncate">{status?.hosted ? status.host : 'On this computer'}</span>
         </Link>
         {running ? (
