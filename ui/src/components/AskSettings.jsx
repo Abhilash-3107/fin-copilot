@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { Button, Card, InlineError, Skeleton, Switch } from './ui'
@@ -60,9 +60,20 @@ function Result({ check }) {
 
 function Model({ status }) {
   const { refreshStatus } = useChat()
+  // The button pressed gives way to another: the keyboard follows it.
+  const follow = useRef(false)
+  const stopButton = useRef(null)
+  const checkButton = useRef(null)
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const { state, progress, check, hosted } = status
+  const checking = state === 'checking'
+  useEffect(() => {
+    const button = (checking ? stopButton : checkButton).current
+    if (follow.current !== (checking ? 'stop' : 'check') || !button) return
+    follow.current = false
+    button.focus()
+  }, [checking, busy])
 
   async function ask(action, what) {
     if (busy) return
@@ -80,8 +91,7 @@ function Model({ status }) {
   if (state === 'no_model') {
     return (
       <p className="max-w-xl text-base text-ink">
-        <span>{status.reason}</span>{' '}
-        <Link to="/settings/categorising" className={LINK}>Choose a model</Link>
+        <Link to="/settings/categorising" className={LINK}>Add a model to use Ask AI</Link>
       </p>
     )
   }
@@ -107,7 +117,7 @@ function Model({ status }) {
           </div>
           <div className="mt-2 flex max-w-xl items-center justify-between gap-3">
             <p className="num text-sm text-muted">{progress?.done ?? 0} of {progress?.total ?? 0} questions</p>
-            <Button size="sm" onClick={() => ask(() => api.delete('/chat/check'), 'stop the check')}>Stop</Button>
+            <Button ref={stopButton} size="sm" onClick={() => { follow.current = 'check'; ask(() => api.delete('/chat/check'), 'stop the check') }}>Stop</Button>
           </div>
         </div>
       ) : (
@@ -123,7 +133,7 @@ function Model({ status }) {
             The check asks the model 24 questions about made-up transactions, none of yours.
             {hosted && ' Your provider charges a small amount for this, usually a few cents.'}
           </p>
-          <Button loading={busy} onClick={() => ask(() => api.post('/chat/check'), 'check this model')}>
+          <Button ref={checkButton} loading={busy} onClick={() => { follow.current = 'stop'; ask(() => api.post('/chat/check'), 'check this model') }}>
             {check ? 'Check again' : 'Check this model'}
           </Button>
         </>
@@ -175,7 +185,7 @@ function Choices({ status }) {
 
   return (
     <>
-      {toggle(hideId, 'Hide amounts from an online model', 'It is not sent your figures. They are filled in here, on this computer.', status.hide_amounts, 'hide_amounts')}
+      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'It is not sent your figures. They are filled in here, on this computer.', status.hide_amounts, 'hide_amounts')}
       {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, 'save')}
       <div className="border-t border-rule pt-4">
         <Button onClick={() => { setRefused(null); setAsking(true) }}>Delete all conversations</Button>
@@ -184,7 +194,7 @@ function Choices({ status }) {
         open={asking}
         danger
         title="Delete all conversations?"
-        description="They are removed for good. Your transactions stay as they are."
+        description="They are removed for good. Your transactions stay as they are. Restore points made before keep a copy."
         confirmLabel="Delete all"
         confirmDisabled={deleting}
         error={refused}

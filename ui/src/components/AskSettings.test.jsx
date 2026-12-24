@@ -25,9 +25,27 @@ describe('Ask AI in Settings', () => {
     chatServer({ status: { ...READY, state: 'no_model', reason: 'No AI model is set up.', model: null, hosted: false, host: null } })
     show()
     const el = await section()
-    expect(await within(el).findByText('No AI model is set up.')).toBeInTheDocument()
-    expect(within(el).getByRole('link', { name: 'Choose a model' })).toHaveAttribute('href', '/settings/categorising')
+    expect(await within(el).findByRole('link', { name: 'Add a model to use Ask AI' })).toHaveAttribute('href', '/settings/categorising')
     expect(within(el).queryByRole('button', { name: /Check/ })).toBeNull()
+  })
+
+  it('offers to hide amounts only from a model somewhere else', async () => {
+    chatServer({ status: { ...READY, hosted: false, host: null, hide_amounts: false } })
+    show()
+    const el = await section()
+    expect(await within(el).findByRole('switch', { name: 'Save conversations' })).toBeInTheDocument()
+    expect(within(el).queryByRole('switch', { name: /Hide amounts/ })).toBeNull()
+  })
+
+  it('keeps the keyboard on the check as its buttons change', async () => {
+    const server = chatServer({ status: { ...READY, state: 'not_checked', reason: 'Not checked.' } })
+    show()
+    const el = await section()
+    await userEvent.click(await within(el).findByRole('button', { name: 'Check this model' }))
+    await waitFor(() => expect(within(el).getByRole('button', { name: 'Stop' })).toHaveFocus())
+    await userEvent.click(within(el).getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(within(el).getByRole('button', { name: 'Check this model' })).toHaveFocus())
+    expect(server.sent('DELETE /chat/check')).toHaveLength(1)
   })
 
   it('offers the check, says what it does and what it costs, and follows it', async () => {
@@ -119,6 +137,7 @@ describe('Ask AI in Settings', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Delete all conversations' }))
     const dialog = screen.getByRole('dialog', { name: 'Delete all conversations?' })
     expect(server.sent('DELETE /chat/conversations')).toHaveLength(0)
+    expect(dialog).toHaveTextContent('Restore points made before keep a copy.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete all' }))
     await waitFor(() => expect(server.sent('DELETE /chat/conversations')).toHaveLength(1))
     expect(await screen.findByText('All conversations deleted')).toBeInTheDocument()
