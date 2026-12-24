@@ -243,7 +243,7 @@ def test_any_other_exception_is_a_failed_call_with_a_fixed_text(conn, error, cap
         raise error
 
     events = play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"})), says("no")), on_write=broken)
-    assert results(events)[0].result == {"error": "That tool failed."}
+    assert results(events)[0].result == {"error": "Couldn't run that tool."}
     assert done(events).stopped == "answered"
     assert any(r.exc_info and r.exc_info[1] is error for r in caplog.records)
 

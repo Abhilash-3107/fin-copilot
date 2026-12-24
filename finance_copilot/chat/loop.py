@@ -76,7 +76,7 @@ def _run_tool(
         raise
     except Exception:  # GeneratorExit and KeyboardInterrupt are not Exceptions
         logger.exception("chat | the tool %s failed", call.name)
-        return {"error": "That tool failed."}, True
+        return {"error": "Couldn't run that tool."}, True
 
 
 def run_turn(
