@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import timedelta
 
 import pytest
 from approval_helpers import payee_ledger
@@ -289,7 +290,9 @@ def test_one_agent_change_has_at_most_five_hundred_transactions(path):
     conn.close()
 
 
-def test_one_restore_point_before_the_days_first_agent_change(conn):
+def test_one_restore_point_before_the_days_first_agent_change(conn, monkeypatch):
+    now = restore_points._now
+    monkeypatch.setattr(restore_points, "_now", lambda: now() - timedelta(days=2))
     changes.apply_now(conn, "add_person", {"name": "mine"})
     for name in ("a", "b"):
         changes.decide(conn, propose(conn, "add_person", {"name": name}), True)
@@ -302,6 +305,7 @@ def test_one_restore_point_before_the_days_first_agent_change(conn):
     copy.close()
     conn.execute("UPDATE change_sets SET decided_at = datetime('now', '-2 days')")
     conn.commit()
+    monkeypatch.setattr(restore_points, "_now", now)
     changes.decide(conn, propose(conn, "add_person", {"name": "c"}), True)
     assert len(restore_points.list_restore_points()) == 2
 
@@ -360,7 +364,7 @@ class _Outside:
         return _Outside.Output(done=inp.mode)
 
 
-SLOW = threading.Barrier(2)
+SLOW = threading.Barrier(2, timeout=10)  # a failure must not hang the run
 
 
 @pytest.fixture
@@ -422,7 +426,7 @@ def test_two_clicks_run_an_outside_action_once(conn, path):
         changes.decide(own, change, True)
         own.close()
 
-    thread = threading.Thread(target=approve)
+    thread = threading.Thread(target=approve, daemon=True)
     thread.start()
     SLOW.wait()
     assert changes.outcome(conn, change, "mcp")["status"] == "waiting"
@@ -431,8 +435,12 @@ def test_two_clicks_run_an_outside_action_once(conn, path):
         changes.decide(conn, change, True)
     with pytest.raises(ActionError):
         changes.decide(conn, change, False)
+    # The refused clicks left the first one's claim alone: it is still being made.
+    assert changes.outcome(conn, change, "mcp")["status"] == "waiting"
+    with pytest.raises(ActionError, match="being made now"):
+        changes.decide(conn, change, True)
     SLOW.wait()
-    thread.join()
+    thread.join(timeout=10)
     assert RAN == ["slow"] and status(conn, change) == "applied"
 
 

@@ -18,6 +18,7 @@ from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.rules import CLOCK_COLUMNS
 from finance_copilot.changes.store import PAIRED, Entry
 from finance_copilot.db.queries.common import parse_string_list
+from finance_copilot.db.queries.people import matched_transaction_ids
 from finance_copilot.db.queries.user_rules import matching_ids
 
 # What a label is filed under. Its words (merchant, tags) name no other thing.
@@ -79,10 +80,14 @@ def _narrow(conn: sqlite3.Connection, entries: list[Entry]) -> bool:
             things.add((_THINGS[table], entry.key["id"]))
             if table == "people" and before is not None:
                 known.add(before["name"])
-            if table == "user_rules":
-                # Everything it sorted and will sort, closed months and all.
-                for pattern in {r["pattern"] for r in (before, after) if r is not None}:
-                    transactions.update(matching_ids(conn, pattern, closed_too=True))
+            if table in ("user_rules", "people"):
+                # Match text: everything it sorted and will sort, closed months and all.
+                for text in {_match_text(table, r) for r in (before, after) if r is not None} - {""}:
+                    matched = matching_ids(conn, text, closed_too=True) if table == "user_rules" \
+                        else matched_transaction_ids(conn, text)
+                    if not matched:
+                        return False  # nothing shows it is about one payee
+                    transactions.update(matched)
         else:
             return False
     things |= {("person", tag) for tag in people - known}
@@ -90,6 +95,10 @@ def _narrow(conn: sqlite3.Connection, entries: list[Entry]) -> bool:
         row = read_row(conn, "transactions", {"id": tid})
         payees.add((row or {}).get("counterparty_key") or tid)
     return len(payees) <= 1 and len(things) <= 1
+
+
+def _match_text(table: str, row: dict) -> str:
+    return row["pattern"] if table == "user_rules" else (row.get("upi") or "").strip()
 
 
 def _granted(conn, name: str, origin: str, conversation_id: str | None) -> list[str]:

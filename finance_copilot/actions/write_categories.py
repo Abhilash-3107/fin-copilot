@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import category_refusals, count
 from finance_copilot.db.queries.categories import (
     add_category,
@@ -38,7 +38,7 @@ class CreateCategory:
     def apply(conn, inp, change) -> _Category:
         with category_refusals():
             created = add_category(conn, inp.name)
-        change.summary = f"Added the category {created['name']}"
+        change.summary = f"Added the category {in_summary(created['name'])}"
         return _Category(**created)
 
 
@@ -55,7 +55,7 @@ class CreateSubcategory:
     def apply(conn, inp, change) -> _Category:
         with category_refusals():
             created = add_subcategory(conn, inp.parent_id, inp.name)
-        change.summary = f"Added {created['name']} under {_name(conn, inp.parent_id)}"
+        change.summary = f"Added {in_summary(created['name'])} under {in_summary(_name(conn, inp.parent_id))}"
         return _Category(**created)
 
 
@@ -73,7 +73,7 @@ class RenameSubcategory:
         was = _name(conn, inp.category_id)
         with category_refusals():
             updated = rename_subcategory(conn, inp.category_id, inp.name)
-        change.summary = f"Renamed {was} to {updated['name']}"
+        change.summary = f"Renamed {in_summary(was)} to {in_summary(updated['name'])}"
         return _Category(**updated)
 
 
@@ -93,7 +93,7 @@ class MergeSubcategories:
         source, target = _name(conn, inp.source_id), _name(conn, inp.target_id)
         with category_refusals():
             result = merge_subcategory(conn, inp.source_id, inp.target_id)
-        change.summary = f"Merged {source} into {target}"
+        change.summary = f"Merged {in_summary(source)} into {in_summary(target)}"
         return MergeSubcategories.Output(**result)
 
 
@@ -113,7 +113,7 @@ class DismissLookalike:
         if keep is None or other is None:
             raise ActionError("not_found", "Subcategory not found")
         dismiss_duplicate(conn, inp.keep_id, inp.merge_id)
-        change.summary = f"Kept {keep} and {other} apart"
+        change.summary = f"Kept {in_summary(keep)} and {in_summary(other)} apart"
         return DismissLookalike.Output()
 
 
@@ -133,5 +133,5 @@ class MapOrphan:
         target = _name(conn, inp.target_id)
         with category_refusals():
             moved = map_orphan_subcategory(conn, inp.category_id, inp.name, inp.target_id)
-        change.summary = f"Moved {count(moved, 'transaction')} from {inp.name} to {target}"
+        change.summary = f"Moved {count(moved, 'transaction')} from {in_summary(inp.name)} to {in_summary(target)}"
         return MapOrphan.Output(moved=moved)
