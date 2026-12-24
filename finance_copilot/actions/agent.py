@@ -27,7 +27,7 @@ from pydantic import BaseModel
 from finance_copilot import actions, changes
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.read_app import asking_as
-from finance_copilot.actions.registry import schema_of, validate
+from finance_copilot.actions.registry import readable, schema_of, validate
 from finance_copilot.db.queries.months import MonthConflict
 from finance_copilot.db.queries.statement_bin import BinError
 from finance_copilot.db.restore_points import RestorePointError
@@ -120,7 +120,7 @@ def call(
         if found.effect == "read":
             with asking_as(origin):
                 data = _arguments(found, arguments)
-                return _whole(actions.run(conn, name, data).model_dump(mode="json", by_alias=True))
+                return _for_reading(actions.run(conn, name, data).model_dump(mode="json", by_alias=True))
         return _write(conn, found, arguments, actor, conversation_id)
     except Exception as error:
         if conn.in_transaction:
@@ -178,13 +178,16 @@ def _unpacked(value: Any, schema: dict, defs: dict) -> Any:
     return value
 
 
-def _whole(value: Any) -> Any:
-    """An answer with whole numbers written without decimals: a small model read 3196.0 as
-    31,960."""
+def _for_reading(value: Any) -> Any:
+    """A read answer as an assistant gets it. Names, notes and bank lines hold nothing that
+    cannot be seen, and nothing is cut. Whole numbers are written without decimals: a small
+    model read 3196.0 as 31,960."""
     if isinstance(value, dict):
-        return {k: _whole(v) for k, v in value.items()}
+        return {k: _for_reading(v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_whole(v) for v in value]
+        return [_for_reading(v) for v in value]
+    if isinstance(value, str):
+        return readable(value)
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
