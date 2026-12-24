@@ -8,9 +8,9 @@ import time
 import pytest
 from chat_helpers import TODAY, ScriptedProvider, asks, call, ledger, says, snapshot
 
+from finance_copilot.chat import tools
 from finance_copilot.chat.loop import run_turn
 from finance_copilot.chat.providers import constrained
-from finance_copilot.chat.tools import chat_tools, propose
 from finance_copilot.chat.types import Message, TextDelta, ToolFinished, ToolStarted, TurnDone
 from finance_copilot.pipeline.llm import LLMTimeout, LLMUnavailableError
 
@@ -23,12 +23,13 @@ def conn(monkeypatch):
     return ledger()
 
 
-def no_write(name, arguments):
-    raise AssertionError(f"{name} must not be proposed")
+def through(conn):
+    return lambda name, arguments: tools.run(conn, name, arguments)
 
 
-def play(conn, provider, *, on_write=no_write, **limits) -> list:
-    return list(run_turn(conn, provider, HISTORY, chat_tools(), on_write=on_write, **limits))
+def play(conn, provider, *, run=None, offered=None, **limits) -> list:
+    offered = offered or tools.chat_tools(conn)
+    return list(run_turn(provider, HISTORY, offered, run=run or through(conn), **limits))
 
 
 def done(events) -> TurnDone:
@@ -138,9 +139,8 @@ def test_a_tool_that_was_not_offered(conn, name):
 
 
 def test_a_tool_left_out_of_this_turn_is_unknown(conn):
-    reads = [t for t in chat_tools() if t.name == "list_accounts"]
-    events = list(run_turn(conn, ScriptedProvider(asks(call("list_people")), says("no")), HISTORY, reads,
-                           on_write=no_write))
+    reads = [t for t in tools.chat_tools(conn) if t.name == "list_accounts"]
+    events = play(conn, ScriptedProvider(asks(call("list_people")), says("no")), offered=reads)
     assert results(events)[0].error
 
 
@@ -180,39 +180,40 @@ def test_a_provider_that_is_down_raises(conn):
         play(conn, ScriptedProvider(LLMUnavailableError("down")))
 
 
-def test_a_change_goes_to_on_write_and_the_ledger_is_unchanged(conn):
+def test_every_call_goes_through_the_one_function(conn):
     seen = []
 
-    def on_write(name, arguments):
+    def run(name, arguments):
         seen.append((name, arguments))
-        return {"status": "waiting", "change_id": "x", "message": "Waiting for the person."}
+        return {"ok": name}
 
+    asked = [call("list_accounts", id="a"), call("create_group", {"name": "Trip"}, id="b")]
+    events = play(conn, ScriptedProvider(asks(*asked), says("ok")), run=run)
+    assert seen == [("list_accounts", {}), ("create_group", {"name": "Trip"})]
+    assert [r.result for r in results(events)] == [{"ok": "list_accounts"}, {"ok": "create_group"}]
+
+
+def test_a_change_waits_and_the_ledger_is_unchanged(conn):
+    before = [tuple(r) for r in conn.execute("SELECT * FROM annotations ORDER BY id")]
     arguments = {"filter": {"period": {"month": "2026-10"}, "categories": ["Food & Dining"]}, "category": "Travel"}
-    before = snapshot(conn)
-    events = play(conn, ScriptedProvider(asks(call("set_category", arguments)), says("Waiting.")), on_write=on_write)
-    assert seen == [("set_category", arguments)]
+    events = play(conn, ScriptedProvider(asks(call("set_category", arguments)), says("Waiting.")))
     assert results(events)[0].result["status"] == "waiting"
-    assert snapshot(conn) == before
+    assert [tuple(r) for r in conn.execute("SELECT * FROM annotations ORDER BY id")] == before
 
 
-def test_a_change_with_bad_arguments_never_reaches_on_write(conn):
+def test_a_refusal_goes_back_to_the_model(conn):
     events = play(conn, ScriptedProvider(asks(call("set_category", {"category": "Travel"})), says("no")))
-    assert results(events)[0].error
+    assert results(events)[0].error and "transaction_ids" in results(events)[0].result["error"]
 
 
-def test_a_refusal_from_on_write_goes_back_to_the_model(conn):
-    from finance_copilot.actions import ActionError
-
-    def refuse(name, arguments):
-        raise ActionError("conflict", "That month is closed.")
-
-    events = play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"})), says("no")), on_write=refuse)
-    assert results(events)[0].result == {"error": "That month is closed."}
+def test_a_filter_field_one_level_too_high_is_explained(conn):
+    events = play(conn, ScriptedProvider(asks(call("search_payments", {"payee": "Swiggy"})), says("no")))
+    assert '"payee" belongs inside "filter"' in results(events)[0].result["error"]
 
 
 def test_closing_mid_turn_leaves_nothing_running(conn):
     provider = ScriptedProvider(says("one two three"), says("never"))
-    turn = run_turn(conn, provider, HISTORY, chat_tools(), on_write=no_write)
+    turn = run_turn(provider, HISTORY, tools.chat_tools(conn), run=through(conn))
     assert isinstance(next(turn), TextDelta) and provider.open == 1
     turn.close()
     assert provider.open == 0 and len(provider.seen) == 1 and not conn.in_transaction
@@ -230,8 +231,7 @@ def test_a_change_in_a_closed_month_is_a_failed_call(conn):
     close_month(conn, "2026-09")
     tid = conn.execute("SELECT id FROM transactions WHERE txn_date LIKE '2026-09%' ORDER BY id").fetchone()[0]
     arguments = {"transaction_ids": [tid], "category": "Travel"}
-    events = play(conn, ScriptedProvider(asks(call("set_category", arguments)), says("It is closed.")),
-                  on_write=lambda n, a: propose(conn, n, a))
+    events = play(conn, ScriptedProvider(asks(call("set_category", arguments)), says("It is closed.")))
     finished = results(events)[0]
     assert finished.error and "closed" in finished.result["error"]
     assert done(events).stopped == "answered" and not conn.in_transaction
@@ -242,7 +242,7 @@ def test_any_other_exception_is_a_failed_call_with_a_fixed_text(conn, error, cap
     def broken(name, arguments):
         raise error
 
-    events = play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"})), says("no")), on_write=broken)
+    events = play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"})), says("no")), run=broken)
     assert results(events)[0].result == {"error": "Couldn't run that tool."}
     assert done(events).stopped == "answered"
     assert any(r.exc_info and r.exc_info[1] is error for r in caplog.records)
@@ -253,13 +253,13 @@ def test_an_impossible_month_does_not_end_the_turn(conn):
     assert results(events)[0].error and done(events).stopped == "answered"
 
 
-@pytest.mark.parametrize("error", [KeyboardInterrupt(), LLMUnavailableError("down")])
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), GeneratorExit()])
 def test_what_is_not_the_tools_fault_still_raises(conn, error):
     def broken(name, arguments):
         raise error
 
     with pytest.raises(type(error)):
-        play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"}))), on_write=broken)
+        play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"}))), run=broken)
 
 
 def test_a_provider_that_ends_without_a_reply(conn):
