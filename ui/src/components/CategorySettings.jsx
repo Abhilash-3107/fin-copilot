@@ -71,11 +71,12 @@ export default function CategorySettings() {
   }
 
   async function mergeSub(sourceId, targetId) {
+    const named = id => shortName(cats.find(c => c.id === id)?.name)
     try {
       const { moved, change_id: change } = await api.post(`/categories/subcategories/${sourceId}/merge`, { target_id: targetId })
       setMerging(null)
       await load()
-      say(`Merged - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
+      say(`Merged "${named(sourceId)}" into "${named(targetId)}" - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
     } catch (e) {
       toast(couldnt('merge', e), 'error')
     }

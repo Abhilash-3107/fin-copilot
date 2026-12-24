@@ -82,4 +82,13 @@ describe('CategorySettings controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
     await waitFor(() => expect(noopToast.mock.calls.at(-1)?.[0]).toBe('Renamed Cafes to R1'))
   })
+
+  it('says which subcategory was merged into which', async () => {
+    mockApi.post.mockResolvedValue({ moved: 2, change_id: 'c1' })
+    render(<CategorySettings />)
+    await screen.findByText('Cafes')
+    fireEvent.click(screen.getByRole('button', { name: 'Merge Cafes into another subcategory' }))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'rest' } })
+    await waitFor(() => expect(noopToast.mock.calls.at(-1)?.[0]).toBe('Merged "Cafes" into "Restaurants" - 2 transactions moved'))
+  })
 })
