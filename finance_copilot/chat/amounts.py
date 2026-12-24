@@ -18,7 +18,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 
-from finance_copilot.chat.figures import _COUNTED, _MONTH, NOT_MONEY
+from finance_copilot.chat.figures import _COUNTED, _DATES, NOT_MONEY
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.types import ChatProvider, Message, Reply, TextDelta, Tool, ToolCall
 
@@ -52,27 +52,14 @@ _NUMBER = re.compile(
     rf"(?P<n>(?<!\d)\d{{1,3}}(?:{_SPACE}\d{{2,3}})*{_SPACE}\d{{3}}(?!\d)|\d+(?:[.,'\u2019\u066b\u066c]\d+)*)"
     rf"(?P<scale>{_SPACE}?{_SCALE})?(?P<word>{_SPACE}?{_WORD})?", re.IGNORECASE)
 
-# What is no amount: full dates, a month with its year, times and ids.
-_Y, _M, _D = r"(?:19|20)\d\d", r"(?:0?[1-9]|1[0-2])", r"(?:0?[1-9]|[12]\d|3[01])"
-_DTH = rf"{_D}(?:st|nd|rd|th)?"
-_KEPT = re.compile("|".join((
-    rf"(?<![\d.,]){_Y}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01])"
-    r"(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?)?(?![\d]|[.,]\d)",
-    rf"(?<![\d.,]){_D}([./-]){_M}\1(?:19|20)?\d\d(?![\d]|[.,]\d)",
-    rf"(?<![\d.,]){_DTH}[ -]{_MONTH},?[ -]?{_Y}(?!\d)",
-    rf"(?<![A-Za-z]){_MONTH} {_DTH},? {_Y}(?!\d)",
-    rf"(?<![A-Za-z]){_MONTH}[ -]?{_Y}(?!\d|[.,]\d)",
-    rf"(?<![\d.,]){_Y}[ -]{_MONTH}(?![A-Za-z])",
-    r"(?<![\d.,:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?!\d)",
-    # A ULID, a UUID or a 32 digit hex id, whose digits are no amount.
+# What is no amount: dates and times as figures.py knows them, and ids.
+_KEPT = (*_DATES, re.compile(
+    # A ULID, a UUID or a 32 digit hex id.
     r"(?<![0-9A-Za-z])(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})"
-    r"(?![0-9A-Za-z])",
-)), re.IGNORECASE)
-# Kept too in the app's and the model's own words: a day of a month, a financial year, a
-# share, and (below) a number followed by what it counts.
-_OWN_KEPT = re.compile(
-    rf"(?<![\d.,\u20b9]){_DTH}(?: to {_DTH})?[ -]{_MONTH}(?![A-Za-z])|\bFY ?{_Y}(?:[-\u2013]\d\d)?(?!\d)"
-    rf"|(?<![\d.,\u20b9])\d+(?:\.\d+)?(?= ?(?:%|percent\b|per cent\b))", re.IGNORECASE)
+    r"(?![0-9A-Za-z])"))
+# Kept too in the app's and the model's own words: a share, and (below) a number followed by
+# what it counts.
+_SHARE = re.compile(r"(?<![\d.,\u20b9])\d+(?:\.\d+)?(?= ?(?:%|percent\b|per cent\b))", re.IGNORECASE)
 
 # A name as it was written somewhere: what numbering has to start after.
 _WRITTEN = re.compile(r"(?<![A-Za-z])AMOUNT[_-](\d{1,6})", re.IGNORECASE)
@@ -131,9 +118,7 @@ class Names:
         """`text` with each number in it written as a name. `own` is for words the app or
         the model wrote, where counts and shares stay."""
         self.reserve(text)
-        kept = [m.span() for m in _KEPT.finditer(text)]
-        if own:
-            kept += [m.span() for m in _OWN_KEPT.finditer(text)]
+        kept = [m.span() for pattern in (*_KEPT, *((_SHARE,) if own else ())) for m in pattern.finditer(text)]
         # A name the person or a bank wrote is text like any other: it must come back as
         # written, not as what that name stands for here.
         found = [] if own else [(m.start(), m.end()) for m in _WRITTEN.finditer(text)]
