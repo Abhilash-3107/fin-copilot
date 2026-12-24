@@ -18,6 +18,7 @@ export function chatServer({ status = READY, conversations = [], stored = {} } =
     stored,
     calls: [],
     turns: [],
+    found: {}, // what a search outside chat finds, by path
     refuse: null, // { status, detail } for the next message
     sent: path => server.calls.filter(c => `${c.method} ${c.path}` === path),
   }
@@ -77,7 +78,7 @@ export function chatServer({ status = READY, conversations = [], stored = {} } =
       return new Response(null, { status: 204 })
     }
     if (one) return Object.hasOwn(server.stored, one[1]) ? json(server.stored[one[1]]) : json({ detail: 'Not found' }, 404)
-    return json([])
+    return json(server.found[path.split('?')[0]] ?? [])
   }))
   return server
 }

@@ -72,13 +72,14 @@ describe('the menu', () => {
 })
 
 describe('Cmd K', () => {
-  it('has Ask AI first, and sends what was typed to the panel', async () => {
+  it('lists Ask AI last, and first when nothing else matches, sending what was typed to the panel', async () => {
     const server = chatServer()
     await app(<CommandPalette />)
     palette()
-    expect(options()[0]).toBe('Ask AI')
+    expect(options()[0]).toBe('This month')
+    expect(options().at(-1)).toBe('Ask AI')
     await userEvent.keyboard('how much on food')
-    expect(options()[0]).toBe('Ask AI: "how much on food"')
+    expect(options()).toEqual(['Ask AI: "how much on food"'])
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(server.turns).toHaveLength(1))
     expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food' })
@@ -92,9 +93,21 @@ describe('Cmd K', () => {
     await app(<CommandPalette />)
     palette()
     await userEvent.keyboard('money')
-    expect(options()[0]).toBe('Ask AI: "money"')
+    expect(options()).toEqual(['Money Map', 'Ask AI: "money"'])
     await userEvent.keyboard('{Enter}')
     expect(screen.getByTestId('where')).toHaveTextContent('/money-map')
+    expect(server.turns).toHaveLength(0)
+  })
+
+  it('asks nothing when Enter is pressed before the search finds someone', async () => {
+    const server = chatServer()
+    server.found['/people'] = [{ id: 'p', name: 'Quentin', upi: 'q@x' }]
+    await app(<CommandPalette />)
+    palette()
+    await userEvent.keyboard('quen{Enter}')
+    await waitFor(() => expect(options()).toHaveLength(2))
+    expect(options()[0]).toContain('Quentin')
+    expect(options()[1]).toBe('Ask AI: "quen"')
     expect(server.turns).toHaveLength(0)
   })
 
@@ -102,7 +115,7 @@ describe('Cmd K', () => {
     const server = chatServer()
     await app(<CommandPalette />)
     palette()
-    await userEvent.keyboard('{Enter}')
+    await userEvent.click(screen.getByRole('option', { name: 'Ask AI' }))
     expect(screen.getByRole('complementary', { name: 'Ask AI' })).toBeInTheDocument()
     expect(server.turns).toHaveLength(0)
   })
@@ -113,7 +126,8 @@ describe('Cmd K', () => {
     palette()
     await userEvent.keyboard('how much on food{Enter}')
     expect(server.turns).toHaveLength(0)
-    await userEvent.click(await screen.findByRole('button', { name: 'Agree and continue' }))
+    expect(await screen.findByRole('textbox', { name: 'Your question' })).toHaveValue('how much on food')
+    await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
     await waitFor(() => expect(server.turns).toHaveLength(1))
     expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food' })
   })
