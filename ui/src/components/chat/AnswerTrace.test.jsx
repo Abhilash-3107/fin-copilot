@@ -24,7 +24,7 @@ const call = more => ({
   parts: { instructions: 1000, tools: 2500, earlier: 0, question: 500, results: 0 }, ...more,
 })
 const tool = more => ({
-  kind: 'tool', name: 'search_payments', arguments: { filter: { text: '<img src=x> 4500' } }, seconds: 0.02, tokens: 310,
+  kind: 'tool', ran: true, name: 'search_payments', arguments: { filter: { text: '<img src=x> 4500' } }, seconds: 0.02, tokens: 310,
   rows: 14, error: null, ...more,
 })
 const trace = (more = {}) => ({
@@ -61,6 +61,16 @@ function draw(node, { devMode = true, hidden = false } = {}) {
 
 const line = () => screen.getByText('What this answer used:', { exact: false }).closest('summary')
 
+// A folded part is drawn once it has been opened.
+async function open(summary = line(), shows = 'Context') {
+  await userEvent.click(summary)
+  await screen.findByRole('heading', { name: shows }).catch(() => {})
+}
+const openSent = async () => {
+  await userEvent.click(screen.getByText('What was sent'))
+  await screen.findByText(/as they were sent/)
+}
+
 describe('what an answer used', () => {
   it('is one folded line of totals', () => {
     draw(<Message message={answer({ trace: trace() })} />)
@@ -82,10 +92,11 @@ describe('what an answer used', () => {
     expect(line()).not.toHaveTextContent('%')
   })
 
-  it('says so when a call reported no tokens', () => {
+  it('says so when a call reported no tokens', async () => {
     const silent = call({ input: null, cached: null, output: null, ended: 'failed' })
     const { unmount } = draw(<Message message={answer({ trace: trace({ steps: [silent] }) })} />)
     expect(line()).toHaveTextContent('Input tokens not reported. Output not reported. 1 model call, 1.2 s.')
+    await open()
     expect(screen.getByText(/about 4,000 tokens, as estimated/i)).toBeInTheDocument()
     unmount()
     draw(<Message message={answer({ trace: trace({ steps: [call(), silent] }) })} />)
@@ -94,7 +105,7 @@ describe('what an answer used', () => {
 
   it('unfolds into the context, the steps and what was sent, in that order', async () => {
     draw(<Message message={answer({ trace: trace() })} />)
-    await userEvent.click(line())
+    await open()
     const headings = screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent)
     expect(headings).toEqual(['Context', 'Steps'])
     expect(screen.getByText('5,412 of 128,000 tokens (4%) in the last call.')).toBeInTheDocument()
@@ -104,9 +115,10 @@ describe('what an answer used', () => {
     const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
     expect(steps).toHaveLength(3)
     expect(steps[0]).toHaveTextContent('Model call 1: input 4,000, cached 3,000, output 30. 1.2 s, first piece after 0.4 s. Asked for tools.')
-    expect(steps[1]).toHaveTextContent('search_payments: 0.02 s, 14 rows, about 310 tokens of result.')
+    expect(steps[1]).toHaveTextContent('search_payments: 0.02 s, 14 rows.')
+    expect(steps[1]).not.toHaveTextContent('310')
     expect(steps[2]).toHaveTextContent('Model call 2')
-    await userEvent.click(screen.getByText('What was sent'))
+    await openSent()
     expect(screen.getByText('2 tools described: get_overview, search_payments.')).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Message 4, tool result, search_payments' })).toHaveTextContent('{"total":8404}')
     expect(screen.queryByText(/hidden from this model/)).toBeNull()
@@ -115,21 +127,21 @@ describe('what an answer used', () => {
   it('shows a failed tool, the reasoning when given, and ledger text as text', async () => {
     const steps = [call({ reasoning: 12 }), tool({ error: 'No such category.', rows: null })]
     const { container } = draw(<Message message={answer({ trace: trace({ steps, hidden: true, window: null }) })} />)
-    await userEvent.click(line())
+    await open()
     expect(screen.getByText(/reasoning 12/)).toBeInTheDocument()
     expect(screen.getByText('Did not work: No such category.')).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Arguments of search_payments' })).toHaveTextContent('<img src=x> 4500')
     expect(container.querySelector('img')).toBeNull()
     expect(screen.getByText('4,000 tokens in the last call.')).toBeInTheDocument()
-    await userEvent.click(screen.getByText('What was sent'))
+    await openSent()
     expect(screen.getByText(/Amounts were hidden from this model/)).toBeInTheDocument()
   })
 
   it('dots every digit of arguments and messages with amounts hidden, and keeps the counts', async () => {
     draw(<Message message={answer({ trace: trace() })} />, { hidden: true })
     expect(line()).toHaveTextContent('Input 9,412 tokens')
-    await userEvent.click(line())
-    await userEvent.click(screen.getByText('What was sent'))
+    await open()
+    await openSent()
     for (const box of document.querySelectorAll('pre')) expect(box.textContent).not.toMatch(/\d/)
     expect(screen.getByRole('group', { name: 'Arguments of search_payments' })).toHaveTextContent('••••')
   })
@@ -167,5 +179,78 @@ describe('what an answer used', () => {
     await act(async () => { rerender(app(true)) })
     expect(await screen.findByText(/This conversation:/)).toBeInTheDocument()
     expect(line()).toHaveTextContent('Input 9,412 tokens')
+  })
+
+  it('draws the body of a folded part only once it is opened', async () => {
+    const { container } = draw(<Message message={answer({ trace: trace() })} />)
+    expect(container.querySelector('pre')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Context' })).toBeNull()
+    await open()
+    expect(container.querySelectorAll('pre')).toHaveLength(1)
+    await openSent()
+    expect(container.querySelectorAll('pre')).toHaveLength(5)
+    await userEvent.click(line())
+    expect(container.querySelectorAll('pre')).toHaveLength(5)
+  })
+
+  it('says a share under one percent as that', async () => {
+    const last = call({ input: 500, cached: 0, ended: 'answered' })
+    draw(<Message message={answer({ trace: trace({ steps: [last] }) })} />)
+    await open()
+    expect(screen.getByText('500 of 128,000 tokens (under 1%) in the last call.')).toBeInTheDocument()
+  })
+
+  it('takes out marks that turn text round, hides digits of an error, and can be scrolled by keyboard', async () => {
+    const steps = [call(), tool({ arguments: 'a\u202Eb', error: 'No category called 4500.' })]
+    const { unmount } = draw(<Message message={answer({ trace: trace({ steps }) })} />)
+    await open()
+    const box = screen.getByRole('group', { name: 'Arguments of search_payments' })
+    expect(box.textContent).toBe('ab')
+    expect(box).toHaveAttribute('tabindex', '0')
+    unmount()
+    draw(<Message message={answer({ trace: trace({ steps }) })} />, { hidden: true })
+    await open()
+    expect(screen.getByText('Did not work: No category called ••••.')).toBeInTheDocument()
+  })
+
+  it('lists a call that was not run, with why, and a reply with nothing', async () => {
+    const steps = [call({ ended: 'empty' }), tool({ ran: false, seconds: null, tokens: null, rows: null, error: 'Not run: one change at a time.' })]
+    draw(<Message message={answer({ trace: trace({ steps }) })} />)
+    await open()
+    const [first, second] = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(first).toHaveTextContent('Replied with nothing.')
+    expect(second).toHaveTextContent('search_payments: not run.')
+    expect(second).toHaveTextContent('Not run: one change at a time.')
+    expect(second).not.toHaveTextContent('Did not work')
+  })
+
+  it('says what a model was hidden from, and what was not', async () => {
+    draw(<Message message={answer({ trace: trace({ hidden: true }) })} />)
+    await open()
+    expect(screen.getByText('Arguments are shown with your real amounts. The model wrote names such as AMOUNT_1.')).toBeInTheDocument()
+    await openSent()
+    expect(screen.getByText(/What you typed was sent as you typed it\./)).toBeInTheDocument()
+  })
+
+  it('says how a model without tool calls was asked', async () => {
+    draw(<Message message={answer({ trace: trace({ grammar: true }) })} />)
+    await open()
+    await openSent()
+    expect(screen.getByText('This model has no tool calls of its own. The tools are described in the system message, and its replies are held to a format that lists your category names.')).toBeInTheDocument()
+    expect(screen.queryByText(/Arguments are shown with your real amounts/)).toBeNull()
+  })
+
+  it('gives the share of the calls that reported one, in the conversation total', () => {
+    draw(<ConversationTrace messages={[
+      answer({ trace: trace() }), answer({ trace: trace({ steps: [call({ cached: null })] }) }, 'a2'),
+    ]} />)
+    const total = screen.getByText(/This conversation:/)
+    expect(total).toHaveTextContent('input 13,412 tokens, 78% cached, not reported for every call.')
+    expect(total.closest('[data-print-hide]')).not.toBeNull()
+  })
+
+  it('says cached is not reported in the total only when no call did', () => {
+    draw(<ConversationTrace messages={[answer({ trace: trace({ steps: [call({ cached: null })] }) })]} />)
+    expect(screen.getByText(/This conversation:/)).toHaveTextContent('input 4,000 tokens, cached not reported.')
   })
 })
