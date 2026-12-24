@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
-from finance_copilot.api.replacing import one_replacement_at_a_time
+from finance_copilot.changes.replacing import one_replacement_at_a_time
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
@@ -156,7 +156,8 @@ def _validate_backup(path: str) -> None:
 
 
 def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str] = ()) -> dict:
-    """Make the ledger file at `source_path` the live ledger, after a restore point of
+    """Make the ledger file at `source_path` the live ledger (the caller holds
+    one_replacement_at_a_time), after a restore point of
     the current one (`keep` names points that must outlive it).
 
     The swap uses SQLite's backup API into the live file rather than a file rename,
@@ -188,13 +189,11 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         with closing(sqlite3.connect(stripped)) as source:
             source.backup(live)
         forget_marker(live)
-        live.executemany(
-            "INSERT INTO app_settings (key, value) VALUES (?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [tuple(row) for row in kept],
-        )
+        _keep_settings(live, [row for row in kept if row["key"] not in ACCESS_KEYS])
         live.commit()
         reconcile_database(live, after_restore=True)
+        # Access and permissions last and together: cut off before this, both stay off.
+        _keep_settings(live, [row for row in kept if row["key"] in ACCESS_KEYS])
         for row in granted:  # after the migrations: an older copy has no such table before
             live.execute(
                 f"INSERT INTO assistant_permissions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
@@ -207,6 +206,14 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         }
     # safety_copy: where the replaced ledger went, for the message the page shows.
     return {**counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point}
+
+
+def _keep_settings(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> None:
+    conn.executemany(
+        "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [tuple(row) for row in rows],
+    )
 
 
 @contextmanager

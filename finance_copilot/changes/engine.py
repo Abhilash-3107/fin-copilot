@@ -32,6 +32,7 @@ from finance_copilot.actions.registry import SUMMARY_LENGTH, Action, clean_text,
 from finance_copilot.actions.write_common import payee_of
 from finance_copilot.changes import permissions, store
 from finance_copilot.changes.recorder import Row, held, key_json, read_row, recording
+from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.months import MonthConflict
@@ -301,7 +302,7 @@ def _propose(conn, found: Action, data, actor: str, conversation_id: str | None,
     inp = parse_input(found, data)
     change = Change(actor, proposing=True)
     origin = permissions.origin_of(actor)
-    with write_transaction(conn):
+    with ledger_write(), write_transaction(conn):
         store.prune(conn)
         conn.execute("SAVEPOINT fc_propose")
         out = rows = None
@@ -412,7 +413,8 @@ def _decide_and_run(
 ) -> Decided:
     out = found = inp = change = None
     conflict = None
-    with write_transaction(conn):
+    # Not held over `perform`, which may take the whole turn, nor over the follow-up.
+    with ledger_write(), write_transaction(conn):
         store.prune(conn)
         row = conn.execute("SELECT * FROM change_sets WHERE id = ?", (change_id,)).fetchone()
         if row is None:
