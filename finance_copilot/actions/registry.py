@@ -127,10 +127,15 @@ _registry: dict[str, Action] = {}
 _LONG_NUMBER = re.compile(r"\d{5,}(\d{4})")
 
 
+def mask_numbers(text: str) -> str:
+    """`text` with any run that can be an account number cut to its last four."""
+    return _LONG_NUMBER.sub(f"{MASK}\\1", text)
+
+
 def _with_masked_summary(apply: Callable) -> Callable:
     def masked(conn, inp, change):
         out = apply(conn, inp, change)
-        change.summary = _LONG_NUMBER.sub(f"{MASK}\\1", change.summary)
+        change.summary = mask_numbers(change.summary)
         return out
 
     return masked

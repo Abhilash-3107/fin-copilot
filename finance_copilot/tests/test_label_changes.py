@@ -119,8 +119,8 @@ def test_every_label_edit_names_its_change(client, conn):
     back = client.post("/api/annotations/review-queue/unsnooze").json()
     summaries = [_detail(client, b["change_id"])["summary"] for b in (created, patched, tagged, named, skipped, back)]
     assert summaries == [
-        "Put 1 transaction to CORNER SHOP in Health",
-        "Put 1 transaction to CHAI WALA in Travel",
+        "Put a transaction to CORNER SHOP in Health",
+        "Put a transaction to CHAI WALA in Travel",
         "Tagged CHAI WALA: trip",
         "Edited Chai",
         "Set aside METRO CARD",
@@ -445,7 +445,7 @@ def test_money_in_is_from_money_out_is_to_and_a_mix_is_neither(client, conn):
     conn.execute("UPDATE transactions SET debit_credit = 'credit' WHERE id LIKE 'in%' OR id = 'back'")
     conn.commit()
     assert _summary(client, _label(client, ["in1", "in2"], "Health")) == "Put 2 transactions from ACME in Health"
-    assert _summary(client, _label(client, ["out"], "Health")) == "Put 1 transaction to ACME in Health"
+    assert _summary(client, _label(client, ["out"], "Health")) == "Put a transaction to ACME in Health"
     assert _summary(client, _label(client, ["out", "back"], "Travel")) == "Put 2 transactions in Travel"
 
 
@@ -453,24 +453,24 @@ def test_a_transaction_with_nothing_to_call_it_is_one_transaction(client, conn):
     _named(conn, "t", "X", label="Shopping")
     conn.execute("UPDATE transactions SET raw_description = '', counterparty_key = NULL")
     conn.commit()
-    assert _summary(client, _label(client, ["t"], "Health")) == "Put 1 transaction in Health"
+    assert _summary(client, _label(client, ["t"], "Health")) == "Put a transaction in Health"
     skipped = client.post("/api/annotations/review-queue/skip", json={"transaction_id": "t"})
-    assert _summary(client, skipped) == "Set aside 1 transaction"
+    assert _summary(client, skipped) == "Set aside a transaction"
 
 
 def test_a_changed_subcategory_is_named(client, conn):
     _named(conn, "t", "CHAI", label="Health", source="manual", confidence=1.0)
     _named(conn, "u", "CHAI", label="Shopping", day=2)
     assert _summary(client, client.patch("/api/annotations/a_t", json={"subcategory": "Pharmacy"})) == \
-        "Put 1 transaction to CHAI in Health › Pharmacy"
+        "Put a transaction to CHAI in Health › Pharmacy"
     assert _summary(client, _label(client, ["u"], "Health", subcategory="Pharmacy")) == \
-        "Put 1 transaction to CHAI in Health › Pharmacy"
+        "Put a transaction to CHAI in Health › Pharmacy"
 
 
 def test_an_edit_that_only_changes_tags_says_it_tagged(client, conn):
     _named(conn, "t", "CHAI", label="Health", source="manual", confidence=1.0)
-    assert _summary(client, _label(client, ["t"], "Health", tags=["a", "b"])) == "Tagged 1 transaction to CHAI: a, b"
-    assert _summary(client, _label(client, ["t"], "Health", tags=[])) == "Removed the tags on 1 transaction to CHAI"
+    assert _summary(client, _label(client, ["t"], "Health", tags=["a", "b"])) == "Tagged a transaction to CHAI: a, b"
+    assert _summary(client, _label(client, ["t"], "Health", tags=[])) == "Removed the tags on a transaction to CHAI"
     both = client.patch("/api/annotations/a_t", json={"category": "Health", "tags": ["c"]})
     assert _summary(client, both) == "Tagged CHAI: c"
 
@@ -480,4 +480,4 @@ def test_a_long_number_in_a_summary_keeps_its_last_four(client, conn):
     conn.execute("UPDATE transactions SET display_name = 'Rent to 000123456789 ref 12345678'")
     conn.commit()
     assert _summary(client, _label(client, ["t"], "Health")) == \
-        "Put 1 transaction to Rent to ··6789 ref 12345678 in Health"
+        "Put a transaction to Rent to ··6789 ref 12345678 in Health"
