@@ -11,8 +11,8 @@ from pydantic import BaseModel
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.api.deps import get_db
 from finance_copilot.api.own_page import require_own_page
-from finance_copilot.api.replacing import one_replacement_at_a_time
 from finance_copilot.assistant import access, server
+from finance_copilot.changes.replacing import one_replacement_at_a_time
 from finance_copilot.config import settings
 
 router = APIRouter()

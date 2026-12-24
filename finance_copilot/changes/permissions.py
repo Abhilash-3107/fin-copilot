@@ -15,6 +15,7 @@ import ulid
 from finance_copilot.actions import ActionError, get_action
 from finance_copilot.actions.registry import Action
 from finance_copilot.changes.recorder import read_row
+from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.changes.rules import CLOCK_COLUMNS
 from finance_copilot.changes.store import PAIRED, Entry
 from finance_copilot.db.queries.common import parse_string_list
@@ -154,13 +155,15 @@ def listed(conn: sqlite3.Connection) -> list[dict]:
 
 def revoke(conn: sqlite3.Connection, permission_id: str) -> bool:
     """Commits. False when there is no such permission."""
-    found = conn.execute("DELETE FROM assistant_permissions WHERE id = ?", (permission_id,)).rowcount
-    conn.commit()
+    with ledger_write():
+        found = conn.execute("DELETE FROM assistant_permissions WHERE id = ?", (permission_id,)).rowcount
+        conn.commit()
     return found > 0
 
 
 def revoke_all(conn: sqlite3.Connection) -> int:
     """Commits. How many were taken away."""
-    found = conn.execute("DELETE FROM assistant_permissions").rowcount
-    conn.commit()
+    with ledger_write():
+        found = conn.execute("DELETE FROM assistant_permissions").rowcount
+        conn.commit()
     return found
