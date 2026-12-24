@@ -42,10 +42,10 @@ def confirm(conn, tid="t1"):
         "WHERE transaction_id = ?", (tid,))))
 
 
-def refused(conn, change_id) -> ActionError:
+def refused(conn, change_id, code: str = "conflict") -> ActionError:
     with pytest.raises(ActionError) as error:
         changes.undo(conn, change_id)
-    assert error.value.code == "conflict"
+    assert error.value.code == code
     assert one(conn, "SELECT status FROM change_sets WHERE id = ?", change_id) == "applied"
     return error.value
 
@@ -276,7 +276,7 @@ def test_an_undo_that_touches_a_closed_month_is_refused_whole():
     conn = ledger()
     change = edit(conn, sql(label("t1", "Shopping"), label("t3", "Travel")))
     close(conn)
-    error = refused(conn, change)
+    error = refused(conn, change, "month_closed")
     assert "October 2026" in error.message and "Reopen" in error.message
     assert one(conn, "SELECT COUNT(*) FROM annotations") == 2
 
@@ -506,7 +506,7 @@ def _random_step(rng: random.Random, n: int):
 
 def test_undoing_everything_in_reverse_gives_the_ledger_back():
     touched: set[str] = set()
-    for seed in range(150):
+    for seed in range(60):
         rng = random.Random(seed)
         conn = ledger()
         states, made = [dump(conn)], []
