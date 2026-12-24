@@ -24,6 +24,9 @@ _llama = None
 _key: tuple | None = None  # the file and window the instance was loaded with
 _lock = threading.Lock()  # one context, one generation at a time
 _registered = False
+_stop = threading.Event()  # set while the model is wanted gone
+_UNLOAD_WAIT_S = 30.0
+_STOPPED = "local model unavailable: it was unloaded"
 
 
 def _close() -> None:
@@ -35,13 +38,31 @@ def _close() -> None:
 
 
 def unload() -> None:
-    """Free the model now. Also run before exit: ggml's Metal backend asserts if a model
-    is still resident when it tears down."""
-    if not _lock.acquire(timeout=30):
-        logger.warning("local chat model is still generating; left loaded")
+    """Stop any reply and free the model. Also run before exit: ggml's Metal backend
+    asserts if a model is still resident when it tears down."""
+    _stop.set()
+    if not _lock.acquire(timeout=_UNLOAD_WAIT_S):
+        # Nobody is reading the reply. It frees the model when it is next read or closed.
+        logger.warning("local chat model is still in use; left loaded for now")
         return
     try:
         _close()
+        _stop.clear()
+    finally:
+        _lock.release()
+
+
+def free_if_stale() -> None:
+    """Free an instance the settings no longer name. One in use is left for next time."""
+    if _llama is None or not _lock.acquire(blocking=False):
+        return
+    try:
+        try:
+            wanted = (str(local_llm.model_path()), settings.chat_num_ctx)
+        except local_llm.LocalLLMError:
+            wanted = None
+        if _key is not None and (settings.llm_provider != "local" or (_key[0], _key[3]) != wanted):
+            _close()
     finally:
         _lock.release()
 
@@ -101,12 +122,16 @@ def _checked_grammar(llama, schema: dict):
 def stream(
     messages: list[dict], schema: dict, *, max_tokens: int, deadline: float, usage: dict
 ) -> Iterator[str]:
-    """The model's output, held to `schema`, piece by piece. `usage` is filled at the end.
+    """The model's output, held to `schema`, piece by piece. `usage` is filled at the end,
+    with "cut" set when `max_tokens` stopped it.
 
     The deadline is checked between tokens: reading the prompt cannot be interrupted."""
     if not _lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
         raise LLMTimeout("the local model is busy")
+    chunks = None
     try:
+        if _stop.is_set():
+            raise LLMUnavailableError(_STOPPED)
         llama = _model()
         written = 0
         try:
@@ -116,10 +141,15 @@ def stream(
             for chunk in chunks:
                 if time.monotonic() >= deadline:
                     raise LLMTimeout("the local model did not finish in time")
-                if content := chunk["choices"][0]["delta"].get("content"):
+                if _stop.is_set():
+                    raise LLMUnavailableError(_STOPPED)
+                choice = chunk["choices"][0]
+                if choice.get("finish_reason") == "length":
+                    usage["cut"] = True
+                if content := choice["delta"].get("content"):
                     written += 1
                     yield content
-        except LLMRequestRejected:  # LLMTimeout is one too
+        except (LLMRequestRejected, LLMUnavailableError):  # LLMTimeout is a rejection too
             raise
         except Exception as e:
             # llama-cpp raises plain errors, e.g. for a prompt over the context window.
@@ -127,4 +157,10 @@ def stream(
         # One token to a piece; the context holds the prompt and what was written.
         usage.update(prompt_tokens=max(0, llama.n_tokens - written), completion_tokens=written)
     finally:
+        # llama-cpp's own generator first: it must not be open when the model is freed.
+        if close := getattr(chunks, "close", None):
+            close()
+        if _stop.is_set():
+            _close()
+            _stop.clear()
         _lock.release()

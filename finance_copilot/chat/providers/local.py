@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from finance_copilot.chat import local_chat
-from finance_copilot.chat.providers import constrained
+from finance_copilot.chat.providers import common, constrained
 from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, Usage
 from finance_copilot.config import settings
 
@@ -38,4 +38,7 @@ class LocalProvider:
         answer, calls = decoder.finish()
         if answer and not streamed:
             yield TextDelta(answer)
+        if usage.get("cut") and answer and not calls:
+            answer += common.CUT_OFF
+            yield TextDelta(common.CUT_OFF)
         yield Reply(answer, calls, Usage(usage.get("prompt_tokens"), usage.get("completion_tokens")))

@@ -6,8 +6,6 @@ import logging
 import time
 from collections.abc import Iterator
 
-import httpx
-
 from finance_copilot.chat.providers import common, constrained
 from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, Usage
 from finance_copilot.config import settings
@@ -16,6 +14,7 @@ from finance_copilot.pipeline import llm
 logger = logging.getLogger(__name__)
 
 _MAX_ANSWER_TOKENS = 1024
+_ABOUT_TIMEOUT_S = 5.0
 
 
 def _wire(message: Message) -> dict:
@@ -42,24 +41,34 @@ class OllamaProvider:
 
     def __init__(self, model: str | None = None, *, constrained: bool | None = None):
         self.model = model or settings.ollama_model
-        # A "cloud" model is run on Ollama's servers, through the local one.
-        cloud = self.model.endswith("-cloud") or self.model.endswith(":cloud")
-        self.hosted = cloud or not common.is_loopback(settings.ollama_url)
+        # Read once: `hosted` must stay true of where this instance sends.
+        self._url = settings.ollama_url.rstrip("/")
+        self._away = common.is_cloud(self.model) or not common.is_loopback(self._url)
+        self._about: dict | None = None
         self.context_tokens = settings.chat_num_ctx
         self.constrained = constrained
 
+    def _show(self, deadline: float) -> dict:
+        """What Ollama says about the model, asked once."""
+        if self._about is None:
+            self._about = common.post_json(f"{self._url}/api/show", {"model": self.model}, deadline=deadline)
+        return self._about
+
+    @property
+    def hosted(self) -> bool:
+        """A local Ollama can run a model elsewhere under any name, so it is asked. When
+        it cannot be told, the model counts as hosted."""
+        if self._away:
+            return True
+        try:
+            about = self._show(time.monotonic() + _ABOUT_TIMEOUT_S)
+        except (llm.LLMUnavailableError, llm.LLMTimeout):
+            return True
+        return bool(about.get("remote_host") or about.get("remote_model"))
+
     def _uses_grammar(self, deadline: float) -> bool:
         if self.constrained is None:
-            try:
-                left = max(0.1, deadline - time.monotonic())
-                response = httpx.post(f"{settings.ollama_url}/api/show", json={"model": self.model}, timeout=left)
-                response.raise_for_status()
-                capabilities = response.json().get("capabilities") or []
-            except httpx.ReadTimeout as e:
-                raise llm.LLMTimeout("Ollama did not answer in time") from e
-            except (httpx.HTTPError, httpx.InvalidURL, ValueError, AttributeError) as e:
-                raise llm.LLMUnavailableError(f"can't ask Ollama about {self.model}: {e}") from e
-            self.constrained = "tools" not in capabilities
+            self.constrained = "tools" not in (self._show(deadline).get("capabilities") or [])
         return self.constrained
 
     def complete(
@@ -90,7 +99,7 @@ class OllamaProvider:
         calls: list = []
         last: dict = {}
         lines = common.stream_lines(
-            f"{settings.ollama_url}/api/chat", payload, {}, deadline=deadline, log_prefix="chat")
+            f"{self._url}/api/chat", payload, {}, deadline=deadline, log_prefix="chat")
         try:
             for line in lines:
                 if not line.strip():
@@ -127,5 +136,8 @@ class OllamaProvider:
             answer, calls = decoder.finish()
             if answer and not text:
                 yield TextDelta(answer)
+        if last.get("done_reason") == "length" and answer and not calls:
+            answer += common.CUT_OFF
+            yield TextDelta(common.CUT_OFF)
         yield Reply(answer, tuple(calls), Usage(prompt_tokens, last.get("eval_count")))
 
