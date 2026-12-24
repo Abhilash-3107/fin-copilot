@@ -30,10 +30,8 @@ def schema_for(tools: list[Tool]) -> dict:
     return {"anyOf": steps}
 
 
-def _signature(schema: dict, named: dict[str, str], say: bool = True) -> str:
+def _signature(schema: dict, named: dict[str, str]) -> str:
     """A schema in a few characters: {month?: string, direction?: "in"|"out"}."""
-    if not say:
-        return ""
     key = json.dumps({k: v for k, v in schema.items() if k not in ("description", "default")}, sort_keys=True)
     if key in named:
         return named[key]
@@ -100,6 +98,12 @@ def describe(tools: list[Tool]) -> str:
     return "\n".join(lines)
 
 
+def _written(value: object) -> str:
+    """JSON with "<" escaped, as a tool result is, so that nothing said before can write
+    the markers a chat template frames a message with."""
+    return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
+
+
 def messages_for(messages: list[Message], tools: list[Tool]) -> list[dict]:
     """The conversation as a model without tool support reads it.
 
@@ -112,18 +116,36 @@ def messages_for(messages: list[Message], tools: list[Tool]) -> list[dict]:
         elif m.role == "tool":
             out.append({"role": "user", "content": f"<tool_response>\n{m.content}\n</tool_response>"})
         elif m.tool_calls:
-            steps = "\n".join(
-                json.dumps({"tool": c.name, "arguments": c.arguments}, ensure_ascii=False) for c in m.tool_calls)
+            steps = "\n".join(_written({"tool": c.name, "arguments": c.arguments}) for c in m.tool_calls)
             out.append({"role": "assistant", "content": steps})
         elif m.role == "assistant":
-            out.append({"role": "assistant", "content": json.dumps({"answer": m.content}, ensure_ascii=False)})
+            out.append({"role": "assistant", "content": _written({"answer": m.content})})
         else:
             out.append({"role": m.role, "content": m.content})
     return out
 
 
-_ANSWER_START = re.compile(r'^\s*\{\s*"answer"\s*:\s*"')
+# The name of the call that stands for a reply nothing could be read from. It is no
+# tool: the loop tells the model, and the person is shown nothing of it.
+UNREADABLE = "unreadable_reply"
+
+_THOUGHT = r"(?:\s*<think>(?:(?!</think>).)*</think>)*\s*"
+_ANSWER_START = re.compile(rf'\A{_THOUGHT}\{{\s*"answer"\s*:\s*"', re.DOTALL)
+_TOOL_START = re.compile(r'\{\s*"tool"\s*:\s*"([^"]*)"')
 _ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+_HEX = set("0123456789abcdefABCDEF")
+
+
+def _objects(text: str):
+    """Every JSON object that starts somewhere in `text`."""
+    reader = json.JSONDecoder()
+    for found in re.finditer(r"\{", text):
+        try:
+            value, _ = reader.raw_decode(text, found.start())
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(value, dict):
+            yield value
 
 
 class Decoder:
@@ -167,19 +189,19 @@ class Decoder:
         if rest[0] != "u":
             self._at += 2
             return _ESCAPES.get(rest[0], rest[0])
-        if len(rest) < 5:
-            return None
-        try:
-            code = int(rest[1:5], 16)
-        except ValueError:
+        digits = rest[1:5]
+        if not set(digits) <= _HEX:
             self._at += 2
             return "u"
+        if len(digits) < 4:
+            return None
+        code = int(digits, 16)
         length = 6
         if 0xD800 <= code < 0xDC00:  # the first half of a pair: wait for the second
             pair = self.raw[self._at + 6:self._at + 12]
-            if len(pair) < 6:
+            if len(pair) < 6 and "\\u".startswith(pair[:2]) and set(pair[2:]) <= _HEX:
                 return None
-            if pair.startswith("\\u"):
+            if pair.startswith("\\u") and len(pair) == 6 and set(pair[2:]) <= _HEX:
                 low = int(pair[2:], 16)
                 if 0xDC00 <= low < 0xE000:
                     code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
@@ -188,22 +210,23 @@ class Decoder:
         return "\ufffd" if 0xD800 <= code < 0xE000 else chr(code)
 
     def finish(self) -> tuple[str, tuple[ToolCall, ...]]:
-        """(the answer's text, the tool calls) once the model has stopped."""
+        """(the answer's text, the tool calls) once the model has stopped. Both empty when
+        it wrote nothing."""
         if self._at is not None:
             return "".join(self.text), ()
-        try:
-            step = json.loads(llm._strip_code_fence(self.raw))
-        except json.JSONDecodeError:
-            step = None
-        if isinstance(step, dict) and isinstance(step.get("answer"), str):
-            return step["answer"], ()  # inside a code fence, say
-        if isinstance(step, dict) and isinstance(step.get("tool"), str):
-            arguments = step.get("arguments", {})
-            if not isinstance(arguments, dict):
-                arguments = json.dumps(arguments)
-            return "", (common.tool_call(0, step["tool"], arguments),)
-        # Cut off, or not held to the grammar: a call whose arguments cannot be read, or
-        # text to show as it is.
-        if found := re.match(r'^\s*\{\s*"tool"\s*:\s*"([^"]*)"', self.raw):
+        rest = llm._strip_code_fence(re.sub(rf"\A{_THOUGHT}", "", self.raw, flags=re.DOTALL)).strip()
+        for step in _objects(rest):
+            if isinstance(step.get("answer"), str):
+                return step["answer"], ()  # after other text, or inside a code fence
+            if isinstance(step.get("tool"), str):
+                arguments = step.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    arguments = json.dumps(arguments)
+                return "", (common.tool_call(0, step["tool"], arguments),)
+        thinking = "<think>" in rest or "</think>" in rest
+        if not thinking and (found := _TOOL_START.search(rest)):
+            # Cut off: a call whose arguments cannot be read.
             return "", (common.tool_call(0, found.group(1), self.raw),)
-        return self.raw, ()
+        if thinking or "{" in rest:
+            return "", (common.tool_call(0, UNREADABLE, self.raw),)
+        return rest, ()  # not held to the grammar: plain words

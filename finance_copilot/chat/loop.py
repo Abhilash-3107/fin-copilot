@@ -6,12 +6,14 @@ The loop reads the ledger and never changes it. A change the model asks for goes
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
 
 from finance_copilot.actions import ActionError
 from finance_copilot.chat import tools as chat
+from finance_copilot.chat.providers.constrained import UNREADABLE
 from finance_copilot.chat.types import (
     ChatProvider,
     Message,
@@ -25,7 +27,10 @@ from finance_copilot.chat.types import (
     TurnEvent,
     Usage,
 )
-from finance_copilot.pipeline.llm import LLMTimeout
+from finance_copilot.db.queries.months import MonthConflict
+from finance_copilot.pipeline.llm import LLMRequestRejected, LLMTimeout, LLMUnavailableError
+
+logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 8
 CALL_TIMEOUT_S = 60.0
@@ -52,10 +57,12 @@ def _run_tool(
     conn: sqlite3.Connection, call: ToolCall, offered: list[str], on_write: OnWrite
 ) -> tuple[dict, bool]:
     """(what the model is told, whether it failed)."""
+    if call.name == UNREADABLE:
+        return {"error": "That reply could not be read. Reply with one JSON object."}, True
     if call.name not in offered:
         return {"error": f"There is no tool called {call.name!r}. The tools are: {', '.join(offered)}."}, True
     if not isinstance(call.arguments, dict):
-        return {"error": "The arguments were not a JSON object. Send them again."}, True
+        return {"error": "The arguments were not a complete JSON object. Send them again, as short as you can."}, True
     try:
         if chat.offered(call.name).effect == "read":
             return chat.run_read(conn, call.name, call.arguments), False
@@ -63,6 +70,13 @@ def _run_tool(
         return on_write(call.name, call.arguments), False
     except ActionError as e:
         return {"error": e.message}, True
+    except MonthConflict as e:
+        return {"error": e.detail}, True
+    except (LLMUnavailableError, LLMRequestRejected):
+        raise
+    except Exception:  # GeneratorExit and KeyboardInterrupt are not Exceptions
+        logger.exception("chat | the tool %s failed", call.name)
+        return {"error": "That tool failed."}, True
 
 
 def run_turn(
@@ -86,6 +100,7 @@ def run_turn(
     deadline = time.monotonic() + turn_timeout_s
     rounds = 0
     failed_before = False
+    empty_before = False
 
     def done(text: str, stopped: str = "answered") -> TurnDone:
         return TurnDone(text, tuple(added), stopped, usage)
@@ -116,7 +131,16 @@ def run_turn(
             if close:
                 close()
 
+        if reply is None:
+            raise LLMUnavailableError("the provider ended without an answer")
         usage = _add(usage, reply.usage)
+        if not reply.tool_calls and not reply.text.strip():
+            if empty_before:
+                yield done("", "bad_tool_calls")
+                return
+            empty_before = True
+            continue
+        empty_before = False
         if not reply.tool_calls:
             added.append(Message("assistant", reply.text))
             yield done(reply.text)

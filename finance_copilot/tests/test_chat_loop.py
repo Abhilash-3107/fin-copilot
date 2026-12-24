@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 
 import pytest
 from chat_helpers import TODAY, ScriptedProvider, asks, call, ledger, says, snapshot
 
 from finance_copilot.chat.loop import run_turn
-from finance_copilot.chat.tools import chat_tools
+from finance_copilot.chat.providers import constrained
+from finance_copilot.chat.tools import chat_tools, propose
 from finance_copilot.chat.types import Message, TextDelta, ToolFinished, ToolStarted, TurnDone
 from finance_copilot.pipeline.llm import LLMTimeout, LLMUnavailableError
 
@@ -214,3 +216,84 @@ def test_closing_mid_turn_leaves_nothing_running(conn):
     assert isinstance(next(turn), TextDelta) and provider.open == 1
     turn.close()
     assert provider.open == 0 and len(provider.seen) == 1 and not conn.in_transaction
+
+
+# --- a tool that breaks ------------------------------------------------------------------
+
+
+def close_month(conn, month: str) -> None:
+    conn.execute("INSERT INTO month_closes (month, closed_at, summary) VALUES (?, '2026-11-01', '{}')", (month,))
+    conn.commit()
+
+
+def test_a_change_in_a_closed_month_is_a_failed_call(conn):
+    close_month(conn, "2026-09")
+    tid = conn.execute("SELECT id FROM transactions WHERE txn_date LIKE '2026-09%' ORDER BY id").fetchone()[0]
+    arguments = {"transaction_ids": [tid], "category": "Travel"}
+    events = play(conn, ScriptedProvider(asks(call("set_category", arguments)), says("It is closed.")),
+                  on_write=lambda n, a: propose(conn, n, a))
+    finished = results(events)[0]
+    assert finished.error and "closed" in finished.result["error"]
+    assert done(events).stopped == "answered" and not conn.in_transaction
+
+
+@pytest.mark.parametrize("error", [ValueError("boom /secret/path"), sqlite3.OperationalError("database is locked")])
+def test_any_other_exception_is_a_failed_call_with_a_fixed_text(conn, error, caplog):
+    def broken(name, arguments):
+        raise error
+
+    events = play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"})), says("no")), on_write=broken)
+    assert results(events)[0].result == {"error": "That tool failed."}
+    assert done(events).stopped == "answered"
+    assert any(r.exc_info and r.exc_info[1] is error for r in caplog.records)
+
+
+def test_an_impossible_month_does_not_end_the_turn(conn):
+    events = play(conn, ScriptedProvider(asks(call("get_month_status", {"month": "0000-12"})), says("no")))
+    assert results(events)[0].error and done(events).stopped == "answered"
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), LLMUnavailableError("down")])
+def test_what_is_not_the_tools_fault_still_raises(conn, error):
+    def broken(name, arguments):
+        raise error
+
+    with pytest.raises(type(error)):
+        play(conn, ScriptedProvider(asks(call("create_group", {"name": "Trip"}))), on_write=broken)
+
+
+def test_a_provider_that_ends_without_a_reply(conn):
+    class NoReply(ScriptedProvider):
+        def complete(self, messages, tools, *, deadline):
+            yield TextDelta("x")
+
+    with pytest.raises(LLMUnavailableError):
+        play(conn, NoReply())
+
+
+@pytest.mark.parametrize("empty", ["", " \n"])
+def test_an_empty_reply_is_asked_for_once_more(conn, empty):
+    events = play(conn, ScriptedProvider(says(empty), says("Here.")))
+    end = done(events)
+    assert end.stopped == "answered" and end.messages == (Message("assistant", "Here."),)
+    assert end.usage.prompt_tokens == 20
+
+
+def test_two_empty_replies_end_the_turn(conn):
+    provider = ScriptedProvider(says(""), says(""), says("never"))
+    end = done(play(conn, provider))
+    assert end.stopped == "bad_tool_calls" and end.messages == () and len(provider.seen) == 2
+
+
+def test_a_reply_that_could_not_be_read_goes_back_to_the_model(conn):
+    bad = call(constrained.UNREADABLE, '<think>hm {"tool"')
+    provider = ScriptedProvider(asks(bad), says("Here."))
+    events = play(conn, provider)
+    assert results(events)[0].error and "JSON object" in results(events)[0].result["error"]
+    assert provider.seen[1][-1].role == "tool" and done(events).stopped == "answered"
+
+
+def test_two_unreadable_replies_end_the_turn(conn):
+    bad = call(constrained.UNREADABLE, "{")
+    end = done(play(conn, ScriptedProvider(asks(bad), asks(bad))))
+    assert end.stopped == "bad_tool_calls"
