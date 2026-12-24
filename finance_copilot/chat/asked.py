@@ -15,6 +15,7 @@ from dataclasses import replace
 from finance_copilot import changes
 from finance_copilot.actions import ActionError
 from finance_copilot.changes import permissions, view
+from finance_copilot.chat import store
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.types import Message
 
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 _STATUS = {"applied": "approved"}  # as the person would say it
 _GONE = "There is no record of this change any more. Do not assume it was made."
+_LEFT_OUT_NAMED = 40  # more would fill a small model's window, and it cannot be cut
 
 
 def of_answer(row: dict) -> list[dict]:
@@ -43,7 +45,9 @@ def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
     if ids := {k: v for k, v in (found["result"] or {}).items() if k.endswith(("_id", "_ids"))}:
         told["result"] = ids
     if found["left_out"]:
-        told["left_out"] = view.named(conn, found["left_out"])
+        told["left_out"] = view.named(conn, found["left_out"][:_LEFT_OUT_NAMED])
+        if (more := len(found["left_out"]) - _LEFT_OUT_NAMED) > 0:
+            told["left_out_more"] = more
     return told
 
 
@@ -60,6 +64,14 @@ def now(conn: sqlite3.Connection, turns: list[list[Message]]) -> list[list[Messa
         return replace(message, content=compact_json(outcome(conn, change_id))) if change_id else message
 
     return [[one(m) for m in turn] for turn in turns]
+
+
+def to_go_on_from(conn: sqlite3.Connection, messages: list[dict]) -> str | None:
+    """The change the conversation can be gone on from: the one it ends on, once approved."""
+    blocks = of_answer(messages[-1]) if messages and messages[-1]["role"] == "assistant" else []
+    if not blocks or not can_go_on_from(conn, messages, blocks[-1]["id"]):
+        return None
+    return blocks[-1]["id"]
 
 
 def can_go_on_from(conn: sqlite3.Connection, messages: list[dict], change_id: str) -> bool:
@@ -91,3 +103,12 @@ def drop(conn: sqlite3.Connection, conversation_id: str | None = None) -> None:
     for change in changes.waiting(conn, origin="chat"):
         if of_it(change["conversation_id"]):
             decline(conn, change["id"])
+
+
+def drop_orphaned(conn: sqlite3.Connection) -> None:
+    """Permissions of conversations that are gone: one that was never saved, after a
+    restart, and one that a restored copy does not have."""
+    for permission in permissions.listed(conn):
+        conversation_id = permission["conversation_id"]
+        if conversation_id and store.get(conn, conversation_id) is None:
+            permissions.revoke(conn, permission["id"])

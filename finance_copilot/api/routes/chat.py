@@ -75,7 +75,7 @@ def _found(conn: sqlite3.Connection, conversation_id: str) -> tuple[dict, list[d
 def _shown(conn: sqlite3.Connection, conversation_id: str) -> dict:
     conversation, messages = _found(conn, conversation_id)
     return {**{k: conversation[k] for k in ("id", "title", "mode")}, "messages": [turn.message(m) for m in messages],
-            "running": turn.running(conversation_id)}
+            "running": turn.running(conversation_id), "go_on": asked.to_go_on_from(conn, messages)}
 
 
 @router.get("/conversations")

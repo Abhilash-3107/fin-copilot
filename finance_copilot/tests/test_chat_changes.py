@@ -119,7 +119,8 @@ def test_a_change_waits_and_the_turn_ends_without_asking_again(client, script): 
     response = send(client, conversation, text="Move those to Shopping")
     message = events(response.text)[-1][1]["message"]
     change = the_change(message)
-    assert message["blocks"] == [{"kind": "change", "id": change, "at_once": False}]
+    (block,) = message["blocks"]
+    assert (block["id"], block["at_once"]) == (change, False)
     assert (message["text"], message["stopped"]) == ("", None)
     assert [s["label"] for s in message["steps"]] == ["Prepared a change"]
     assert rows() == before and waiting(client) == [change] and not script.steps
@@ -501,3 +502,400 @@ def test_a_hosted_model_is_told_no_amount_in_an_outcome(client, hosted):  # noqa
     assert last["status"] == "approved" and last["change_id"] == change
     assert last["left_out"][0]["transaction_id"] == two
     assert re.fullmatch(r"Flat AMOUNT_\d+", last["left_out"][0]["name"])
+
+
+# --- stopped, or switched, while a change is being prepared ---------------------------------
+
+
+def around_the_tool(monkeypatch, before=None, after=None):
+    """Something of the person's, done as the turn runs a tool."""
+    real = tools.run
+
+    def run(*args, **kwargs):
+        if before:
+            before()
+        result = real(*args, **kwargs)
+        if after:
+            after()
+        return result
+
+    monkeypatch.setattr(tools, "run", run)
+
+
+def test_a_stop_as_a_permitted_change_is_made_keeps_its_undo(client, script, monkeypatch):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a")), asks(notes(one, "b"))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    around_the_tool(monkeypatch, after=lambda: turn.stop(conversation))
+    message = told(client, conversation, text="Again")
+    assert note(one) == "b" and message["stopped"]
+    assert message["blocks"][0]["at_once"] is True
+    assert message["steps"] == [{"label": "Made a change", "failed": False}]
+    script.steps = [says("It is written.")]
+    told(client, conversation, text="Did you?")
+    assert results(script.seen[-1])[-1]["status"] == "approved"
+
+
+def test_a_stop_as_a_change_is_proposed_keeps_the_request(client, script, monkeypatch):  # noqa: F811
+    one, *_ = payments()
+    before = rows()
+    conversation = new(client)
+    script.steps = [asks(notes(one))]
+    around_the_tool(monkeypatch, after=lambda: turn.stop(conversation))
+    message = told(client, conversation, text="Note it")
+    change = the_change(message)
+    assert message["stopped"] and waiting(client) == [change] and rows() == before
+    assert not script.steps
+
+
+@pytest.mark.parametrize("permitted", [False, True])
+def test_a_conversation_deleted_as_a_change_is_prepared_leaves_nothing_waiting(
+    client, script, monkeypatch, permitted,  # noqa: F811
+):
+    one, *_ = payments()
+    conversation = new(client)
+    if permitted:
+        script.steps = [asks(notes(one, "a"))]
+        decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    before = rows()
+    script.steps = [asks(notes(one, "b"))]
+    # The delete finds nothing to decline: the change is proposed after it.
+    around_the_tool(monkeypatch, before=lambda: client.delete(f"/api/chat/conversations/{conversation}"))
+    send(client, conversation, text="Again")
+    assert waiting(client) == []
+    if not permitted:
+        assert rows() == before
+
+
+def test_only_answers_holds_for_a_turn_already_running(client, script):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a"))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+
+    def switch(messages, deadline):
+        client.patch(f"/api/chat/conversations/{conversation}", json={"mode": "answer"})
+        return asks(notes(one, "b"))
+
+    script.steps = [switch, says("Switch back to change it.")]
+    message = told(client, conversation, text="Again")
+    assert note(one) == "a" and message["blocks"] == [] and waiting(client) == []
+    assert "Asks before changes" in results(script.seen[-1])[-1]["error"]
+
+
+# --- the sentence that is approved ----------------------------------------------------------
+
+
+def relabel(tid: str, category_name: str, source: str = "manual", confidence: float = 1.0) -> None:
+    conn = get_connection()
+    conn.execute(
+        "UPDATE annotations SET category = ?, category_id = (SELECT id FROM categories WHERE name = ? "
+        "AND parent_id IS NULL), subcategory = NULL, subcategory_id = NULL, source = ?, confidence = ?, "
+        "no_teach = 0 WHERE transaction_id = ?", (category_name, category_name, source, confidence, tid))
+    conn.execute("UPDATE transactions SET review_snoozed_at = NULL WHERE id = ?", (tid,))
+    conn.commit()
+    conn.close()
+
+
+def asked_to(client, script, *calls) -> tuple[str, str, dict]:  # noqa: F811
+    """(conversation, change, the change as the person is shown it)."""
+    conversation = new(client)
+    script.steps = [asks(*calls)]
+    change = the_change(told(client, conversation, text="Move them"))
+    return conversation, change, client.get(f"/api/changes/{change}").json()
+
+
+def test_the_sentence_counts_the_rows_that_change(client, script):  # noqa: F811
+    one, two, three = payments()
+    relabel(one, "Shopping")                      # nothing to write
+    relabel(two, "Shopping", "llm", 0.4)          # a guess, to be confirmed
+    relabel(three, "Travel")
+    _, change, found = asked_to(client, script, moves(one, two, three))
+    assert len(found["rows"]) == 2
+    assert found["request"].startswith("Put 2 transactions ")
+    assert decide(client, change).json()["status"] == "applied"
+
+
+def test_the_sentence_counts_a_row_that_only_its_merchant_changes(client, script):  # noqa: F811
+    one, two, _ = payments()
+    relabel(one, "Shopping")
+    relabel(two, "Shopping")
+    conn = get_connection()
+    conn.execute("UPDATE annotations SET merchant = 'Corner shop' WHERE transaction_id = ?", (one,))
+    conn.commit()
+    conn.close()
+    both = call("set_category", {"category": "Shopping", "transaction_ids": [one, two], "merchant": "Corner shop"})
+    _, change, found = asked_to(client, script, both)
+    assert len(found["rows"]) == 1 and found["request"].startswith("Edit a transaction")
+    assert decide(client, change).json()["status"] == "applied"
+
+
+def test_a_row_left_out_is_approved_with_the_rest(client, script):  # noqa: F811
+    one, two, three = payments()
+    for tid in (one, two, three):
+        relabel(tid, "Travel")
+    relabel(one, "Shopping")
+    _, change, found = asked_to(client, script, moves(one, two, three))
+    assert found["request"].startswith("Put 2 transactions ")
+    assert decide(client, change, without=[two]).json()["status"] == "applied"
+    assert client.get(f"/api/changes/{change}").json()["summary"].startswith("Put a transaction ")
+
+
+def test_a_row_that_got_the_category_while_it_waited_is_not_approved_under_the_old_sentence(
+    client, script,  # noqa: F811
+):
+    one, two, _ = payments()
+    relabel(one, "Travel")
+    relabel(two, "Travel")
+    _, change, _found = asked_to(client, script, moves(one, two))
+    relabel(one, "Shopping")
+    before = rows()
+    assert decide(client, change).status_code == 409
+    assert client.get(f"/api/changes/{change}").json()["status"] == "stale"
+    assert rows() == before
+
+
+def test_a_confirmed_guess_is_counted_as_its_rows(client, script):  # noqa: F811
+    one, two, _ = payments()
+    relabel(one, "Shopping", "llm", 0.4)
+    relabel(two, "Travel", "llm", 0.4)
+    _, change, found = asked_to(client, script, call("confirm_guess", {"transaction_ids": [one, two]}))
+    assert len(found["rows"]) == 2 and " 2 transactions" in found["request"]
+    assert decide(client, change).json()["status"] == "applied"
+
+
+# --- going on, asking again, and what is sent ----------------------------------------------
+
+
+def shown_of(client, conversation) -> dict:  # noqa: F811
+    return client.get(f"/api/chat/conversations/{conversation}").json()
+
+
+def test_the_conversation_names_the_change_it_can_go_on_from(client, script):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one)), says("Written.")]
+    change = the_change(told(client, conversation, text="Note it"))
+    assert shown_of(client, conversation)["go_on"] is None          # still waiting
+    decide(client, change)
+    assert shown_of(client, conversation)["go_on"] == change
+    told(client, conversation, after=change)
+    assert shown_of(client, conversation)["go_on"] is None
+
+
+def test_a_change_block_keeps_its_summary(client, script):  # noqa: F811
+    one, *_ = payments()
+    conversation, change, found = asked_to(client, script, moves(one))
+    (block,) = shown_of(client, conversation)["messages"][-1]["blocks"]
+    assert block["summary"] == found["summary"]
+
+
+def test_the_model_is_told_the_first_forty_left_out_and_how_many_more(client, script):  # noqa: F811
+    ids = [r[0] for r in saved(
+        "SELECT t.id FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+        "WHERE a.category != 'Shopping' AND NOT EXISTS (SELECT 1 FROM transaction_links l "
+        "WHERE t.id IN (l.txn_a, l.txn_b)) ORDER BY t.id LIMIT 45")]
+    assert len(ids) == 45
+    conversation = new(client)
+    script.steps = [asks(moves(*ids)), says("Done.")]
+    change = the_change(told(client, conversation, text="Move those"))
+    assert decide(client, change, without=ids[1:]).status_code == 200
+    told(client, conversation, after=change)
+    (result,) = results(script.seen[1])
+    assert len(result["left_out"]) == 40 and result["left_out_more"] == 4
+
+
+def test_try_again_is_refused_while_the_kept_change_waits(client, script, monkeypatch):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one))]
+    around_the_tool(monkeypatch, after=lambda: turn.stop(conversation))
+    change = the_change(told(client, conversation, text="Note it"))
+    response = send(client, conversation, retry=True)
+    assert response.status_code == 409 and "Answer the change" in response.json()["detail"]
+    assert waiting(client) == [change] and len(script.seen) == 1
+
+
+@pytest.mark.parametrize("tool, argument", [("add_note", "note"), ("rename_transaction", "name")])
+def test_a_name_that_stands_for_nothing_is_refused_however_often(client, hosted, tool, argument):  # noqa: F811
+    one, *_ = payments()
+    before = rows()
+    made_up = call(tool, {"transaction_id": one, argument: "rent AMOUNT_77"})
+    hosted.steps = [asks(made_up), asks(made_up), says("I could not.")]
+    message = told(client, new(client), text="Write it")
+    assert message["blocks"] == [] and waiting(client) == [] and rows() == before
+
+
+def test_permissions_of_conversations_that_are_gone_are_dropped_at_start(client, script):  # noqa: F811
+    from finance_copilot.chat import store
+    from finance_copilot.db.lifecycle import reconcile_database
+
+    one, two, _ = payments()
+    assert client.put("/api/chat/settings", json={"save": False}).status_code == 200
+    unsaved = new(client)
+    script.steps = [asks(notes(one)), asks(notes(two))]
+    decide(client, the_change(told(client, unsaved, text="Note it")), remember="conversation")
+    assert client.put("/api/chat/settings", json={"save": True}).status_code == 200
+    kept = new(client)
+    decide(client, the_change(told(client, kept, text="Note it")), remember="conversation")
+    store.ledger_replaced()  # as a restart would: what was in memory is gone
+    conn = get_connection()
+    reconcile_database(conn)
+    conn.close()
+    assert [p["conversation_id"] for p in client.get("/api/assistant/permissions").json()] == [kept]
+
+
+def test_permissions_of_conversations_a_restored_copy_lacks_are_dropped(client, script):  # noqa: F811
+    from finance_copilot.db.restore_points import create_restore_point
+
+    one, two, _ = payments()
+    conn = get_connection()
+    point = create_restore_point(conn, reason="heavy", label="before")
+    conn.close()
+    conversation = new(client)
+    script.steps = [asks(notes(one)), asks(notes(two))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="conversation")
+    decide(client, the_change(told(client, conversation, text="Another")), remember="always")
+    assert client.post(f"/api/data/restore-points/{point['id']}/restore").status_code == 200
+    assert [p["conversation_id"] for p in client.get("/api/assistant/permissions").json()] == [None]
+
+
+def test_no_two_answers_in_a_row_are_sent_after_one_cut_off(client, script):  # noqa: F811
+    from finance_copilot.chat.types import TextDelta
+    from finance_copilot.pipeline.llm import LLMUnavailableError
+
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a"))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    whole = script.complete
+
+    def cut_off(messages, given, *, deadline):
+        if script.steps[0] != "cut":
+            yield from whole(messages, given, deadline=deadline)
+            return
+        script.steps.pop(0)
+        yield TextDelta("Half an ")
+        raise LLMUnavailableError("down")
+
+    script.complete = cut_off
+    script.steps = [asks(notes(one, "b")), "cut", says("Written."), says("Ok.")]
+    send(client, conversation, text="Again")
+    told(client, conversation, retry=True)
+    told(client, conversation, text="And?")
+    roles = [m.role for m in script.seen[-1]]
+    assert not any(a == b == "assistant" for a, b in zip(roles, roles[1:], strict=False))
+
+
+def test_a_fact_that_may_hold_an_amount_in_words_says_so(client, script):  # noqa: F811
+    one, *_ = payments()
+    _, _, found = asked_to(client, script, notes(one, "rent 45000"))
+    assert [(f["fact"], f["kind"]) for f in found["rows"][0]["facts"]] == [("Note", "words")]
+    _, _, found = asked_to(client, script, call("create_rule", {"pattern": "SHOP 4500", "category": "Shopping"}))
+    kinds = {f["fact"]: f["kind"] for row in found["rows"] for f in row["facts"]}
+    assert kinds["Pattern"] == "text" and kinds["Category"] == "words"
+
+
+# --- what the review found no test for ------------------------------------------------------
+
+
+def test_words_beside_a_change_that_waits_are_not_kept(client, script):  # noqa: F811
+    from finance_copilot.chat.types import Reply
+
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [Reply(text="I will write it now.", tool_calls=(notes(one),))]
+    assert told(client, conversation, text="Note it")["text"] == ""
+
+
+def test_an_answer_with_two_changes_shows_both_and_goes_on_from_the_last(client, script):  # noqa: F811
+    one, two, _ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a"))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="conversation")
+    script.steps = [asks(notes(one, "b", id="c1"), notes(two, "c", id="c2")), says("Written.")]
+    first, last = told(client, conversation, text="Both of them")["blocks"]
+    assert (first["at_once"], last["at_once"]) == (True, False)
+    assert decide(client, last["id"]).status_code == 200
+    assert shown_of(client, conversation)["go_on"] == last["id"]
+    assert told(client, conversation, after=last["id"])["text"].strip() == "Written."
+
+
+def test_what_is_asked_while_a_conversation_is_deleted_does_not_wait(client, script, monkeypatch):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    delete = routes.store.delete
+
+    def asked_late(conn, conversation_id):
+        tools.run(conn, "add_note", {"transaction_id": one, "note": "late"}, conversation_id=conversation_id)
+        return delete(conn, conversation_id)
+
+    monkeypatch.setattr(routes.store, "delete", asked_late)
+    before = rows()
+    assert client.delete(f"/api/chat/conversations/{conversation}").status_code == 200
+    assert waiting(client) == [] and rows() == before
+
+
+def test_a_conversation_whose_change_cannot_be_declined_is_kept(client, script, monkeypatch):  # noqa: F811
+    from finance_copilot import changes
+    from finance_copilot.actions import ActionError
+
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one))]
+    change = the_change(told(client, conversation, text="Note it"))
+
+    def busy(*args, **kwargs):
+        raise ActionError("conflict", "A restore is running.")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(changes, "decide", busy)
+        assert client.delete(f"/api/chat/conversations/{conversation}").status_code == 409
+    assert shown_of(client, conversation)["messages"] and waiting(client) == [change]
+
+
+def test_deleting_all_conversations_keeps_what_is_allowed_for_good(client, script):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    assert client.delete("/api/chat/conversations").status_code == 200
+    assert len(client.get("/api/assistant/permissions").json()) == 1
+
+
+def test_the_model_is_told_why_a_change_could_not_be_made(client, script):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(moves(one)), says("I see.")]
+    change = the_change(told(client, conversation, text="Move it"))
+    relabel(one, "Travel")
+    assert decide(client, change).status_code == 409
+    told(client, conversation, text="What happened?")
+    (result,) = results(script.seen[1])
+    assert result["status"] == "stale" and result["reason"]
+
+
+def test_trying_again_sends_no_words_cut_off_after_a_change_made_at_once(client, script):  # noqa: F811
+    from finance_copilot.chat.types import TextDelta
+    from finance_copilot.pipeline.llm import LLMUnavailableError
+
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a"))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    whole = script.complete
+
+    def cut_off(messages, given, *, deadline):
+        if script.steps[0] != "cut":
+            yield from whole(messages, given, deadline=deadline)
+            return
+        script.steps.pop(0)
+        yield TextDelta("Half an ")
+        raise LLMUnavailableError("down")
+
+    script.complete = cut_off
+    script.steps = [asks(notes(one, "b")), "cut", says("Written.")]
+    send(client, conversation, text="Again")
+    told(client, conversation, retry=True)
+    assert script.seen[-1][-1].role == "tool"

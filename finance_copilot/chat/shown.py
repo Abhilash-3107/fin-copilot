@@ -210,7 +210,8 @@ _TOTALS = ("summarise_payments", "get_overview", "get_sort_queue", "list_people"
 def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict]) -> list[dict]:
     """The changes asked for, if any: each waits, or was made at once. Otherwise the rows of the last read that has any, unless the answer is only one figure from an
     overview. `calls` are this turn's (name, arguments, result) that did not fail."""
-    asked = [{"kind": "change", "id": result["change_id"], "at_once": result["status"] == "applied"}
+    asked = [{"kind": "change", "id": result["change_id"], "at_once": result["status"] == "applied",
+              "summary": result["summary"]}
              for name, _, result in calls if name in CHANGES and result["change_id"]]
     if asked:
         return asked

@@ -112,10 +112,14 @@ class Names:
         self.entries: dict[int, float | str] = {int(n): v for n, v in dict(entries).items()}
         self._of = {v: n for n, v in self.entries.items()}
         self._after = 0
+        self._written: set[int] = set()  # the names that someone's own words hold
 
-    def reserve(self, text: str) -> None:
+    def reserve(self, text: str, *, theirs: bool = True) -> None:
         """New names start after any that `text` holds."""
-        self._after = max([self._after, *(int(n) for n in _WRITTEN.findall(text))])
+        found = [int(n) for n in _WRITTEN.findall(text)]
+        self._after = max([self._after, *found])
+        if theirs:  # not what the model wrote, or what repeats it
+            self._written.update(found)
 
     def name(self, entry: float | str) -> str:
         if not isinstance(entry, str):
@@ -131,7 +135,7 @@ class Names:
     def hide_text(self, text: str, *, quoted: bool = False) -> str:
         """`text` with each number in it written as a name. `quoted` is for what may repeat
         a name the model wrote, which stays that name."""
-        self.reserve(text)
+        self.reserve(text, theirs=not quoted)
         names = [m.span() for m in _WRITTEN.finditer(text)]
         kept = [m.span() for m in _KEPT.finditer(text)]
         # A name the person or a bank wrote is text like any other: it must come back as
@@ -204,16 +208,22 @@ class Names:
         return re.sub(_NAME, one, value, flags=re.IGNORECASE)
 
     def refusal(self, value, path: tuple[str, ...] = ()) -> str | None:
-        """Why a call cannot run: an amount's name stands among words, where it would be
-        searched for or kept as written. A note is let through, since the person approves
-        its text."""
+        """Why a call cannot run: a name that stands for nothing, or an amount's name among
+        words, where it would be searched for or kept as written. An amount in a note is let
+        through, since the person approves its text."""
         if isinstance(value, dict):
             return next(filter(None, (self.refusal(v, (*path, k)) for k, v in value.items())), None)
         if isinstance(value, list):
             return next(filter(None, (self.refusal(v, path) for v in value)), None)
-        if isinstance(value, str) and path and path[-1] in _TEXT_ARGUMENTS - {"note"}:
+        if isinstance(value, str):
+            among_words = path and path[-1] in _TEXT_ARGUMENTS - {"note"}
             for found in re.finditer(_NAME, value, re.IGNORECASE):
-                if isinstance(self.entries.get(int(found["n"])), float):
+                n = int(found["n"])
+                entry = self.entries.get(n)
+                # "amount 5 times" is prose, and a name someone typed is theirs.
+                if entry is None and "AMOUNT" in found[0] and "_" in found[0] and n not in self._written:
+                    return f"{found[0]} stands for nothing here. Write the words the person gave."
+                if among_words and isinstance(entry, float):
                     return (f"{found[0]} is an amount. Use filter.amount for it, or write the words the "
                             "person gave.")
         return None

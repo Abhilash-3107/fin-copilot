@@ -20,6 +20,7 @@ from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.replacing import one_replacement_at_a_time
+from finance_copilot.chat.asked import drop_orphaned
 from finance_copilot.chat.store import ledger_replaced
 from finance_copilot.config import Settings, settings
 from finance_copilot.db.connection import app_schema, get_connection, write_transaction
@@ -218,6 +219,7 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
                 list(row.values()),
             )
         live.commit()
+        drop_orphaned(live)  # the permissions kept are of now, the conversations of the copy
         counts = {
             table: live.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             for table in ("statements", "transactions", "annotations")

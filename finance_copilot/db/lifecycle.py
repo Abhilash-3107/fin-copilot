@@ -22,6 +22,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     """
     from finance_copilot.api.routes.annotations import reap_interrupted_jobs
     from finance_copilot.changes.store import prune as prune_changes
+    from finance_copilot.chat.asked import drop_orphaned
     from finance_copilot.config import Settings, settings
     from finance_copilot.db.queries.app_settings import (
         KEY_FIRST,
@@ -67,6 +68,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     # Parsed description fields and vectors follow the code that derives them: a
     # parser or embed-text upgrade re-derives on the next launch, no manual step.
     reconcile_derived(conn)
+    drop_orphaned(conn)
 
 
 def _fit_vector_table(conn: sqlite3.Connection, *, after_restore: bool) -> None:

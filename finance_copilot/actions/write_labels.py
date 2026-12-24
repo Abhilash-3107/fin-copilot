@@ -380,31 +380,45 @@ class SetCategory:
         known = {r[0] for r in conn.execute(
             "SELECT id FROM transactions WHERE id IN (SELECT value FROM json_each(?))", (dump_string_list(ids),))}
         taught, changed = [t for t in ids if t in known], set()
-        who = _who(conn, taught) if taught else ""
         # An assistant that names a category again has not asked to drop what is under it;
         # it sends empty text for that. The app sends the label it shows.
         keep_under = "subcategory" not in values and change.actor != "ui"
+
+        def wanted_of(existing: dict) -> dict:
+            wanted = dict(patch)
+            if keep_under and existing["category"] == values["category"]:
+                del wanted["subcategory"], wanted["subcategory_id"]
+            return wanted
+
+        def differs(tid: str, existing: dict | None) -> set[str]:
+            """What a person would see change about `tid`, asked before it is written."""
+            if existing is None:
+                return {"category", "subcategory"} if patch["subcategory"] else {"category"}
+            wanted = wanted_of(existing)
+            found = {c for c in ("category", "subcategory") if c in wanted and existing[c] != wanted[c]}
+            if existing["source"] in MACHINE_SOURCES:
+                found.add("checked")
+            if "merchant" in patch and (existing["merchant"] or "") != (patch["merchant"] or ""):
+                found.add("merchant")
+            if "tags" in patch and parse_string_list(existing["tags"]) != parse_string_list(patch["tags"]):
+                found.add("tags")
+            if conn.execute("SELECT review_snoozed_at FROM transactions WHERE id = ?", (tid,)).fetchone()[0]:
+                found.add("set aside")
+            return found
+
+        # The sentence is of the rows that change alone. They are named before the writing:
+        # a new merchant can change what a payee is called.
+        changing = [t for t in taught if differs(t, get_annotation_by_transaction(conn, t))]
+        who = _who(conn, changing or taught) if taught else ""
         with bulk_guard(conn, change, taught):
             for tid in taught:
                 existing = get_annotation_by_transaction(conn, tid)
+                changed.update(differs(tid, existing))
                 if existing is None and insert_annotation(conn, _new_label(tid, values, "manual", 1.0)):
-                    changed.add("category")
-                    if patch["subcategory"]:
-                        changed.add("subcategory")
-                else:
-                    # A label that appeared since the look (a sorting run) is corrected too.
-                    existing = existing or _existing(conn, tid)
-                    wanted = dict(patch)
-                    if keep_under and existing["category"] == values["category"]:
-                        del wanted["subcategory"], wanted["subcategory_id"]
-                    changed.update(c for c in ("category", "subcategory") if c in wanted and existing[c] != wanted[c])
-                    if existing["source"] in MACHINE_SOURCES:
-                        changed.add("checked")
-                    if "merchant" in patch and existing["merchant"] != patch["merchant"]:
-                        changed.add("merchant")
-                    if "tags" in patch and parse_string_list(existing["tags"]) != parse_string_list(patch["tags"]):
-                        changed.add("tags")
-                    _apply_correction(conn, existing, wanted)
+                    continue
+                # A label that appeared since the look (a sorting run) is corrected too.
+                existing = existing or _existing(conn, tid)
+                _apply_correction(conn, existing, wanted_of(existing))
         if taught:
             if changed & {"category", "subcategory"}:
                 category = _pair_name(values["category"], patch["subcategory"] if "subcategory" in changed else None)
