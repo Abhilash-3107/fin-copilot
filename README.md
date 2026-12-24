@@ -174,7 +174,7 @@ Everything lives in one SQLite file, `finance.db`, in the app's data folder:
 Pass `--data-dir` to keep it somewhere else.
 
 Settings › Your data downloads a backup of everything.
-The file leaves out your AI provider's API key, so it is safe to share or attach to a bug report.
+The file leaves out your AI provider's API key, but it holds all your transactions, so share it only with someone you trust with them.
 Restore from the same tab: the app checks the file, saves your current data as a restore point, then swaps the backup in.
 
 A restore point is a full copy of the ledger, without the API key, in `restore-points/` next to `finance.db`.
@@ -183,6 +183,7 @@ It keeps the last ten and drops those older than 30 days, but always keeps at le
 To remove them, tick "Also delete the saved copies" when you delete all data, or delete the `restore-points` folder yourself, and any `pre-restore-*.db` files next to `finance.db`, which older versions made and which can include your API key.
 Over the API, `POST /api/data/delete-all` takes `{"delete_saved_copies": true}`.
 A deleted statement also stays in the ledger file, and in backups taken from it, for 30 days so that it can be put back.
+The list of changes keeps what a name, note or category was before you changed it for 12 months, there and in backups.
 The same tab lists the restore points, and going back to one replaces your data with that copy after saving what you have now.
 
 Your edits can be undone too.
