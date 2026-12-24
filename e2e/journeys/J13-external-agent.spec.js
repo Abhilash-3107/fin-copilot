@@ -196,21 +196,26 @@ test.describe('J13 external agent', () => {
     expect(JSON.stringify(mine(after))).toBe(JSON.stringify(mine(planted)).replaceAll(note, 'Checked'))
   })
 
-  test('always allow covers one payee at a time, is listed, and can be removed', async ({ page, app }) => {
+  test('always allow covers the one payee it was given for, is listed, and can be removed', async ({ page, app }) => {
     const { agent } = await connected(app)
     await open(page, '/month')
     await asked(agent, 'set_category', { transaction_ids: [SWIGGY[0]], category: 'Travel' })
     const dialog = await review(page)
-    await expect(dialog).toContainText('Always allow covers: Categorise transactions.')
-    await answer(page, dialog.getByRole('button', { name: 'Always allow' }))
-    await expect(ending(dialog)).toHaveText('Done. This is always allowed from now on.')
+    await expect(dialog).toContainText('Always allow covers: Categorise transactions, for Swiggy only, whatever the new value is.')
+    const always = dialog.getByRole('button', { name: 'Always allow for Swiggy' })
+    // Whom it is for is never cut off, on a phone either.
+    expect(await always.locator('span').evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true)
+    await answer(page, always)
+    await expect(ending(dialog)).toHaveText('Done. This is always allowed from now on for Swiggy.')
     await close(dialog)
 
     const next = await agent.call('set_category', { transaction_ids: [SWIGGY[1]], category: 'Travel' })
     expect(next).toMatchObject({ status: 'applied' })
     expect(await categoriesOf(app, [SWIGGY[1]])).toEqual(['Travel'])
 
-    // Two payees still ask.
+    // Any other value for that payee is covered; another payee, alone or beside it, still asks.
+    expect(await agent.call('set_category', { transaction_ids: [SWIGGY[1]], category: 'Shopping' })).toMatchObject({ status: 'applied' })
+    const other = await asked(agent, 'set_category', { transaction_ids: [ZEPTO], category: 'Travel' })
     const two = await asked(agent, 'set_category', { transaction_ids: [SWIGGY[2], ZEPTO], category: 'Travel' })
 
     await openSettingsView(page, 'Changes')
@@ -218,9 +223,10 @@ test.describe('J13 external agent', () => {
     await expect(changes.first()).toContainText('Asked by Claude Code · Always allowed')
 
     await openSettingsView(page, 'Assistant')
-    await page.getByRole('button', { name: 'Remove: Categorise transactions' }).click()
+    await page.getByRole('button', { name: 'Remove: Categorise transactions, for Swiggy' }).click()
     await expect(page.getByText('Nothing is always allowed')).toBeVisible()
     const again = await asked(agent, 'set_category', { transaction_ids: [SWIGGY[3]], category: 'Travel' })
+    expect(await agent.outcome(other)).toBe('waiting')
     expect(await agent.outcome(two)).toBe('waiting')
     expect(await agent.outcome(again)).toBe('waiting')
   })
@@ -233,7 +239,7 @@ test.describe('J13 external agent', () => {
     const dialog = await review(page)
     await expect(dialog).toContainText("Deletes this statement's 3 transactions")
     await expect(dialog).toContainText('You can put it back from Settings > Changes for 30 days')
-    await expect(dialog.getByRole('button', { name: 'Always allow' })).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: /Always allow/ })).toHaveCount(0)
     await answer(page, dialog.getByRole('button', { name: 'Approve', exact: true }))
     await expect(ending(dialog)).toHaveText('Done.')
     expect((await rows(app)).length).toBe(before.length - 3)

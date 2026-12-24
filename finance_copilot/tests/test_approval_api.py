@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 
 import pytest
-from approval_helpers import payee_ledger
+from approval_helpers import allowed, payee_ledger
 from changes_helpers import one
 from fastapi.testclient import TestClient
 
@@ -51,8 +51,7 @@ def test_only_the_apps_own_page_approves(app, headers):
     client, conn = app
     change = propose(conn)
     assert decide(client, change, headers=headers).status_code == 403
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     assert client.delete("/api/assistant/permissions", headers=headers).status_code == 403
     [found] = permissions.listed(conn)
     assert client.delete(f"/api/assistant/permissions/{found['id']}", headers=headers).status_code == 403
@@ -84,6 +83,7 @@ def test_the_waiting_list_the_detail_and_deciding(app):
         "id": change, "summary": "Put 2 transactions to SHOP ONE in Shopping", "actor": "Claude Code",
         "origin": "mcp", "conversation_id": None, "created_at": waiting["created_at"],
         "expires_at": waiting["expires_at"], "tier": "change", "count": 2, "can_always": True,
+        "always_covers": "SHOP ONE",
         "can_leave_out": True, "consequence": None, "relabels": False, "kind": "Categorise transactions",
         "request": "Put 2 transactions to SHOP ONE in Shopping",
     }
@@ -97,6 +97,7 @@ def test_the_waiting_list_the_detail_and_deciding(app):
     assert (listed["asked_by"], listed["decided_by"], listed["transactions"]) == ("Claude Code", "person", 1)
     [permission] = client.get("/api/assistant/permissions").json()
     assert permission["action"] == "set_category" and permission["summary"] == "Categorise transactions"
+    assert permission["covers"] == "SHOP ONE"
     assert client.delete(f"/api/assistant/permissions/{permission['id']}", headers=OWN).status_code == 200
     assert client.delete(f"/api/assistant/permissions/{permission['id']}", headers=OWN).status_code == 404
     assert client.get("/api/assistant/permissions").json() == []
@@ -138,8 +139,7 @@ def stored(conn):
 def test_a_copy_holds_no_access_and_nothing_waiting(app):
     _, conn = app
     access(conn, "ask", "hash")
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     propose(conn)
     changes.decide(conn, propose(conn, "add_note", {"transaction_id": "t3", "note": "no"}), False)
     point = restore_points.create_restore_point(conn, reason="x", label="x")
@@ -152,13 +152,11 @@ def test_a_copy_holds_no_access_and_nothing_waiting(app):
 def test_going_back_keeps_the_access_of_now(app):
     client, conn = app
     access(conn, "ask", "old")
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     point = restore_points.create_restore_point(conn, reason="x", label="x")
     permissions.revoke_all(conn)
     access(conn, "off", "new")
-    permissions.grant(conn, "skip_item", "chat", None)
-    conn.commit()
+    allowed(conn, "skip_item", "chat")
     assert client.post(f"/api/data/restore-points/{point['id']}/restore").status_code == 200
     assert stored(conn) == {"assistant_mode": "off", "assistant_token_hash": "new"}
     assert [p["action"] for p in permissions.listed(conn)] == ["skip_item"]
@@ -167,8 +165,7 @@ def test_going_back_keeps_the_access_of_now(app):
 def test_a_hand_made_copy_brings_no_access_back(app, tmp_path):
     client, conn = app
     access(conn, "full", "stolen")
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     propose(conn)
     raw = tmp_path / "raw.db"
     with closing(get_connection(str(raw))) as copy:
@@ -185,8 +182,7 @@ def test_a_hand_made_copy_brings_no_access_back(app, tmp_path):
 def test_delete_all_turns_access_off(app):
     client, conn = app
     access(conn, "ask", "hash")
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     assert client.post("/api/data/delete-all").status_code == 200
     assert stored(conn) == {} and permissions.listed(conn) == []
 

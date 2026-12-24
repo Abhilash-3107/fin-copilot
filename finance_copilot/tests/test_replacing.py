@@ -7,7 +7,7 @@ import threading
 from contextlib import contextmanager
 
 import pytest
-from approval_helpers import payee_ledger
+from approval_helpers import allowed, payee_ledger
 from changes_helpers import dump, label, one
 from fastapi.testclient import TestClient
 
@@ -97,8 +97,7 @@ def is_busy(found) -> bool:
 def test_nothing_is_decided_or_taken_away_while_the_data_is_replaced(app, work):
     _, conn = app
     propose(conn)
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     before = dump(conn), granted(conn), len(changes.waiting(conn))
     with replacing.one_replacement_at_a_time():
         assert is_busy(elsewhere(work))
@@ -191,8 +190,7 @@ def _during(monkeypatch, moment: str, work) -> list:
 @pytest.mark.parametrize("moment", ["before the copy", "after the copy"])
 def test_a_revoke_or_an_approval_during_a_restore_is_refused_not_lost(app, monkeypatch, moment):
     client, conn = app
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     saved = point(conn)
     change = propose(conn)
     revoked = _during(monkeypatch, moment, permissions.revoke_all)
@@ -204,8 +202,7 @@ def test_a_revoke_or_an_approval_during_a_restore_is_refused_not_lost(app, monke
 
 def test_a_revoke_under_way_when_a_restore_starts_stays_revoked(app):
     client, conn = app
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     saved = point(conn)
     held = threading.Event()
 
@@ -229,8 +226,7 @@ def test_a_revoke_under_way_when_a_restore_starts_stays_revoked(app):
 
 def test_a_restore_that_is_interrupted_leaves_access_off(app, monkeypatch):
     client, conn = app
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     saved = point(conn)
 
     def broken(*_args, **_kwargs):
@@ -245,8 +241,7 @@ def test_a_restore_that_is_interrupted_leaves_access_off(app, monkeypatch):
 def test_access_and_permissions_go_back_together(app, monkeypatch):
     """A failure while writing them back leaves neither."""
     client, conn = app
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     saved = point(conn)
     real = lifecycle.reconcile_database
 
