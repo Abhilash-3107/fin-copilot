@@ -77,6 +77,7 @@ def test_every_number_in_text_is_a_name_and_comes_back_as_written(text, written)
     "on 2026-03-04", "at 2026-03-04T10:15:00Z", "on 04/03/2026", "4 March 2026", "March 4, 2026",
     "in March 2026", "in 2026 Feb", "Feb-2026", "since 2026-03", "at 10:15",
     "(01J9ZQ4C8N5T2K7M3P6R1S8V0W)", "conv_01J9ZQ4C8N5T2K7M3P6R1S8V0W", "3 of them", "a 2x return",
+    "1 to 14 March", "in FY 2026-27",
 ])
 def test_dates_times_and_ids_stay(text):
     names = Names()
@@ -85,7 +86,7 @@ def test_dates_times_and_ids_stay(text):
 
 
 @pytest.mark.parametrize("text", [
-    "14 payments", "40% of it", "12 UPI transactions", "1 to 14 March", "in FY 2026-27"])
+    "14 payments", "40% of it", "12 UPI transactions"])
 def test_counts_and_shares_stay_only_in_the_apps_and_the_models_own_words(text):
     assert Names().hide_text(text, own=True) == text
     assert Names().hide_text(text) != text

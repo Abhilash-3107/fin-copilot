@@ -49,14 +49,15 @@ _HOLDS_COUNTS = re.compile(
 
 _MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|"
           r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?")
-_NOT_MONEY = [re.compile(p) for p in (
+_DATES = [re.compile(p) for p in (
     r"\bFY\s?\d{2,4}(?:\s?[-/\u2013]\s?\d{2,4})?",
     r"(?<![\d,.])(?:19|20)\d\d-\d\d(?:-\d\d)?(?![\d,.])",
     r"(?<![\d,.])\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?![\d,])",
     r"(?<![\d,:])\d{1,2}(?::\d\d(?::\d\d)?|\.\d\d(?=\s?[ap]\.?m\b))",
     rf"(?<![\d,.\u20b9])(?<!Rs )(?<!INR )\d{{1,2}}(?:st|nd|rd|th)?[ -]{_MONTH}(?:,?[ -]?(?:19|20)\d\d(?![\d,]))?",
     rf"\b{_MONTH}[ -]?(?:19|20)\d\d(?![\d,]|\.\d)",
-    rf"\b{_MONTH} \d{{1,2}}(?:st|nd|rd|th)?(?![\d,]|\.\d)(?:,? (?:19|20)\d\d(?![\d,]))?",
+    rf"(?<![\d,.])(?:19|20)\d\d[ -]{_MONTH}(?![A-Za-z])",
+    rf"\b{_MONTH} \d{{1,2}}(?:st|nd|rd|th)?(?!\d|[.,]\d)(?:,? (?:19|20)\d\d(?![\d,]))?",
 )]
 
 # The numbers in what the tools answer (and are asked) that are not money: counts, days of a
@@ -108,7 +109,7 @@ class Figure:
 def _blank(text: str) -> str:
     """`text` with dates and times blanked out, every position kept."""
     text = text.replace("*", " ").replace("\u00a0", " ").replace("\u202f", " ")
-    for pattern in _NOT_MONEY:
+    for pattern in _DATES:
         text = pattern.sub(lambda m: " " * len(m.group()), text)
     return text
 
