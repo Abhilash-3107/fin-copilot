@@ -56,6 +56,7 @@ With "Read and change", an assistant can ask for changes, and each waits for you
 You see it before and after, and approve or decline it.
 "Always allow" skips the question for one kind of small change, for one payee at a time.
 You can remove it in Settings > Assistant.
+The app may then categorise similar transactions of other payees again, as it does after your own changes.
 
 What an assistant reads goes to the company that runs its model.
 That includes names, notes, amounts and bank descriptions.
@@ -148,6 +149,7 @@ RELOAD=1 uv run python -m finance_copilot
 
 > The server binds to `127.0.0.1` by default and needs no login there.
 > To expose it on your LAN, set `HOST=0.0.0.0` (you will get a startup warning) and set `API_TOKEN` to a shared secret: every API request must then carry it, and the app asks for it once in the browser.
+> Without a token the app answers only at `localhost`, an IP address, a name without a dot or a name ending in `.local`, so set one to serve it under a domain name, and have any proxy pass the `Host` header on unchanged.
 > `PORT` defaults to `8000`.
 
 ### Frontend
