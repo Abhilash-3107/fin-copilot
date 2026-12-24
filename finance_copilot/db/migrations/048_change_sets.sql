@@ -40,8 +40,8 @@ INSERT INTO change_sets (id, action, input_json, summary, actor, status, transac
 SELECT 'bin_' || statement_id,
        'delete_statement',
        json_object('statement_id', statement_id),
-       'Deleted ' || account_label || ', ' || span || ' (' || payments ||
-           CASE payments WHEN 1 THEN ' transaction)' ELSE ' transactions)' END,
+       'Deleted ' || account_label || ' (' || span || '), ' || payments ||
+           CASE payments WHEN 1 THEN ' transaction' ELSE ' transactions' END,
        'ui',
        'applied',
        payments,

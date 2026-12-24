@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.7.0rc1 - 2026-12-24
+
+A release candidate: undo, and a way back.
+The changes you make can be undone, from the message that follows them or from a list, and your restore points are now in the app.
+Run it on a copy of your ledger for a few days before 0.7.0.
+
+### What you will notice
+
+- Settings > Changes lists what you have changed and deleted, newest first, with what each change did.
+  Cmd K finds it too.
+  It does not list adding a statement, the categorising the app does on its own, or your settings.
+- The message after a change has Undo, and the list keeps it for 12 months.
+  A deleted statement can be put back for 30 days.
+- An undo keeps what you have edited since, leaves it as it is and names it.
+  In Check too, where undo used to reach back one day and 50 answers.
+- An undo that would change a closed month is refused, and names the month to reopen first.
+- "Start over" with a statement can be undone, and so can moving a statement to another account.
+  A move can be undone only while no statement has been added, moved or deleted since.
+- Settings > Your data lists your restore points, the copies saved before actions such as deleting a statement or restoring a backup.
+  "Go back to this" replaces all your data with that copy.
+  It first tells you what you would lose, and saves your data as it is now.
+- "Delete all data" has a box to delete the saved copies too.
+  Ticked, there is no way back, and the app tells you if anything could not be removed.
+
+### Fixes
+
+- "Apply to similar" changed the category you see and kept the old one underneath, so renaming or merging the old subcategory later could change those transactions again.
+  It no longer does.
+  Transactions changed that way before the upgrade are not repaired.
+- Moving a statement that held no transactions deleted it.
+- Categorising many transactions at once counted every one of the app's guesses as wrong, even a guess you agreed with.
+
+### Before you upgrade
+
+This release adds two tables (migration 048), which hold the list of changes, and drops the table Check used for its own undo (migration 049).
+Statements you deleted in the last 30 days appear in the list, so you can put them back.
+Other changes made before the upgrade are not in it, and answers given in Check before the upgrade can no longer be undone.
+Coming from 0.3.0, the migrations from 0.5.0 and 0.6.0 run on first start too.
+Download a backup first: Settings > Your data > Download backup.
+
+The list keeps what each thing was before you changed it, for as long as it keeps the change.
+A backup or a restore point holds the list too, so a note or a name you have since replaced is still in the file.
+"Delete all data" clears the list.
+
+### Figures that change in this release
+
+None.
+Your transactions, amounts, categories and every month's figures are the same.
+How sure the app says it is of a later guess can differ a little, now that agreeing with a guess in bulk counts in its favour.
+
 ## 0.6.0rc1 - 2026-12-23
 
 A release candidate: a calmer app.

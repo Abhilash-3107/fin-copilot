@@ -5,12 +5,13 @@
 // run, what the tables and columns they add hold, and the start count of each
 // sorting job (migration 040). They are read straight from the SQLite file, with
 // the server stopped, through Python's own sqlite3. With them come the months the user
-// closed, as stored, and what the database does with a write into each (migration 046).
+// closed, as stored, what the database does with a write into each (migration 046), the
+// statements in the bin and the list of changes (migration 048).
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
 const SCRIPT = `
-import json, sqlite3, sys
+import hashlib, json, sqlite3, sys
 conn = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
 def columns(table):
     return {row[1] for row in conn.execute("PRAGMA table_info(" + table + ")")}
@@ -36,7 +37,7 @@ snoozed = [{"transaction_id": row[0], "review_snoozed_at": row[1]} for row in co
 # (a column the release does not have yet is simply not listed), and how many times
 # each sorting job has been started (migration 040; None before it exists), and the triggers that lock a closed month.
 tables = {}
-for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin"):
+for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin", "change_sets", "change_log"):
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
     tables[name] = conn.execute("SELECT COUNT(*) FROM " + name).fetchone()[0] if exists else None
 added = [
@@ -81,6 +82,24 @@ if tables["month_closes"] is not None:
     events = [
         {"id": str(row[0]), "month": row[1], "event": row[2], "at": row[3]}
         for row in conn.execute("SELECT id, month, event, at FROM month_events ORDER BY id")
+    ]
+
+# What the change list holds (migration 048), every column as stored, and the bin it is filled from.
+# A bin row's saved rows are compared by their hash: an upgrade may not rewrite them.
+changes, binned = [], []
+if tables["change_sets"] is not None:
+    cursor = conn.execute("SELECT * FROM change_sets ORDER BY id")
+    names = [d[0] for d in cursor.description]
+    changes = [dict(zip(names, row)) for row in cursor]
+if tables["statement_bin"] is not None:
+    binned = [
+        {
+            "id": statement_id, "account_label": label, "span": span, "payments": payments, "deleted_at": at,
+            "contents": hashlib.sha256(contents.encode()).hexdigest(),
+        }
+        for statement_id, label, span, payments, at, contents in conn.execute(
+            "SELECT statement_id, account_label, span, payments, deleted_at, contents FROM statement_bin ORDER BY statement_id"
+        )
     ]
 
 # The lock, tried on a copy in memory: one write per thing a closed month protects, and two that
@@ -131,7 +150,7 @@ def attempts(month):
     return out
 
 lock = {row["id"]: attempts(row["id"]) for row in closed}
-print(json.dumps({"closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema}, sort_keys=True))
+print(json.dumps({"changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema}, sort_keys=True))
 `
 
 /** @param {string} dataDir the folder that holds finance.db; the server using it must be stopped */
