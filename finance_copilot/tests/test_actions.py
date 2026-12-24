@@ -147,7 +147,7 @@ class TestRegistry:
             "delete_all_data": ("write", []),
             "rebuild_memory": ("write", []),
             "restore_backup": ("write", ["id"]),
-            "set_assistant_access": ("write", ["allow", "mode", "revoke"]),
+            "set_assistant_access": ("write", ["mode", "revoke"]),
             "set_model": ("write", ["embedding_provider", "llm_base_url", "llm_model", "llm_provider",
                                     "local_llm_model", "ollama_model", "ollama_url"]),
             "start_sorting": ("write", ["month", "statement_id"]),

@@ -583,11 +583,9 @@ def _apply_pending(
         change.remember["left_out"] = sorted(without)
     if remember is not None:
         origin = permissions.origin_of(change.actor)
-        if not permissions.fits(conn, found.name, proposed):
-            raise ActionError(
-                "invalid_input", "This change touches more than one payee or thing, so it asks every time.")
-        permissions.grant(
-            conn, found.name, origin, row["conversation_id"] if remember == "conversation" else None)
+        conversation = row["conversation_id"] if remember == "conversation" else None
+        if not permissions.grant(conn, found.name, origin, conversation, proposed):
+            raise ActionError("invalid_input", "This change is not to one payee or thing, so it asks every time.")
     _save_point(conn, found, change, row["summary"])
     conn.execute("RELEASE fc_decide")
     store.drop_rows(conn, change.id)

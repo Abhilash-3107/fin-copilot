@@ -17,7 +17,7 @@ What an assistant can do:
 - With "Read and change", it can also ask for changes, such as a category, a name, a note, a group or a rule.
   It can ask to add a statement from a file on this computer, delete a statement, save or go back to a restore point, or delete all data.
   It can ask to change your settings, which AI model the app asks, and what assistants may do.
-  Each of these waits for you in Finance Copilot, unless you have chosen "Always allow" for that kind.
+  Each of these waits for you in Finance Copilot, unless you have chosen "Always allow" for it.
 - A card says that something is waiting, on any screen.
   It does not take the keyboard from you.
   "Review" shows what would change, before and after.
@@ -47,9 +47,11 @@ What leaves your computer:
 Always allow:
 
 - For some small changes you can choose "Always allow".
-  It covers one kind of change, for one payee at a time.
-  A change across several payees still asks.
-  Deleting a statement, deleting all data and changing settings ask every time.
+  It covers that kind of change for the one payee, person, group or rule you approved, whatever the new value is.
+  The request says which one, for example "Always allow for Uber".
+  The same change to anything else still asks, and so does a change across several payees.
+  Renaming a payee does not move it to another one.
+  Making something new, deleting something, deleting all data and changing settings ask every time.
   The app may then categorise similar transactions of other payees again, as it does after your own changes.
 - Settings > Assistant lists what is always allowed, and you can remove each one.
   "Delete all data" removes them all and turns access off.
