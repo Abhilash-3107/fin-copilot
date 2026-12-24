@@ -35,7 +35,9 @@ def refusal(request: Request) -> str | None:
     # A browser always sends Host; without one there is no name to rebind.
     address = None if host is None else _host(host)
     if host is not None and (address is None or _could_be_public(address[0])) and not _gave_token(request):
-        return PUBLIC_NAME
+        # The page asks this one first, without the token, to learn that it must ask for it.
+        if not (address and settings.api_token and request.scope["path"] == "/api/health"):
+            return PUBLIC_NAME
     if request.method in _READS:
         return None
     origin = request.headers.get("origin")
