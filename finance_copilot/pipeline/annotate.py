@@ -1339,12 +1339,13 @@ def _majority_category(categories: list[str]) -> tuple[str | None, int]:
 
 
 def _annotations_by_transaction(conn: sqlite3.Connection, transaction_ids: list[str]) -> dict[str, dict]:
-    """Fetch annotations for many transactions in one query, keyed by transaction id."""
+    """The labels of donor transactions in one query, keyed by transaction id. A label
+    that teaches nothing (no_teach) is left out: its transaction is as good as unlabelled."""
     if not transaction_ids:
         return {}
     placeholders = ",".join("?" * len(transaction_ids))
     rows = conn.execute(
-        f"SELECT * FROM annotations WHERE transaction_id IN ({placeholders})",
+        f"SELECT * FROM annotations WHERE transaction_id IN ({placeholders}) AND NOT no_teach",
         transaction_ids,
     ).fetchall()
     return {row["transaction_id"]: dict(row) for row in rows}

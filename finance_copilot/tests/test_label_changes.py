@@ -122,7 +122,7 @@ def test_every_label_edit_names_its_change(client, conn):
         "Put a transaction to CORNER SHOP in Health",
         "Put a transaction to CHAI WALA in Travel",
         "Tagged CHAI WALA: trip",
-        "Edited Chai",
+        "Edited CHAI WALA",  # the payee as it was, not the merchant the edit gave it
         "Set aside METRO CARD",
         "Brought back 1 transaction set aside",
     ]

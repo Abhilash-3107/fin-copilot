@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import (
     PatchInput,
     bulk_guard,
@@ -83,7 +83,7 @@ class CreateRule:
     def apply(conn, inp, change) -> _Rule:
         with category_refusals():
             rule = create_user_rule(conn, inp.pattern, inp.category, inp.subcategory, inp.merchant)
-        change.summary = f"Added a rule for {rule['pattern']}"
+        change.summary = f"Added a rule for {in_summary(rule['pattern'])}"
         return _Rule(rule_id=rule["id"])
 
 
@@ -112,9 +112,9 @@ class UpdateRule:
         with category_refusals():
             rule = update_user_rule(conn, inp.rule_id, edits)
         if set(edits) == {"enabled"}:
-            change.summary = f"Switched {'on' if rule['enabled'] else 'off'} the rule for {rule['pattern']}"
+            change.summary = f"Switched {'on' if rule['enabled'] else 'off'} the rule for {in_summary(rule['pattern'])}"
         else:
-            change.summary = f"Changed the rule for {current['pattern']}"
+            change.summary = f"Changed the rule for {in_summary(current['pattern'])}"
         return _Rule(rule_id=inp.rule_id)
 
 
@@ -130,7 +130,7 @@ class DeleteRule:
     def apply(conn, inp, change) -> _Rule:
         pattern = _rule(conn, inp.rule_id)["pattern"]
         delete_user_rule(conn, inp.rule_id)
-        change.summary = f"Deleted the rule for {pattern}"
+        change.summary = f"Deleted the rule for {in_summary(pattern)}"
         return _Rule(rule_id=inp.rule_id)
 
 
@@ -161,7 +161,7 @@ class ApplyRule:
         with bulk_guard(conn, change, matched):
             result = apply_rule_to_existing(conn, rule, skip=skip)
         touched = result["transaction_ids"]
-        change.summary = f"Applied the rule for {rule['pattern']} to {count(len(touched), 'transaction')}"
+        change.summary = f"Applied the rule for {in_summary(rule['pattern'])} to {count(len(touched), 'transaction')}"
         return ApplyRule.Output(**result)
 
     @staticmethod
@@ -279,7 +279,7 @@ class CreatePolicy:
     def apply(conn, inp, change) -> _Decided:
         with category_refusals():
             policy = create_policy(conn, inp.kind, inp.max_amount, inp.category, inp.subcategory)
-        change.summary = f"Added the rule for small payments to people, filed under {policy['category']}"
+        change.summary = f"Added the rule for small payments to people, filed under {in_summary(policy['category'])}"
         return _Decided(policy_id=policy["id"])
 
     @staticmethod

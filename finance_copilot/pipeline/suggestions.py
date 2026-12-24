@@ -68,7 +68,7 @@ def _verified_history(conn: sqlite3.Connection, items: list[dict]) -> dict[tuple
             SELECT t.counterparty_key AS key, t.debit_credit AS dc, a.category, a.subcategory, COUNT(*) AS n
             FROM annotations a JOIN transactions t ON t.id = a.transaction_id
             WHERE t.counterparty_key IN ({",".join("?" * len(chunk))})
-              AND a.source IN ({",".join("?" * len(_VERIFIED))}) AND a.category != ?
+              AND a.source IN ({",".join("?" * len(_VERIFIED))}) AND a.category != ? AND NOT a.no_teach
             GROUP BY t.counterparty_key, t.debit_credit, a.category, a.subcategory
             """,
             (*chunk, *_VERIFIED, UNCATEGORIZED),
@@ -255,7 +255,7 @@ def _similar_labels(conn: sqlite3.Connection, items: list[dict]) -> dict[str, li
             SELECT t.id, t.raw_description, t.debit_credit, a.category, a.subcategory
             FROM annotations a JOIN transactions t ON t.id = a.transaction_id
             WHERE t.id IN ({",".join("?" * len(chunk))})
-              AND a.source IN ({",".join("?" * len(_VERIFIED))}) AND a.category != ?
+              AND a.source IN ({",".join("?" * len(_VERIFIED))}) AND a.category != ? AND NOT a.no_teach
             """,
             (*chunk, *_VERIFIED, UNCATEGORIZED),
         ):

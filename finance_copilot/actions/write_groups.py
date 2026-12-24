@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import PatchInput, payee_of
 from finance_copilot.db.queries.common import dump_string_list
 from finance_copilot.db.queries.groups import (
@@ -67,7 +67,7 @@ class CreateGroup:
     def apply(conn, inp, change) -> _Group:
         name = _clean_name(conn, inp.name)
         group = create_group(conn, name, (inp.note or "").strip() or None, inp.labels or None)
-        change.summary = f"Made the group {name}"
+        change.summary = f"Made the group {in_summary(name)}"
         return _Group(group_id=group["id"])
 
 
@@ -97,7 +97,8 @@ class UpdateGroup:
             conn.execute(
                 f"UPDATE transaction_groups SET {assignments} WHERE id = ?", [*sets.values(), inp.group_id])
         now = sets.get("name", was)
-        change.summary = f"Renamed the group {was} to {now}" if now != was else f"Changed the group {was}"
+        change.summary = f"Renamed the group {in_summary(was)} to {in_summary(now)}" if now != was \
+            else f"Changed the group {in_summary(was)}"
         return _Group(group_id=inp.group_id)
 
 
@@ -113,7 +114,7 @@ class DeleteGroup:
     def apply(conn, inp, change) -> _Group:
         name = _group(conn, inp.group_id)["name"]
         delete_group(conn, inp.group_id)
-        change.summary = f"Deleted the group {name}"
+        change.summary = f"Deleted the group {in_summary(name)}"
         return _Group(group_id=inp.group_id)
 
 
@@ -139,7 +140,7 @@ class AddToGroup:
             raise ActionError("conflict", f"That transaction is already in {other['name']}. Remove it there first.")
         add_member(
             conn, inp.group_id, inp.transaction_id, inp.role, inp.people or None, txn_type=inp.txn_type)
-        change.summary = f"Added {payee} to {name}"
+        change.summary = f"Added {in_summary(payee)} to {in_summary(name)}"
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
 
 
@@ -164,7 +165,7 @@ class UpdateGroupMember:
         if update_member(
             conn, inp.group_id, inp.transaction_id, inp.people, inp.labels, inp.txn_type, inp.role
         ):
-            change.summary = f"Changed {payee_of(conn, inp.transaction_id)} in {name}"
+            change.summary = f"Changed {in_summary(payee_of(conn, inp.transaction_id))} in {in_summary(name)}"
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
 
 
@@ -183,5 +184,5 @@ class RemoveFromGroup:
         group = get_group(conn, inp.group_id)
         if not group or not remove_member(conn, inp.group_id, inp.transaction_id):
             raise ActionError("not_found", "Member not found")
-        change.summary = f"Took {payee_of(conn, inp.transaction_id)} out of {group['name']}"
+        change.summary = f"Took {in_summary(payee_of(conn, inp.transaction_id))} out of {in_summary(group['name'])}"
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
