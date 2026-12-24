@@ -298,7 +298,7 @@ def rule_annotation(
             trace = ReasoningTrace(
                 stage="policy",
                 final_confidence=ann.confidence,
-                matched_rule=f"your policy: payments up to {policy['max_amount']:,.0f} to people -> {label}",
+                matched_rule=f"your rule for small payments: up to {policy['max_amount']:,.0f} to people -> {label}",
                 skips=["rule: no person/keyword match", "learned_rule: no established rule"],
             )
             return ann, trace

@@ -66,9 +66,9 @@ export default function ReviewPolicies() {
       })
       setPolicies(ps => [...ps, created])
       setDraft(EMPTY)
-      say(`Policy added.${sortedMessage(created)}`, created.change_id, { type: created.reevaluation_failed ? 'info' : 'success' })
+      say(`Added the rule for small payments to people.${sortedMessage(created)}`, created.change_id, { type: created.reevaluation_failed ? 'info' : 'success' })
     } catch (err) {
-      toast(couldnt('add policy', err), 'error')
+      toast(couldnt('add the rule', err), 'error')
     } finally {
       setSaving(false)
     }
@@ -80,13 +80,13 @@ export default function ReviewPolicies() {
       setPolicies(ps => ps.map(x => (x.id === p.id ? updated : x)))
       say(
         updated.enabled
-          ? `Policy resumed.${sortedMessage(updated)}`
-          : `Policy paused.${updated.reevaluation_failed ? ` ${NOT_AGAIN}` : ''}`,
+          ? `Switched on the rule for small payments to people.${sortedMessage(updated)}`
+          : `Switched off the rule for small payments to people.${updated.reevaluation_failed ? ` ${NOT_AGAIN}` : ''}`,
         updated.change_id,
         { type: updated.reevaluation_failed ? 'info' : 'success' },
       )
     } catch (err) {
-      toast(couldnt('update policy', err), 'error')
+      toast(couldnt('update the rule', err), 'error')
     }
   })
 
@@ -104,7 +104,7 @@ export default function ReviewPolicies() {
           type: updated.reevaluation_failed ? 'info' : 'success',
         })
       } catch (err) {
-        toast(couldnt('update policy', err), 'error')
+        toast(couldnt('update the rule', err), 'error')
       }
     })
   }
@@ -116,17 +116,17 @@ export default function ReviewPolicies() {
       focusAfterRemove.current = { id: (policies[at + 1] ?? policies[at - 1])?.id }
       setPolicies(ps => ps.filter(x => x.id !== p.id))
       const removed = back
-        ? `Policy removed. ${count(back, 'transaction')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
-        : 'Policy removed.'
+        ? `Removed the rule for small payments to people. ${count(back, 'transaction')} it categorised ${back === 1 ? 'is' : 'are'} back in Check.`
+        : 'Removed the rule for small payments to people.'
       say(failed ? `${removed} ${NOT_AGAIN}` : removed, change, { type: 'info' })
     } catch (err) {
-      toast(couldnt('remove policy', err), 'error')
+      toast(couldnt('remove the rule', err), 'error')
     }
   })
 
   return (
     <section aria-labelledby="policies-title">
-      <h2 id="policies-title" className="mb-1 text-base font-medium text-ink">Policies</h2>
+      <h2 id="policies-title" className="mb-1 text-base font-medium text-ink">Rules for small payments to people</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
         One answer for transactions you'd otherwise categorise one at a time. Small payments
         to people who aren't in your People list (a taxi driver, a street stall) get this
@@ -154,17 +154,17 @@ export default function ReviewPolicies() {
         </div>
         <div className="flex justify-end">
           <Button type="submit" icon={Plus} disabled={!ready || saving}>
-            {saving ? 'Adding…' : 'Add policy'}
+            {saving ? 'Adding…' : 'Add rule'}
           </Button>
         </div>
       </form>
 
       {error ? (
-        <InlineError what="your policies" error={error} onRetry={reload} />
+        <InlineError what="your rules for small payments" error={error} onRetry={reload} />
       ) : data == null ? (
-        <Skeleton lines={2} label="Loading your policies" />
+        <Skeleton lines={2} label="Loading your rules for small payments" />
       ) : policies.length === 0 ? (
-        <EmptyState title="No policies yet" />
+        <EmptyState title="No rule for small payments yet" />
       ) : (
         <Card padded={false} className="overflow-hidden">
           <ul ref={listRef} className="divide-y divide-rule">
@@ -192,7 +192,7 @@ export default function ReviewPolicies() {
                 <div className="ml-auto flex items-center gap-3">
                   {!p.enabled && <Pill>Paused</Pill>}
                   <Switch
-                    aria-label={`Use the ${policyName(p)} policy`}
+                    aria-label={`Use the rule for small payments to people: ${policyName(p)}`}
                     checked={p.enabled}
                     onChange={() => toggle(p)}
                     data-policy-switch={p.id}
@@ -202,7 +202,7 @@ export default function ReviewPolicies() {
                     size="sm"
                     variant="danger"
                     icon={X}
-                    label={`Remove the ${policyName(p)} policy`}
+                    label={`Remove the rule for small payments to people: ${policyName(p)}`}
                     onClick={() => remove(p)}
                     loading={busyId === p.id}
                   />
