@@ -41,4 +41,5 @@ class LocalProvider:
         if usage.get("cut") and answer and not calls:
             answer += common.CUT_OFF
             yield TextDelta(common.CUT_OFF)
-        yield Reply(answer, calls, Usage(usage.get("prompt_tokens"), usage.get("completion_tokens")))
+        yield Reply(answer, calls, Usage(
+            usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("cached_tokens")))
