@@ -86,7 +86,10 @@ describe('Layout grounds', () => {
 
 describe('Layout and the approval card', () => {
   it('leaves room under the page for the card in the corner', () => {
+    // A window wide enough for the side menu, which is where the card floats.
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
     renderAt('/month')
     expect(screen.getByRole('main').getAttribute('style')).toContain('--approval-space')
+    vi.unstubAllGlobals()
   })
 })

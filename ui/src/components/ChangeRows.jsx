@@ -6,6 +6,12 @@ import { formatDate } from '../lib/dates.js'
 // What one change did, or would do, to one row: used by the list of changes and by the
 // approval. Every word from the server is drawn as text.
 
+// What becomes of a row that is made or unmade: said ahead of it while the change waits.
+const FATE = {
+  waiting: { removed: 'Will be deleted', added: 'Will be added' },
+  done: { removed: 'Deleted', added: 'New' },
+}
+
 // One value of a fact, before or after.
 function Value({ kind, value, hidden }) {
   if (value == null || value === '') return <span className="text-muted">none</span>
@@ -16,13 +22,14 @@ function Value({ kind, value, hidden }) {
 
 /**
  * `linked` makes the name a way to the transaction. `select` ({ checked, onChange, disabled })
- * puts a tick box before the row, for a change that can be left partly undone.
+ * puts a tick box before the row, for a change that can be left partly undone. `fate` is
+ * 'waiting', 'done', or null for a change that never happened.
  */
-export default function ChangeRow({ row, hidden, linked = false, select }) {
+export default function ChangeRow({ row, hidden, linked = false, select, fate = 'done' }) {
   const name = hidden ? maskRupees(row.name) : row.name
   // One the change knows nothing more about is gone: there is nowhere to go.
   const there = linked && row.transaction_id && row.amount != null && !row.removed
-  const goes = row.removed ? 'Deleted' : row.added ? 'New' : null
+  const goes = FATE[fate]?.[row.removed ? 'removed' : row.added ? 'added' : null]
   const box = select && (
     <Checkbox
       aria-label={[name, row.date && formatDate(row.date), !hidden && row.amount != null && formatRupees(row.amount, { debitCredit: row.direction })].filter(Boolean).join(', ')}
