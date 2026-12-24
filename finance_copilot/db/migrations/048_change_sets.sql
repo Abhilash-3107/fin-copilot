@@ -16,7 +16,10 @@ CREATE TABLE change_sets (
     expires_at   TIMESTAMP,
     fingerprint  TEXT,
     -- JSON: what the action noted about how it left things, for its check_undo.
-    remember_json TEXT
+    remember_json TEXT,
+    -- 1 once everything it was about has been deleted for good. Nothing it said is kept and
+    -- it is not listed; that it was made still counts for what a restore point would lose.
+    forgotten    INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE change_log (

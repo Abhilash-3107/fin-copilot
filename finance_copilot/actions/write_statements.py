@@ -191,8 +191,8 @@ class MoveStatement:
             duplicates = payments_account_already_has(conn, statement_id, target)
             already_there = len(duplicates)
             if duplicates:
-                if already_there == len(_ids(conn, statement_id)) and not change.proposing:
-                    # Nothing of it will be left, so this move deletes the statement.
+                if not change.proposing:
+                    # The copies are deleted for good once the change is forgotten.
                     create_restore_point(
                         conn, reason="move_statement", label=f"Before moving {account_label} - {span}",
                         change_id=change.record_id)
@@ -320,7 +320,10 @@ def put_back_statement(conn: sqlite3.Connection, statement_id: str) -> dict:
         "SELECT 1 FROM annotation_jobs WHERE status = 'running' AND kind IN ('annotate', 'reembed') LIMIT 1"
     ).fetchone():
         raise ActionError("conflict", "Finance Copilot is busy categorising. Try again when it finishes.")
+    from finance_copilot.changes.view import named
+
     result = put_back(conn, statement_id)
+    result["left"] = [{**item, "why": "not paired again"} for item in named(conn, result.pop("not_paired"))]
     # As for an upload: sample payments never sit next to real ones.
     if has_demo_data(conn) and conn.execute(
         f"SELECT EXISTS (SELECT 1 FROM statements WHERE id NOT IN ({DEMO_STATEMENTS}))"
@@ -382,9 +385,10 @@ class DeleteStatement:
 
         statement_id = record.input["statement_id"]
         result = put_back_statement(conn, statement_id)
+        left = result.pop("left")
         ids = _ids(conn, statement_id)
         return Undone(
-            record.id, restored=result["payments"], transactions=ids, since=record.at,
+            record.id, restored=result["payments"], transactions=ids, since=record.at, left=left,
             extra={**result, "statement_id": statement_id},
         )
 

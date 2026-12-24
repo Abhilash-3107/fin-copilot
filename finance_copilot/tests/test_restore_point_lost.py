@@ -133,3 +133,21 @@ def test_a_point_that_is_gone_is_not_found(two):
     client, _, _ = two
     assert client.get("/api/data/restore-points/20200101-000000-000000/lost").status_code == 404
     assert client.get("/api/data/restore-points/nope/lost").status_code == 404
+
+
+def test_a_statement_delete_gone_from_the_bin_since_leaves_it_known(two):
+    """What the log said about its transactions is dropped; the count of what going back
+    loses is not: the two edits and the delete made since the point."""
+    client, conn, _ = two
+    note(client, "t1", "before")
+    saved = point(client)
+    note(client, "t1", "after")
+    note(client, "t2", "after")
+    client.delete("/api/statements/s1")
+    assert lost(client, saved) == 3
+    conn.execute("UPDATE statement_bin SET deleted_at = datetime('now', '-31 days')")
+    from finance_copilot.db.queries.statement_bin import purge_expired
+
+    purge_expired(conn)
+    conn.commit()
+    assert lost(client, saved) == 3

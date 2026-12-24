@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from finance_copilot.changes.recorder import Row, key_json, same
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS, watched
+from finance_copilot.db.queries.transfers import PAIR_SOURCE
+from finance_copilot.pipeline.sources import VERIFIED_SOURCES
 
 KEEP_MONTHS = 12
 PENDING_HOURS = 24
@@ -204,10 +206,10 @@ def prune(conn: sqlite3.Connection) -> None:
 
 
 def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]) -> None:
-    """Drop what the log says about transactions that are gone for good, and the sets that
-    then have no row of the ledger left. Ids still in the ledger are left alone, except the
-    other side of a pair whose link entry goes: what that change did to the two is one
-    thing, and half of it cannot be put back. The caller commits."""
+    """Drop what the log says about transactions that are gone for good; ids still in the
+    ledger are left alone. Of the other side of a pair whose link goes, only the pair's own
+    label goes with it: undoing that would make half a pair. A change with no row of the
+    ledger left is emptied and marked forgotten. The caller commits."""
     gone = {
         tid for tid in transaction_ids
         if conn.execute("SELECT 1 FROM transactions WHERE id = ?", (tid,)).fetchone() is None
@@ -221,8 +223,10 @@ def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]
     ]
     partners = {(e.change_set_id, tid) for e in found if e.table in PAIRED for tid in e.transaction_ids()}
     for change_id in {change_id for change_id, _ in partners}:
-        theirs = {tid for owner, tid in partners if owner == change_id}
-        found += [e for e in entries_of(conn, change_id) if theirs.intersection(e.transaction_ids())]
+        theirs = {tid for owner, tid in partners if owner == change_id and tid not in gone}
+        found += [
+            e for e in entries_of(conn, change_id)
+            if e.table == "annotations" and theirs.intersection(e.transaction_ids()) and _pair_made_it(e)]
     for entry in found:
         conn.execute("DELETE FROM change_log WHERE id = ?", (entry.id,))
     for change_id in {entry.change_set_id for entry in found}:
@@ -231,7 +235,21 @@ def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]
         ).fetchone()
         if left is None:
             drop_rows(conn, change_id)
-            conn.execute("DELETE FROM change_sets WHERE id = ?", (change_id,))
+            conn.execute(
+                "UPDATE change_sets SET forgotten = 1, input_json = '{}', summary = '', remember_json = NULL, "
+                "transactions = 0 WHERE id = ?", (change_id,))
+        else:
+            conn.execute(
+                "UPDATE change_sets SET transactions = ? WHERE id = ?",
+                (count_transactions(conn, change_id), change_id))
+
+
+def _pair_made_it(entry: Entry) -> bool:
+    """Is this a label the pairing wrote or took away, and not something the person chose?"""
+    before, after = entry.before, entry.full_after
+    if after is None:
+        return before["source"] == PAIR_SOURCE
+    return after["source"] == PAIR_SOURCE and (before is None or before["source"] not in VERIFIED_SOURCES)
 
 
 def clear(conn: sqlite3.Connection) -> None:

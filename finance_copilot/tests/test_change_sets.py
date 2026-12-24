@@ -205,7 +205,7 @@ def test_entries_about_a_statement_gone_from_the_bin_go_too():
     conn.commit()
     left = {r["change_set_id"]: r["transaction_id"] for r in conn.execute("SELECT * FROM change_log")}
     assert left == {kept: "u1"}
-    ids = {r[0] for r in conn.execute("SELECT id FROM change_sets")}
+    ids = {r[0] for r in conn.execute("SELECT id FROM change_sets WHERE NOT forgotten")}
     assert ids == {kept} and linked not in ids
 
 

@@ -80,7 +80,7 @@ def _again_others(conn: sqlite3.Connection, change_id: str) -> int:
 
 def list_changes(conn: sqlite3.Connection, before: str | None = None, limit: int = 50) -> list[dict]:
     """Applied and undone changes, newest first; `before` is the id the page ends at."""
-    where, params = f"status IN {_LISTED}", []
+    where, params = f"status IN {_LISTED} AND NOT forgotten", []
     if before is not None:
         where += f" AND ({_AT}, rowid) < (SELECT {_AT}, rowid FROM change_sets WHERE id = ?)"
         params.append(before)
@@ -91,7 +91,7 @@ def list_changes(conn: sqlite3.Connection, before: str | None = None, limit: int
 
 def get_change(conn: sqlite3.Connection, change_id: str) -> dict:
     """One change with what it did to up to DETAIL_ROWS rows. Raises ActionError."""
-    row = conn.execute("SELECT * FROM change_sets WHERE id = ?", (change_id,)).fetchone()
+    row = conn.execute("SELECT * FROM change_sets WHERE id = ? AND NOT forgotten", (change_id,)).fetchone()
     if row is None:
         raise ActionError("not_found", "There is no such change.")
     rows = _rows(conn, store.entries_of(conn, change_id))
@@ -119,6 +119,11 @@ def _transactions(conn: sqlite3.Connection, entries: list[Entry]) -> dict[str, d
                   "amount": r.get("amount"), "direction": r.get("debit_credit")}
         for r in with_payee(conn, found)
     }
+
+
+def named(conn: sqlite3.Connection, transaction_ids: list[str]) -> list[dict]:
+    """{transaction_id, name} of transactions, as a list of what an undo left has them."""
+    return names_of(conn, [Entry("transactions", {"id": tid}, {}, None) for tid in transaction_ids])
 
 
 def _missing(tid: str) -> dict:

@@ -359,12 +359,15 @@ def put_statement_back(statement_id: str, conn: sqlite3.Connection = Depends(get
         (statement_id,),
     ).fetchone()
     if deleted:
-        result = dict(changes.undo(conn, deleted["id"]).extra)
+        done = changes.undo(conn, deleted["id"])
+        result = {**done.extra, **({"left": done.left} if done.left else {})}
         result.pop("statement_id")
         result.pop("was_waiting_to_sort")
     else:  # the list of changes was cleared (sample data removed), the bin was not
         with write_transaction(conn):
             result = put_back_statement(conn, statement_id)
+            if not result["left"]:
+                del result["left"]
         queue_the_waiting_sort(conn, statement_id, result)
     return {"put_back": statement_id, **result, "change_id": deleted["id"] if deleted else None}
 
