@@ -10,7 +10,8 @@ import json
 import sqlite3
 from typing import Any
 
-from finance_copilot.actions import ActionError, agent
+from finance_copilot.actions import agent
+from finance_copilot.actions.registry import readable
 from finance_copilot.chat.prompt import clean_name
 from finance_copilot.chat.types import Tool
 from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, MAX_NOTE_LENGTH
@@ -25,12 +26,6 @@ NAMES = (
     "create_rule", "create_subcategory", "create_group", "add_to_group", "pair_movements",
 )
 MAX_ROWS_GIVEN = 40  # more would push the prompt out of a small model's window
-# In place of the shared message, which tells an outside agent to use get_change: the chat
-# has no such tool.
-WAITING = "Waiting for the person to approve. Nothing has changed yet."
-
-# The field that carries the new value. Left out, the action would clear the old one.
-_NEW_VALUE = {"rename_payee": "name", "rename_transaction": "name", "add_note": "note", "set_tags": "tags"}
 
 # What a model held to a grammar may write, at most: without a limit a small one can
 # repeat itself until its tokens run out.
@@ -47,18 +42,14 @@ def chat_tools(conn: sqlite3.Connection) -> list[Tool]:
     choices = _choices(conn)
     tools = []
     for name in NAMES:
-        schema = _schema(offered[name].input_schema, _NEW_VALUE.get(name))
+        schema = _schema(offered[name].input_schema)
         tools.append(Tool(name, offered[name].summary, schema, _held(schema, name, "", choices)))
     return tools
 
 
-def _schema(raw: dict, must: str | None) -> dict:
-    if must:
-        raw = {**raw, "required": [*raw.get("required", []), must]}
+def _schema(raw: dict) -> dict:
     schema = _plain(raw, raw.get("$defs", {}))
     schema.pop("description", None)  # the class's docstring, which is for the code
-    if must:
-        schema["properties"][must].pop("default", None)
     return schema
 
 
@@ -156,12 +147,13 @@ def _held(schema: dict, tool: str, field: str, choices: dict[str, list[str]], in
 
 def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
     """The arguments with each category named as the ledger names it: a model is shown a
-    name cleaned and cut short, or as a grammar can write it, and sends that back."""
+    name cleaned and cut short (in the prompt), without what cannot be seen (in a result) or
+    as a grammar can write it, and sends that back."""
     tops, below, carried = _categories(conn)
     real = {*tops, *below, *carried}
     shown: dict[str, set[str]] = {}
     for name in real:
-        for form in (clean_name(name), _writable(clean_name(name))):
+        for form in (readable(name), clean_name(name), _writable(clean_name(name))):
             shown.setdefault(form, set()).add(name)
 
     def walk(key: str, value: Any) -> Any:
@@ -185,14 +177,10 @@ def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
 def run(conn: sqlite3.Connection, name: str, arguments: dict, *, conversation_id: str | None = None) -> dict:
     """Run one call and answer with what the model is told. A change is kept waiting for
     the person, never made here. Raises ActionError."""
-    if (field := _NEW_VALUE.get(name)) and field not in arguments:
-        raise ActionError("invalid_input", f"{field}: say what it should be, or null to clear it.")
     result = agent.call(
         conn, name, _ledger_names(conn, arguments), actor="chat", origin="chat",
         conversation_id=conversation_id, only=NAMES)
     if (over := len(result.get("rows", ())) - MAX_ROWS_GIVEN) > 0:
         result["rows"] = result["rows"][:MAX_ROWS_GIVEN]
         result["more"] += over
-    if result.get("status") == "waiting":
-        result["message"] = WAITING
     return result
