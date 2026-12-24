@@ -171,7 +171,7 @@ class TestRegistry:
             "list_recurring": ("read", ["account", "month"]),
             "list_rules": ("read", []),
             "search_payments": ("read", ["filter", "limit", "sort"]),
-            "summarise_payments": ("read", ["filter", "group_by", "limit"]),
+            "summarise_payments": ("read", ["filter", "group_by", "limit", "sort"]),
         }
         wanted = get_action("search_payments").input_schema["$defs"]
         assert sorted(wanted["TransactionFilter"]["properties"]) == [
