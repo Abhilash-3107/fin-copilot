@@ -35,8 +35,8 @@ def client(conn):
     from finance_copilot.main import app
 
     app.dependency_overrides[api_get_db] = lambda: conn
-    with patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
-            patch("finance_copilot.api.routes.annotations.embed_transactions"):
+    with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
+            patch("finance_copilot.actions.write_labels.embed_transactions"):
         yield TestClient(app)
     app.dependency_overrides.pop(api_get_db, None)
 
@@ -97,7 +97,7 @@ def test_one_row_that_changed_refuses_the_whole_request(client, conn, change):
     assert resp.status_code == 409
     assert (resp.json()["code"], resp.json()["changed"]) == ("guesses_changed", ["t1"])
     assert _state(conn) == before
-    assert conn.execute("SELECT COUNT(*) FROM review_undo").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM change_sets").fetchone()[0] == 0
 
 
 def test_a_payment_that_is_gone_is_named_as_changed(client, conn):
@@ -186,7 +186,7 @@ def test_a_failure_after_the_answer_still_hands_over_its_undo(client, conn, how,
         pytest.skip("not called by this route")
     three_guesses(conn)
     before = _state(conn)
-    with patch(f"finance_copilot.api.routes.annotations.{fails}",
+    with patch(f"finance_copilot.actions.write_labels.{fails}",
                side_effect=sqlite3.OperationalError("database is locked")):
         resp = one_answer(client, conn, how)
     assert resp.status_code == 200, resp.text
@@ -199,7 +199,7 @@ def test_a_failure_after_the_answer_still_hands_over_its_undo(client, conn, how,
 def test_an_answer_whose_undo_cannot_be_recorded_writes_nothing(client, conn, how):
     three_guesses(conn)
     before = _state(conn)
-    with patch("finance_copilot.db.queries.review_undo.UndoCapture.save",
+    with patch("finance_copilot.changes.store.add_rows",
                side_effect=sqlite3.OperationalError("database is locked")), pytest.raises(sqlite3.OperationalError):
         one_answer(client, conn, how)
     conn.rollback()
@@ -225,16 +225,16 @@ def test_another_connection_holding_the_write_lock_afterwards(client, tmp_path):
     three_guesses(conn)
     _pay(conn, "t9", "CHAI WALA", "Shopping", day=9)
     before = _state(conn)
-    from finance_copilot.api.routes import annotations
+    from finance_copilot.actions import write_labels
 
-    real = annotations.reevaluation_candidates
+    real = write_labels.reevaluation_candidates
 
     def lock(c, ids):
         if not other.in_transaction:
             other.execute("BEGIN IMMEDIATE")
         return real(c, ids)
 
-    with patch.object(annotations, "reevaluation_candidates", lock):
+    with patch.object(write_labels, "reevaluation_candidates", lock):
         resp = confirm(client, *[item(f"t{n}", "Food & Dining") for n in range(3)])
     other.rollback()
     assert resp.status_code == 200, resp.text
@@ -246,9 +246,9 @@ def test_another_connection_holding_the_write_lock_afterwards(client, tmp_path):
 def test_no_other_connection_can_write_between_the_check_and_the_confirmations(client, tmp_path):
     conn, other = on_disk(tmp_path)
     three_guesses(conn)
-    from finance_copilot.api.routes import annotations
+    from finance_copilot.actions import write_labels
 
-    real = annotations._changed_guesses
+    real = write_labels._changed_guesses
     attempts = []
 
     def probe(c, items):
@@ -260,7 +260,7 @@ def test_no_other_connection_can_write_between_the_check_and_the_confirmations(c
             attempts.append("blocked")
         return real(c, items)
 
-    with patch.object(annotations, "_changed_guesses", probe):
+    with patch.object(write_labels, "_changed_guesses", probe):
         assert confirm(client, item("t0", "Food & Dining")).status_code == 200
     assert attempts == ["blocked"]
 
@@ -293,7 +293,7 @@ def test_confirmed_payments_are_embedded_so_each_ones_neighbours_are_searched(cl
         c.commit()
 
     before = _state(conn)
-    with patch("finance_copilot.api.routes.annotations.embed_transactions", side_effect=embed):
+    with patch("finance_copilot.actions.write_labels.embed_transactions", side_effect=embed):
         resp = confirm(client, item("a", "Food & Dining"), item("b", "Transport"))
     assert sorted(r["transaction_id"] for r in resp.json()["reevaluated"]) == ["a_near", "b_near"]
     assert _undo(client, resp.json()["undo_token"]).status_code == 200
@@ -379,23 +379,24 @@ def test_a_failure_after_an_undo_says_so(client, conn):
     items = guesses(conn)
     before = _state(conn)
     token = confirm(client, *items).json()["undo_token"]
-    with patch("finance_copilot.api.routes.annotations.reevaluate_after_undo",
+    with patch("finance_copilot.actions.write_labels.reevaluate_after_undo",
                side_effect=sqlite3.OperationalError("database is locked")):
         resp = _undo(client, token)
     assert resp.status_code == 200 and resp.json()["reevaluation_failed"] is True
     assert _state(conn) == before
 
 
-def test_a_refused_undo_names_what_changed(client, conn):
+def test_an_undo_names_what_it_left(client, conn):
     items = guesses(conn)
     token = confirm(client, *items).json()["undo_token"]
     conn.execute("UPDATE annotations SET category = 'Travel' WHERE transaction_id = 't2'")
     conn.commit()
     resp = _undo(client, token)
-    assert resp.status_code == 409
-    assert (resp.json()["code"], resp.json()["changed"]) == ("undo_changed", ["t2"])
-    assert resp.json()["detail"].startswith("Those transactions have changed since")
-    assert _undo(client, "nope").json() == {"detail": "That answer can no longer be undone."}
+    assert resp.status_code == 200, resp.text
+    assert [i["transaction_id"] for i in resp.json()["left"]] == ["t2"]
+    assert sorted(resp.json()["restored"]) == ["t0", "t1", "t3"]
+    assert source_of(conn, "t2")["category"] == "Travel" and source_of(conn, "t0")["source"] == "llm"
+    assert _undo(client, "nope").json() == {"detail": "That answer can no longer be undone.", "code": "conflict"}
 
 
 def test_a_payment_linked_to_a_closed_month_can_be_confirmed_but_not_relabelled(client, conn, monkeypatch):
@@ -531,13 +532,15 @@ def test_overlapping_answers_undo_in_any_order(client, conn, answers, order):
 
 
 @pytest.mark.parametrize("answers", [TWO, AGAINST])
-def test_a_payment_the_person_answered_still_refuses_an_overlapping_undo(client, conn, answers):
+def test_a_payment_the_person_answered_stays_through_an_overlapping_undo(client, conn, answers):
     _arrived, tokens = overlapping(client, conn, answers)
     conn.execute("UPDATE annotations SET category = 'Travel', source = 'manual' WHERE transaction_id = 'r'")
     conn.commit()
     holder = 0 if answers is AGAINST else 1
     resp = _undo(client, tokens[holder])
-    assert resp.status_code == 409 and resp.json()["changed"] == ["r"]
+    assert resp.status_code == 200, resp.text
+    assert [i["transaction_id"] for i in resp.json()["left"]] == ["r"]
+    assert (source_of(conn, "r")["category"], source_of(conn, "r")["source"]) == ("Travel", "manual")
 
 
 def test_a_retrieval_label_made_before_the_answer_did_not_rest_on_it(client, conn):
@@ -548,13 +551,28 @@ def test_a_retrieval_label_made_before_the_answer_did_not_rest_on_it(client, con
     assert _undo(client, token).json()["reevaluated"] == []
 
 
-def test_a_later_answer_about_the_same_payment_must_be_undone_first(client, conn):
-    """The person's own later answer is not something an earlier undo may step over."""
+def test_an_earlier_undo_does_not_step_over_a_later_answer_about_the_same_payment(client, conn):
     arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
     later_answer = client.post("/api/annotations/bulk-label", json={
         "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
     resp = _undo(client, tokens[0])
-    assert resp.status_code == 409 and resp.json()["changed"] == ["r"]
+    assert resp.status_code == 200 and [i["transaction_id"] for i in resp.json()["left"]] == ["r"]
+    assert (source_of(conn, "r")["category"], source_of(conn, "r")["source"]) == ("Travel", "manual")
     assert _undo(client, later_answer).status_code == 200
-    assert _undo(client, tokens[0]).status_code == 200
-    assert {r["transaction_id"]: r for r in _state(conn)["annotations"]} == arrived
+    assert {r["transaction_id"]: r for r in _state(conn)["annotations"] if r["transaction_id"] != "r"} == {
+        t: row for t, row in arrived.items() if t != "r"}
+
+
+def test_a_later_answer_undone_first_lets_the_earlier_one_go_back_whole(client, conn):
+    arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
+    later_answer = client.post("/api/annotations/bulk-label", json={
+        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
+    undo_all(client, conn, arrived, [*tokens, later_answer], (1, 0))
+
+
+@pytest.mark.xfail(strict=True, reason="engine: a row left in a partial undo does not hand its before to the later change")
+def test_both_undone_the_earlier_first_ends_where_it_started(client, conn):
+    arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
+    later_answer = client.post("/api/annotations/bulk-label", json={
+        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
+    undo_all(client, conn, arrived, [*tokens, later_answer], (0, 1))

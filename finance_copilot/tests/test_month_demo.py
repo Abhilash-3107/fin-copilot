@@ -26,8 +26,8 @@ def demo():
     seed(conn, today())
     conn.commit()
     with patch("finance_copilot.api.routes.annotations._embed_in_background"), \
-            patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
-            patch("finance_copilot.api.routes.annotations.embed_transactions"):
+            patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
+            patch("finance_copilot.actions.write_labels.embed_transactions"):
         yield TestClient(app), conn
     conn.close()
 
