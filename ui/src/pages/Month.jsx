@@ -19,6 +19,7 @@ import SpendBars from '../components/SpendBars.jsx'
 import { Button, Card, InlineError, Page, PageHeader, Pill, Skeleton } from '../components/ui'
 import { couldnt } from '../lib/errors.js'
 import { undoChanges, undoWords, useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import { count } from '../lib/plural.js'
 import { checkPath, closedDay, closeBlocker, learnedSentence, monthName, monthTitle, MONTH_PATTERN, uncategorisedParts } from '../lib/months.js'
 import { shownLeft, spendRows } from '../lib/spend.js'
@@ -94,7 +95,13 @@ export default function Month() {
   }, [location.state, location.pathname, navigate])
 
   // It is where the keyboard lands: the page it was on, and its button, are gone.
-  const focusSaid = useCallback(note => note?.focus({ preventScroll: true }), [])
+  const saidNote = useRef(null)
+  const focusSaid = useCallback(note => {
+    saidNote.current = note
+    note?.focus({ preventScroll: true })
+  }, [])
+  // Undone from somewhere else, it no longer counts what it says.
+  useOnUndone(({ ids }) => setSaid(s => (s?.tokens.some(t => ids.includes(t)) ? null : s)))
 
   // Files still being added, and categorising at work: the figures are read again as they
   // move.
@@ -164,6 +171,8 @@ export default function Month() {
     if (!outcome.undone.length) {
       setSaid(s => ({ ...s, tokens: [], refused: message }))
       setUndoing(false)
+      // The button is going, with the keyboard on it: it goes to what says why.
+      saidNote.current?.focus({ preventScroll: true })
       return
     }
     // What stayed has to be read: it goes to Check with the person.

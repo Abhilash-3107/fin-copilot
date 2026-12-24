@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { announceUndone } from './undone.js'
 import { couldnt } from './errors.js'
 import { count, joinWords } from './plural.js'
+import { shortName } from './text.js'
 import { useToast } from '../contexts/ToastContext.jsx'
 
 // The one way anything is taken back: POST /changes/{id}/undo. The messages, Check, This
@@ -20,6 +21,7 @@ export async function undoChanges(ids) {
     undone: [], transactions: [], left: [], restored: 0, alreadyThere: 0, groupsMissing: 0,
     reevaluationFailed: false, putBack: false, error: null,
   }
+  const leftBy = {}
   for (const id of [...ids].reverse()) {
     try {
       const done = await api.post(`/changes/${id}/undo`)
@@ -27,6 +29,7 @@ export async function undoChanges(ids) {
       outcome.restored += done?.restored ?? 0
       outcome.transactions.push(...(done?.transactions ?? []))
       outcome.left.push(...(done?.left ?? []))
+      leftBy[id] = done?.left ?? []
       // Only a put-back statement says these.
       if (done?.already_there != null) {
         outcome.putBack = true
@@ -39,7 +42,7 @@ export async function undoChanges(ids) {
     }
   }
   outcome.transactions = [...new Set(outcome.transactions)]
-  if (outcome.undone.length) announceUndone({ ids: outcome.undone, transactions: outcome.transactions })
+  if (outcome.undone.length) announceUndone({ ids: outcome.undone, transactions: outcome.transactions, ...(outcome.left.length && { leftBy }) })
   return outcome
 }
 
@@ -48,8 +51,9 @@ export function refusalWords(error) {
   return error?.status && error.status < 500 ? error.message : couldnt('undo that', error)
 }
 
-// "Left as it is, edited since: Swiggy (2 transactions), Uber and 3 more."
-function leftWords(left) {
+// "Left as it is, edited since: Swiggy (2 transactions), Uber and 3 more." One sentence for
+// each reason. A message cuts names short and counts past a few; `full` says them all.
+export function leftWords(left, { full = false } = {}) {
   const reasons = new Map()
   for (const item of left) {
     if (!reasons.has(item.why)) reasons.set(item.why, new Map())
@@ -57,9 +61,13 @@ function leftWords(left) {
     names.set(item.name, (names.get(item.name) ?? 0) + 1)
   }
   return [...reasons].map(([why, names]) => {
-    const all = [...names].map(([name, n]) => (n > 1 ? `${name} (${count(n, 'transaction')})` : name))
-    const shown = all.length > NAMED ? [...all.slice(0, NAMED), `${all.length - NAMED} more`] : all
-    return `Left as it is, ${why}: ${joinWords(shown)}.`
+    const all = [...names].map(([name, n]) => {
+      const said = full ? name : shortName(name)
+      return n > 1 ? `${said} (${count(n, 'transaction')})` : said
+    })
+    const shown = !full && all.length > NAMED ? [...all.slice(0, NAMED), `${all.length - NAMED} more`] : all
+    const sentence = `Left as it is, ${why}: ${joinWords(shown)}`
+    return sentence.endsWith('\u2026') ? sentence : `${sentence}.`
   })
 }
 

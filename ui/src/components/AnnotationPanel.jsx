@@ -406,13 +406,14 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
   const [form, setForm] = useState({ category: '', subcategory: '', tags: [] })
   const [saving, setSaving] = useState(false)
 
-  // Reset form when transaction or annotation changes.
-  // We depend on txn?.id and annotation (by reference) so that:
-  // - switching between two unannotated transactions (both annotation=null) still resets
-  // - the undefined sentinel from the parent (annotation loading) also triggers a reset
+  // The form follows the label when the label's own values change. The same label read
+  // again (after a note's undo, say) leaves what is not saved yet alone. Another
+  // transaction is a new panel (see AnnotationPanel).
+  const labelled = annotation === undefined // still loading; wait for the real value
+    ? null
+    : JSON.stringify([annotation?.category ?? '', annotation?.subcategory ?? '', String(annotation?.tags ?? '')])
   useEffect(() => {
-    if (!txn) return
-    if (annotation === undefined) return // still loading; wait for real value
+    if (!txn || labelled == null) return
     setForm({
       category:    annotation?.category    ?? '',
       subcategory: annotation?.subcategory ?? '',
@@ -420,10 +421,8 @@ function PaymentPanel({ txn, annotation, onClose, onSaved, onRenamed, onNoted, o
         ? (Array.isArray(annotation.tags) ? annotation.tags : annotation.tags.split(',').filter(Boolean))
         : [],
     })
-    // Keyed on the transaction id, not the txn object: re-syncing on every new
-    // txn reference would discard an in-progress edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [txn?.id, annotation])
+  }, [labelled])
 
   async function handleSave() {
     if (!form.category) {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { render, screen, within, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const { mockApi, toast, reload } = vi.hoisted(() => ({ mockApi: { get: vi.fn(), post: vi.fn() }, toast: vi.fn(), reload: vi.fn() }))
@@ -14,57 +14,75 @@ const POINT = {
   id: '20261224-100000-000000', created_at: '2026-12-24 10:00:00', label: 'Before deleting Kotak - Oct 2026',
   statements: 2, payments: 120,
 }
-const change = (id, at, status = 'applied') => ({ id, created_at: at, status })
-let points, changes
+let points, lost
 beforeEach(() => {
   vi.clearAllMocks()
   points = [POINT]
-  changes = [change('c', '2026-12-24 11:00:00'), change('b', '2026-12-24 10:30:00', 'reverted'),
-    change('d', '2026-12-24 10:00:00'), change('a', '2026-12-24 09:00:00')]
-  mockApi.get.mockImplementation(path => Promise.resolve(path === '/data/restore-points' ? points : changes))
+  lost = () => Promise.resolve({ changes: 2 })
+  mockApi.get.mockImplementation(path => (path === '/data/restore-points' ? Promise.resolve(points) : lost(path)))
   mockApi.post.mockResolvedValue({})
 })
 
 const ask = async () => userEvent.click(await screen.findByRole('button', { name: /^Go back to this/ }))
+const opened = async () => {
+  render(<RestorePoints />)
+  await ask()
+  return screen.findByRole('dialog')
+}
+const ALSO = 'along with statements added, categorising done and settings changed since.'
 
 describe('restore points', () => {
-  it('lists when, what for and how much', async () => {
+  it('lists when, what for and how much, and counts nothing until asked', async () => {
     render(<RestorePoints />)
     const row = (await screen.findByText(POINT.label)).closest('li')
     expect(row).toHaveTextContent('2 statements, 120 transactions')
     expect(row).toHaveTextContent('24 Dec 2026')
+    expect(mockApi.get).toHaveBeenCalledTimes(1)
   })
 
-  it('says how many changes made since would be lost, and that today is saved first', async () => {
-    render(<RestorePoints />)
-    await ask()
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('2 changes you made since then will be lost')
+  it('asks for the one point, and says how many changes would be lost', async () => {
+    const dialog = await opened()
+    expect(mockApi.get).toHaveBeenLastCalledWith(`/data/restore-points/${POINT.id}/lost`)
+    await waitFor(() => expect(dialog).toHaveTextContent(`2 changes you made since then will be lost, ${ALSO}`))
     expect(dialog).toHaveTextContent('saved first')
     expect(mockApi.post).not.toHaveBeenCalled()
   })
 
-  it('does not count the deletion the point was saved for', async () => {
-    points = [{ ...POINT, reason: 'delete_statement' }]
-    changes = [change('b', '2026-12-24 10:30:00'), change('del', '2026-12-24 10:00:01'), change('a', '2026-12-24 09:00:00')]
-    render(<RestorePoints />)
-    await ask()
-    expect(await screen.findByRole('dialog')).toHaveTextContent('1 change you made since then')
+  it('says there are none only when that is known', async () => {
+    lost = () => Promise.resolve({ changes: 0 })
+    const dialog = await opened()
+    await waitFor(() => expect(dialog).toHaveTextContent('You have made no changes since then'))
   })
 
-  it('counts across pages', async () => {
-    const page = Array.from({ length: 200 }, (_, i) => change(`p${i}`, '2026-12-24 12:00:00'))
-    mockApi.get.mockImplementation(path => Promise.resolve(
-      path === '/data/restore-points' ? points : path.includes('before=p199') ? changes : page))
-    render(<RestorePoints />)
-    await ask()
-    expect(await screen.findByRole('dialog')).toHaveTextContent('202 changes you made since then')
+  it.each([
+    ['cannot be known', () => Promise.resolve({ changes: null })],
+    ['could not be asked', () => Promise.reject(Object.assign(new Error('boom'), { status: 500 }))],
+  ])('says they will be lost when the number %s', async (_name, answer) => {
+    lost = answer
+    const dialog = await opened()
+    await waitFor(() => expect(dialog).toHaveTextContent(`Changes you made since then will be lost, ${ALSO}`))
+    expect(dialog).not.toHaveTextContent('no changes')
+    expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeEnabled()
+  })
+
+  it('waits while it counts', async () => {
+    let answer
+    lost = () => new Promise(resolve => { answer = resolve })
+    const dialog = await opened()
+    expect(dialog).toHaveTextContent('Counting the changes you made since then')
+    const go = within(dialog).getByRole('button', { name: 'Go back' })
+    expect(go).toBeDisabled()
+    await act(async () => answer({ changes: 1 }))
+    expect(go).toBeEnabled()
+    expect(dialog).toHaveTextContent('1 change you made since then will be lost')
   })
 
   it('goes back on confirm and reloads', async () => {
     render(<RestorePoints />)
     await ask()
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Go back' }))
+    const go = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Go back' })
+    await waitFor(() => expect(go).toBeEnabled())
+    await userEvent.click(go)
     expect(mockApi.post).toHaveBeenCalledWith(`/data/restore-points/${POINT.id}/restore`)
     await waitFor(() => expect(reload).toHaveBeenCalledWith(expect.stringMatching(/^Gone back to 24 Dec 2026/), 'success'))
   })
@@ -73,7 +91,9 @@ describe('restore points', () => {
     mockApi.post.mockRejectedValue(Object.assign(new Error('Finance Copilot is busy.'), { status: 409 }))
     render(<RestorePoints />)
     await ask()
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Go back' }))
+    const go = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Go back' })
+    await waitFor(() => expect(go).toBeEnabled())
+    await userEvent.click(go)
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't go back. Finance Copilot is busy.", 'error', { duration: 0 }))
   })
 

@@ -21,7 +21,7 @@ const stored = (daysAgo, hour = 12) => {
 }
 const change = (id, extra = {}) => ({
   id, summary: `Change ${id}`, created_at: stored(0), status: 'applied', transactions: 1, can_undo: true,
-  undo_until: '2027-12-24 00:00:00', ...extra,
+  undo_until: '2027-12-24 00:00:00', again_others: 0, left: [], ...extra,
 })
 const detail = (id, extra = {}) => ({
   ...change(id),
@@ -162,5 +162,70 @@ describe('the list of changes', () => {
     list = [change('old', { can_undo: false })]
     show()
     expect(await screen.findByText(/can no longer be undone/)).toBeInTheDocument()
+  })
+})
+
+describe('rows, one by one', () => {
+  const long = 'SRI VENKATESHWARA SUPERSPECIALITY HOSPITAL AND DIAGNOSTICS'
+
+  it('says how many others were categorised again because of a change', async () => {
+    list = [change('a', { again_others: 55 }), change('b', { again_others: 1 }), change('c')]
+    show()
+    expect(await screen.findByText('12:00, and 55 others categorised again because of it')).toBeInTheDocument()
+    expect(screen.getByText('12:00, and 1 other categorised again because of it')).toBeInTheDocument()
+    expect(within(item('Change c')).getByText('12:00')).toBeInTheDocument()
+  })
+
+  it('says on the row what an undo left, every name in full', async () => {
+    const left = ['ONE', 'TWO', 'THREE', long].map(name => ({ name, why: 'edited since' }))
+    list = [change('a', { status: 'reverted', can_undo: false, left })]
+    show()
+    expect(await screen.findByText(`Left as it is, edited since: ONE, TWO, THREE and ${long}.`)).toBeInTheDocument()
+  })
+
+  it('keeps what was left on the row after an undo here', async () => {
+    mockApi.post.mockResolvedValue({ restored: 1, left: [{ name: long, why: 'edited since' }] })
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo: Change b, 12:00' }))
+    expect(await within(item('Change b')).findByText(`Left as it is, edited since: ${long}.`)).toBeInTheDocument()
+  })
+
+  it('holds every button that is being undone', async () => {
+    list = [change('a'), change('b')]
+    mockApi.post.mockReturnValue(new Promise(() => {}))
+    show()
+    const first = await screen.findByRole('button', { name: 'Undo: Change a, 12:00' })
+    const second = screen.getByRole('button', { name: 'Undo: Change b, 12:00' })
+    await userEvent.click(first)
+    await userEvent.click(second)
+    expect(first).toHaveAttribute('aria-busy', 'true')
+    expect(second).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('shows no refusal on a row that has been undone meanwhile', async () => {
+    let refuse
+    mockApi.post.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject }))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo: Change b, 12:00' }))
+    act(() => announceUndone({ ids: ['b'], transactions: [] }))
+    await act(async () => refuse(Object.assign(new Error('That change was already undone.'), { status: 409 })))
+    expect(within(item('Change b')).queryByRole('alert')).toBeNull()
+  })
+
+  it('hides amounts in a row name', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    mockApi.get.mockImplementation(path => (path.startsWith('/changes?') ? Promise.resolve(list)
+      : Promise.resolve(detail('b', { rows: [{ ...detail('b').rows[0], name: 'Paid ₹900 to Ravi' }] }))))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: /^Change b/ }))
+    await screen.findByRole('link')
+    expect(screen.queryByText(/₹900 to Ravi/)).toBeNull()
+  })
+
+  it('after the last Load more the keyboard goes to the first new row', async () => {
+    list = Array.from({ length: 50 }, (_, i) => change(`c${i}`))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Change older/ })).toHaveFocus())
   })
 })

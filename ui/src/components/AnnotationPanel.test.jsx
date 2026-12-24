@@ -741,3 +741,28 @@ describe('AnnotationPanel for a best guess', () => {
     await act(async () => {})
   })
 })
+
+describe('the form, when the label is read again', () => {
+  const annotation = { id: 7, category: 'Food', subcategory: null, tags: [] }
+  const panel = read => (
+    <PrivacyProvider>
+      <ToastProvider>
+        <AnnotationPanel txn={TXN} annotation={read} onClose={() => {}} onSaved={() => {}} />
+      </ToastProvider>
+    </PrivacyProvider>
+  )
+
+  it('keeps what is not saved yet when the label itself is as it was, and follows it when it changed', async () => {
+    const { rerender } = render(panel(annotation))
+    const tags = await screen.findByLabelText('Tags')
+    fireEvent.change(tags, { target: { value: 'trip' } })
+    fireEvent.keyDown(tags, { key: 'Enter' })
+    expect(screen.getByText('trip')).toBeInTheDocument()
+    // Undoing a note reads the transaction and its label again.
+    rerender(panel({ ...annotation }))
+    expect(screen.getByText('trip')).toBeInTheDocument()
+    rerender(panel({ ...annotation, tags: ['home'] }))
+    expect(screen.getByText('home')).toBeInTheDocument()
+    expect(screen.queryByText('trip')).toBeNull()
+  })
+})
