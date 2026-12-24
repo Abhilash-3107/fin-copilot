@@ -61,7 +61,7 @@ def _state(conn):
 
 
 def _undo(client, token):
-    return client.post("/api/annotations/review-queue/undo", json={"token": token})
+    return client.post(f"/api/changes/{token}/undo")
 
 
 def _label(client, ids, category="Shopping", **extra):
@@ -74,7 +74,7 @@ class TestEveryAnswerCanBeUndone:
         before = _state(conn)
         resp = answer()
         assert resp.status_code == 200, resp.text
-        token = resp.json()["undo_token"]
+        token = resp.json()["change_id"]
         assert token
         assert _state(conn) != before, "the answer should have changed something"
         undone = _undo(client, token)
@@ -108,7 +108,7 @@ class TestEveryAnswerCanBeUndone:
         _pay(conn, "t", label="Shopping")
         client.post("/api/annotations/review-queue/skip", json={"transaction_id": "t"})
         before = _state(conn)
-        token = _label(client, ["t"], "Health").json()["undo_token"]
+        token = _label(client, ["t"], "Health").json()["change_id"]
         assert conn.execute("SELECT review_snoozed_at FROM transactions").fetchone()[0] is None
         assert _undo(client, token).status_code == 200
         assert _state(conn) == before
@@ -126,14 +126,14 @@ class TestEveryAnswerCanBeUndone:
         body = _label(client, ["answered"], "Shopping").json()
         assert any(r["transaction_id"] == "other" for r in body["reevaluated"]), body
         assert conn.execute("SELECT category FROM annotations WHERE transaction_id = 'other'").fetchone()[0] == "Shopping"
-        assert _undo(client, body["undo_token"]).status_code == 200
+        assert _undo(client, body["change_id"]).status_code == 200
         assert _state(conn) == before
 
 
 class TestUndoRefusals:
     def test_a_token_works_once(self, client, conn):
         _pay(conn, "t", label="Shopping")
-        token = _label(client, ["t"], "Health").json()["undo_token"]
+        token = _label(client, ["t"], "Health").json()["change_id"]
         assert _undo(client, token).status_code == 200
         again = _undo(client, token)
         assert again.status_code == 409
@@ -141,12 +141,12 @@ class TestUndoRefusals:
 
     def test_an_unknown_token_is_refused(self, client):
         resp = _undo(client, "nope")
-        assert resp.status_code == 409
-        assert resp.json()["detail"] == "That answer can no longer be undone."
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "There is no such change."
 
     def test_an_old_answer_expires(self, client, conn):
         _pay(conn, "t", label="Shopping")
-        token = _label(client, ["t"], "Health").json()["undo_token"]
+        token = _label(client, ["t"], "Health").json()["change_id"]
         conn.execute("UPDATE change_sets SET decided_at = datetime('now', '-13 months')")
         conn.commit()
         resp = _undo(client, token)
@@ -155,25 +155,25 @@ class TestUndoRefusals:
         _pay(conn, "u", label="Shopping", payee="OTHER")
         _label(client, ["u"], "Health")  # a later answer prunes the expired change
         resp = _undo(client, token)
-        assert resp.status_code == 409
+        assert resp.status_code == 404  # no longer listed at all
         assert resp.json()["detail"] == "That answer can no longer be undone."
 
     def test_answers_are_kept_however_many_follow(self, client, conn):
         for i in range(53):
             _pay(conn, f"t{i}", payee=f"PAYEE {i}", label="Shopping")
-        tokens = [_label(client, [f"t{i}"], "Health").json()["undo_token"] for i in range(53)]
+        tokens = [_label(client, [f"t{i}"], "Health").json()["change_id"] for i in range(53)]
         assert _undo(client, tokens[0]).status_code == 200
         assert _undo(client, tokens[-1]).status_code == 200
 
     def test_a_payment_changed_since_is_left_and_the_rest_is_put_back(self, client, conn):
         _pay(conn, "a", label="Shopping", day=1)
         _pay(conn, "b", label="Shopping", payee="OTHER", day=2)
-        token = _label(client, ["a", "b"], "Health").json()["undo_token"]
+        token = _label(client, ["a", "b"], "Health").json()["change_id"]
         conn.execute("UPDATE annotations SET category = 'Travel' WHERE transaction_id = 'b'")
         conn.commit()
         resp = _undo(client, token)
         assert resp.status_code == 200, resp.text
-        assert resp.json()["restored"] == ["a"]
+        assert resp.json()["transactions"] == ["a"]
         assert [(i["transaction_id"], i["why"]) for i in resp.json()["left"]] == [("b", "edited since")]
         got = dict(conn.execute("SELECT transaction_id, category FROM annotations").fetchall())
         assert got == {"a": "Shopping", "b": "Travel"}
@@ -182,19 +182,19 @@ class TestUndoRefusals:
 
     def test_when_every_payment_changed_since_nothing_is_undone(self, client, conn):
         _pay(conn, "a", label="Shopping")
-        token = _label(client, ["a"], "Health").json()["undo_token"]
+        token = _label(client, ["a"], "Health").json()["change_id"]
         conn.execute("UPDATE annotations SET category = 'Travel'")
         conn.commit()
         after = _state(conn)
         resp = _undo(client, token)
         assert resp.status_code == 409
-        assert (resp.json()["code"], resp.json()["changed"]) == ("undo_changed", ["a"])
+        assert (resp.json()["code"], [x["transaction_id"] for x in resp.json()["left"]]) == ("conflict", ["a"])
         assert "edited since" in resp.json()["detail"]
         assert _state(conn) == after
 
     def test_a_payment_that_is_gone_blocks_the_undo(self, client, conn):
         _pay(conn, "t", label="Shopping")
-        token = _label(client, ["t"], "Health").json()["undo_token"]
+        token = _label(client, ["t"], "Health").json()["change_id"]
         conn.execute("DELETE FROM annotations")
         conn.execute("DELETE FROM transactions")
         conn.commit()
@@ -205,7 +205,7 @@ class TestFeedbackCounters:
     def test_a_counter_other_answers_added_to_survives_the_undo(self, client, conn):
         _pay(conn, "a", label="Shopping", day=1)
         _pay(conn, "b", payee="OTHER", label="Shopping", day=2)
-        first = _label(client, ["a"], "Health").json()["undo_token"]
+        first = _label(client, ["a"], "Health").json()["change_id"]
         _label(client, ["b"], "Health")
         assert conn.execute("SELECT corrected FROM feedback_stats WHERE category = 'Shopping'").fetchone()[0] == 2
         # The first answer's counter is undone even though a later answer added to the same row.
@@ -216,10 +216,10 @@ class TestFeedbackCounters:
 class TestDeleteEverything:
     def test_it_forgets_the_undo_records(self, client, conn):
         _pay(conn, "t", label="Shopping")
-        token = _label(client, ["t"], "Health").json()["undo_token"]
+        token = _label(client, ["t"], "Health").json()["change_id"]
         assert client.post("/api/data/delete-all").status_code == 200
         assert [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("change_sets", "change_log")] == [0, 0]
-        assert _undo(client, token).status_code == 409
+        assert _undo(client, token).status_code == 404
 
 
 def _vec(seed):
@@ -261,7 +261,7 @@ class TestNeighboursOfAnUnembeddedAnswer:
         body = _label(client, ["taught"], "Food & Dining").json()
         assert [r["transaction_id"] for r in body["reevaluated"]] == ["sib"]
         assert memory.execute("SELECT category FROM annotations WHERE transaction_id = 'sib'").fetchone()[0] == "Food & Dining"
-        assert _undo(client, body["undo_token"]).status_code == 200
+        assert _undo(client, body["change_id"]).status_code == 200
         assert _state(memory) == before
 
     def test_confirming_re_decides_the_neighbour_too(self, client, memory):
@@ -273,7 +273,7 @@ class TestNeighboursOfAnUnembeddedAnswer:
         before = _state(memory)
         body = client.post("/api/annotations/a_taught/confirm", json={"category": "Food & Dining"}).json()
         assert [r["transaction_id"] for r in body["reevaluated"]] == ["sib"]
-        assert _undo(client, body["undo_token"]).status_code == 200
+        assert _undo(client, body["change_id"]).status_code == 200
         assert _state(memory) == before
 
 
@@ -290,7 +290,7 @@ class TestCountersBelongToTheirAnswer:
             c.commit()
 
         with patch("finance_copilot.actions.write_labels.embed_transactions", side_effect=another_answer):
-            token = _label(client, ["a"], "Health").json()["undo_token"]
+            token = _label(client, ["a"], "Health").json()["change_id"]
         counted = [json.loads(r[0]) for r in conn.execute(
             "SELECT row_id FROM change_log WHERE change_set_id = ? AND table_name = 'feedback_stats'", (token,))]
         assert counted == [{"source": "llm", "category": "Shopping"}]
@@ -303,7 +303,7 @@ class TestCountersBelongToTheirAnswer:
             "VALUES ('llm', 'Shopping', 1, 0, 0, '2026-01-01 00:00:00')"
         )
         _pay(conn, "a", label="Shopping")
-        token = _label(client, ["a"], "Health").json()["undo_token"]
+        token = _label(client, ["a"], "Health").json()["change_id"]
         assert _undo(client, token).status_code == 200
         assert conn.execute("SELECT updated_at FROM feedback_stats WHERE category = 'Shopping'").fetchone()[0] == "2026-01-01 00:00:00"
 
@@ -327,7 +327,7 @@ class TestUndoIsOneTransaction:
         try:
             with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
                     patch("finance_copilot.actions.write_labels.embed_transactions"):
-                token = _label(TestClient(app), ["t"], "Health").json()["undo_token"]
+                token = _label(TestClient(app), ["t"], "Health").json()["change_id"]
             other = sqlite3.connect(path, timeout=0, check_same_thread=False)
             attempts = []
 
@@ -362,5 +362,5 @@ class TestApplyToSimilarCanBeUndone:
         assert resp.status_code == 200, resp.text
         assert resp.json()["applied"] == 2
         assert conn.execute("SELECT category FROM annotations WHERE transaction_id = 't1'").fetchone()[0] == "Health"
-        assert _undo(client, resp.json()["undo_token"]).status_code == 200
+        assert _undo(client, resp.json()["change_id"]).status_code == 200
         assert _state(conn) == before
