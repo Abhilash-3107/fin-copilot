@@ -87,7 +87,7 @@ def test_ledger_text_cannot_close_the_frame_around_a_result(conn):
 
 def test_invalid_arguments_then_corrected(conn):
     provider = ScriptedProvider(
-        asks(call("search_payments", {"filter": {"period": {"month": "October"}}})),
+        asks(call("search_payments", {"filter": {"period": {"month": "last month"}}})),
         asks(call("search_payments", {"filter": {"period": {"month": "2026-10"}}})),
         says("Found."))
     events = play(conn, provider)

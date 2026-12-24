@@ -10,6 +10,7 @@ from finance_copilot import changes
 from finance_copilot.actions import ActionError, actions, agent, get_action
 from finance_copilot.assistant.conduct import CONDUCT
 from finance_copilot.changes import permissions
+from finance_copilot.changes.store import Entry
 from finance_copilot.chat import prompt, tools
 from finance_copilot.chat.fixture import fixture_ledger
 from finance_copilot.chat.loop import compact_json
@@ -215,24 +216,34 @@ def test_a_subcategory_the_ledger_does_not_have_is_refused_in_so_many_words():
 # --- standing permissions ----------------------------------------------------------------
 
 
-def note(conn, text: str, conversation: str | None) -> str:
-    args = {"transaction_id": ids(conn, "1", 1)[0], "note": text}
-    return tools.run(conn, "add_note", args, conversation_id=conversation)["status"]
+def with_payee(conn, payee: str) -> str:
+    return ids(conn, f"counterparty_key IS NOT NULL AND raw_description LIKE '%{payee}%'", 1)[0]
 
 
-def test_a_permission_for_one_conversation_covers_only_that_one(conn):
+def note(conn, tid: str, text: str, conversation: str | None) -> str:
+    return tools.run(conn, "add_note", {"transaction_id": tid, "note": text}, conversation_id=conversation)["status"]
+
+
+def allow_notes(conn, origin: str, conversation: str | None, tid: str) -> None:
+    entry = Entry("transactions", {"id": tid}, {"id": tid, "user_note": None}, {"user_note": "x"})
+    assert permissions.grant(conn, "add_note", origin, conversation, [entry])
     conn.commit()
-    permissions.grant(conn, "add_note", "chat", "c1")
+
+
+def test_a_permission_for_one_conversation_covers_only_that_one_and_that_payee(conn):
     conn.commit()
-    assert note(conn, "one", "c2") == "waiting" and note(conn, "two", None) == "waiting"
-    assert note(conn, "three", "c1") == "applied"
+    uber = with_payee(conn, "Uber")
+    allow_notes(conn, "chat", "c1", uber)
+    assert note(conn, uber, "one", "c2") == "waiting" and note(conn, uber, "two", None) == "waiting"
+    assert note(conn, uber, "three", "c1") == "applied"
+    assert note(conn, with_payee(conn, "Swiggy"), "four", "c1") == "waiting"
 
 
 def test_an_outside_agents_permission_never_covers_the_chat(conn):
     conn.commit()
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
-    assert note(conn, "one", "c1") == "waiting" and note(conn, "two", None) == "waiting"
+    uber = with_payee(conn, "Uber")
+    allow_notes(conn, "mcp", None, uber)
+    assert note(conn, uber, "one", "c1") == "waiting" and note(conn, uber, "two", None) == "waiting"
 
 
 def test_the_prompt_gives_the_shared_conduct_and_no_rule_about_refunds(conn):

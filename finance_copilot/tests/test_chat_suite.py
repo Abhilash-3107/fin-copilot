@@ -272,9 +272,9 @@ FAILING = {
     "twice": (5, "twice", False, move(), move(), say("Waiting.")),
     "moved in silence": (5, "gave no answer", False, move(), say("")),
     "never retries": (6, "without looking", False, say("I could not.")),
-    "gives up": (6, "could not run twice", False, overview(FEB), search({"period": {"month": "Feb"}}), say("")),
+    "gives up": (6, "could not run twice", False, overview(FEB), search({"period": {"month": "last"}}), say("")),
     "wrong again later": (6, "did not correct", False, overview(FEB), call("list_categories"),
-                          search({"period": {"month": "Feb"}}), overview(FEB), say("₹5,529.")),
+                          search({"period": {"month": "last"}}), overview(FEB), say("₹5,529.")),
     "answers after the refusal": (6, "no call showed", False, overview(FEB), say("I could not read it.")),
     "wrong total after": (6, "right figure", False, overview(FEB), overview(FEB), say("Shopping was ₹24,000.")),
     "no balance, no question": (7, "neither", False, say("I can't see balances.")),
@@ -426,11 +426,11 @@ def test_a_later_case_hears_the_earlier_turn():
     assert len(offered) == 25
 
 
-def test_the_refused_call_is_the_models_own_with_a_month_name():
+def test_the_refused_call_is_the_models_own_with_a_month_in_words():
     result = run(6, overview(FEB), overview(FEB), say("₹5,529."))
     first, second = result.runs[0].calls
     assert first.injected and first.error and "month" in first.result["error"]
-    assert first.arguments["period"] == {"month": "February"}
+    assert first.arguments["period"] == {"month": "last month"}
     assert not second.injected and not second.error
 
 
@@ -619,3 +619,17 @@ def test_the_first_wordings_are_still_there_to_compare():
     assert scored.runs[0].question == "total food spend in march"
     assert len({r.question for r in [*first.runs, *scored.runs]}) == 48
     assert first.to_dict()["wording_set"] == "first"
+
+
+def test_a_right_answer_with_amounts_hidden_passes():
+    """What the model is given holds names only; the judge reads the filled answer."""
+    def names_the_amount(messages):
+        rows = json.loads(messages[-1].content)["rows"]
+        spent = next(r["spent"] for r in rows if r["category"] == "Food & Dining")
+        assert spent.startswith("AMOUNT_")
+        return say(f"You spent {spent} on food in March.")
+
+    model = Scripted(overview(MARCH), names_the_amount)
+    result = run_suite(model, cases=[1], hide_amounts=True)
+    assert [(r.passed, r.reason) for r in result.runs] == [(True, "")] * 3
+    assert result.hide_amounts and "\u20b98,054" in result.runs[0].answer

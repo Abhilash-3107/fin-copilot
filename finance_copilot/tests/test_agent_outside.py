@@ -11,11 +11,13 @@ from pathlib import Path
 
 import pytest
 from agent_helpers import approve, ask, open_ledger, outcome, rows
+from approval_helpers import allowed as allow_for
 from assistant_helpers import quiet_models, seeded_ledger
 
 from finance_copilot import changes
 from finance_copilot.actions import ActionError, actions
 from finance_copilot.assistant import access
+from finance_copilot.changes import permissions
 from finance_copilot.config import Settings, settings
 from finance_copilot.db.connection import get_connection, init_db
 from finance_copilot.db.queries.app_settings import get_llm_config, set_llm_config
@@ -442,31 +444,30 @@ def test_an_assistant_cannot_turn_access_on(conn):
         ask(conn, "set_assistant_access", {"mode": "change"}, actor="chat")
 
 
-def test_asking_for_more_is_a_request_like_any_other(conn, granted):
-    answer = ask(conn, "set_assistant_access", {"allow": "add_note"})
-    assert "Always allow connected assistants" in answer["summary"]
-    assert not ask(conn, "list_permissions")["rows"]
-    approve(conn, answer)
+KNOWN = "SELECT id FROM transactions WHERE counterparty_key IS NOT NULL ORDER BY id LIMIT 1"
+
+
+def allow(conn, name, actor="mcp:Codex"):
+    """As if the person had chosen Always allow on a change to one transaction."""
+    allow_for(conn, name, permissions.origin_of(actor), rows(conn, KNOWN)[0])
+
+
+def test_an_assistant_can_ask_to_take_a_permission_away_and_never_to_give_one(conn, granted):
+    allow(conn, "add_note")
     row = ask(conn, "list_permissions")["rows"][0]
-    tid = rows(conn, "SELECT id FROM transactions LIMIT 1")[0]
-    assert ask(conn, "add_note", {"transaction_id": tid, "note": "n"})["status"] == "applied"
+    assert row["covers"]
+    assert ask(conn, "add_note", {"transaction_id": rows(conn, KNOWN)[0], "note": "n"})["status"] == "applied"
     # Never itself: another access change still waits.
     removal = ask(conn, "set_assistant_access", {"revoke": row["id"]})
-    assert removal["status"] == "waiting"
+    assert removal["status"] == "waiting" and row["covers"] in removal["summary"]
     approve(conn, removal)
     assert not ask(conn, "list_permissions")["rows"]
-
-
-@pytest.mark.parametrize("name", [
-    "set_assistant_access", "delete_statement", "set_model", "start_sorting", "move_statement", "list_rules",
-])
-def test_only_small_changes_can_be_allowed(conn, granted, name):
-    with pytest.raises(ActionError, match="asks every time"):
-        ask(conn, "set_assistant_access", {"allow": name})
+    with pytest.raises(ActionError):
+        ask(conn, "set_assistant_access", {"allow": "add_note"})
 
 
 def test_one_thing_at_a_time(conn, granted):
-    with pytest.raises(ActionError, match="exactly one"):
+    with pytest.raises(ActionError, match="one of the two"):
         ask(conn, "set_assistant_access", {"mode": "off", "revoke": "all"})
 
 
@@ -766,7 +767,7 @@ def test_the_threshold_is_whole_percents(conn):
 
 @pytest.mark.parametrize("actor, who", [("chat", "the chat"), ("mcp:Codex", "connected assistants")])
 def test_revoking_says_whose_permission_it_is(conn, granted, actor, who):
-    approve(conn, ask(conn, "set_assistant_access", {"allow": "add_note"}, actor=actor))
+    allow(conn, "add_note", actor)
     row = ask(conn, "list_permissions", actor=actor)["rows"][0]
     for arguments in ({"revoke": row["id"]}, {"revoke": "all"}):
         answer = ask(conn, "set_assistant_access", arguments)
@@ -780,16 +781,16 @@ def allowed(conn):
 
 def test_revoking_one_leaves_the_others(conn, granted):
     for name in ("add_note", "set_tags"):
-        approve(conn, ask(conn, "set_assistant_access", {"allow": name}))
+        allow(conn, name)
     first = conn.execute("SELECT id FROM assistant_permissions WHERE action = 'add_note'").fetchone()[0]
     approve(conn, ask(conn, "set_assistant_access", {"revoke": first}))
     assert allowed(conn) == [("set_tags", "mcp")]
 
 
 def test_what_the_chat_is_allowed_is_not_allowed_over_the_connection(conn, granted):
-    approve(conn, ask(conn, "set_assistant_access", {"allow": "add_note"}, actor="chat"))
+    allow(conn, "add_note", "chat")
     assert allowed(conn) == [("add_note", "chat")]
-    tid = rows(conn, "SELECT id FROM transactions LIMIT 1")[0]
+    tid = rows(conn, KNOWN)[0]
     assert ask(conn, "add_note", {"transaction_id": tid, "note": "n"})["status"] == "waiting"
 
 
@@ -839,7 +840,7 @@ def test_only_this_computer_is_this_computer(address, here):
 def test_clearing_memory_takes_the_vectors(conn):
     from finance_copilot.db.queries.embeddings import current_embedding_model, upsert_embedding
 
-    tid = rows(conn, "SELECT id FROM transactions LIMIT 1")[0]
+    tid = rows(conn, KNOWN)[0]
     upsert_embedding(conn, tid, [1.0] + [0.0] * 767, current_embedding_model(), "h")
     conn.commit()
     assert rows(conn, "SELECT COUNT(*) FROM vec_items") == [1]

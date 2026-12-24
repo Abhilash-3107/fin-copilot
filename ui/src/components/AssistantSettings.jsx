@@ -292,7 +292,7 @@ function OtherApps() {
             </div>
             <p className="mt-3 max-w-xl text-sm text-muted">
               Your assistant app may ask you first, and Finance Copilot still asks here before a change,
-              unless you have chosen Always allow for that kind. Approval covers what an assistant does
+              unless you have chosen Always allow for it. Approval covers what an assistant does
               through this connection. An assistant that can run commands on your computer could change
               your files without asking here.
             </p>
