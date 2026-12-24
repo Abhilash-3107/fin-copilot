@@ -69,8 +69,9 @@ def _totals(conn: sqlite3.Connection, query: dict, wanted: TransactionFilter) ->
 )
 class SearchPayments:
     class Input(ActionInput):
-        filter: TransactionFilter = Field(default_factory=TransactionFilter)
-        sort: Literal["newest", "largest"] = "newest"
+        filter: TransactionFilter = Field(
+            default_factory=TransactionFilter, description="Which transactions. Left out: all of them")
+        sort: Literal["newest", "largest"] = Field("newest", description="Which come first")
         limit: Limit = DEFAULT_ROWS
 
     Output = Result[PaymentTotals, PaymentRow]
@@ -108,7 +109,8 @@ class GroupRow(BaseModel):
 )
 class SummarisePayments:
     class Input(ActionInput):
-        filter: TransactionFilter = Field(default_factory=TransactionFilter)
+        filter: TransactionFilter = Field(
+            default_factory=TransactionFilter, description="Which transactions. Left out: all of them")
         group_by: Literal["category", "payee", "month", "account", "person"] = Field(
             description="By person, a transaction that matches two people is counted under both",
         )

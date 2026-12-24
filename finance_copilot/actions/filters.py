@@ -95,7 +95,7 @@ class TransactionFilter(_Part):
     payee: Text | None = Field(None, description="Part of the name of who was paid, or who paid")
     person: Text | None = Field(None, description="A person's id, from list_people")
     text: Text | None = Field(None, description="Part of the transaction's note or of the line the bank printed")
-    amount: AmountRange | None = None
+    amount: AmountRange | None = Field(None, description="Smallest and largest amount")
     state: Literal["sorted", "unsorted", "guessed"] | None = Field(
         None,
         description="unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest",

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import TypedDict
 
 from finance_copilot.actions.errors import ActionError
+from finance_copilot.actions.filters import TransactionFilter
 from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import bulk_guard, count, later
 from finance_copilot.db.queries.annotations import (
@@ -33,13 +34,14 @@ from finance_copilot.db.queries.categories import (
 )
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.feedback_stats import classify_feedback, record_feedback
-from finance_copilot.db.queries.learned_rules import suppress_learned_rule
+from finance_copilot.db.queries.learned_rules import list_learned_rules, suppress_learned_rule
 from finance_copilot.db.queries.months import (
     closed_months_among,
     ids_touching_closed,
     refuse_closed_payments,
 )
 from finance_copilot.db.queries.payee import payee_labels, with_payee
+from finance_copilot.db.queries.transactions import list_transactions
 from finance_copilot.db.queries.transfers import link_pair, transfer_link, unpair, with_transfer
 from finance_copilot.models.annotation import Annotation, AnnotationCreate
 from finance_copilot.pipeline.annotate import (
@@ -285,6 +287,41 @@ class SetCategory:
         updated: list[str] = Field(default_factory=list)
         skipped: list[str] = Field(default_factory=list)
 
+    class AgentInput(ActionInput):
+        filter: TransactionFilter | None = Field(
+            None, description="Every transaction this matches. Give it or transaction_ids, not both")
+        transaction_ids: list[str] | None = Field(
+            None, description="The transactions, by id from search_payments. Give them or a filter, not both")
+        category: str = Field(description="The category name, from list_categories")
+        subcategory: str | None = Field(None, description="A subcategory name under that category")
+        merchant: str | None = Field(None, description="The merchant name to give them")
+        tags: list[str] | None = Field(None, description="The tags they should have. Left out: unchanged")
+
+    @staticmethod
+    def from_agent(conn, inp) -> SetCategory.Input:
+        """The ids are fixed now, so what is approved is what matched when it was asked."""
+        if (inp.filter is None) == (inp.transaction_ids is None):
+            raise ActionError("invalid_input", "Give a filter or transaction_ids, one of the two.")
+        if inp.filter is None:
+            ids = inp.transaction_ids
+            if not ids:
+                raise ActionError("invalid_input", "Name at least one transaction.")
+            known = {r[0] for r in conn.execute(
+                "SELECT id FROM transactions WHERE id IN (SELECT value FROM json_each(?))", (dump_string_list(ids),))}
+            if unknown := [t for t in ids if t not in known]:
+                raise ActionError("not_found", f"There is no transaction with the id {unknown[0]!r}.")
+        else:
+            query = inp.filter.query(conn)
+            # A filter that limits nothing is every transaction there is.
+            if all(value in (None, "", []) for value in query.values()):
+                raise ActionError("invalid_input", "The filter is empty. Say which transactions.")
+            ids = [t["id"] for t in list_transactions(conn, **query)]
+            if not ids:
+                raise ActionError("not_found", "No transaction matches that filter.")
+        values = {name: getattr(inp, name) for name in ("category", "subcategory", "merchant", "tags")
+                  if name in inp.model_fields_set}
+        return SetCategory.Input(transaction_ids=ids, values=values)
+
     after_undo = staticmethod(_after_undo)
 
     @staticmethod
@@ -387,8 +424,8 @@ class SetCategory:
         tier="change", destructive=False, idempotent=True, always=True)
 class SetTags:
     class Input(ActionInput):
-        transaction_id: str
-        tags: list[str] | None = None  # null or empty removes them
+        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        tags: list[str] | None = Field(None, description="Every tag it should have. null or empty removes them")
 
     class Output(_Taught):
         transaction_id: str
@@ -445,6 +482,24 @@ class ConfirmGuess:
 
     class Output(_Taught):
         updated: list[str]
+
+    class AgentInput(ActionInput):
+        transaction_ids: list[str] = Field(
+            min_length=1, description="Transactions whose guess is right: search_payments with state guessed")
+
+    @staticmethod
+    def from_agent(conn, inp) -> ConfirmGuess.Input:
+        """The labels are read now: these are the ones the person is shown."""
+        items = []
+        for tid in dict.fromkeys(inp.transaction_ids):
+            found = get_annotation_by_transaction(conn, tid)
+            if found is not None:
+                items.append(Seen(transaction_id=tid, category=found["category"], subcategory=found["subcategory"]))
+        if len(items) != len(dict.fromkeys(inp.transaction_ids)) or _changed_guesses(conn, items):
+            raise ActionError(
+                "invalid_input",
+                "Only guesses waiting to be checked can be confirmed. search_payments with state guessed lists them.")
+        return ConfirmGuess.Input(items=items)
 
     after_undo = staticmethod(_after_undo)
 
@@ -513,6 +568,18 @@ class ApplyToSimilar:
         applied: int
         skipped: int
 
+    class AgentInput(ActionInput):
+        from_transaction_id: str = Field(description="The transaction whose category is copied")
+        transaction_ids: list[str] = Field(
+            min_length=1, description="The transactions to copy it onto. Only machine guesses are replaced")
+
+    @staticmethod
+    def from_agent(conn, inp) -> ApplyToSimilar.Input:
+        donor = get_annotation_by_transaction(conn, inp.from_transaction_id)
+        if donor is None:
+            raise ActionError("not_found", "That transaction has no category to copy.")
+        return ApplyToSimilar.Input(annotation_id=donor["id"], transaction_ids=inp.transaction_ids)
+
     after_undo = staticmethod(_after_undo)
 
     @staticmethod
@@ -569,7 +636,7 @@ class ApplyToSimilar:
         tier="change", destructive=False, idempotent=True, always=True)
 class SkipItem:
     class Input(ActionInput):
-        transaction_id: str
+        transaction_id: str = Field(description="A transaction's id, from search_payments")
 
     class Output(BaseModel):
         transaction_id: str
@@ -611,8 +678,8 @@ def _must_exist(conn: sqlite3.Connection, transaction_id: str) -> None:
         tier="change", destructive=False, idempotent=True, always=True)
 class PairMovements:
     class Input(ActionInput):
-        transaction_id: str
-        with_transaction_id: str
+        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        with_transaction_id: str = Field(description="The other side, in another account")
 
     class Output(BaseModel):
         transaction_ids: list[str]
@@ -637,7 +704,7 @@ class PairMovements:
         tier="change", destructive=True, idempotent=True, always=True)
 class UnpairMovements:
     class Input(ActionInput):
-        transaction_id: str
+        transaction_id: str = Field(description="Either side of the transfer")
 
     class Output(BaseModel):
         unpaired: list[str]
@@ -679,6 +746,18 @@ class ForgetPayee:
 
     class Output(BaseModel):
         pass
+
+    class AgentInput(ActionInput):
+        payee_key: str = Field(description="The payee_key of a remembered_payee row of list_rules")
+        direction: Literal["in", "out"] = Field(description="The direction on that row")
+
+    @staticmethod
+    def from_agent(conn, inp) -> ForgetPayee.Input:
+        direction = "debit" if inp.direction == "out" else "credit"
+        if not any(r.counterparty_key == inp.payee_key and r.direction == direction
+                   for r in list_learned_rules(conn)):
+            raise ActionError("not_found", "No category is remembered for that payee. list_rules has them.")
+        return ForgetPayee.Input(counterparty_key=inp.payee_key, direction=direction)
 
     @staticmethod
     def apply(conn, inp, change) -> ForgetPayee.Output:

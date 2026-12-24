@@ -1,7 +1,7 @@
 """Writes to one transaction's own words: its name and its note."""
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action, in_summary
@@ -15,7 +15,7 @@ from finance_copilot.db.queries.payee import (
 
 
 class _One(ActionInput):
-    transaction_id: str
+    transaction_id: str = Field(description="A transaction's id, from search_payments")
 
 
 class _Changed(BaseModel):
@@ -41,7 +41,7 @@ def _transaction(conn, transaction_id: str) -> dict:
         tier="change", destructive=False, idempotent=True, always=True)
 class RenameTransaction:
     class Input(_One):
-        name: str | None = None  # null or blank goes back to the payee's name
+        name: str | None = Field(None, description="The new name. null or blank goes back to the payee's name")
 
         @field_validator("name")
         @classmethod
@@ -66,7 +66,7 @@ class RenameTransaction:
         tier="change", destructive=False, idempotent=True, always=True)
 class AddNote:
     class Input(_One):
-        note: str | None = None  # null or blank clears it
+        note: str | None = Field(None, description="The note. null or blank clears it")
 
         @field_validator("note")
         @classmethod
