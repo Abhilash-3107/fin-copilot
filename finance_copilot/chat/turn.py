@@ -251,10 +251,12 @@ class Turn:
                 finally:
                     events.close()
         except LLMUnavailableError as e:
-            logger.warning("chat | the model could not be reached (%s)", _kind(e))
+            if not self.cancel.event.is_set():  # else it is the stop itself
+                logger.warning("chat | the model could not be reached (%s)", _kind(e))
             failure = "unreachable"
         except LLMRequestRejected as e:
-            logger.warning("chat | the model did not finish (%s)", _kind(e))
+            if not self.cancel.event.is_set():  # else it is the stop itself
+                logger.warning("chat | the model did not finish (%s)", _kind(e))
             failure = "rejected"
         except ActionError:
             failure = "replaced"  # a restore holds the ledger
