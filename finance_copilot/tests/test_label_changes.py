@@ -56,7 +56,7 @@ def test_an_answer_and_what_it_decided_again_are_one_change_counted_apart(client
     _three_and_one(conn)
     before = _state(conn)
     body = _label(client, ["t0", "t1", "t2"], "Food & Dining").json()
-    assert body["change_id"] and body["undo_token"] == body["change_id"]
+    assert body["change_id"] and body["change_id"] == body["change_id"]
     assert [r["transaction_id"] for r in body["reevaluated"]] == ["other"]
     assert conn.execute("SELECT COUNT(*) FROM change_sets").fetchone()[0] == 1
 
@@ -97,11 +97,11 @@ def test_undoing_from_the_changes_list_teaches_the_same_as_undoing_in_check(clie
 def test_an_undo_puts_back_what_it_can_and_names_the_rest(client, conn):
     _pay(conn, "a", "ONE", label="Shopping", day=1)
     _pay(conn, "b", "TWO", label="Shopping", day=2)
-    token = _label(client, ["a", "b"], "Health").json()["undo_token"]
+    token = _label(client, ["a", "b"], "Health").json()["change_id"]
     _label(client, ["b"], "Travel")
     resp = _undo(client, token)
     assert resp.status_code == 200, resp.text
-    assert resp.json()["restored"] == ["a"]
+    assert resp.json()["transactions"] == ["a"]
     assert [item["transaction_id"] for item in resp.json()["left"]] == ["b"]
     assert conn.execute("SELECT category FROM annotations WHERE transaction_id = 'b'").fetchone()[0] == "Travel"
 
@@ -218,7 +218,7 @@ def test_answers_in_quick_succession_lose_no_write(on_disk):
     assert conn.execute("SELECT COUNT(*) FROM change_sets").fetchone()[0] == len(ids)
 
     undone = _together(*[
-        lambda client, t=a.json()["undo_token"]: _undo(client, t) for a in answers
+        lambda client, t=a.json()["change_id"]: _undo(client, t) for a in answers
     ])
     assert [u.status_code for u in undone] == [200] * len(ids), [getattr(u, "text", u) for u in undone]
     assert _state(conn) == before
@@ -324,14 +324,14 @@ def test_undoing_apply_to_similar_decides_again_what_it_taught(client, conn):
     _pay(conn, "new", "CHAI WALA", day=20)
     rescore_review_queue(conn)
     assert _source(conn, "new") == ("Food & Dining", "learned_rule")
-    undone = _undo(client, body["undo_token"]).json()
+    undone = _undo(client, body["change_id"]).json()
     assert [r["transaction_id"] for r in undone["reevaluated"]] == ["new"]
 
 
 def test_an_undo_into_a_closed_month_says_so_by_its_code(client, conn, monkeypatch):
     monkeypatch.setenv("FC_TODAY", "2026-07-05")
     _pay(conn, "t", label="Shopping")
-    token = _label(client, ["t"], "Health").json()["undo_token"]
+    token = _label(client, ["t"], "Health").json()["change_id"]
     assert client.post("/api/months/2026-06/close").status_code == 200
     resp = _undo(client, token)
     assert (resp.status_code, resp.json()["code"]) == (409, "month_closed")

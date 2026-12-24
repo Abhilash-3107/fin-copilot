@@ -191,21 +191,21 @@ class TestUndoOfAnUnpairAfterAMove:
         a = _ingest(conn, _Parser("sbi", "XXXX2222", [_t(4, 5000.0, "credit", "IMPS/FROM KOTAK")]), "a")
         debit = conn.execute("SELECT id FROM transactions WHERE statement_id = ?", (b.id,)).fetchone()[0]
         credit = conn.execute("SELECT id FROM transactions WHERE statement_id = ?", (a.id,)).fetchone()[0]
-        token = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()["undo_token"]
+        token = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()["change_id"]
         if move:
             assert client.patch(f"/api/statements/{b.id}", json={"account_id": a.account_id}).status_code == 200
         return client, conn, token, debit, credit
 
     def test_it_is_refused_when_the_two_payments_now_share_an_account(self, api):
         client, conn, token, debit, credit = self._unpaired_then_moved(api, move=True)
-        resp = client.post("/api/annotations/review-queue/undo", json={"token": token})
+        resp = client.post(f"/api/changes/{token}/undo")
         assert resp.status_code == 409
-        assert resp.json()["code"] == "undo_changed"
+        assert resp.json()["code"] == "conflict"
         assert [i["why"] for i in resp.json()["left"]] == ["both sides are in one account now"] * 2
         assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == 0
         assert client.get(f"/api/transactions/{debit}").json()["transfer"] is None
 
     def test_it_still_works_when_the_accounts_are_unchanged(self, api):
         client, conn, token, debit, credit = self._unpaired_then_moved(api, move=False)
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 200
+        assert client.post(f"/api/changes/{token}/undo").status_code == 200
         assert client.get(f"/api/transactions/{debit}").json()["transfer"]["transaction_id"] == credit

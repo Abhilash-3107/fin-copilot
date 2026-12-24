@@ -233,19 +233,19 @@ class TestUnpair:
     def test_undo_puts_the_pair_back_exactly(self, paired):
         client, conn, k, s, debit, credit = paired
         before = _state(conn)
-        token = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()["undo_token"]
+        token = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()["change_id"]
         assert _state(conn) != before
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 200
+        assert client.post(f"/api/changes/{token}/undo").status_code == 200
         after = _state(conn)
         assert after == before  # link id, both annotations and no remembered unpairing
         # and a second undo is refused
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 409
+        assert client.post(f"/api/changes/{token}/undo").status_code == 409
 
     def test_undo_is_refused_once_the_payments_changed(self, paired):
         client, conn, k, s, debit, credit = paired
-        token = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()["undo_token"]
+        token = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()["change_id"]
         client.post("/api/transfers/pair", json={"transaction_id": debit, "with_transaction_id": credit})
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 409
+        assert client.post(f"/api/changes/{token}/undo").status_code == 409
 
     def test_unpairing_a_payment_that_is_not_paired_is_refused_and_unknown_is_404(self, paired):
         client, conn, k, s, debit, credit = paired
@@ -287,7 +287,7 @@ class TestTeachMeCandidates:
         assert {a["source"] for a in _state(conn)["annotations"]} == {"pair"}
         queued = {i["transaction_id"] for i in client.get("/api/annotations/review-queue").json()}
         assert debit not in queued and credit not in queued
-        assert client.post("/api/annotations/review-queue/undo", json={"token": body["undo_token"]}).status_code == 200
+        assert client.post(f"/api/changes/{body['change_id']}/undo").status_code == 200
         assert _state(conn) == before
 
     def test_choosing_either_side_first_gives_the_same_pair(self, unsigned):
