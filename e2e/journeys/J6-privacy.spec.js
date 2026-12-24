@@ -356,6 +356,9 @@ test.describe('J6 privacy on the changes and the year', () => {
       expect(hidden.match(/₹\s?[−-]?\d[\d,.]*/g) ?? [], 'amounts on paper with amounts hidden').toEqual([])
       expect(refs.filter((ref) => hidden.includes(ref)), 'references on paper with amounts hidden').toEqual([])
       expect(hidden).toContain('••••')
+      // A reference prints as dots by itself, so for the totals look on a total's own line:
+      // without the print rule its blur is a picture, and the line ends at the count.
+      if (which === 'year') expect(hidden, 'dots for a tax total').toMatch(/^Rent \d+ transactions? ••••$/m)
     })
   }
 })
