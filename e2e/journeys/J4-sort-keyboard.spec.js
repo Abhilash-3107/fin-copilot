@@ -518,7 +518,7 @@ test.describe('J4 internals stay out of sight', () => {
     await app.loadDemo()
   })
 
-  const INTERNAL = ['from history', 'guess', 'remembered payee', 'your rule', 'your policy', 'imported', 'rule', 'paired']
+  const INTERNAL = ['from history', 'guess', 'remembered payee', 'your rule', 'your rule for small payments', 'imported', 'rule', 'paired']
 
   async function shown(page) {
     const texts = []
@@ -545,8 +545,8 @@ test.describe('J4 internals stay out of sight', () => {
     await page.locator(`[data-txn-id="${labelled.id}"]`).click()
     const drawer = page.getByRole('dialog', { name: /this transaction$/ })
     await expect(drawer.getByRole('button', { name: 'Close' }).first()).toBeVisible()
-    await expect(drawer.getByText(/^(from history|guess|remembered payee|you|rule|your rule|your policy|imported|paired)$/)).toHaveCount(0)
-    expect(await drawer.innerText()).not.toMatch(/\b(from history|remembered payee|your rule|your policy)\b|\d+%/)
+    await expect(drawer.getByText(/^(from history|guess|remembered payee|you|rule|your rule|your rule for small payments|imported|paired)$/)).toHaveCount(0)
+    expect(await drawer.innerText()).not.toMatch(/\b(from history|remembered payee|your rule|your rule for small payments)\b|\d+%/)
     await page.keyboard.press('Escape')
 
     // A ?source= link is ignored: every payment shows, the bar says nothing, and the server is never asked to filter.

@@ -337,7 +337,7 @@ export default function ReviewQueue() {
 
       api.get('/policies')
         .then(ps => setHasPolicy(Array.isArray(ps) && ps.some(p => p.enabled)))
-        .catch(e => note('your policies', e)),
+        .catch(e => note('your rules for small payments', e)),
 
       // Only the "N payees" line on This month reads these; a failure just drops the line.
       api.get('/annotations/learned-rules')
@@ -585,17 +585,17 @@ export default function ReviewQueue() {
       setPolicySuggestion(null)
       const reloadError = await refresh()
       if (reloadError) {
-        toast(`Policy saved. ${couldnt('reload the list', reloadError)}`, 'error')
+        toast(`Added the rule for small payments to people. ${couldnt('reload the list', reloadError)}`, 'error')
         return
       }
       const saved = res.resolved
-        ? `Policy saved. It categorised ${count(res.resolved, 'waiting transaction')}.`
-        : 'Policy saved. New small payments to people will be categorised on their own.'
+        ? `Added the rule for small payments to people. It categorised ${count(res.resolved, 'waiting transaction')}.`
+        : 'Added the rule for small payments to people. New ones will be categorised on their own.'
       say(res.reevaluation_failed ? `${saved} ${NOT_AGAIN}` : saved, res.change_id, {
         type: res.reevaluation_failed ? 'info' : 'success',
       })
     } catch (e) {
-      toast(couldnt('save the policy', e), 'error', STAY)
+      toast(couldnt('save the rule', e), 'error', STAY)
     }
   }
 

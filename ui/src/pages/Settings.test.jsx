@@ -255,10 +255,10 @@ describe('Settings when the API fails', () => {
     await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(3))
     const text = screen.getAllByRole('alert').map(a => a.textContent).join(' ')
     expect(text).toContain("Couldn't load your rules.")
-    expect(text).toContain("Couldn't load your policies.")
+    expect(text).toContain("Couldn't load your rules for small payments.")
     expect(text).toContain("Couldn't load your remembered payees.")
     expect(screen.queryByText(/No remembered payees yet/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/No policies yet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No rule for small payments yet/)).not.toBeInTheDocument()
     failing = false
     for (const retry of screen.getAllByRole('button', { name: 'Retry' })) fireEvent.click(retry)
     expect(await screen.findByText(/No remembered payees yet/)).toBeInTheDocument()

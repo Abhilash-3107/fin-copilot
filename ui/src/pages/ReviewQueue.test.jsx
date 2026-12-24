@@ -1005,7 +1005,7 @@ describe('ReviewQueue payee groups', () => {
     await act(async () => {})
     await act(async () => {})
     expect(lastToast()[1]).toBe('error')
-    expect(lastToast()[0]).toBe("Policy saved. Couldn't reload the list. Finance Copilot isn't answering.")
+    expect(lastToast()[0]).toBe("Added the rule for small payments to people. Couldn't reload the list. Finance Copilot isn't answering.")
   })
 
   it('keeps the suggested limit readable while amounts are hidden', async () => {
@@ -1352,7 +1352,7 @@ describe('ReviewQueue side loads and dialogs', () => {
     renderPage()
     await heading('SWIGGY')
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't load your settings and your policies.")
+    expect(alert).toHaveTextContent("Couldn't load your settings and your rules for small payments.")
     failing = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
