@@ -83,3 +83,10 @@ describe('Layout grounds', () => {
     expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b|bg-\[|text-\[#|\b(slate|gray|zinc|neutral)-\d/i)
   })
 })
+
+describe('Layout and the approval card', () => {
+  it('leaves room under the page for the card in the corner', () => {
+    renderAt('/month')
+    expect(screen.getByRole('main').getAttribute('style')).toContain('--approval-space')
+  })
+})
