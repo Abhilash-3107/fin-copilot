@@ -8,10 +8,15 @@ import { open, openSettingsView, waitForRows } from '../lib/ui.js'
 const MONTH = '2026-10'
 const rows = async (app) => (await storedFacts(app.api)).transactions
 const byId = (list, id) => list.find((t) => t.id === id)
+// A payee of the sample with enough transactions that a few answers decide the rest.
+const PAYEE = 'CHAI WALA CORNER'
+const listed = (app) => app.api.get('/transactions?limit=500')
+const payeeOf = async (app, id) => (await listed(app)).find((t) => t.id === id).payee
+const latestChange = async (app) => (await app.api.get('/changes?limit=1'))[0]
 
 /** Give the first `count` uncategorised transactions of the list one category, on screen. */
-async function categoriseInBulk(page, app, count) {
-  await open(page, '/transactions?category=Uncategorized')
+async function categoriseInBulk(page, app, count, url = '/transactions?category=Uncategorized') {
+  await open(page, url)
   await waitForRows(page)
   const boxes = page.getByRole('checkbox', { name: 'Select transaction' })
   for (let i = 0; i < count; i++) await boxes.nth(i).check()
@@ -57,11 +62,20 @@ async function deleteTheStatement(page) {
 test.describe('J12 change and undo', () => {
   test('a bulk change is undone from its message, exactly', async ({ page, app }) => {
     await app.loadDemo()
+    // Some of what is changed already has a category, a subcategory and tags.
+    const categories = await app.api.get('/categories')
+    const food = categories.find((c) => !c.parent_id && categories.some((s) => s.parent_id === c.id))
+    const subcategory = categories.find((c) => c.parent_id === food.id).name
+    const labelled = (await listed(app)).filter((t) => t.payee === PAYEE).map((t) => t.id)
+    await app.api.post('/annotations/bulk-label', {
+      transaction_ids: labelled, label: { category: food.name, subcategory, tags: ['cash'] },
+    })
     const before = await rows(app)
+    expect(byId(before, labelled[0])).toMatchObject({ category: food.name })
 
-    const ids = await categoriseInBulk(page, app, 3)
+    const ids = await categoriseInBulk(page, app, 3, `/transactions?month=all&q=${encodeURIComponent(PAYEE)}`)
+    expect(labelled).toEqual(expect.arrayContaining(ids))
     expect((await rows(app)).filter((t) => ids.includes(t.id)).map((t) => t.category)).toEqual(['Shopping', 'Shopping', 'Shopping'])
-    expect(before.filter((t) => ids.includes(t.id)).map((t) => t.category)).not.toContain('Shopping')
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
 
     await expect(page.getByText('Undone', { exact: true })).toBeVisible()
@@ -101,9 +115,11 @@ test.describe('J12 change and undo', () => {
     await tabTo(page, undo)
     await page.keyboard.press('Enter')
 
-    const message = page.getByText(/Left as it is, edited since:/)
+    const left = `Left as it is, edited since: ${await payeeOf(app, first)}.`
+    const message = page.getByText(`Undone. ${left}`, { exact: true })
     await expect(message).toBeVisible()
     await expect(bulk).toContainText('Undone')
+    await expect(bulk).toContainText(left)
     // The button went with the change, and the keyboard stayed on the row.
     await expect(bulk.getByRole('button', { expanded: true })).toBeFocused()
     // The message of the change itself no longer offers to undo it.
@@ -114,6 +130,25 @@ test.describe('J12 change and undo', () => {
     // It stays until it is closed.
     await page.getByRole('button', { name: 'Dismiss notification' }).click()
     await expect(message).toHaveCount(0)
+    // The row still says it after a reload.
+    await page.reload()
+    await expect(page.getByRole('region', { name: 'Changes' })).toContainText(left)
+  })
+
+  test('an edit that has others categorised again is undone with them', async ({ page, app }) => {
+    await app.loadDemo()
+    const before = await rows(app)
+    const ids = (await listed(app)).filter((t) => t.payee === PAYEE).slice(0, 3).map((t) => t.id)
+    await app.api.post('/annotations/bulk-category', { transaction_ids: ids, category: 'Shopping' })
+    await expect.poll(async () => (await latestChange(app)).again_others).toBeGreaterThan(0)
+    const others = (await latestChange(app)).again_others
+
+    await openSettingsView(page, 'Changes')
+    await expect(latest(page)).toContainText(`and ${others} others categorised again because of it`)
+    await latest(page).getByRole('button', { name: /^Undo:/ }).click()
+
+    await expect(latest(page)).toContainText('Undone')
+    await expect.poll(async () => rows(app)).toEqual(before)
   })
 
   test('a deleted statement is put back from its message', async ({ page, app }) => {
