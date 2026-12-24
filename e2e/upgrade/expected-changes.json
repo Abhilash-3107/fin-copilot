@@ -13,7 +13,7 @@
         "added"
       ],
       "to": "046_month_close",
-      "reason": "Migration 046 adds the month close: the tables that hold a closed month and what happened to it, and the triggers that lock a closed month. It is the only migration this release adds."
+      "reason": "Migration 046 adds the month close: the tables that hold a closed month and what happened to it, and the triggers that lock a closed month."
     },
     {
       "id": "stored-month-tables-empty",

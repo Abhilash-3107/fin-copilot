@@ -1241,7 +1241,11 @@ const listed = { id: 'bin_s_gone', summary: 'Deleted SBI savings (Oct 2026), 2 t
 /** The ledger as the old release leaves it after the delete, and the same ledger upgraded, the delete then undone. */
 function ledgerWithABin() {
   const before = ledgerOfStatements()
-  const whole = { transactions: [txn('G1'), txn('G2')], accounts: [{ id: 'acc_gone' }] }
+  const whole = {
+    transactions: [txn('G1'), txn('G2')], accounts: [{ id: 'acc_gone' }],
+    feedbackStats: [{ source: 'llm', category: 'Shopping', confirmed: 1, refined: 0, corrected: 0, updated_at: DELETED_AT }],
+    matchingVectors: 2,
+  }
   Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2 })
   before.facts.statementBin = [{ id: 's_gone', account_label: 'SBI savings', span: 'Oct 2026', payments: 2, deleted_at: DELETED_AT, contents: 'abc' }]
   before.copies.beforeDelete = structuredClone(whole)
@@ -1251,7 +1255,7 @@ function ledgerWithABin() {
   Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null })
   after.facts.changeSets = [{
     id: 'bin_s_gone', action: 'delete_statement', input_json: '{"statement_id":"s_gone"}', summary: listed.summary, actor: 'ui', status: 'applied',
-    transactions: 2, created_at: DELETED_AT, decided_at: DELETED_AT, reverted_at: null, expires_at: null, fingerprint: null, remember_json: null,
+    transactions: 2, created_at: DELETED_AT, decided_at: DELETED_AT, reverted_at: null, expires_at: null, fingerprint: null, remember_json: null, forgotten: 0,
   }]
   after.copies.binUndo = { listed: [{ ...listed }], answer: { restored: 2, already_there: 0, groups_missing: 0, left: [] }, ledger: structuredClone(whole) }
   return { before, after }
@@ -1295,6 +1299,9 @@ for (const [name, damage, message] of [
   ['a label does not come back', (a) => { a.copies.binUndo.ledger.transactions[0].category = null }, /after undoing the delete, transactions\[G1\]\.category/],
   ['a transaction does not come back', (a) => { a.copies.binUndo.ledger.transactions.pop() }, /after undoing the delete, transactions\[G2\]/],
   ['the account does not come back', (a) => { a.copies.binUndo.ledger.accounts = [] }, /after undoing the delete, accounts\[acc_gone\]/],
+  ['the app lists a second change', (a) => { a.copies.binUndo.listed.push({ ...listed, id: 'chg_other' }) }, /2 changes in the list the app shows, 1 expected/],
+  ['the undo leaves what was learned changed', (a) => { a.copies.binUndo.ledger.feedbackStats[0].confirmed = 2 }, /after undoing the delete, feedbackStats/],
+  ['the undo loses a matching vector', (a) => { a.copies.binUndo.ledger.matchingVectors = 1 }, /after undoing the delete, matchingVectors/],
 ]) {
   test(`with a deleted statement, ${name}: the comparison fails`, () => {
     const { before, after } = ledgerWithABin()

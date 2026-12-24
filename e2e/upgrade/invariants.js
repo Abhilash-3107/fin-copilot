@@ -860,7 +860,7 @@ function theChangeListStartsWithTheBin(before, after) {
       id: `bin_${b.id}`, action: 'delete_statement', input_json: { statement_id: b.id },
       summary: `Deleted ${b.account_label} (${b.span}), ${b.payments} transaction${b.payments === 1 ? '' : 's'}`,
       actor: 'ui', status: 'applied', transactions: b.payments, created_at: b.deleted_at, decided_at: b.deleted_at,
-      reverted_at: null, expires_at: null, fingerprint: null, remember_json: null,
+      reverted_at: null, expires_at: null, fingerprint: null, remember_json: null, forgotten: 0,
     }))
     : before.facts.changeSets
   const have = (after.facts.changeSets ?? []).map((c) => (had === null ? { ...c, input_json: JSON.parse(c.input_json) } : c))
@@ -892,6 +892,7 @@ function aDeleteCanStillBeUndone(before, after) {
   const undo = after.copies?.binUndo
   if (!undo || !before.copies?.beforeDelete) return ['the delete made before the upgrade was not tried from the list of changes']
   const problems = []
+  if (undo.listed.length !== binned.length) problems.push(`${undo.listed.length} changes in the list the app shows, ${binned.length} expected`)
   for (const b of binned) {
     const change = undo.listed.find((c) => c.id === `bin_${b.id}`)
     if (!change) {

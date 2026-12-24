@@ -25,7 +25,7 @@ import {
 } from '../lib/statement.js'
 import { compareSnapshots } from './compare.js'
 import { closedMonthsInTheApp, closeTheMonth } from './closed-month.js'
-import { storedColumns } from './db.js'
+import { learned, storedColumns } from './db.js'
 import { installedLaunch, previousRelease } from './previous.js'
 import { baseVersion } from './version.js'
 
@@ -177,13 +177,13 @@ async function buildClosedLedger(api) {
  * transfers, so deleting it also takes a pair apart. The whole ledger is read first; after the
  * upgrade, undoing the delete from the list of changes has to bring exactly that back.
  */
-async function buildBinLedger(api, { version }) {
+async function buildBinLedger(api, { version, dataDir }) {
   const made = await buildStatementsLedger(api)
   const rows = await api.get('/transactions?include=annotation&limit=1000')
   const paired = rows.find((t) => t.transfer && t.debit_credit === 'credit')
   if (!paired) throw new Error('Expected a transfer between the two accounts, found none')
   await api.put(`/transactions/${paired.id}/note`, { note: NOTE })
-  const beforeDelete = await storedFacts(api, { version })
+  const beforeDelete = { ...await storedFacts(api, { version }), ...learned(dataDir) }
   await api.delete(`/statements/${paired.statement_id}`)
   made.planted.ids.binned = paired.statement_id
   return { ...made, beforeDelete }
@@ -231,7 +231,7 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     server = await startServer(dataDir, null, { launch: previous.launch, timeoutMs: 300_000, today: DEMO_DAY })
     const running = (await makeApi(server.url).get('/health')).version
     if (running !== from) throw new Error(`Asked for ${from} but the server reports ${running}`)
-    const { planted, beforeDelete } = await LEDGERS[ledger](makeApi(server.url), { version: from })
+    const { planted, beforeDelete } = await LEDGERS[ledger](makeApi(server.url), { version: from, dataDir })
     const before = await snapshot(makeApi(server.url), from, ledger)
     before.copies.beforeDelete = beforeDelete
     await killTree(server.child)
@@ -258,6 +258,7 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
       startupLog += server.log.all()
       await killTree(server.child)
       server = null
+      Object.assign(after.copies.binUndo.ledger, learned(dataDir))
     }
 
     // 3. Compare.
