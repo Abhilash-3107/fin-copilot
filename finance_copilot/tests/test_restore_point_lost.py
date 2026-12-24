@@ -59,6 +59,7 @@ def test_changes_made_since_are_counted(two):
 
 def test_a_change_made_and_undone_since_takes_nothing_away(two):
     client, _, _ = two
+    note(client, "t2", "before")
     saved = point(client)
     undo(client, note(client, "t1", "x"))
     assert lost(client, saved) == 0
@@ -104,6 +105,17 @@ def test_a_log_that_no_longer_holds_what_the_copy_has_cannot_say(two):
     saved = point(client)
     conn.execute("DELETE FROM change_log WHERE change_set_id = ?", (old,))
     conn.execute("DELETE FROM change_sets WHERE id = ?", (old,))
+    conn.commit()
+    assert lost(client, saved) is None
+
+
+@pytest.mark.parametrize("by_a_change", [True, False])
+def test_a_log_cleared_since_cannot_say_even_when_the_copy_held_no_changes(two, by_a_change):
+    client, conn, _ = two
+    saved = client.delete("/api/statements/s1").json()["restore_point"]["id"] if by_a_change else point(client)
+    assert client.post("/api/people", json={"name": "Kiran"}).status_code == 201
+    conn.execute("DELETE FROM change_log")
+    conn.execute("DELETE FROM change_sets")
     conn.commit()
     assert lost(client, saved) is None
 

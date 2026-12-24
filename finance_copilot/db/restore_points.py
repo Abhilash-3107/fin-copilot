@@ -102,9 +102,9 @@ def create_restore_point(
     """Save the ledger `conn` is on, as last committed, and return the point (see list_restore_points).
 
     `reason` is a short code for the action ("delete_statement"), `label` the words a
-    person reads ("Before deleting Kotak ··8074 - Oct 2026"). `change_id` is the change the point is saved for,
-    when it is one. `keep` names points the
-    clean-up afterwards must not remove (the one about to be restored)."""
+    person reads ("Before deleting Kotak ··8074 - Oct 2026"). `change_id` is the change the point
+    is saved for, when it is one. `keep` names points the clean-up
+    afterwards must not remove (the one about to be restored)."""
     with _lock:
         partial = None
         try:
@@ -192,20 +192,22 @@ def changes_lost(conn: sqlite3.Connection, path: Path) -> int | None:
     """How many of the person's changes going back to the point at `path` would take away
     from the ledger `conn` is on: those made since, and those undone since, which would be
     made again. The change the point was saved for is not one of them. None when it cannot
-    be known: the copy is from before changes were kept, or the ledger no longer holds
-    some that the copy has. The copy is only read."""
+    be known: the copy is from before changes were kept, or the ledger's list was cleared
+    since. A cleared list shows by a change it should hold and does not, so with none to
+    look for there is no telling. The copy is only read."""
     with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as copy:
         copy.row_factory = sqlite3.Row
         if copy.execute("SELECT 1 FROM sqlite_master WHERE name = 'change_sets'").fetchone() is None:
             return None
         then = {r["id"]: r["status"] for r in copy.execute(_MADE)}
-        marker = dict(copy.execute("SELECT * FROM restore_point").fetchone())
+        saved_for = dict(copy.execute("SELECT * FROM restore_point").fetchone()).get("change_id")
     now = {r[0]: r[1] for r in conn.execute(_MADE)}
-    if then.keys() - now.keys():
+    held = then.keys() | ({saved_for} if saved_for else set())
+    if not held or held - now.keys():
         return None
     return sum(
         1 for change_id, status in now.items()
-        if change_id != marker.get("change_id") and status != then.get(change_id)
+        if change_id != saved_for and status != then.get(change_id)
         and "applied" in (status, then.get(change_id))
     )
 
