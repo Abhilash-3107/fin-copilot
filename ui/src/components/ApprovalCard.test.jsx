@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, within, waitFor, act } from '@testing-library/react'
+import { render, screen, within, waitFor, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const { mockApi, toast } = vi.hoisted(() => ({ mockApi: { get: vi.fn(), post: vi.fn() }, toast: vi.fn() }))
@@ -137,5 +137,92 @@ describe('the card', () => {
     show()
     await screen.findByRole('button', { name: 'Review' })
     expect(document.body.textContent).not.toContain('₹500')
+  })
+})
+
+describe('asking, when things go wrong', () => {
+  const focus = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+
+  it('does not pile up questions, and gives up on one that never answers', async () => {
+    vi.useFakeTimers()
+    show()
+    await tick()
+    mockApi.get.mockImplementation(path => (path === '/assistant' ? Promise.resolve({ mode }) : new Promise(() => {})))
+    const before = asked('/changes/waiting')
+    await tick()
+    await tick()
+    await tick()
+    expect(asked('/changes/waiting')).toBe(before + 1)
+    await tick()
+    await tick()
+    expect(asked('/changes/waiting')).toBe(before + 2)
+  })
+
+  it('takes only the latest answer', async () => {
+    waiting = [item('a')]
+    show()
+    await screen.findByRole('button', { name: 'Review' })
+    const answers = []
+    mockApi.get.mockImplementation(path => (path === '/assistant' ? Promise.resolve({ mode }) : new Promise(r => answers.push(r))))
+    await focus()
+    await focus()
+    await act(async () => answers[1]([item('new')]))
+    await act(async () => answers[0]([item('old')]))
+    expect(card()).toHaveTextContent('Change new')
+  })
+
+  it('keeps what it had when a question fails', async () => {
+    waiting = [item('a')]
+    show()
+    await screen.findByRole('button', { name: 'Review' })
+    mockApi.get.mockRejectedValue(new TypeError('Failed to fetch'))
+    await focus()
+    expect(card()).toHaveTextContent('Change a')
+  })
+
+  it('publishes the room it takes', async () => {
+    waiting = [item('a')]
+    show()
+    await screen.findByRole('button', { name: 'Review' })
+    expect(document.documentElement.style.getPropertyValue('--approval-space')).toBe('16px')
+  })
+
+  it('shows and announces the request', async () => {
+    waiting = [item('a', { summary: 'Made the group Goa', request: 'Make the group Goa' })]
+    show()
+    await screen.findByRole('button', { name: 'Review' })
+    expect(card()).toHaveTextContent('Make the group Goa')
+    expect(screen.getByTestId('approval-announcement')).toHaveTextContent('Make the group Goa')
+  })
+})
+
+describe('closing while an answer is on its way', () => {
+  it('stays for ten seconds, then may close, and says how it ended', async () => {
+    let answer
+    mockApi.post.mockImplementation(() => new Promise(r => { answer = r }))
+    waiting = [item('a')]
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1000))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    show()
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.mouseDown(dialog)
+    fireEvent.click(dialog)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    mockApi.get.mockImplementation(() => Promise.resolve({ ...item('a'), status: 'applied', can_undo: true, rows: [] }))
+    await act(async () => answer({ id: 'a', status: 'applied' }))
+    expect(toast).toHaveBeenCalledWith('Done.', 'success', expect.objectContaining({
+      action: expect.objectContaining({ label: 'Undo', changes: ['a'] }),
+    }))
+    vi.restoreAllMocks()
   })
 })

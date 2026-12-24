@@ -6,6 +6,8 @@ import { useOnUndone } from '../lib/undone.js'
 // an assistant may ask for changes (or while something waits), and whenever the window is
 // looked at again. The tab title counts them, so a person in another app sees it.
 export const POLL_MS = 3000
+// A question with no answer by then does not stop the next one.
+const PATIENCE_MS = 10000
 
 const NONE = { waiting: [], refresh: () => {}, setMode: () => {} }
 const ApprovalsContext = createContext(NONE)
@@ -18,18 +20,19 @@ export function ApprovalsProvider({ children }) {
   const [mode, setMode] = useState(null)
   // Only the latest question's answer is taken.
   const asked = useRef(0)
-  const asking = useRef(false)
+  // When the question still unanswered was asked, or 0.
+  const asking = useRef(0)
 
   const refresh = useCallback(async () => {
     const mine = ++asked.current
-    asking.current = true
+    asking.current = Date.now()
     try {
       const list = await api.get('/changes/waiting')
       if (mine === asked.current) setWaiting(Array.isArray(list) ? list : [])
     } catch {
       // What was last heard stands: the next question, or the screens, will say what is wrong.
     } finally {
-      if (mine === asked.current) asking.current = false
+      if (mine === asked.current) asking.current = 0
     }
   }, [])
 
@@ -48,7 +51,7 @@ export function ApprovalsProvider({ children }) {
   const poll = mode === 'change' || waiting.length > 0
   useEffect(() => {
     if (!poll) return undefined
-    const timer = setInterval(() => { if (!asking.current) refresh() }, POLL_MS)
+    const timer = setInterval(() => { if (Date.now() - asking.current > PATIENCE_MS) refresh() }, POLL_MS)
     return () => clearInterval(timer)
   }, [poll, refresh])
 

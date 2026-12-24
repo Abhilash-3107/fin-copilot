@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import Amount, { formatRupees, maskRupees } from './Amount.jsx'
-import { Checkbox } from './ui'
+import { Checkbox, Pill } from './ui'
 import { formatDate } from '../lib/dates.js'
 
 // What one change did, or would do, to one row: used by the list of changes and by the
@@ -21,7 +21,8 @@ function Value({ kind, value, hidden }) {
 export default function ChangeRow({ row, hidden, linked = false, select }) {
   const name = hidden ? maskRupees(row.name) : row.name
   // One the change knows nothing more about is gone: there is nowhere to go.
-  const there = linked && row.transaction_id && row.amount != null
+  const there = linked && row.transaction_id && row.amount != null && !row.removed
+  const goes = row.removed ? 'Deleted' : row.added ? 'New' : null
   const box = select && (
     <Checkbox
       aria-label={[name, row.date && formatDate(row.date), !hidden && row.amount != null && formatRupees(row.amount, { debitCredit: row.direction })].filter(Boolean).join(', ')}
@@ -41,6 +42,7 @@ export default function ChangeRow({ row, hidden, linked = false, select }) {
               ? <Link to={`/transactions?txn=${encodeURIComponent(row.transaction_id)}`} className="rounded-control underline underline-offset-2 hover:text-muted"><bdi>{name}</bdi></Link>
               : <bdi>{name}</bdi>}
             {row.date && <span className="ml-2 whitespace-nowrap text-sm text-muted">{formatDate(row.date)}</span>}
+            {goes && <span className="ml-2 inline-block"><Pill>{goes}</Pill></span>}
           </p>
           {row.amount != null && <Amount value={row.amount} debitCredit={row.direction} />}
         </div>
