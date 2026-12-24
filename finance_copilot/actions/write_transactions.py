@@ -37,7 +37,8 @@ def _transaction(conn, transaction_id: str) -> dict:
     return with_payee(conn, [dict(row)])[0]
 
 
-@action(name="rename_transaction", effect="write", summary="Name one transaction")
+@action(name="rename_transaction", effect="write", summary="Name one transaction",
+        tier="change", destructive=False, idempotent=True, always=True)
 class RenameTransaction:
     class Input(_One):
         name: str | None = None  # null or blank goes back to the payee's name
@@ -61,7 +62,8 @@ class RenameTransaction:
         return _Changed(transaction_id=inp.transaction_id)
 
 
-@action(name="add_note", effect="write", summary="Write, change or clear the note on one transaction")
+@action(name="add_note", effect="write", summary="Write, change or clear the note on one transaction",
+        tier="change", destructive=False, idempotent=True, always=True)
 class AddNote:
     class Input(_One):
         note: str | None = None  # null or blank clears it

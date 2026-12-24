@@ -109,10 +109,11 @@ def test_a_pending_change_is_decided_through_the_route(app_client):
     from finance_copilot import changes
 
     change = changes.propose(conn, "add_note", {"transaction_id": "t1", "note": "x"}, actor="chat")[1]
-    response = client.post(f"/api/changes/{change}/decide", json={"approve": True})
+    own = {"Host": "localhost:8000", "Origin": "http://localhost:8000"}  # the app's own page
+    response = client.post(f"/api/changes/{change}/decide", json={"approve": True}, headers=own)
     assert response.json() == {"id": change, "status": "applied"}
     assert one(conn, "SELECT user_note FROM transactions WHERE id = 't1'") == "x"
-    assert client.post(f"/api/changes/{change}/decide", json={"approve": True}).status_code == 409
+    assert client.post(f"/api/changes/{change}/decide", json={"approve": True}, headers=own).status_code == 409
 
 
 # --- an answer in To sort, then an edit through the real routes ----------------------------

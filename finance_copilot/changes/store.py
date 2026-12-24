@@ -53,7 +53,8 @@ class Entry:
         """The columns that must be as the change left them for it to be undone."""
         if self.before is None or self.after is None:
             return set(self.after or self.before or {}) - CLOCK_COLUMNS
-        return watched(self.table, set(self.after))
+        # A column newer than the entry was not part of the change.
+        return watched(self.table, set(self.after)) & set(self.before)
 
     @property
     def name_only(self) -> bool:
@@ -260,10 +261,10 @@ def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]
             drop_rows(conn, change_id)
             conn.execute(
                 "UPDATE change_sets SET forgotten = 1, input_json = '{}', summary = '', remember_json = NULL, "
-                "transactions = 0 WHERE id = ?", (change_id,))
+                "consequence = NULL, result_json = NULL, error = NULL, transactions = 0 WHERE id = ?", (change_id,))
         else:
             conn.execute(
-                "UPDATE change_sets SET transactions = ? WHERE id = ?",
+                "UPDATE change_sets SET result_json = NULL, transactions = ? WHERE id = ?",
                 (count_transactions(conn, change_id), change_id))
 
 

@@ -13,11 +13,6 @@ from finance_copilot.config import settings
 _DEV_MODE_KEY = "dev_mode"
 _CONFIDENCE_THRESHOLD_KEY = "confidence_threshold"
 
-# Who may connect (assistant/access.py): the mode and the token's hash. A backup or a
-# restore point never carries them, and going back to one keeps the current ones, so an
-# old copy cannot bring back access that was taken away.
-ACCESS_KEYS = ("assistant_mode", "assistant_token_hash")
-
 # BYOM: LLM provider config the user edits at runtime (Settings › Model),
 # stored here and applied onto the process-static `settings` so the pipeline reads
 # it live. Each maps to a field on finance_copilot.config.Settings. api_key is stored but never

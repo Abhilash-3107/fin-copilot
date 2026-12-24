@@ -53,7 +53,8 @@ class _Member(BaseModel):
     transaction_id: str
 
 
-@action(name="create_group", effect="write", summary="Make a group of transactions")
+@action(name="create_group", effect="write", summary="Make a group of transactions",
+        tier="change", destructive=False, idempotent=True, always=True)
 class CreateGroup:
     class Input(ActionInput):
         name: str
@@ -70,7 +71,8 @@ class CreateGroup:
         return _Group(group_id=group["id"])
 
 
-@action(name="update_group", effect="write", summary="Rename a group or change its note or labels")
+@action(name="update_group", effect="write", summary="Rename a group or change its note or labels",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroup:
     class Input(PatchInput):
         group_id: str
@@ -99,7 +101,8 @@ class UpdateGroup:
         return _Group(group_id=inp.group_id)
 
 
-@action(name="delete_group", effect="write", summary="Delete a group; its transactions stay")
+@action(name="delete_group", effect="write", summary="Delete a group; its transactions stay",
+        tier="change", destructive=True, idempotent=True, always=True)
 class DeleteGroup:
     class Input(ActionInput):
         group_id: str
@@ -114,7 +117,8 @@ class DeleteGroup:
         return _Group(group_id=inp.group_id)
 
 
-@action(name="add_to_group", effect="write", summary="Add a transaction to a group")
+@action(name="add_to_group", effect="write", summary="Add a transaction to a group",
+        tier="change", destructive=False, idempotent=True, always=True)
 class AddToGroup:
     class Input(ActionInput):
         group_id: str
@@ -139,7 +143,8 @@ class AddToGroup:
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
 
 
-@action(name="update_group_member", effect="write", summary="Change one transaction's part in a group")
+@action(name="update_group_member", effect="write", summary="Change one transaction's part in a group",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroupMember:
     class Input(ActionInput):
         group_id: str
@@ -163,7 +168,8 @@ class UpdateGroupMember:
         return _Member(group_id=inp.group_id, transaction_id=inp.transaction_id)
 
 
-@action(name="remove_from_group", effect="write", summary="Take a transaction out of a group")
+@action(name="remove_from_group", effect="write", summary="Take a transaction out of a group",
+        tier="change", destructive=True, idempotent=True, always=True)
 class RemoveFromGroup:
     class Input(ActionInput):
         group_id: str

@@ -8,6 +8,7 @@ pattern wins (the most specific phrase), then the oldest rule.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Collection
 
 import ulid
 
@@ -144,7 +145,13 @@ def annotation_for(rule: dict, txn: dict) -> AnnotationCreate:
     )
 
 
-def _matching_rows(conn: sqlite3.Connection, pattern: str) -> list[dict]:
+def matching_ids(conn: sqlite3.Connection, pattern: str, *, closed_too: bool = False) -> list[str]:
+    """The payments the pattern hits. `closed_too` for how wide the pattern is, which a
+    closed month does not narrow."""
+    return [r["id"] for r in _matching_rows(conn, pattern, closed_too=closed_too)]
+
+
+def _matching_rows(conn: sqlite3.Connection, pattern: str, *, closed_too: bool = False) -> list[dict]:
     """Every payment the pattern hits outside closed months, which a rule never relabels
     (the preview counts the same rows the apply changes)."""
     rows = conn.execute(
@@ -153,7 +160,7 @@ def _matching_rows(conn: sqlite3.Connection, pattern: str) -> list[dict]:
                a.id AS annotation_id, a.category, a.subcategory, a.source
         FROM transactions t
         LEFT JOIN annotations a ON a.transaction_id = t.id
-        WHERE {OUTSIDE_CLOSED_MONTHS_SQL}
+        WHERE {"1" if closed_too else OUTSIDE_CLOSED_MONTHS_SQL}
         ORDER BY t.txn_date DESC, t.id
         """
     ).fetchall()
@@ -213,8 +220,8 @@ def _bucket(row: dict, category: str, subcategory: str | None) -> str:
     return "relabel"
 
 
-def apply_rule_to_existing(conn: sqlite3.Connection, rule: dict) -> dict:
-    """Label every matching transaction that a human hasn't labelled. Caller
+def apply_rule_to_existing(conn: sqlite3.Connection, rule: dict, skip: Collection[str] = ()) -> dict:
+    """Label every matching transaction that a human hasn't labelled, but those in `skip`. Caller
     commits. Returns counts plus the touched transaction ids (for re-embedding).
 
     The user reviewed the preview and chose to apply, so like bulk relabel the
@@ -229,6 +236,8 @@ def apply_rule_to_existing(conn: sqlite3.Connection, rule: dict) -> dict:
     touched: list[str] = []
     counts = {"relabeled": 0, "labeled": 0, "protected": 0, "unchanged": 0}
     for listed in _matching_rows(conn, rule["pattern"]):
+        if listed["id"] in skip:
+            continue
         # Judge the row by what is stored when the loop gets to it: an earlier
         # relabel can change a later row (a paired payment's partner, say).
         row = _current(conn, listed)
