@@ -10,6 +10,7 @@ import re
 
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.types import Message, Tool, ToolCall
+from finance_copilot.pipeline import llm
 
 _HOW = """\
 Reply with exactly one JSON object and nothing else, in one of two forms:
@@ -191,9 +192,11 @@ class Decoder:
         if self._at is not None:
             return "".join(self.text), ()
         try:
-            step = json.loads(self.raw)
+            step = json.loads(llm._strip_code_fence(self.raw))
         except json.JSONDecodeError:
             step = None
+        if isinstance(step, dict) and isinstance(step.get("answer"), str):
+            return step["answer"], ()  # inside a code fence, say
         if isinstance(step, dict) and isinstance(step.get("tool"), str):
             arguments = step.get("arguments", {})
             if not isinstance(arguments, dict):

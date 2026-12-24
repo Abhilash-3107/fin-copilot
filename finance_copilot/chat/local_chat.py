@@ -81,6 +81,23 @@ def _model():
     return _llama
 
 
+def _checked_grammar(llama, schema: dict):
+    """The grammar for `schema`. llama-cpp-python does not say when llama.cpp cannot parse
+    one: it generates without it. So it is parsed here first."""
+    from llama_cpp import llama_cpp
+    from llama_cpp.llama_grammar import LlamaGrammar
+
+    # Made here: handed to llama-cpp as a response_format, a schema it cannot convert
+    # would quietly become "any JSON".
+    grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+    sampler = llama_cpp.llama_sampler_init_grammar(
+        llama._model.vocab, grammar._grammar.encode(), grammar._root.encode())
+    if not sampler:
+        raise LLMRequestRejected("local model failed: llama.cpp cannot use the grammar of these tools")
+    llama_cpp.llama_sampler_free(sampler)
+    return grammar
+
+
 def stream(
     messages: list[dict], schema: dict, *, max_tokens: int, deadline: float, usage: dict
 ) -> Iterator[str]:
@@ -91,13 +108,9 @@ def stream(
         raise LLMTimeout("the local model is busy")
     try:
         llama = _model()
-        from llama_cpp.llama_grammar import LlamaGrammar
-
         written = 0
         try:
-            # Made here: handed to llama-cpp as a response_format, a schema it cannot
-            # convert would quietly become "any JSON".
-            grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+            grammar = _checked_grammar(llama, schema)
             chunks = llama.create_chat_completion(
                 messages=messages, grammar=grammar, temperature=0, seed=42, max_tokens=max_tokens, stream=True)
             for chunk in chunks:
@@ -106,7 +119,7 @@ def stream(
                 if content := chunk["choices"][0]["delta"].get("content"):
                     written += 1
                     yield content
-        except LLMTimeout:
+        except LLMRequestRejected:  # LLMTimeout is one too
             raise
         except Exception as e:
             # llama-cpp raises plain errors, e.g. for a prompt over the context window.
