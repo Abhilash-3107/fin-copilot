@@ -117,7 +117,7 @@ export const PERIOD_WORDS = new RegExp(
 
 /** Settings views, by the name the list shows: the path of each. */
 export const SETTINGS_VIEW = {
-  Categorising: 'categorising', Categories: 'categories', 'Payees and rules': 'rules', 'Your data': 'data',
+  Categorising: 'categorising', Categories: 'categories', 'Payees and rules': 'rules', Changes: 'changes', 'Your data': 'data',
 }
 
 /** Open Settings on one of its views, by following its link in the Settings list (a name matches whole). */

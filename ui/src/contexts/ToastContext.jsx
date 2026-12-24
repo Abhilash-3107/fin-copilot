@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { maskRupees } from '../components/Amount.jsx'
 import { ToastStack } from '../components/ui/Toast.jsx'
+import { useOnUndone } from '../lib/undone.js'
 import { usePrivacy } from './PrivacyContext.jsx'
 
 const ToastCtx = createContext(null)
@@ -65,6 +66,9 @@ export function ToastProvider({ children }) {
   const dismiss = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), [])
 
   const clear = useCallback(key => setToasts(list => list.filter(t => (key ? t.key !== key : staysUp(t)))), [])
+
+  // Undone from the list or another screen, a change is no longer offered here.
+  useOnUndone(({ ids }) => setToasts(list => list.filter(t => !t.action?.changes?.some(c => ids.includes(c)))))
 
   const show = useCallback((message, type = 'info', options) => {
     const { duration, action, key } = typeof options === 'object' && options !== null ? options : { duration: options }
