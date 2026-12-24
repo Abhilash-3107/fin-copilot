@@ -2,19 +2,15 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, Plug, ChevronDown } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
-import { Button, Field, InlineError, Input, Skeleton } from './ui'
+import { Button, Field, InlineError, Input, Select, Skeleton } from './ui'
 import { cx } from './ui/cx.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
-// Plain words first. The stored provider is one of four. Two of them run on this computer,
-// and which of the two is a choice inside it. The online one ("openai") is two choices here:
-// GPT-6 Luna, whose address and model are known, and any other service.
-const LUNA = { llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna' }
+// Plain words first: where the model runs. Which model it is, is a choice inside that.
 const PROVIDERS = [
-  { id: 'luna', label: 'GPT-6 Luna', hint: 'Made by OpenAI. Works with your own API key. Transaction details are sent to OpenAI.' },
-  { id: 'other', label: 'Another online service', hint: 'Bring your own model and API key. Transaction details are sent to that service.' },
+  { id: 'openai', label: 'Frontier model', hint: 'An online model, with your own API key. Transaction details are sent to the company that runs it.' },
   { id: 'computer', label: 'On this computer', hint: 'Private. Nothing leaves your computer.' },
   { id: 'none', label: 'None', hint: 'Only your rules and remembered payees are used.' },
 ]
@@ -23,13 +19,29 @@ const ON_THIS_COMPUTER = [
   { id: 'local', label: 'Built-in download', hint: 'Downloads a model once (about 2.7GB), then works offline in the app.' },
 ]
 const runsHere = provider => ON_THIS_COMPUTER.some(p => p.id === provider)
-const isLuna = cfg => cfg.llm_model === LUNA.llm_model && origin(cfg.llm_base_url) === origin(LUNA.llm_base_url)
-// Which of PROVIDERS a stored configuration is.
-const choiceOf = cfg => {
-  if (runsHere(cfg.llm_provider)) return 'computer'
-  if (cfg.llm_provider === 'none') return 'none'
-  return isLuna(cfg) ? 'luna' : 'other'
-}
+// The online models to pick from, by the company that runs them. List only models that take
+// the request pipeline/llm.py sends: /chat/completions with a JSON schema.
+const COMPANIES = [
+  {
+    name: 'OpenAI',
+    address: 'https://api.openai.com/v1',
+    keys: 'https://platform.openai.com/api-keys',
+    models: [
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+      { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+    ],
+  },
+]
+const FIRST_PICK = { llm_base_url: COMPANIES[0].address, llm_model: 'gpt-6-luna' }
+const ANOTHER = 'another'
+// The listed model a configuration uses, with its company; undefined for any other.
+const listed = cfg => COMPANIES
+  .filter(company => origin(company.address) === origin(cfg.llm_base_url))
+  .flatMap(company => company.models.map(model => ({ ...model, company })))
+  .find(model => model.id === cfg.llm_model)
+const serviceOf = cfg => ({ llm_base_url: cfg.llm_base_url, llm_model: cfg.llm_model })
 // Scheme, host and port. A saved key belongs to them (finance_copilot/model_config.py).
 function origin(address) {
   try { return new URL(address).origin } catch { return address ?? '' }
@@ -198,10 +210,11 @@ function AiStatus({ saved, health, localReady }) {
     text = ok
       ? 'Categorising uses the model on this computer.'
       : "The model on this computer isn't ready yet, so only your rules and remembered payees are categorising."
-  } else if (isLuna(saved)) {
+  } else if (listed(saved)) {
+    const { label, company } = listed(saved)
     text = saved.llm_api_key_set
-      ? 'Categorising uses GPT-6 Luna from OpenAI. Use Test connection to check that it is reachable.'
-      : 'GPT-6 Luna needs your OpenAI API key. Until then, only your rules and remembered payees are categorising.'
+      ? `Categorising uses ${label} from ${company.name}. Use Test connection to check that it is reachable.`
+      : `${label} needs your ${company.name} API key. Until then, only your rules and remembered payees are categorising.`
   } else {
     text = `Categorising uses ${saved.llm_model || 'your model'} from an online service. Use Test connection to check that it is reachable.`
   }
@@ -297,9 +310,11 @@ export default function ModelSettings() {
   const [health, setHealth] = useState(null)
   const [localReady, setLocalReady] = useState(null)
   const [advanced, setAdvanced] = useState(false)
-  // Which of PROVIDERS is chosen, and what was typed for another service, for going back to it.
-  const [choice, setChoice] = useState(null)
-  const otherDraft = useRef({ llm_base_url: '', llm_model: '' })
+  // Another model than the listed ones: its address and name are typed.
+  const [another, setAnother] = useState(false)
+  // What to go back to: the online model last shown, and what was typed for another one.
+  const lastOnline = useRef({ service: FIRST_PICK, another: false })
+  const typed = useRef({ llm_base_url: '', llm_model: '' })
   // Set by a save that lacked something, so the empty fields say so.
   const [incomplete, setIncomplete] = useState(false)
   // Which of the two on this computer was last chosen, for going back to it.
@@ -315,8 +330,12 @@ export default function ModelSettings() {
       .then(c => {
         setCfg({ ...c, llm_api_key: '' })
         setSaved(c)
-        setChoice(choiceOf(c))
-        if (choiceOf(c) === 'other') otherDraft.current = { llm_base_url: c.llm_base_url, llm_model: c.llm_model }
+        if (c.llm_base_url) {
+          const isAnother = !listed(c)
+          lastOnline.current = { service: serviceOf(c), another: isAnother }
+          if (isAnother) typed.current = serviceOf(c)
+          setAnother(isAnother)
+        }
       })
       .catch(setLoadError)
       .finally(() => setLoading(false))
@@ -335,19 +354,36 @@ export default function ModelSettings() {
     setResult(null)
   }
 
-  function choose(id) {
-    if (id === choice) return
-    if (choice === 'other') otherDraft.current = { llm_base_url: cfg.llm_base_url, llm_model: cfg.llm_model }
-    // Off the online choices the saved service stays as it is, and its key with it.
-    const service = id === 'luna' ? LUNA
-      : id === 'other' ? otherDraft.current
-      : { llm_base_url: saved.llm_base_url, llm_model: saved.llm_model }
-    const provider = id === 'computer' ? lastHere.current : id === 'none' ? 'none' : 'openai'
-    // A key typed for one service is not carried to the next.
-    setCfg(c => ({ ...c, ...service, llm_provider: provider, llm_api_key: '' }))
-    setChoice(id)
+  // Show another service. A key typed for one company is not carried to the next.
+  function show(service, isAnother, llm_provider) {
+    if (another) typed.current = serviceOf(cfg)
+    setCfg(c => ({
+      ...c, ...service, llm_provider,
+      llm_api_key: origin(service.llm_base_url) === origin(c.llm_base_url) ? c.llm_api_key : '',
+    }))
+    setAnother(isAnother)
     setIncomplete(false)
     setResult(null)
+  }
+
+  function choose(id) {
+    if (id === choice) return
+    if (id === 'openai') {
+      show(lastOnline.current.service, lastOnline.current.another, 'openai')
+      return
+    }
+    if (choice === 'openai') lastOnline.current = { service: serviceOf(cfg), another }
+    // Off the online choice the saved service stays as it is, and its key with it.
+    show(serviceOf(saved), false, id === 'computer' ? lastHere.current : 'none')
+  }
+
+  function pickModel(value) {
+    if (value === ANOTHER) {
+      show(typed.current, true, 'openai')
+      return
+    }
+    const company = COMPANIES.find(c => c.models.some(m => m.id === value))
+    show({ llm_base_url: company.address, llm_model: value }, false, 'openai')
   }
 
   // Resolves true once the config is persisted; false when the save failed
@@ -413,10 +449,13 @@ export default function ModelSettings() {
   }
 
   const keySaved = !!saved?.llm_api_key_set && origin(cfg?.llm_base_url) === origin(saved.llm_base_url)
+  const choice = runsHere(cfg?.llm_provider) ? 'computer' : cfg?.llm_provider
+  const online = choice === 'openai'
+  const company = online && !another ? listed(cfg)?.company : undefined
   const errors = {
-    address: choice === 'other' && !cfg.llm_base_url?.trim() && 'Enter the address of the service.',
-    model: choice === 'other' && !cfg.llm_model?.trim() && 'Enter the name of the model.',
-    key: choice === 'luna' && !keySaved && !cfg.llm_api_key && 'Enter your OpenAI API key.',
+    address: online && another && !cfg.llm_base_url?.trim() && 'Enter the address of the service.',
+    model: online && another && !cfg.llm_model?.trim() && 'Enter the name of the model.',
+    key: company && !keySaved && !cfg.llm_api_key && `Enter your ${company.name} API key.`,
   }
   const errorFor = field => (incomplete && errors[field]) || undefined
 
@@ -456,21 +495,31 @@ export default function ModelSettings() {
                 >
                   {p.hint}
                 </ChoiceCard>
-                {checked && (p.id === 'luna' || p.id === 'other') && (
+                {checked && p.id === 'openai' && (
                   <div className="border-b border-rule pb-4 pl-7 pt-3">
                     <div className="max-w-xl space-y-3">
-                      {p.id === 'other' && (
+                      <Field label="Model">
+                        <Select value={another ? ANOTHER : cfg.llm_model} onChange={e => pickModel(e.target.value)}>
+                          {COMPANIES.map(({ name, models }) => (
+                            <optgroup key={name} label={name}>
+                              {models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                            </optgroup>
+                          ))}
+                          <option value={ANOTHER}>Another model…</option>
+                        </Select>
+                      </Field>
+                      {another && (
                         <>
                           <Field label="Address of the service" hint="Any OpenAI-compatible service, such as OpenRouter or LM Studio." error={errorFor('address')}>
                             <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://openrouter.ai/api/v1" />
                           </Field>
-                          <Field label="Model" error={errorFor('model')}>
+                          <Field label="Model name" hint="As the service writes it." error={errorFor('model')}>
                             <Input value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} />
                           </Field>
                         </>
                       )}
                       <Field
-                        label={p.id === 'luna' ? 'OpenAI API key' : 'API key'}
+                        label={company ? `${company.name} API key` : 'API key'}
                         hint={keySaved ? 'A key is saved. Leave this blank to keep it.'
                           : saved?.llm_api_key_set ? 'The saved key belongs to another service. Saving this one removes it.'
                           : undefined}
@@ -484,10 +533,10 @@ export default function ModelSettings() {
                           placeholder={keySaved ? '••••••••' : 'sk-…'}
                         />
                       </Field>
-                      {p.id === 'luna' && !keySaved && (
+                      {company && !keySaved && (
                         <p className="text-sm text-muted">
-                          <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">Get a key from OpenAI</a>.
-                          {' '}OpenAI bills your account for what you use.
+                          <a href={company.keys} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">Get a key from {company.name}</a>.
+                          {' '}{company.name} bills your account for what you use.
                         </p>
                       )}
                     </div>
