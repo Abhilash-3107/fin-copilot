@@ -103,6 +103,13 @@ def test_a_public_name_with_the_token(client, monkeypatch):
     assert client.post("/api/data/delete-all", headers={**named, **token, **EVIL}).status_code == 403
 
 
+def test_the_page_can_learn_that_a_token_is_wanted(client, monkeypatch):
+    """The page asks /api/health without one, to know whether to ask the person for it."""
+    monkeypatch.setattr(settings, "api_token", "s3cret")
+    named = {"Host": "money.example.com"}
+    assert client.get("/api/health", headers=named).json()["auth_required"] is True
+
+
 def test_a_host_cannot_talk_the_token_gate_round(client, monkeypatch):
     monkeypatch.setattr(settings, "api_token", "s3cret")
     for host in ("localhost/api/health?", "localhost#"):
