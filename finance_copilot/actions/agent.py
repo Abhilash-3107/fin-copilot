@@ -10,7 +10,7 @@ so `call` refuses every write.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -33,11 +33,16 @@ class Tool:
     name: str
     summary: str
     input_schema: dict[str, Any]
-    output_schema: dict[str, Any]
     read_only: bool
     destructive: bool
     idempotent: bool
     tier: str | None  # None for a read
+    action: actions.Action = field(repr=False)
+
+    @property
+    def output_schema(self) -> dict[str, Any]:
+        """What a call answers. Built only when read: listing tools does not need it."""
+        return self.action.output_schema if self.read_only else WriteAnswer.model_json_schema()
 
 
 def tools(origin: str, mode: str = "change") -> list[Tool]:
@@ -54,12 +59,12 @@ def _tool(found: actions.Action) -> Tool:
         name=found.name,
         summary=found.summary,
         input_schema=found.input_schema,
-        output_schema=found.output_schema if reads else WriteAnswer.model_json_schema(),
         read_only=reads,
         # A write that does not say is taken to be destructive and unsafe to repeat.
-        destructive=not reads and getattr(found, "destructive", True),
-        idempotent=reads or getattr(found, "idempotent", False),
-        tier=None if reads else getattr(found, "tier", None),
+        destructive=not reads and found.destructive is not False,
+        idempotent=reads or bool(found.idempotent),
+        tier=None if reads else found.tier,
+        action=found,
     )
 
 
