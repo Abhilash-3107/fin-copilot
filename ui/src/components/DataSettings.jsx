@@ -135,8 +135,8 @@ export default function DataSettings() {
         <p className="mb-3 max-w-xl text-sm text-muted">
           Download a complete snapshot of your database - transactions, categories,
           remembered payees, and settings - as a single file you can keep or restore. Your AI
-          provider's API key is left out, so the file is safe to share. A statement you deleted
-          in the last 30 days is still in it.
+          provider's API key is left out. Statements you deleted in the last 30 days are still in
+          it, and so are names and notes you have changed in the last 12 months.
         </p>
         <div className="flex flex-wrap gap-3">
           <Button icon={Database} disabled={busy === 'backup'}
