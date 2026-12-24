@@ -136,7 +136,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
   } else if (!started && !panel) {
     body = (
       <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
-        <div className={cx('my-auto text-center', column)}>
+        <div className={cx('mt-auto mb-auto text-center', column)}>
           <MessageSquare size={34} strokeWidth={1.8} aria-hidden="true" className="mx-auto text-accent" />
           <h2 className="mb-6 mt-3.5 text-[1.5625rem] font-medium tracking-[-0.015em] text-ink sm:text-[1.875rem]">
             What would you like to know?

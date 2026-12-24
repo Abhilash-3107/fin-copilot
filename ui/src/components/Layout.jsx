@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import Sidebar from './Sidebar.jsx'
 import BottomBar from './BottomBar.jsx'
@@ -8,17 +8,13 @@ import CommandPalette from './CommandPalette.jsx'
 import ShortcutSheet from './ShortcutSheet.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import DemoBanner from './DemoBanner.jsx'
+import ChatPanel from './chat/ChatPanel.jsx'
 import InlineError from './ui/InlineError.jsx'
 import { useAddQueue } from '../contexts/AddQueueContext.jsx'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
+import { useChat } from '../contexts/ChatContext.jsx'
 import { useLedger } from '../contexts/LedgerContext.jsx'
-import { useMediaQuery } from '../lib/useMediaQuery.js'
-
-// From Tailwind's `nav` breakpoint up, the menu is at the side. The width is defined once, as
-// --breakpoint-nav in index.css; a media query cannot read a variable, so it is read off the root.
-function sideMenuQuery() {
-  return `(min-width: ${getComputedStyle(document.documentElement).getPropertyValue('--breakpoint-nav').trim()})`
-}
+import { useSideMenu } from '../lib/useSideMenu.js'
 
 export default function Layout() {
   const { job } = useAnnotationJob()
@@ -26,7 +22,10 @@ export default function Layout() {
   const { error: ledgerError, reload: reloadLedger } = useLedger()
   const { pathname } = useLocation()
   const mainRef = useRef(null)
-  const sideMenu = useMediaQuery(sideMenuQuery())
+  const sideMenu = useSideMenu()
+  const { refreshStatus } = useChat()
+  // The model may have been changed on the screen just left. The question costs nothing.
+  useEffect(() => refreshStatus(), [pathname, refreshStatus])
 
   // The skip link is a hash link, and this app routes on the hash, so it must not
   // navigate: it only moves focus. The next Tab then starts inside the page.
@@ -64,6 +63,7 @@ export default function Layout() {
         <ApprovalCard floating={sideMenu} />
         {!sideMenu && <BottomBar />}
       </div>
+      <ChatPanel />
       <CommandPalette />
       <ShortcutSheet />
     </div>
