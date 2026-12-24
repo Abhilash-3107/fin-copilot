@@ -344,11 +344,13 @@ def _propose(conn, found: Action, data, actor: str, conversation_id: str | None,
 def _may_relabel(conn, found: Action, inp: BaseModel, change: Change, rows: list[Row]) -> bool:
     """Could approving this lead the app to decide other transactions again? Asked while
     the change is tried out, so what it teaches is in place."""
-    # A delete only gives labels back to be checked: nothing similar is decided from it.
-    if change.quiet or found.name.startswith("delete_") or getattr(found.handler, "follow_up", None) is None:
+    if change.quiet or getattr(found.handler, "follow_up", None) is None:
         return False
     if found.name.endswith("_policy"):
-        return True  # it decides, or gives back, whatever the rule covers
+        return True  # its follow-up decides again what the rule covers or covered
+    # Any other delete only gives labels back to be checked: nothing similar is decided from it.
+    if found.name.startswith("delete_"):
+        return False
     if getattr(inp, "how", None) == "new" and inp.source != "manual":
         return False
     taught = sorted({

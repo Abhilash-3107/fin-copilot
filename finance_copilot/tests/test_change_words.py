@@ -201,8 +201,8 @@ def test_a_policy_decides_again(conn):
     data = {"max_amount": 100, "category": "Food & Dining"}
     assert detail(conn, "create_policy", data)["relabels"] is True
     policy = changes.apply_now(conn, "create_policy", data)[0].policy_id
-    # Deleting one only hands back what it sorted.
-    assert detail(conn, "delete_policy", {"policy_id": policy})["relabels"] is False
+    # Deleting one decides again what it sorted.
+    assert detail(conn, "delete_policy", {"policy_id": policy})["relabels"] is True
 
 
 # --- why it did not happen ---------------------------------------------------------------
