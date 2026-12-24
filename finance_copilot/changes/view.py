@@ -6,6 +6,7 @@ and never an account number.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 
 from finance_copilot.actions import ActionError, get_action
@@ -76,6 +77,13 @@ def as_request(summary: str) -> str:
     return f"{INSTRUCTIONS.get(first, first)}{space}{rest}"
 
 
+# The changes whose summary names one rule by its phrase.
+_ONE_RULE = frozenset({"create_rule", "update_rule", "delete_rule", "apply_rule"})
+# What an id that nothing names any more stood for.
+_GONE = {"category_id": "category", "subcategory_id": "subcategory", "group_id": "group", "account_id": "account"}
+_ID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+
+
 def _whole_request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -> str:
     """The stored summary as an instruction, with the numbers it masked put back where the
     person has to tell one from another: what a rule matches, and a rename between two
@@ -84,17 +92,19 @@ def _whole_request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Ent
     patterns = []
     for entry in entries:
         was, now = entry.before or {}, entry.full_after or {}
-        if entry.table == "user_rules":
+        if entry.table == "user_rules" and row["action"] in _ONE_RULE:
             patterns += [was.get("pattern"), now.get("pattern")]
         old, new = was.get("name"), now.get("name")
         if old and new and old != new and in_summary(old) == in_summary(new) \
                 and request.startswith("Rename "):
             return f"Rename {in_summary(old, None, mask=False)} to {in_summary(new, None, mask=False)}"
     rule_id = json.loads(row["input_json"] or "{}").get("rule_id")
-    if rule_id:
+    if rule_id and row["action"] in _ONE_RULE:
         patterns.append((read_row(conn, "user_rules", {"id": rule_id}) or {}).get("pattern"))
     for pattern in filter(None, patterns):
-        request = request.replace(in_summary(pattern), in_summary(pattern, None, mask=False), 1)
+        # Only where the summary names the rule: the same digits may stand for something else.
+        request = request.replace(
+            f"rule for {in_summary(pattern)}", f"rule for {in_summary(pattern, None, mask=False)}", 1)
     return request
 
 
@@ -293,11 +303,13 @@ def _missing(tid: str) -> dict:
     return {"transaction_id": tid, "date": None, "name": "A deleted transaction", "amount": None, "direction": None}
 
 
-def _row_name(conn: sqlite3.Connection, entry: Entry, accounts: dict | None = None) -> str:
+def _row_name(
+    conn: sqlite3.Connection, entry: Entry, accounts: dict | None = None, *, shown: bool = False
+) -> str:
     """What a row that is not about a transaction is called. `accounts` has the labels
-    of accounts the change removes, too."""
-    # A rule is told apart by what it matches, digits and all.
-    return clean_text(_thing_name(conn, entry, accounts), mask=entry.table != "user_rules")
+    of accounts the change removes, too. A rule `shown` to the person is told apart by
+    what it matches, digits and all; a name that is stored is masked."""
+    return clean_text(_thing_name(conn, entry, accounts), mask=not (shown and entry.table == "user_rules"))
 
 
 def _statement_name(conn: sqlite3.Connection, row: dict, accounts: dict | None) -> str:
@@ -359,7 +371,8 @@ def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
             if row is None:
                 head = about.get(key, _missing(key)) if ids else {
                     "transaction_id": None, "date": None,
-                    "name": _row_name(conn, entry, words.names["account_id"]), "amount": None, "direction": None}
+                    "name": _row_name(conn, entry, words.names["account_id"], shown=True),
+                    "amount": None, "direction": None}
                 together = next((g for g in tied if key in g), set())
                 row = rows[key] = {
                     **head, "again": True, "together": sorted(together - {key}), "removed": False,
@@ -416,9 +429,12 @@ class _Words:
         if column in ("tags", "labels"):
             return parse_string_list(value) or None
         if column == "people":
-            return [self.names["people"].get(p, p) for p in parse_string_list(value)] or None
+            # A member holds a person's id, or a name typed in.
+            return [
+                self.names["people"].get(p) or ("a deleted person" if _ID.fullmatch(p) else p)
+                for p in parse_string_list(value)] or None
         if column in self.names:
-            return self.names[column].get(value)
+            return self.names[column].get(value) or f"a deleted {_GONE[column]}"
         return value
 
     def facts(self, entry: Entry, key) -> list[dict]:
@@ -434,9 +450,11 @@ class _Words:
             stored = ((before or {}).get(column), (after or {}).get(column))
             was, now = self.value(column, stored[0]), self.value(column, stored[1])
             # Two people, groups or accounts may share a name.
-            namesakes = column in self.names and stored[0] != stored[1] and was == now
+            namesakes = column in self.names and stored[0] != stored[1] and was == now \
+                and was != f"a deleted {_GONE.get(column)}"
             if column == "people":
-                namesakes = was == now and parse_string_list(stored[0]) != parse_string_list(stored[1])
+                namesakes = was == now and parse_string_list(stored[0]) != parse_string_list(stored[1]) \
+                    and "a deleted person" not in (was or [])
             if (was or "") == (now or "") and not namesakes and isinstance(was or now or "", str):
                 continue  # nothing and empty text are one
             if was == now and not namesakes:

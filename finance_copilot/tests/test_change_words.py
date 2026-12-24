@@ -345,3 +345,46 @@ def test_a_rename_that_masks_alike_is_read_whole(conn):
     person = changes.apply_now(conn, "add_person", {"name": "9876543210"})[0].person_id
     change = propose(conn, "update_person", {"person_id": person, "name": "1111113210"})
     assert changes.get_change(conn, change)["request"] == "Rename 9876543210 to 1111113210"
+
+
+# --- what the request and the facts must not invent ----------------------------------------
+
+
+@pytest.mark.parametrize("name,data", [
+    ("merge_subcategories", None), ("rename_subcategory", None),
+])
+def test_a_rules_phrase_is_put_back_only_where_the_rule_is_named(conn, name, data):
+    parent = one(conn, "SELECT id FROM categories WHERE name = 'Shopping' AND parent_id IS NULL")
+    first = changes.apply_now(conn, "create_subcategory", {"parent_id": parent, "name": "999991234"})[0].id
+    other = changes.apply_now(conn, "create_subcategory", {"parent_id": parent, "name": "Other things"})[0].id
+    changes.apply_now(conn, "create_rule", {
+        "pattern": "500012341234", "category": "Shopping", "subcategory": "999991234"})
+    data = {"source_id": first, "target_id": other} if name == "merge_subcategories" else \
+        {"category_id": first, "name": "Plain"}
+    found = detail(conn, name, data)
+    assert "500012341234" not in found["request"] and found["request"] == view.as_request(found["summary"])
+
+
+@pytest.mark.parametrize("table,column,word", [
+    ("transaction_group_members", "group_id", "group"), ("user_rules", "category_id", "category"),
+    ("user_rules", "subcategory_id", "subcategory"), ("statements", "account_id", "account"),
+])
+def test_what_is_gone_is_said_to_be_deleted(conn, table, column, word):
+    gone = "01MAMBNC95M1SVVK84J927Q4MA"
+    [fact] = _facts(conn, table, {column: None}, {column: gone})
+    assert (fact["before"], fact["after"]) == (None, f"a deleted {word}")
+    [fact] = _facts(conn, table, {column: gone}, {column: None})
+    assert (fact["before"], fact["after"]) == (f"a deleted {word}", None)
+    assert _facts(conn, table, {column: gone}, {column: gone[::-1]}) == []
+
+
+def test_a_deleted_person_is_said_to_be_one_and_a_name_stays(conn):
+    gone = '["01MAMBNC95M1SVVK84J927Q4MA"]'
+    [fact] = _facts(conn, "transaction_group_members", {"people": '["Zed"]'}, {"people": gone})
+    assert (fact["before"], fact["after"]) == ("Zed", "a deleted person")
+
+
+def test_what_an_undo_left_is_stored_masked(conn):
+    rule = changes.apply_now(conn, "create_rule", {"pattern": "500123451234", "category": "Shopping"})[0].rule_id
+    entry = Entry("user_rules", {"id": rule}, {"pattern": "500123451234"}, None)
+    assert view.names_of(conn, [entry])[0]["name"] == "Rule for \u00b7\u00b71234"
