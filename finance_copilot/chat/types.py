@@ -44,6 +44,9 @@ class Message:
 class Usage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    # Part of the input and of the output. None: the provider did not say.
+    cached_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True)

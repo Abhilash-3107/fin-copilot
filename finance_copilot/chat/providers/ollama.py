@@ -139,5 +139,7 @@ class OllamaProvider:
         if last.get("done_reason") == "length" and answer and not calls:
             answer += common.CUT_OFF
             yield TextDelta(common.CUT_OFF)
-        yield Reply(answer, tuple(calls), Usage(prompt_tokens, last.get("eval_count")))
+        # Newer versions say how many of the prompt's tokens came from their cache.
+        usage = Usage(prompt_tokens, last.get("eval_count"), last.get("prompt_eval_cached_count"))
+        yield Reply(answer, tuple(calls), usage)
 

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
+import types
 
 import pytest
 from chat_helpers import FakeServer, delta, ndjson, sse
@@ -13,7 +15,7 @@ from finance_copilot.chat.providers import openai as openai_module
 from finance_copilot.chat.providers.local import LocalProvider
 from finance_copilot.chat.providers.ollama import OllamaProvider
 from finance_copilot.chat.providers.openai import OpenAIProvider
-from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, ToolCall
+from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, ToolCall, Usage
 from finance_copilot.config import settings
 from finance_copilot.pipeline import llm
 
@@ -360,6 +362,30 @@ def test_one_schema_holds_every_tool_and_the_answer():
     assert schema["anyOf"][1]["properties"]["arguments"] == TOOLS[1].schema
 
 
+def test_openai_says_how_much_was_cached_and_reasoned(server, openai):
+    server.responses.append({"lines": sse(delta("Hi", finish="stop"), {"choices": [], "usage": {
+        "prompt_tokens": 2000, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 1024},
+        "completion_tokens_details": {"reasoning_tokens": 0}}})})
+    reply, _ = ask(openai, FOLLOW_UP)
+    assert reply.usage == Usage(2000, 30, 1024, 0)
+
+
+@pytest.mark.parametrize("details", [{}, {"prompt_tokens_details": None, "completion_tokens_details": {}}])
+def test_openai_without_the_details_leaves_them_unknown(server, openai, details):
+    server.responses.append({"lines": sse(delta("Hi", finish="stop"), {"choices": [], "usage": {
+        "prompt_tokens": 9, "completion_tokens": 3, **details}})})
+    reply, _ = ask(openai, FOLLOW_UP)
+    assert reply.usage == Usage(9, 3, None, None)
+
+
+@pytest.mark.parametrize("said_, cached", [({"prompt_eval_cached_count": 8}, 8), ({"prompt_eval_cached_count": 0}, 0),
+                                           ({}, None)])
+def test_ollama_says_how_much_was_cached_when_it_does(server, ollama, said_, cached):
+    server.responses.append({"lines": ndjson(said("On"), {**END, **said_})})
+    reply, _ = ask(ollama, FOLLOW_UP)
+    assert reply.usage == Usage(9, 3, cached, None)
+
+
 # --- local -------------------------------------------------------------------------------
 
 
@@ -637,6 +663,51 @@ def test_the_local_model_says_when_it_hit_the_token_limit(fake_llama, monkeypatc
     usage: dict = {}
     list(local_chat.stream([], {}, max_tokens=1, deadline=time.monotonic() + 5, usage=usage))
     assert usage["cut"]
+
+
+class CachingLlama(FakeLlama):
+    """Keeps what it read, as llama-cpp does, and decodes only what comes after."""
+
+    reused = 0
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._ctx = types.SimpleNamespace(decode=lambda batch: None)
+
+    def _batch(self, start: int):
+        return types.SimpleNamespace(batch=types.SimpleNamespace(pos=[start]))
+
+    def create_chat_completion(self, **kwargs):
+        def chunks():
+            for start in (self.reused, self.reused + 512, 1000):  # the prompt, then what is written
+                self._ctx.decode(self._batch(start))
+            self.n_tokens = 1001
+            yield {"choices": [{"delta": {"content": "x"}, "finish_reason": None}]}
+
+        return chunks()
+
+
+@pytest.mark.parametrize("reused, cached", [(0, 0), (900, 900), (1000, 1000)])
+def test_the_built_in_model_counts_what_it_did_not_read_again(fake_llama, monkeypatch, reused, cached):
+    from finance_copilot.chat import local_chat
+
+    monkeypatch.setattr(sys.modules["llama_cpp"], "Llama", CachingLlama)
+    monkeypatch.setattr(CachingLlama, "reused", reused)
+    monkeypatch.setattr(local_chat, "_checked_grammar", lambda llama, schema: None)
+    usage: dict = {}
+    list(local_chat.stream([], {}, max_tokens=5, deadline=time.monotonic() + 5, usage=usage))
+    assert (usage["prompt_tokens"], usage["cached_tokens"]) == (1000, cached)
+
+
+def test_the_built_in_model_leaves_the_count_unknown_when_it_saw_no_batch(fake_llama, monkeypatch):
+    from finance_copilot.chat import local_chat
+
+    monkeypatch.setattr(local_chat, "_checked_grammar", lambda llama, schema: None)
+    monkeypatch.setattr(FakeLlama, "create_chat_completion", lambda self, **k: iter([
+        {"choices": [{"delta": {"content": "x"}, "finish_reason": None}]}]), raising=False)
+    usage: dict = {}
+    list(local_chat.stream([], {}, max_tokens=5, deadline=time.monotonic() + 5, usage=usage))
+    assert usage["cached_tokens"] is None
 
 
 # --- where it goes -----------------------------------------------------------------------

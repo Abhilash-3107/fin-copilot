@@ -128,21 +128,28 @@ def _wait_for_the_model(deadline: float) -> None:
             raise LLMTimeout("the local model is busy")
 
 
-def _stop_between_batches(llama) -> None:
+def _stop_between_batches(llama) -> list[int]:
     """llama-cpp reads a prompt in one call that cannot be interrupted, one decode a batch.
     For the length of one reply, a stopped turn ends before the next batch. llama counts a
-    batch only once it is decoded, so the next reply finds its state as it is."""
+    batch only once it is decoded, so the next reply finds its state as it is.
+
+    The list returned gets the place the first batch starts at: the tokens before it were
+    kept from the last reply and are not read again."""
+    starts: list[int] = []
     ctx, stop = getattr(llama, "_ctx", None), cancel.current()
-    if ctx is None or stop is None:
-        return
+    if ctx is None:
+        return starts
     decode = ctx.decode
 
-    def stoppable(batch):
-        if stop.event.is_set():
+    def watched(batch):
+        if stop and stop.event.is_set():
             raise LLMUnavailableError(_STOPPED)
+        if not starts and (places := getattr(getattr(batch, "batch", None), "pos", None)) is not None:
+            starts.append(places[0])
         return decode(batch)
 
-    ctx._fc_decode, ctx.decode = decode, stoppable
+    ctx._fc_decode, ctx.decode = decode, watched
+    return starts
 
 
 def stream(
@@ -160,7 +167,7 @@ def stream(
             raise LLMUnavailableError(_STOPPED)
         llama = _model()
         written = 0
-        _stop_between_batches(llama)
+        starts = _stop_between_batches(llama)
         try:
             grammar = _checked_grammar(llama, schema)
             chunks = llama.create_chat_completion(
@@ -182,7 +189,9 @@ def stream(
             # llama-cpp raises plain errors, e.g. for a prompt over the context window.
             raise LLMRequestRejected(f"local model failed: {type(e).__name__}: {e}") from e
         # One token to a piece; the context holds the prompt and what was written.
-        usage.update(prompt_tokens=max(0, llama.n_tokens - written), completion_tokens=written)
+        read = max(0, llama.n_tokens - written)
+        usage.update(prompt_tokens=read, completion_tokens=written,
+                     cached_tokens=min(starts[0], read) if starts else None)
     finally:
         # llama-cpp's own generator first: it must not be open when the model is freed.
         if close := getattr(chunks, "close", None):

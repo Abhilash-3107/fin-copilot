@@ -129,7 +129,10 @@ class OpenAIProvider:
                 chunk = common.decode_line(data)
                 common.stream_error(chunk, headers)
                 if found := chunk.get("usage"):
-                    usage = Usage(found.get("prompt_tokens"), found.get("completion_tokens"))
+                    prompt = found.get("prompt_tokens_details") or {}
+                    completion = found.get("completion_tokens_details") or {}
+                    usage = Usage(found.get("prompt_tokens"), found.get("completion_tokens"),
+                                  prompt.get("cached_tokens"), completion.get("reasoning_tokens"))
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
                     if content := delta.get("content"):
