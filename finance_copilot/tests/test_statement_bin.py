@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from test_data_routes import file_db  # noqa: F401
 
+from finance_copilot.db.queries.statement_bin import list_bin
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 # What a put-back has to reproduce, row for row. The bin and the job list are bookkeeping.
@@ -104,18 +106,23 @@ def rich(file_db):  # noqa: F811
     return client, conn, tmp
 
 
+# The change that deleted each statement, so that it can be put back: by its undo, as in the app.
+_DELETED: dict[str, str] = {}
+
+
 def _delete(client, sid):
     response = client.delete(f"/api/statements/{sid}")
     assert response.status_code == 200, response.text
+    _DELETED[sid] = response.json()["change_id"]
     return response.json()
 
 
 def _put_back(client, sid):
-    return client.post(f"/api/statements/bin/{sid}/put-back")
+    return client.post(f"/api/changes/{_DELETED[sid]}/undo")
 
 
-def _bin_ids(client):
-    return [b["statement_id"] for b in client.get("/api/statements/bin").json()]
+def _bin_ids(conn):
+    return [b["statement_id"] for b in list_bin(conn)]
 
 
 class TestPutBack:
@@ -131,10 +138,9 @@ class TestPutBack:
         response = _put_back(client, "s1")
         assert response.status_code == 200, response.text
         answer = response.json()
-        assert answer.pop("change_id")
-        assert answer == {"put_back": "s1", "payments": 4, "already_there": 0, "groups_missing": 0}
+        assert (answer["restored"], answer["already_there"], answer["groups_missing"], answer["left"]) == (4, 0, 0, [])
         assert _dump(conn) == before
-        assert _bin_ids(client) == []
+        assert _bin_ids(conn) == []
 
     def test_the_restore_point_is_the_second_way_back(self, rich):
         client, conn, _ = rich
@@ -156,24 +162,23 @@ class TestPutBack:
         assert _dump(conn) == before
 
     def test_the_list_names_the_statement_and_never_shows_the_account_number(self, rich):
-        client, _, _ = rich
+        client, conn, _ = rich
         _delete(client, "s2")
-        response = client.get("/api/statements/bin")
-        (item,) = response.json()
+        (item,) = list_bin(conn)
         assert (item["account_label"], item["span"], item["payments"]) == ("HDFC ··8877", "Oct 2026", 3)
         assert item["deleted_at"] < item["kept_until"]
-        assert "9999888877" not in response.text
+        assert "9999888877" not in json.dumps(item) + client.get("/api/changes").text
 
     def test_it_stays_thirty_days(self, rich):
         client, conn, _ = rich
         _delete(client, "s1")
         conn.execute("UPDATE statement_bin SET deleted_at = datetime('now', '-29 days')")
         conn.commit()
-        assert _bin_ids(client) == ["s1"]
+        assert _bin_ids(conn) == ["s1"]
         conn.execute("UPDATE statement_bin SET deleted_at = datetime('now', '-30 days', '-1 minute')")
         conn.commit()
-        assert _bin_ids(client) == []
-        assert _put_back(client, "s1").status_code == 404
+        assert _bin_ids(conn) == []
+        assert _put_back(client, "s1").status_code == 409
         _delete(client, "s2")  # the next delete empties what has expired
         assert [r[0] for r in conn.execute("SELECT statement_id FROM statement_bin")] == ["s2"]
 
@@ -191,7 +196,7 @@ class TestPutBack:
             _delete(client, "s1")
             assert _put_back(client, "s1").status_code == 200
         assert _dump(conn) == before
-        assert _put_back(client, "s1").status_code == 404
+        assert _put_back(client, "s1").status_code == 409
 
     def test_a_pair_the_delete_made_possible_is_taken_back(self, rich):
         """Two credits fit one debit, so nothing pairs. Deleting one leaves a clear pair;
@@ -282,7 +287,7 @@ class TestClosedMonths:
         self._close(conn, "2026-10")
         assert client.delete("/api/statements/s1").status_code == 409
         assert client.get("/api/data/restore-points").json() == []
-        assert _bin_ids(client) == []
+        assert _bin_ids(conn) == []
 
     def test_a_month_closed_since_refuses_the_put_back_and_names_it(self, rich):
         client, conn, _ = rich
@@ -293,7 +298,7 @@ class TestClosedMonths:
         response = _put_back(client, "s1")
         assert response.status_code == 409
         assert response.json()["detail"] == "October 2026 is closed. Reopen it to put this statement back."
-        assert _dump(conn) == during and _bin_ids(client) == ["s1"]
+        assert _dump(conn) == during and _bin_ids(conn) == ["s1"]
         conn.execute("DELETE FROM month_closes")
         conn.commit()
         assert _put_back(client, "s1").status_code == 200
@@ -346,12 +351,12 @@ class TestAddedAgain:
 
         response = _put_back(client, first["id"])
         assert response.status_code == 409 and response.json()["code"] == "already_added"
-        assert _bin_ids(client) == [first["id"]]
+        assert _bin_ids(conn) == [first["id"]]
 
         _delete(client, again.json()["id"])
         assert _put_back(client, first["id"]).status_code == 200
         assert _dump(conn) == before
-        assert _bin_ids(client) == [again.json()["id"]]
+        assert _bin_ids(conn) == [again.json()["id"]]
 
     def test_payments_an_overlapping_file_brought_since_are_not_doubled(self, file_db):  # noqa: F811
         client, conn, _ = file_db
@@ -373,7 +378,7 @@ class TestAddedAgain:
         ).fetchone()[0]
         assert carried == result.json()["already_there"]
         counts = conn.execute("SELECT rows_added FROM statements WHERE id = ?", (october["id"],)).fetchone()[0]
-        assert counts == result.json()["payments"]
+        assert counts == result.json()["restored"]
 
     def test_a_statement_with_nothing_left_to_bring_is_refused(self, rich):
         client, conn, _ = rich
@@ -387,7 +392,7 @@ class TestAddedAgain:
         during = _dump(conn)
         response = _put_back(client, "s2")
         assert response.status_code == 409 and response.json()["code"] == "nothing_new"
-        assert _dump(conn) == during and _bin_ids(client) == ["s2"]
+        assert _dump(conn) == during and _bin_ids(conn) == ["s2"]
 
     def test_payments_held_twice_before_the_delete_come_back_twice(self, rich):
         client, conn, _ = rich
@@ -408,7 +413,7 @@ class TestSorting:
         conn.execute("INSERT INTO annotation_jobs (id, status, kind) VALUES ('j', 'running', ?)", (kind,))
         conn.commit()
         assert _put_back(client, "s1").status_code == 409
-        assert _bin_ids(client) == ["s1"]
+        assert _bin_ids(conn) == ["s1"]
 
     def test_a_sort_that_was_waiting_waits_again(self, rich, monkeypatch):
         from finance_copilot.api.routes.annotations import runner
@@ -432,8 +437,12 @@ class TestSampleData:
         response = _put_back(client, "s1")
         assert response.status_code == 409 and response.json()["code"] == "sample_data"
         assert conn.execute("SELECT COUNT(*) FROM transactions WHERE id = 't1'").fetchone()[0] == 0
+        # Removing the sample empties the ledger and forgets the list of changes, all but
+        # the deletes that are the way back to the person's own statements.
         assert client.delete("/api/data/demo").status_code == 200
+        assert [c["id"] for c in client.get("/api/changes").json()] == [_DELETED["s2"], _DELETED["s1"]]
         assert _put_back(client, "s1").status_code == 200
+        assert _put_back(client, "s2").status_code == 200
 
     def test_removing_the_sample_takes_its_deleted_statements_too(self, file_db):  # noqa: F811
         client, conn, _ = file_db
@@ -441,7 +450,7 @@ class TestSampleData:
         sid = conn.execute("SELECT id FROM statements LIMIT 1").fetchone()[0]
         _delete(client, sid)
         assert client.delete("/api/data/demo").status_code == 200
-        assert _bin_ids(client) == []
+        assert _bin_ids(conn) == []
 
 
 def test_every_statement_of_the_sample_ledger_survives_a_round_trip(file_db):  # noqa: F811

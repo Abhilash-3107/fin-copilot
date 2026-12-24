@@ -162,7 +162,8 @@ def update_annotation(
     set_clauses = [f"{col} = ?" for col in patch]
     values = list(patch.values())
     if decision:
-        set_clauses += ["original_source = COALESCE(original_source, source)", "source = 'manual'"]
+        # The person's answer teaches again (write_common.bulk_guard marks the ones that do not).
+        set_clauses += ["original_source = COALESCE(original_source, source)", "source = 'manual'", "no_teach = 0"]
     set_clauses.append("annotated_at = datetime('now')")
 
     conn.execute(

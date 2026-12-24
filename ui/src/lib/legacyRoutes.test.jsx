@@ -93,7 +93,7 @@ describe('settings views', () => {
   })
 
   it('lists the views in order', () => {
-    expect(SETTINGS_VIEWS.map(v => v.id)).toEqual(['categorising', 'categories', 'rules', 'changes', 'data'])
-    expect(SETTINGS_VIEWS.map(v => v.label)).toEqual(['Categorising', 'Categories', 'Payees and rules', 'Changes', 'Your data'])
+    expect(SETTINGS_VIEWS.map(v => v.id)).toEqual(['categorising', 'categories', 'rules', 'assistant', 'changes', 'data'])
+    expect(SETTINGS_VIEWS.map(v => v.label)).toEqual(['Categorising', 'Categories', 'Payees and rules', 'Assistant', 'Changes', 'Your data'])
   })
 })

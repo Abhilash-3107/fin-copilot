@@ -897,7 +897,7 @@ function ledgerOfStatements() {
     settings: { config: { confidence_threshold: 0.85 }, llm: {} },
     schema: {
       appliedMigrations: ['044_transfer_pairing', '045_import_layouts'],
-      tableRows: { payee_names: 1, review_undo: null, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0, change_sets: 0, change_log: 0 },
+      tableRows: { payee_names: 1, review_undo: null, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0, change_sets: 0, change_log: 0, assistant_permissions: 0 },
       addedColumns: ['transactions.display_name', 'transactions.user_note'],
       jobAttempts: [],
       lockTriggers: [...LOCK_TRIGGERS],
@@ -905,6 +905,7 @@ function ledgerOfStatements() {
     snoozedAt: [],
     changeSets: [],
     statementBin: [],
+    assistant: { mode: null, hasToken: false, permissions: [] },
   }
   const figure = (over) => ({
     in: 2000, out: 1000, invested: 500, kept: 500, keptHeadline: 500, otherIn: 0, unsortedIn: 0, comparison: null, comparisonNote: [], whatChanged: [],
@@ -1266,16 +1267,19 @@ function ledgerWithABin() {
     feedbackStats: [{ source: 'llm', category: 'Shopping', confirmed: 1, refined: 0, corrected: 0, updated_at: DELETED_AT }],
     matchingVectors: 2,
   }
-  Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2 })
+  Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2, assistant_permissions: null })
   before.facts.statementBin = [{ id: 's_gone', account_label: 'SBI savings', span: 'Oct 2026', payments: 2, deleted_at: DELETED_AT, contents: 'abc' }]
   before.copies.beforeDelete = structuredClone(whole)
   const after = structuredClone(before)
   delete after.copies.beforeDelete
-  after.facts.schema.appliedMigrations.push('048_change_sets', '049_drop_review_undo')
-  Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null })
+  after.facts.schema.appliedMigrations.push('048_change_sets', '049_drop_review_undo', '050_proposals', '051_no_teach')
+  Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null, assistant_permissions: 0 })
+  after.facts.schema.addedColumns.push('annotations.no_teach', 'change_sets.conversation_id', 'change_sets.decided_by', 'change_sets.consequence', 'change_sets.result_json', 'change_sets.error')
+  for (const label of after.facts.annotationRows) label.no_teach = 0
   after.facts.changeSets = [{
     id: 'bin_s_gone', action: 'delete_statement', input_json: '{"statement_id":"s_gone"}', summary: listed.summary, actor: 'ui', status: 'applied',
-    transactions: 2, created_at: DELETED_AT, decided_at: DELETED_AT, reverted_at: null, expires_at: null, fingerprint: null, remember_json: null, forgotten: 0,
+    transactions: 2, created_at: DELETED_AT, decided_at: DELETED_AT, reverted_at: null, expires_at: null, remember_json: null, forgotten: 0,
+    conversation_id: null, decided_by: null, consequence: null, result_json: null, error: null,
   }]
   after.copies.binUndo = { listed: [{ ...listed }], answer: { restored: 2, already_there: 0, groups_missing: 0, left: [] }, ledger: structuredClone(whole) }
   return { before, after }
@@ -1301,6 +1305,11 @@ for (const [name, damage, message] of [
   ['the change is not applied', (a) => { change(a).status = 'pending' }, /bin_s_gone: status is "pending"/],
   ['the change is not the person\'s', (a) => { change(a).actor = 'mcp' }, /bin_s_gone: actor is "mcp"/],
   ['a second change is invented', (a) => { a.facts.changeSets.push({ ...change(a), id: 'bin_other' }) }, /the change bin_other is in the list and nothing deleted it/],
+  ['the upgrade turns access on', (a) => { a.facts.assistant.mode = 'change' }, /access for assistants is change after the upgrade/],
+  ['the upgrade makes a token', (a) => { a.facts.assistant.hasToken = true }, /there is a token for assistants/],
+  ['the upgrade allows a kind of change', (a) => { a.facts.assistant.permissions.push(['add_note', 'mcp']); a.facts.schema.tableRows.assistant_permissions = 1 }, /1 kinds of change are always allowed/],
+  ['a change waits after the upgrade', (a) => { a.facts.changeSets.push({ ...change(a), id: 'w1', status: 'pending' }) }, /the change w1 waits for approval/],
+  ['a label stops teaching', (a) => { a.facts.annotationRows[0].no_teach = 1 }, /has no_teach 1 after the upgrade/],
   ['the upgrade records changed rows', (a) => { a.facts.schema.tableRows.change_log = 3 }, /3 rows in change_log after the upgrade/],
   ['the list of changes table is missing', (a) => { a.facts.schema.tableRows.change_sets = null }, /the change_sets table does not exist/],
   ['the record of rows table is missing', (a) => { a.facts.schema.tableRows.change_log = null }, /the change_log table does not exist/],

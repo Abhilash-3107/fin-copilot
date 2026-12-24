@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import sqlite3
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import PatchInput
 from finance_copilot.db.queries.people import (
     create_person,
@@ -47,12 +47,13 @@ class _Person(BaseModel):
     person_id: str
 
 
-@action(name="add_person", effect="write", summary="Add a person")
+@action(name="add_person", effect="write", summary="Add a person",
+        tier="change", destructive=False, idempotent=True)
 class AddPerson:
     class Input(ActionInput):
-        name: str
-        upi: str | None = None
-        relationship: str | None = None
+        name: str = Field(description="The person's name")
+        upi: str | None = Field(None, description="Words or a UPI address their transactions are recognised by")
+        relationship: str | None = Field(None, description="Who they are to the user, such as friend or family")
 
     Output = _Person
 
@@ -60,17 +61,21 @@ class AddPerson:
     def apply(conn, inp, change) -> _Person:
         name, upi = _clean(conn, inp.name, inp.upi)
         person = create_person(conn, name, upi, inp.relationship or None)
-        change.summary = f"Added {name} to People"
+        change.summary = f"Added {in_summary(name)} to People"
         return _Person(person_id=person["id"])
 
 
-@action(name="update_person", effect="write", summary="Change a person's name, match or relationship")
+@action(name="update_person", effect="write", summary="Change a person's name, match or relationship",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdatePerson:
+    unclearable = {"name": "A person needs a name."}
+
     class Input(PatchInput):
-        person_id: str
-        name: str | None = None
-        upi: str | None = None
-        relationship: str | None = None
+        person_id: str = Field(description="A person's id, from list_people")
+        name: str | None = Field(None, description="The new name")
+        upi: str | None = Field(
+            None, description="Words or a UPI address their transactions are recognised by. Empty text clears it")
+        relationship: str | None = Field(None, description="Who they are to the user. Empty text clears it")
 
     Output = _Person
 
@@ -89,14 +94,15 @@ class UpdatePerson:
         relationship = (inp.relationship or None) if "relationship" in sent else current["relationship"]
         update_person(conn, inp.person_id, name, upi, relationship)
         was = current["name"]
-        change.summary = f"Renamed {was} to {name}" if name != was else f"Changed {was} in People"
+        change.summary = f"Renamed {in_summary(was)} to {in_summary(name)}" if name != was else f"Changed {in_summary(was)} in People"
         return _Person(person_id=inp.person_id)
 
 
-@action(name="delete_person", effect="write", summary="Delete a person; groups keep the name")
+@action(name="delete_person", effect="write", summary="Delete a person; groups keep the name",
+        tier="change", destructive=True, idempotent=True)
 class DeletePerson:
     class Input(ActionInput):
-        person_id: str
+        person_id: str = Field(description="A person's id, from list_people")
 
     Output = _Person
 
@@ -104,5 +110,5 @@ class DeletePerson:
     def apply(conn, inp, change) -> _Person:
         name = _person(conn, inp.person_id)["name"]
         delete_person(conn, inp.person_id)
-        change.summary = f"Removed {name} from People"
+        change.summary = f"Removed {in_summary(name)} from People"
         return _Person(person_id=inp.person_id)

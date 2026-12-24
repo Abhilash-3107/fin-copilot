@@ -40,12 +40,17 @@ export default function RestorePoints() {
     setAsked(null)
     setBusy(point.id)
     try {
-      await api.post(`/data/restore-points/${point.id}/restore`)
+      const answer = await api.post(`/data/restore-points/${point.id}/restore`)
       // Every screen drops what it read from the ledger that was replaced.
-      reloadWithToast(
-        `Gone back to ${formatStoredTime(point.created_at)}. Your data from just before is saved as a restore point.`,
-        'success',
-      )
+      const message = `Gone back to ${formatStoredTime(point.created_at)}. Your data from just before is saved as a restore point.`
+      // Something to act on: it stays until closed.
+      if (answer?.key_removed) {
+        reloadWithToast(
+          `${message} Your AI provider's API key was removed because that copy uses another address. `
+            + 'Enter it again in Settings > Categorising.',
+          'info', 0,
+        )
+      } else reloadWithToast(message, 'success')
     } catch (e) {
       toast(couldnt('go back', e), 'error', { duration: 0 })
       setBusy(null)
@@ -95,7 +100,7 @@ export default function RestorePoints() {
         open={asked != null}
         danger
         title={asked ? `Go back to ${formatStoredTime(asked.point.created_at)}?` : 'Go back?'}
-        description={asked && `${lost(asked.changes)} Your data as it is now is saved first, so you can come back to it.`}
+        description={asked && `${lost(asked.changes)} Your data as it is now is saved first, so you can come back to it. Your AI provider's API key is kept, unless that copy uses another address.`}
         confirmLabel="Go back"
         confirmDisabled={asked != null && asked.changes === undefined}
         onConfirm={goBack}

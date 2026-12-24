@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -146,7 +146,8 @@ class TestApiTokenGate:
         monkeypatch.setattr(settings, "api_token", "s3cret")
         with patch("finance_copilot.main.secrets.compare_digest", wraps=__import__("secrets").compare_digest) as cmp:
             assert client.get("/api/categories", headers={"X-API-Token": "s3cret"}).status_code == 200
-        cmp.assert_called_once()
+        # Asked twice: by the check for other web pages, then by the token gate.
+        assert cmp.call_args_list == [call(b"s3cret", b"s3cret")] * 2
         # Non-ASCII junk must be a clean 401, not a 500 from compare_digest.
         assert client.get("/api/categories", headers={"Authorization": b"Bearer t\xc3\xb6ken"}).status_code == 401
 
@@ -2021,7 +2022,7 @@ class TestUploadStartsSorting:
     def test_a_job_queue_that_fails_does_not_fail_the_upload(self, file_db_client):
         client, conn = file_db_client
         with patch(
-            "finance_copilot.api.routes.statements.enqueue_annotation_job", side_effect=RuntimeError("boom")
+            "finance_copilot.api.routes.annotations.enqueue_annotation_job", side_effect=RuntimeError("boom")
         ):
             resp = self._upload(client, self._parser([(5, "Netflix subscription")]))
         assert resp.status_code == 200
@@ -2317,7 +2318,7 @@ class TestStatementListSortedCount:
 
         parser = TestUploadStartsSorting._parser([(5, "Netflix subscription")])
         with patch("finance_copilot.pipeline.ingest.detect_parser", return_value=parser), \
-                patch("finance_copilot.api.routes.statements.statement_balance_checks",
+                patch("finance_copilot.pipeline.intake.statement_balance_checks",
                       wraps=statement_balance_checks) as spy:
             r = client.post("/api/statements/upload", files={"file": ("a.pdf", b"%PDF a", "application/pdf")})
         assert r.status_code == 200

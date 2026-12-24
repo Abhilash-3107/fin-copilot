@@ -53,6 +53,22 @@ describe('DataSettings restore', () => {
       expect.stringContaining('restore-points/20261101-050000-000000.db'), 'success'))
   })
 
+  it('says the API key is kept unless the backup uses another address', () => {
+    render(<DataSettings />)
+    pick()
+    expect(screen.getByRole('dialog')).toHaveTextContent('API key is kept, unless the backup uses another address.')
+  })
+
+  it('says when the key was removed, and where to enter it, until closed', async () => {
+    mockApi.upload.mockResolvedValue({ transactions: 1, safety_copy: 'restore-points/x.db', key_removed: true })
+    render(<DataSettings />)
+    pick()
+    fireEvent.click(screen.getByText('Replace and restore'))
+    await waitFor(() => expect(reloadWithToast).toHaveBeenCalledWith(
+      expect.stringContaining('API key was removed because this backup uses another address. Enter it again in Settings > Categorising.'),
+      'info', 0))
+  })
+
   it('does nothing when cancelled', () => {
     render(<DataSettings />)
     pick()

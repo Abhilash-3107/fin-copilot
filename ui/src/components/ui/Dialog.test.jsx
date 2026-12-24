@@ -220,3 +220,17 @@ describe('Drawer', () => {
     expect(screen.getByRole('heading', { name: 'Menu' })).toHaveClass('sr-only')
   })
 })
+
+describe('the backdrop and a double click', () => {
+  it('ignores the second click', () => {
+    const onClose = vi.fn()
+    render(<Dialog open title="T" onClose={onClose}>body</Dialog>)
+    const dialog = screen.getByRole('dialog')
+    fireEvent.mouseDown(dialog)
+    fireEvent.click(dialog, { detail: 2 })
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.mouseDown(dialog)
+    fireEvent.click(dialog, { detail: 1 })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})

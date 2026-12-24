@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -146,8 +146,9 @@ def _has_vec(conn: sqlite3.Connection) -> bool:
         return False
 
 
-def init_db(conn: sqlite3.Connection) -> None:
-    """Apply pending migrations exactly once each, tracked in schema_migrations.
+def init_db(conn: sqlite3.Connection, only: Collection[str] | None = None) -> None:
+    """Apply pending migrations exactly once each, tracked in schema_migrations; with `only`,
+    none but those.
 
     Each migration file runs inside a transaction: it either applies fully and is
     recorded, or rolls back and raises. Statements touching the vec_items virtual
@@ -185,7 +186,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     vec_available = _has_vec(conn)
 
     for sql_path in migration_files:
-        if sql_path.name in applied:
+        if sql_path.name in applied or (only is not None and sql_path.name not in only):
             continue
         try:
             # Explicit BEGIN: the sqlite3 module opens a transaction only before
@@ -203,6 +204,18 @@ def init_db(conn: sqlite3.Connection) -> None:
         except Exception:
             conn.rollback()
             raise
+
+
+def app_schema(applied: Collection[str]) -> tuple[set[str], list[str]]:
+    """What the app itself puts into a ledger that has had the migrations `applied` and no
+    others, read off an empty one: the names of its tables (the vector store's left out)
+    and the SQL of its triggers and views."""
+    with closing(get_connection(":memory:")) as empty:
+        init_db(empty, only=set(applied))
+        tables = {r[0] for r in empty.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                  if not r[0].startswith(("vec_items", "sqlite_"))}
+        return tables, [r[0] for r in empty.execute(
+            "SELECT sql FROM sqlite_master WHERE type IN ('view', 'trigger') ORDER BY type = 'trigger', rowid")]
 
 
 def get_migrated_db(db_path: str | None = None) -> sqlite3.Connection:

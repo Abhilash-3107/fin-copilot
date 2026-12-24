@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "from": "0.3.0",
   "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
   "binFrom": { "version": "0.6.0rc1", "commit": "4d01c6677b8fb2d90bfe7689a67c56fc2acad9a0" },
@@ -1100,6 +1100,107 @@
       "from": 1,
       "to": null,
       "reason": "The table is dropped with the one record of a Check answer it held."
+    },
+    {
+      "id": "stored-migration-050",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[050_proposals]",
+      "kinds": [
+        "added"
+      ],
+      "to": "050_proposals",
+      "reason": "Migration 050 adds what an assistant's requests need: who decided a change and how it ended in the list of changes, and the table of kinds of change that are always allowed."
+    },
+    {
+      "id": "stored-migration-051",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[051_no_teach]",
+      "kinds": [
+        "added"
+      ],
+      "to": "051_no_teach",
+      "reason": "Migration 051 adds a mark for a category that should teach nothing about its payee. Only a change approved over several payees sets it."
+    },
+    {
+      "id": "stored-assistant-permissions-empty",
+      "scope": "stored",
+      "path": "schema.tableRows.assistant_permissions",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The table is new and starts empty: nothing is allowed without asking until you say so."
+    },
+    {
+      "id": "stored-no-teach-zero",
+      "scope": "stored",
+      "path": "annotationRows[*].no_teach",
+      "kinds": [
+        "added"
+      ],
+      "to": 0,
+      "reason": "Every category you already have keeps teaching the app as it did."
+    },
+    {
+      "id": "stored-column-annotations-no-teach",
+      "scope": "stored",
+      "path": "schema.addedColumns[annotations_no_teach]",
+      "kinds": [
+        "added"
+      ],
+      "to": "annotations.no_teach",
+      "reason": "The new column annotations.no_teach from migration 051."
+    },
+    {
+      "id": "stored-column-change-sets-conversation-id",
+      "scope": "stored",
+      "path": "schema.addedColumns[change_sets_conversation_id]",
+      "kinds": [
+        "added"
+      ],
+      "to": "change_sets.conversation_id",
+      "reason": "The new column change_sets.conversation_id from migration 050."
+    },
+    {
+      "id": "stored-column-change-sets-decided-by",
+      "scope": "stored",
+      "path": "schema.addedColumns[change_sets_decided_by]",
+      "kinds": [
+        "added"
+      ],
+      "to": "change_sets.decided_by",
+      "reason": "The new column change_sets.decided_by from migration 050."
+    },
+    {
+      "id": "stored-column-change-sets-consequence",
+      "scope": "stored",
+      "path": "schema.addedColumns[change_sets_consequence]",
+      "kinds": [
+        "added"
+      ],
+      "to": "change_sets.consequence",
+      "reason": "The new column change_sets.consequence from migration 050."
+    },
+    {
+      "id": "stored-column-change-sets-result-json",
+      "scope": "stored",
+      "path": "schema.addedColumns[change_sets_result_json]",
+      "kinds": [
+        "added"
+      ],
+      "to": "change_sets.result_json",
+      "reason": "The new column change_sets.result_json from migration 050."
+    },
+    {
+      "id": "stored-column-change-sets-error",
+      "scope": "stored",
+      "path": "schema.addedColumns[change_sets_error]",
+      "kinds": [
+        "added"
+      ],
+      "to": "change_sets.error",
+      "reason": "The new column change_sets.error from migration 050."
     }
   ]
 }
