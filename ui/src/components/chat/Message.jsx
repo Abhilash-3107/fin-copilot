@@ -2,10 +2,11 @@ import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
 import AnswerText from './AnswerText.jsx'
+import ChangeBlock from './AskedChange.jsx'
 import ResultBlock from './ResultBlock.jsx'
 import Steps from './Steps.jsx'
 
-export default function Message({ message }) {
+export default function Message({ message, threadKey, pane }) {
   const { hidden } = usePrivacy()
   if (message.role === 'user') {
     const text = plainDirection(message.text)
@@ -21,7 +22,9 @@ export default function Message({ message }) {
       <span className="sr-only">Answer: </span>
       <Steps steps={message.steps ?? []} />
       {message.text && <AnswerText text={message.text} figures={message.figures} />}
-      {message.blocks?.map((block, i) => <ResultBlock key={i} block={block} />)}
+      {message.blocks?.map((block, i) => (block.kind === 'change'
+        ? <ChangeBlock key={block.id} block={block} threadKey={threadKey} pane={pane} />
+        : <ResultBlock key={i} block={block} />))}
       {message.stopped && <p className="mt-2 text-sm text-muted">{message.stopped}</p>}
     </div>
   )

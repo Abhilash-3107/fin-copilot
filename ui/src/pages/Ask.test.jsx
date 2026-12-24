@@ -95,7 +95,7 @@ describe('the empty state', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Which payments repeat every month?' }))
     await waitFor(() => expect(server.turns).toHaveLength(1))
     expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'Which payments repeat every month?' })
-    expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'answer' })
+    expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'ask' })
   })
 
   it('has no trace of chat when it is not ready', async () => {
@@ -496,28 +496,33 @@ describe('after a stop or an error', () => {
 
 describe('two tabs', () => {
   it('says an answer is being written elsewhere, without Try again, and shows it on coming back', async () => {
-    const server = chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi')]) } })
+    const server = chatServer({ stored: { c1: { ...kept([msg('1', 'user', 'Hi')]), running: true } } })
     app('/ask/c1')
-    expect(await screen.findByText('An answer to this is still being written.')).toBeInTheDocument()
+    expect(await screen.findByText('An answer is still being written.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'From the other tab.')])
     await focusWindow()
     expect(within(log()).getByText('From the other tab.')).toBeInTheDocument()
-    expect(screen.queryByText('An answer to this is still being written.')).toBeNull()
+    expect(screen.queryByText('An answer is still being written.')).toBeNull()
   })
 
-  it('does not say so of a question left unanswered long ago', async () => {
-    chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi', { created_at: '2026-01-01T00:00:00Z' })]) } })
+  it('offers Try again at once for a question that no turn is answering', async () => {
+    const server = chatServer({ stored: { c1: { ...kept([msg('1', 'user', 'Hi')]), running: false } } })
     app('/ask/c1')
-    await within(await screen.findByTestId('chat-log')).findByText('Hi')
-    expect(screen.queryByText('An answer to this is still being written.')).toBeNull()
+    expect(await screen.findByText('This question was not answered.')).toBeInTheDocument()
+    expect(screen.queryByText('An answer is still being written.')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts(server)).toEqual([{ retry: true }]))
+    await server.turns[0].done({ text: 'Answered now.' })
+    expect(within(log()).getByText('Answered now.')).toBeInTheDocument()
+    expect(within(log()).getAllByText('Hi')).toHaveLength(1)
   })
 
   it('loads again after a 409, keeping the words that were not taken', async () => {
     const server = chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Hello.')]) } })
     app('/ask/c1')
     await within(await screen.findByTestId('chat-log')).findByText('Hello.')
-    server.stored.c1 = kept([...server.stored.c1.messages, msg('3', 'user', 'Asked in the other tab')])
+    server.stored.c1 = { ...kept([...server.stored.c1.messages, msg('3', 'user', 'Asked in the other tab')]), running: true }
     server.refuse = { status: 409, detail: 'This conversation is still answering.' }
     const before = server.sent('GET /chat/status').length
     await ask('Mine')
@@ -644,7 +649,7 @@ describe('the first time with a hosted model', () => {
     const consent = await screen.findByRole('region', { name: 'Before your first question' })
     expect(consent.textContent).toContain('api.openai.com')
     const said = consent.querySelector('p').textContent.replace(/\s+/g, ' ')
-    expect(said).toBe('Ask AI uses gpt-6-luna at api.openai.com. It is sent your question as you type it, your category and account names, and the names, dates and notes of the transactions it finds. Numbers in those are replaced before sending and filled in here. A provider that tried could still work some amounts out.')
+    expect(said).toBe('Ask AI uses gpt-6-luna at api.openai.com. It is sent your question as you type it, your category and account names, and the names, dates and notes of the transactions it finds. Numbers in those are replaced before sending and filled in here, though a provider that tried could still work some amounts out. It can prepare changes, and nothing changes without your approval.')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()
   })
