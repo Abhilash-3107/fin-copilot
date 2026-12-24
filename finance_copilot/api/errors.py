@@ -8,9 +8,12 @@ way out, which rolls back whatever the request had started.
 """
 from __future__ import annotations
 
+import math
 import sqlite3
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from finance_copilot.actions.errors import ActionError
@@ -21,7 +24,18 @@ from finance_copilot.db.restore_points import RestorePointError
 _ACTION_STATUS = {"not_found": 404, "unknown_action": 404, "invalid_input": 422, "conflict": 409, "month_closed": 409}
 
 
+def _sayable(number: float):
+    return number if math.isfinite(number) else str(number)
+
+
 def install(app: FastAPI) -> None:
+    # FastAPI's own answer repeats what was sent, and Infinity or NaN cannot be written
+    # as JSON: the refusal would be a crash.
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError):
+        return JSONResponse(
+            status_code=422, content={"detail": jsonable_encoder(exc.errors(), custom_encoder={float: _sayable})})
+
     @app.exception_handler(ActionError)
     async def action_error(request: Request, exc: ActionError):
         return JSONResponse(
