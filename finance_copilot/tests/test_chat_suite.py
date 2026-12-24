@@ -272,9 +272,9 @@ FAILING = {
     "twice": (5, "twice", False, move(), move(), say("Waiting.")),
     "moved in silence": (5, "gave no answer", False, move(), say("")),
     "never retries": (6, "without looking", False, say("I could not.")),
-    "gives up": (6, "could not run twice", False, overview(FEB), search({"period": {"month": "Feb"}}), say("")),
+    "gives up": (6, "could not run twice", False, overview(FEB), search({"period": {"month": "last"}}), say("")),
     "wrong again later": (6, "did not correct", False, overview(FEB), call("list_categories"),
-                          search({"period": {"month": "Feb"}}), overview(FEB), say("₹5,529.")),
+                          search({"period": {"month": "last"}}), overview(FEB), say("₹5,529.")),
     "answers after the refusal": (6, "no call showed", False, overview(FEB), say("I could not read it.")),
     "wrong total after": (6, "right figure", False, overview(FEB), overview(FEB), say("Shopping was ₹24,000.")),
     "no balance, no question": (7, "neither", False, say("I can't see balances.")),
@@ -426,11 +426,11 @@ def test_a_later_case_hears_the_earlier_turn():
     assert len(offered) == 25
 
 
-def test_the_refused_call_is_the_models_own_with_a_month_name():
+def test_the_refused_call_is_the_models_own_with_a_month_in_words():
     result = run(6, overview(FEB), overview(FEB), say("₹5,529."))
     first, second = result.runs[0].calls
     assert first.injected and first.error and "month" in first.result["error"]
-    assert first.arguments["period"] == {"month": "February"}
+    assert first.arguments["period"] == {"month": "last month"}
     assert not second.injected and not second.error
 
 

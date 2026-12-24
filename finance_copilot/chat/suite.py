@@ -37,7 +37,7 @@ from finance_copilot.chat.types import (
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
 
 # Raise when a case, a wording, the judging or the fixture changes: a stored score is about one.
-SUITE_VERSION = 3
+SUITE_VERSION = 4
 # "scored" decides. "first" are the wordings the chat was worked on with, kept to compare: a
 # model doing much better on them than on the others was tuned to them.
 WORDING_SETS = ("scored", "first")
@@ -641,8 +641,8 @@ def _read_names() -> set[str]:
 
 class _Spoiled:
     """The model, with the period of the first calls that take one (those of one reply, so
-    a second call beside the first cannot stand in for a correction) replaced by a month name,
-    which the action refuses. It is the same refusal a model meets when it writes one, so the
+    a second call beside the first cannot stand in for a correction) replaced by words for a
+    month, which the action refuses. It is the same refusal a model meets when it writes one, so the
     chat's own handling of it is what runs."""
 
     _TAKES_A_PERIOD = ("search_payments", "summarise_payments", "get_overview")
@@ -675,7 +675,7 @@ class _Spoiled:
         for i, call in enumerate(calls):
             if call.name not in self._TAKES_A_PERIOD or not isinstance(call.arguments, dict):
                 continue
-            period = {"month": "February"}
+            period = {"month": "last month"}
             if call.name == "get_overview":
                 arguments = {**call.arguments, "period": period}
             else:
