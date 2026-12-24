@@ -206,12 +206,15 @@ def init_db(conn: sqlite3.Connection, only: Collection[str] | None = None) -> No
             raise
 
 
-def app_guards(applied: Collection[str]) -> list[str]:
-    """The SQL of the triggers and views of a ledger that has had the migrations `applied`
-    and no others: what the app itself put into it, read off an empty one."""
+def app_schema(applied: Collection[str]) -> tuple[set[str], list[str]]:
+    """What the app itself puts into a ledger that has had the migrations `applied` and no
+    others, read off an empty one: the names of its tables (the vector store's left out)
+    and the SQL of its triggers and views."""
     with closing(get_connection(":memory:")) as empty:
         init_db(empty, only=set(applied))
-        return [r[0] for r in empty.execute(
+        tables = {r[0] for r in empty.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                  if not r[0].startswith(("vec_items", "sqlite_"))}
+        return tables, [r[0] for r in empty.execute(
             "SELECT sql FROM sqlite_master WHERE type IN ('view', 'trigger') ORDER BY type = 'trigger', rowid")]
 
 
