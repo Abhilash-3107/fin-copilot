@@ -290,3 +290,101 @@ def test_undoing_a_rule_says_what_was_categorised_again(monkeypatch, action):
     done = changes.undo(conn, change)
     assert [c["transaction_id"] for c in done.extra["reevaluated"]] == ["t3"]
     assert done.extra["reevaluation_failed"] is False
+
+
+# --- a link that waits for the removal to be undone -----------------------------------------------
+
+
+def dumped(conn):
+    return {
+        "annotations": rows(conn, "SELECT transaction_id, category, category_id, subcategory, subcategory_id, "
+                                  "source, tags FROM annotations ORDER BY transaction_id"),
+        "user_rules": rows(conn, "SELECT id, category_id, subcategory_id FROM user_rules ORDER BY id"),
+        "review_policies": rows(conn, "SELECT id, category_id, subcategory_id FROM review_policies ORDER BY id"),
+    }
+
+
+def members(conn):
+    return rows(conn, "SELECT group_id, transaction_id, role, people FROM transaction_group_members "
+                      "ORDER BY group_id, transaction_id")
+
+
+@pytest.mark.parametrize("removed", [
+    "DELETE FROM annotations",
+    "UPDATE annotations SET category = 'Travel', subcategory = NULL, subcategory_id = NULL, "
+    "category_id = (SELECT id FROM categories WHERE name = 'Travel')",
+    "DELETE FROM user_rules",
+    "DELETE FROM review_policies",
+])
+def test_undoing_the_merge_afterwards_links_the_subcategory_again(removed):
+    conn = with_subcategory()
+    before = dumped(conn)
+    first = edit(conn, sql(removed))
+    merged = merge(conn)
+    changes.undo(conn, first)
+    changes.undo(conn, merged)
+    assert dumped(conn) == before
+
+
+def test_undoing_the_merge_after_a_put_back_links_the_subcategory_again(no_restore_points):
+    conn = with_subcategory()
+    before = dumped(conn)
+    deleted = changes.apply_now(conn, "delete_statement", {"statement_id": "s1"})[1]
+    merged = merge(conn)
+    changes.undo(conn, deleted)
+    changes.undo(conn, merged)
+    assert rows(conn, LABEL) == [("Food & Dining", "Chai", "u_x", "manual", '["mine"]')]
+    assert dumped(conn)["user_rules"] == before["user_rules"]
+
+
+def test_undoing_the_group_delete_after_a_put_back_brings_its_members_back(no_restore_points):
+    conn = grouped()
+    before = members(conn)
+    deleted = changes.apply_now(conn, "delete_statement", {"statement_id": "s1"})[1]
+    group = edit(conn, lambda c: delete_group(c, "g1"))
+    changes.undo(conn, deleted)
+    changes.undo(conn, group)
+    assert members(conn) == before
+
+
+@pytest.mark.parametrize("merged_away", [False, True])
+def test_a_pair_label_comes_back_under_its_subcategory_as_it_is_now(no_restore_points, merged_away):
+    conn = ledger()
+    self_id = conn.execute("SELECT id FROM categories WHERE name = 'Self Transfers'").fetchone()[0]
+    conn.execute("INSERT INTO categories (id, name, parent_id) VALUES ('u_s', 'Mine', ?), ('u_t', 'Other', ?)",
+                 (self_id, self_id))
+    conn.commit()
+    with write_transaction(conn):
+        link_pair(conn, "t2", "u1")
+    conn.execute("UPDATE annotations SET subcategory = 'Mine', subcategory_id = 'u_s'")
+    conn.commit()
+    change = changes.apply_now(conn, "delete_statement", {"statement_id": "s1"})[1]
+    if merged_away:
+        merged = edit(conn, lambda c: merge_subcategory(c, "u_s", "u_t"))
+    else:
+        edit(conn, sql("UPDATE categories SET name = 'Renamed' WHERE id = 'u_s'",
+                       "UPDATE annotations SET subcategory = 'Renamed' WHERE subcategory_id = 'u_s'"))
+    assert changes.undo(conn, change).left == []
+    if merged_away:
+        changes.undo(conn, merged)
+    name = "Mine" if merged_away else "Renamed"
+    assert rows(conn, "SELECT transaction_id, subcategory, subcategory_id FROM annotations "
+                      "ORDER BY transaction_id") == [("t2", name, "u_s"), ("u1", name, "u_s")]
+
+
+def test_a_pair_taken_back_gives_its_label_back_in_words_when_the_subcategory_is_gone(no_restore_points):
+    conn = ledger()
+    conn.execute("INSERT INTO categories (id, name, parent_id) VALUES ('u_x', 'Chai', ?)", (FOOD,))
+    conn.execute(*label("t2", "Food & Dining", "llm", 0.5, category_id=FOOD, subcategory="Chai", subcategory_id="u_x"))
+    conn.commit()
+    contents = {"ids": ["t2", "u1"], "before": [
+        {"annotation": dict(conn.execute("SELECT * FROM annotations WHERE transaction_id = 't2'").fetchone()),
+         "snoozed_at": None},
+        {"annotation": None, "snoozed_at": None}]}
+    with write_transaction(conn):
+        link_pair(conn, "t2", "u1")
+    conn.execute("UPDATE annotations SET source = 'pair'")
+    merge_subcategory(conn, "u_x", CAFE)
+    with write_transaction(conn):
+        statement_bin._take_back_pairs(conn, [contents])
+    assert rows(conn, "SELECT subcategory, subcategory_id FROM annotations") == [("Chai", None)]

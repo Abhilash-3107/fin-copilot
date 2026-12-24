@@ -324,14 +324,18 @@ def _restore_unit(
                 if entry.before is None:
                     _refuse_if_used(conn, entry, references)
                 write = over.get(entry.id, entry)
+                linked = None
                 if entry.table in _CATEGORISED and entry.before is not None \
                         and entry.before.get("subcategory_id") not in own_categories:
                     # One merged away since: the words stay. One this change removed is
                     # waited for.
-                    write = replace(write, before=with_current_category(conn, write.before))
+                    linked = write.before
+                    write = replace(write, before=with_current_category(conn, linked))
                 if entry.table == "transaction_group_members" and entry.before is not None:
                     write = _by_name(conn, record.id, write)
                 _write(conn, write)
+                if linked is not None:
+                    store.link_later(conn, entry.table, entry.key, linked, write.before)
         except sqlite3.IntegrityError as error:
             if str(error) == "month_closed":
                 raise _Blocked("in a closed month", month_closed=True) from error
@@ -400,19 +404,14 @@ def _by_name(conn: sqlite3.Connection, change_id: str, entry: Entry) -> Entry:
     if not gone:
         return entry
     # In the order they were removed, one step each, as the log of a removal reads.
-    removal = {
-        tag: next((e for e in logged if e.after is None), None) for tag, logged in gone}
+    removed = {tag: next((e.id for e in logged if e.after is None), 0) for tag, logged in gone}
     people = tags
-    for tag, logged in sorted(gone, key=lambda item: removal[item[0]].id if removal[item[0]] else 0):
+    for tag, logged in sorted(gone, key=lambda item: removed[item[0]]):
         name = (logged[0].full_after or logged[0].before)["name"]
         named = list(dict.fromkeys(name if t == tag else t for t in people))
-        removed = removal[tag]
-        if removed is not None and conn.execute(
-            "SELECT 1 FROM change_sets WHERE id = ? AND status = 'applied'", (removed.change_set_id,)
-        ).fetchone():
-            store.add_entry(conn, removed.change_set_id, Entry(
-                entry.table, entry.key, {**entry.before, "people": dump_string_list(people)},
-                {"people": dump_string_list(named)}))
+        store.give_to_removal(conn, "people", tag, Entry(
+            entry.table, entry.key, {**entry.before, "people": dump_string_list(people)},
+            {"people": dump_string_list(named)}))
         people = named
     return replace(entry, before={**entry.before, "people": dump_string_list(people)})
 

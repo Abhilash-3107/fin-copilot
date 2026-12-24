@@ -111,6 +111,29 @@ def add_entry(conn: sqlite3.Connection, change_id: str, entry: Entry) -> Entry:
     return entry
 
 
+def give_to_removal(conn: sqlite3.Connection, table: str, row_id: str, entry: Entry) -> None:
+    """Give `entry` to the applied change that removed row `row_id` of `table`, so that
+    undoing it does what could not be done while the row was gone. Nothing happens when
+    no listed change removed it, or it has been given this already."""
+    removed = conn.execute(
+        "SELECT l.change_set_id FROM change_log l JOIN change_sets s ON s.id = l.change_set_id "
+        "WHERE l.table_name = ? AND l.row_id = ? AND l.after_json IS NULL AND s.status = 'applied' "
+        "ORDER BY l.id DESC LIMIT 1", (table, key_json({"id": row_id}))).fetchone()
+    if removed is not None and conn.execute(
+        "SELECT 1 FROM change_log WHERE change_set_id = ? AND table_name = ? AND row_id = ? AND after_json IS ?",
+        (removed[0], entry.table, key_json(entry.key), _dump(entry.after))
+    ).fetchone() is None:
+        add_entry(conn, removed[0], entry)
+
+
+def link_later(conn: sqlite3.Connection, table: str, key: dict, row: dict, written: dict) -> None:
+    """A row went back without its subcategory: undoing what removed it links it again."""
+    old = row.get("subcategory_id")
+    if old is not None and written.get("subcategory_id") is None:
+        give_to_removal(conn, "categories", old, Entry(
+            table, key, {**written, "subcategory_id": old}, {"subcategory_id": None}))
+
+
 def entries(conn: sqlite3.Connection, where: str, params: Iterable = ()) -> list[Entry]:
     """Log entries matching `where` (alias `l`, joined to their set `s`), oldest first."""
     return [
