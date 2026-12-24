@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from typing import Literal
 
 import ulid
@@ -13,7 +14,8 @@ from pydantic import BaseModel, Field
 
 from finance_copilot import changes
 from finance_copilot.actions import ActionError
-from finance_copilot.actions.write_labels import CHANGED_ELSEWHERE, deferred
+from finance_copilot.actions.write_common import after_response
+from finance_copilot.actions.write_labels import CHANGED_ELSEWHERE
 from finance_copilot.api.deps import get_db
 from finance_copilot.api.live_jobs import JobRunner, live_job_ids, tracks_live_job
 from finance_copilot.changes import apply_now
@@ -85,10 +87,10 @@ def _open_job_connection() -> sqlite3.Connection:
     return conn
 
 
-def _embed_in_background(work: list) -> None:
-    """The follow-up of a bulk edit, after the response: re-embed the relabelled rows so
-    they serve as RAG donors, then let the new labels re-decide the machine labels they
-    could change.
+def _embed_in_background(job: Callable[[sqlite3.Connection], None]) -> None:
+    """Run what an edit left for after the response (`later`, actions/write_common.py):
+    re-embed the relabelled rows so they serve as RAG donors, then let the new labels
+    re-decide the machine labels they could change.
 
     A bulk edit can touch a thousand rows; embedding them inline kept the UI on
     "Applying..." for minutes. embed_transactions is best-effort (a dead
@@ -96,8 +98,7 @@ def _embed_in_background(work: list) -> None:
     """
     conn = _open_job_connection()
     try:
-        for item in work:
-            item(conn)
+        job(conn)
     finally:
         conn.close()
 
@@ -556,13 +557,11 @@ def bulk_set_category(
     new manual annotation, an already-annotated one is corrected via
     update_annotation (preserving original_source/history). Confidence is 1.0 -
     a human explicitly chose this. All or none for a closed month."""
-    with deferred() as later:
+    with after_response(background_tasks.add_task):
         out, change_id = apply_now(conn, "set_category", {
             "transaction_ids": body.transaction_ids,
             "values": {"category": body.category, "subcategory": body.subcategory},
         })
-    if later:
-        background_tasks.add_task(_embed_in_background, later)
     return {"updated": len(out.updated), "skipped": out.skipped, "change_id": change_id}
 
 
@@ -658,11 +657,9 @@ def apply_to_similar(
     manual (original_source preserved by update_annotation), confidence 1.0.
     The response carries an undo_token for POST /review-queue/undo.
     """
-    with deferred() as later:
+    with after_response(background_tasks.add_task):
         out, change_id = apply_now(
             conn, "apply_to_similar", {"annotation_id": annotation_id, "transaction_ids": body.transaction_ids})
-    if later:
-        background_tasks.add_task(_embed_in_background, later)
     return {"applied": out.applied, "skipped": out.skipped, "undo_token": change_id, "change_id": change_id}
 
 

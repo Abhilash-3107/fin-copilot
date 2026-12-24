@@ -189,7 +189,7 @@ class TestApi:
         assert got == {"t0": ("Transport", "policy"), "t1": ("Transport", "policy"), "t2": ("Miscellaneous", "llm")}
 
         # Deleting the policy hands its labels back to review.
-        assert client.delete(f"/api/policies/{created['id']}").json() == {"returned_to_review": 2}
+        assert client.delete(f"/api/policies/{created['id']}").json()["returned_to_review"] == 2
         confs = [r[0] for r in conn.execute("SELECT confidence FROM annotations WHERE source = 'policy'")]
         assert confs and all(c < settings.confidence_threshold for c in confs)
 

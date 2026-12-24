@@ -298,16 +298,18 @@ def test_a_month_closed_while_others_are_decided_again_is_left_alone(client, con
     assert _source(conn, "other") == ("Health", "llm")
 
 
-def test_a_change_undone_before_its_follow_up_takes_nothing_more(client, conn):
-    from finance_copilot.actions.write_labels import deferred
+def test_a_change_undone_before_its_follow_up_takes_nothing_more(client, conn, monkeypatch):
+    from finance_copilot.actions.write_common import after_response
 
     _three_and_one(conn)
-    with deferred() as later:
+    later = []
+    with after_response(later.append):
         out, change = changes.apply_now(
             conn, "set_category", {"transaction_ids": ["t0", "t1", "t2"], "values": {"category": "Food & Dining"}})
     conn.execute("UPDATE change_sets SET status = 'reverted' WHERE id = ?", (change,))
     conn.commit()
-    later[0](conn)
+    monkeypatch.setattr("finance_copilot.api.routes.annotations._embed_in_background", lambda job: job(conn))
+    later[0]()
     assert (out.reevaluated, out.reevaluation_failed) == ([], True)
     assert _source(conn, "other") == ("Health", "llm")
 

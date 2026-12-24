@@ -130,7 +130,9 @@ class TestPutBack:
 
         response = _put_back(client, "s1")
         assert response.status_code == 200, response.text
-        assert response.json() == {"put_back": "s1", "payments": 4, "already_there": 0, "groups_missing": 0}
+        answer = response.json()
+        assert answer.pop("change_id")
+        assert answer == {"put_back": "s1", "payments": 4, "already_there": 0, "groups_missing": 0}
         assert _dump(conn) == before
         assert _bin_ids(client) == []
 

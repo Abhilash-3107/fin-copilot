@@ -289,9 +289,9 @@ def test_a_group_with_only_open_payments_deletes_and_a_closed_one_can_be_removed
     group = _member_of_a_group_in_a_closed_month(conn, client, ids)
     only_open = client.post("/api/groups", json={"name": "Nov only"}).json()
     client.post(f"/api/groups/{only_open['id']}/members", json={"transaction_id": ids["nov_open"]})
-    assert client.delete(f"/api/groups/{only_open['id']}").status_code == 204
+    assert client.delete(f"/api/groups/{only_open['id']}").status_code == 200
     reopen_month(conn, "2026-10")
-    assert client.delete(f"/api/groups/{group}").status_code == 204
+    assert client.delete(f"/api/groups/{group}").status_code == 200
 
 
 def test_sample_data_run_again_skips_the_closed_months_rows(client):

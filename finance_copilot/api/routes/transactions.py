@@ -22,7 +22,6 @@ from finance_copilot.db.queries.common import UNCATEGORIZED, parse_string_list
 from finance_copilot.db.queries.payee import (
     MAX_NAME_LENGTH,
     MAX_NOTE_LENGTH,
-    set_payee_name,
     with_payee,
 )
 from finance_copilot.db.queries.transactions import (
@@ -311,15 +310,6 @@ class NameBody(BaseModel):
         return _within(value, MAX_NAME_LENGTH)
 
 
-def _payment_or_404(conn: sqlite3.Connection, transaction_id: str):
-    row = conn.execute(
-        "SELECT id, counterparty_key FROM transactions WHERE id = ?", (transaction_id,)
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Transaction not found")
-    return row
-
-
 @router.put("/{transaction_id}/name")
 def rename_payment(
     transaction_id: str, body: NameBody, conn: sqlite3.Connection = Depends(get_db),
@@ -356,9 +346,4 @@ def rename_payee(
     A payment's own name, this one's included, keeps winning: the payee name
     never clears a name the user gave one payment.
     """
-    row = _payment_or_404(conn, transaction_id)
-    if row["counterparty_key"] is None:
-        raise HTTPException(status_code=409, detail="This transaction has no payee to rename.")
-    set_payee_name(conn, row["counterparty_key"], body.name)
-    conn.commit()
-    return get_transaction(transaction_id, conn)
+    return _changed(conn, "rename_payee", {"transaction_id": transaction_id, "name": body.name})
