@@ -190,9 +190,10 @@ CASES = {
         refused="edited since"),
     "delete_rule": Case(
         lambda c, conn: _call(c, "DELETE", "/api/rules/r2"),
-        # Its subcategory is merged away, so the rule cannot come back as it was.
+        # Its subcategory is merged away: the rule comes back under its category alone.
         lambda c, conn: _call(c, "POST", "/api/categories/subcategories/u_cafes/merge", target_id=FOOD_CAFE),
-        refused="conflicts with a later change"),
+        after=lambda conn: _values(conn, "SELECT category_id, subcategory_id FROM user_rules WHERE id = 'r2'")
+        == [("cat_food_dining", None)]),
     "apply_rule": Case(
         lambda c, conn: _call(c, "POST", "/api/rules/r1/apply"),
         _relabel("t1"),

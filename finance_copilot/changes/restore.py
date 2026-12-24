@@ -29,7 +29,8 @@ from finance_copilot.changes.recorder import held, key_json, read_row, same, sha
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
 from finance_copilot.changes.store import Entry
 from finance_copilot.db.connection import write_transaction
-from finance_copilot.db.queries.common import parse_string_list
+from finance_copilot.db.queries.categories import with_current_category
+from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.feedback_stats import classify_feedback
 from finance_copilot.db.queries.groups import find_group_by_name
 from finance_copilot.db.queries.months import month_label
@@ -78,6 +79,9 @@ class Record:
         """When it was made."""
         return self.decided_at or self.created_at
 
+
+# Rows that name a subcategory.
+_CATEGORISED = ("annotations", "user_rules", "review_policies")
 
 _EDITED = "edited since"
 _USED = "used since"
@@ -149,7 +153,7 @@ def undo(conn: sqlite3.Connection, change_id: str) -> Undone:
     (already undone, too old, a closed month, nothing left to put back). The check and the
     restore are one transaction under the write lock."""
     with write_transaction(conn):
-        row = conn.execute("SELECT * FROM change_sets WHERE id = ?", (change_id,)).fetchone()
+        row = conn.execute("SELECT * FROM change_sets WHERE id = ? AND NOT forgotten", (change_id,)).fetchone()
         if row is None:
             raise ActionError("not_found", "There is no such change.")
         record = record_of(row)
@@ -289,6 +293,9 @@ def _restore_unit(
     conn.execute("SAVEPOINT fc_unit")
     try:
         plan, passed, heirs, over = [], [], set(), {}
+        own_categories = {
+            e.key["id"] for e in store.entries(
+                conn, "l.change_set_id = ? AND l.table_name = 'categories' AND l.after_json IS NULL", (record.id,))}
         for entry in members:
             current = read_row(conn, entry.table, entry.key)
             if entry.as_left(current) and not _edited_later(conn, record.id, entry):
@@ -316,7 +323,15 @@ def _restore_unit(
             for entry in plan:
                 if entry.before is None:
                     _refuse_if_used(conn, entry, references)
-                _write(conn, over.get(entry.id, entry))
+                write = over.get(entry.id, entry)
+                if entry.table in _CATEGORISED and entry.before is not None \
+                        and entry.before.get("subcategory_id") not in own_categories:
+                    # One merged away since: the words stay. One this change removed is
+                    # waited for.
+                    write = replace(write, before=with_current_category(conn, write.before))
+                if entry.table == "transaction_group_members" and entry.before is not None:
+                    write = _by_name(conn, record.id, write)
+                _write(conn, write)
         except sqlite3.IntegrityError as error:
             if str(error) == "month_closed":
                 raise _Blocked("in a closed month", month_closed=True) from error
@@ -367,6 +382,39 @@ def _pass_on_transfer(conn: sqlite3.Connection, plan: list[Entry], heirs: set[st
     for entry in paired:
         plan.remove(entry)
         conn.execute("UPDATE change_log SET change_set_id = ? WHERE id = ?", (heir, entry.id))
+
+
+def _by_name(conn: sqlite3.Connection, change_id: str, entry: Entry) -> Entry:
+    """The membership as it can go back: a person removed since is on it by name, as
+    removing a person leaves them. Where a change removed them, that change takes the link
+    over, so undoing it makes the name the person again. One this change removed itself is
+    waited for instead (_refuse_state)."""
+    tags = parse_string_list(entry.before.get("people"))
+    gone = []
+    for tag in dict.fromkeys(tags):
+        if conn.execute("SELECT 1 FROM people WHERE id = ?", (tag,)).fetchone():
+            continue
+        logged = store.entries(conn, "l.table_name = 'people' AND l.row_id = ?", (key_json({"id": tag}),))[::-1]
+        if logged and not any(e.change_set_id == change_id for e in logged):
+            gone.append((tag, logged))
+    if not gone:
+        return entry
+    # In the order they were removed, one step each, as the log of a removal reads.
+    removal = {
+        tag: next((e for e in logged if e.after is None), None) for tag, logged in gone}
+    people = tags
+    for tag, logged in sorted(gone, key=lambda item: removal[item[0]].id if removal[item[0]] else 0):
+        name = (logged[0].full_after or logged[0].before)["name"]
+        named = list(dict.fromkeys(name if t == tag else t for t in people))
+        removed = removal[tag]
+        if removed is not None and conn.execute(
+            "SELECT 1 FROM change_sets WHERE id = ? AND status = 'applied'", (removed.change_set_id,)
+        ).fetchone():
+            store.add_entry(conn, removed.change_set_id, Entry(
+                entry.table, entry.key, {**entry.before, "people": dump_string_list(people)},
+                {"people": dump_string_list(named)}))
+        people = named
+    return replace(entry, before={**entry.before, "people": dump_string_list(people)})
 
 
 def _write(conn: sqlite3.Connection, entry: Entry) -> None:
@@ -432,6 +480,14 @@ def _refuse_if_used(conn: sqlite3.Connection, entry: Entry, references: list) ->
         value = row[to or shape(conn, parent)[1][0]]
         if conn.execute(f'SELECT 1 FROM "{child}" WHERE "{column}" = ? LIMIT 1', (value,)).fetchone():
             raise _Blocked(_USED)
+    # A label, rule or policy a change removed still needs its category to be put back. A
+    # subcategory it can do without.
+    if entry.table == "categories" and row["parent_id"] is None and conn.execute(
+        "SELECT 1 FROM change_log l JOIN change_sets s ON s.id = l.change_set_id WHERE s.status = 'applied' "
+        "AND l.after_json IS NULL AND l.table_name IN ('annotations', 'user_rules', 'review_policies') "
+        "AND json_extract(l.before_json, '$.category_id') = ? LIMIT 1", (row["id"],)
+    ).fetchone():
+        raise _Blocked(_USED)
     # A statement in the bin still needs these to be put back. Not an account: put-back makes
     # a missing one again, and the bin lists every account there was.
     if entry.table in ("categories", "transaction_groups") and conn.execute(

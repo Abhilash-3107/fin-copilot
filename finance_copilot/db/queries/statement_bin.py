@@ -30,6 +30,7 @@ from finance_copilot.db.queries.accounts import (
     accounts_with_number,
     delete_empty_accounts,
 )
+from finance_copilot.db.queries.categories import with_current_category
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.months import closed_months, refuse_closed
 from finance_copilot.db.queries.transactions import delete_payments, merge_duplicate_payments
@@ -284,7 +285,7 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
     for transaction in contents["transactions"]:
         _insert(conn, "transactions", transaction)
     for annotation in contents["annotations"]:
-        _insert(conn, "annotations", _with_current_category(conn, annotation))
+        _insert(conn, "annotations", with_current_category(conn, annotation))
     for pair in contents["unpaired"]:
         conn.execute(
             "INSERT OR IGNORE INTO transfer_unpaired (txn_a, txn_b, created_at) VALUES (?, ?, ?)",
@@ -293,8 +294,7 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
     groups_missing = _restore_members(conn, contents)
     _restore_embeddings(conn, contents["embeddings"])
     _take_back_pairs(conn, contents["pairs_made"])
-    for item in contents["links"]:
-        _restore_link(conn, item, statement_id)
+    unmade = [item["link"] for item in contents["links"] if not _restore_link(conn, item, statement_id)]
 
     twins = {duplicate for duplicate, _ in contents["twins"]}
     duplicates = [d for d in _duplicates(conn, statement_id, account_id) if d[0] not in twins]
@@ -312,12 +312,18 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
             (len(duplicates), statement_id),
         )
     pair_transfers_locked(conn)
+    # Pairing above may have made a pair again that could not be put back as it was.
+    not_paired = [
+        end for link in unmade for end in _ends(link)
+        if end in ids and _exists(conn, "transactions", end) and not _paired(conn, end, link)
+    ]
     conn.execute("DELETE FROM statement_bin WHERE statement_id = ?", (statement_id,))
     return {
         "payments": len(ids) - len(duplicates),
         "already_there": len(duplicates),
         "groups_missing": groups_missing,
         "was_waiting_to_sort": contents["was_waiting_to_sort"],
+        "not_paired": not_paired,
     }
 
 
@@ -364,17 +370,6 @@ def _account_for(conn: sqlite3.Connection, contents: dict) -> str | None:
             (account["id"], signature),
         )
     return account["id"]
-
-
-def _with_current_category(conn: sqlite3.Connection, annotation: dict) -> dict:
-    """The label with its subcategory's name as it is now. One merged away since keeps its
-    words without an id, which Settings > Categories offers to map."""
-    if annotation["subcategory_id"] is None:
-        return annotation
-    now = conn.execute("SELECT name FROM categories WHERE id = ?", (annotation["subcategory_id"],)).fetchone()
-    if now is None:
-        return {**annotation, "subcategory_id": None}
-    return {**annotation, "subcategory": now["name"]}
 
 
 def _restore_members(conn: sqlite3.Connection, contents: dict) -> int:
@@ -430,17 +425,22 @@ def _take_back_pairs(conn: sqlite3.Connection, pairs: list[dict]) -> None:
             )
 
 
-def _restore_link(conn: sqlite3.Connection, item: dict, statement_id: str) -> None:
+def _paired(conn: sqlite3.Connection, transaction_id: str, link: dict) -> bool:
+    now = transfer_link(conn, transaction_id)
+    return now is not None and set(_ends(now)) == set(_ends(link))
+
+
+def _restore_link(conn: sqlite3.Connection, item: dict, statement_id: str) -> bool:
     """Put a link back, with both labels when it is a transfer pair, if the payment on
-    the other side is there and free. If it is in the bin, the link waits with it."""
+    the other side is there and free. If it is in the bin, the link waits with it. False
+    for a transfer pair that is not coming back."""
     link = item["link"]
     absent = [end for end in _ends(link) if not _exists(conn, "transactions", end)]
     if absent:
-        _hand_over(conn, item, absent[0], statement_id)
-        return
+        return _hand_over(conn, item, absent[0], statement_id) or link["link_type"] != LINK_TYPE
     if link["link_type"] == LINK_TYPE:
         if any(not _free_to_pair(conn, end) for end in _ends(link)) or _in_one_account(conn, _ends(link)):
-            return
+            return False
         for label in item["labels"]:
             own = conn.execute(
                 "SELECT source FROM annotations WHERE transaction_id = ?", (label["transaction_id"],)
@@ -451,6 +451,7 @@ def _restore_link(conn: sqlite3.Connection, item: dict, statement_id: str) -> No
             _insert(conn, "annotations", label)
             conn.execute("UPDATE transactions SET review_snoozed_at = NULL WHERE id = ?", (label["transaction_id"],))
     _insert(conn, "transaction_links", link)
+    return True
 
 
 def _free_to_pair(conn: sqlite3.Connection, transaction_id: str) -> bool:
@@ -469,7 +470,8 @@ def _in_one_account(conn: sqlite3.Connection, ids: tuple[str, str]) -> bool:
     return len(accounts) == 1
 
 
-def _hand_over(conn: sqlite3.Connection, item: dict, absent: str, statement_id: str) -> None:
+def _hand_over(conn: sqlite3.Connection, item: dict, absent: str, statement_id: str) -> bool:
+    """Leave the link with the binned statement that holds its other side. False when none does."""
     for row in conn.execute(
         "SELECT statement_id, contents FROM statement_bin WHERE statement_id != ?", (statement_id,)
     ).fetchall():
@@ -480,4 +482,5 @@ def _hand_over(conn: sqlite3.Connection, item: dict, absent: str, statement_id: 
                 "UPDATE statement_bin SET contents = ? WHERE statement_id = ?",
                 (json.dumps(contents), row["statement_id"]),
             )
-            return
+            return True
+    return False
