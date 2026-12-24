@@ -9,9 +9,11 @@ amounts within 1% are the same. `since` is the last closed month before this one
 before.
 
 price: a commitment of `since` whose amount was not charged in the month, when
-  - the payee has exactly one charge in the month that is not another commitment's amount;
+  - the payee has exactly one charge in the month that is not another commitment's amount (two,
+    as when a rent paid around a month's end lands twice in one, say nothing);
   - in the last three months the payee was paid in up to `since` (or as many as there are), the
-    old amount was charged in each and the new one in none;
+    old amount was charged in each, to the same cent every time, and the new one in none (an
+    amount that follows an exchange rate has no price);
   - a new amount charged before those months was once charged in three paid months running
     (a price coming back, as after a discount);
   - the charge is within 7 days of the usual day, counted round the month's end;
@@ -19,16 +21,18 @@ price: a commitment of `since` whose amount was not charged in the month, when
   Its date is the first charge at the new amount after `since`.
 
 new: a commitment of the month that was none in `since` and is no price change, when
-  - its first charge is 31 days or more into an unbroken stretch of its account's statements;
+  - its first charge is 36 days or more into an unbroken stretch of its account's statements;
   - it was not already charged in three months up to `since` (two for Subscriptions and
     Investments), as after a skipped or late payment;
-  - no charge of the payee in the month before its first one counts against it, or that one's
-    amount is also charged in this month (a second plan). One counts when it is at least half
-    the new amount, or its amount was charged in two months or more.
+  - every charge of the payee that counts against it has its amount charged again in this month
+    by another payment, not one of its own (a second plan). Those looked at are the ones before
+    its first charge, in the calendar month before or the 45 days before. One counts when it is
+    at least half the new amount, or its amount was charged in two months or more.
 
-not_paid: a commitment of `since` with no charge from the payee in the month, when the statements
-of the account it was last paid from cover every day from that charge to the last covered day of
-the month, that day is more than 35 days after the charge, and `since` did not yet reach so far.
+not_paid: a commitment of `since` with no charge from the payee in the month, when its last three
+charges were each within 7 days of its usual day, the statements of the account the payee was
+last paid from (any amount) cover every day from that payment to the last covered day of the
+month, that day is more than 35 days after it, and `since` did not yet reach so far.
 
 paid twice: the same amount to the same payee twice or more on one day of the month, when
   - fewer of them came back: a credit of that amount within 60 days that reverses one's UPI
@@ -38,6 +42,8 @@ paid twice: the same amount to the same payee twice or more on one day of the mo
   - the amount is at least a thousandth of the month's Spent.
 
 fees: the month's bank fee lines, less those given back within 60 days in the same account.
+Lines in languages other than English are not recognised, and a line where NEFT, IMPS, RTGS or
+UPI is followed by a reference and then the charge word is a payment's own note.
 """
 from __future__ import annotations
 
@@ -61,10 +67,11 @@ from finance_copilot.db.queries.months import month_bounds
 from finance_copilot.db.queries.payee import PayeeGroups, payee_groups
 from finance_copilot.parsers.description import parse_description
 
-NOT_PAID_AFTER_DAYS = 35  # more than this since the last charge, on covered days
-NEW_AFTER_DAYS = 31  # a commitment seen sooner after its statements (re)start may be old
-STEADY_MONTHS = 3  # paid months that say what a price has been
-NEAR_USUAL_DAYS = 7  # a new price is charged this close to the day the old one usually was
+NOT_PAID_AFTER_DAYS = 35  # more than this since the last payment, on covered days
+NEW_AFTER_DAYS = 36  # a commitment seen sooner after its statements (re)start may be old
+STEADY_MONTHS = 3  # paid months that say what a price has been, and charges what a usual day is
+PRIOR_DAYS = 45  # payments this long before a new commitment's first charge are looked at
+NEAR_USUAL_DAYS = 7  # this close to the usual day is on time, for a new price or a missing one
 CAME_BACK_WITHIN_DAYS = 60  # a repeat or a fee given back later than this is not looked for
 SMALL_SHARE_OF_SPENT = 1000  # a repeated amount under 1/this of the month's Spent says nothing
 
@@ -76,25 +83,27 @@ SMALL_SHARE_OF_SPENT = 1000  # a repeated amount under 1/this of the month's Spe
 _CHARGE_PHRASES = ("AMC", "CHARGE", "CHARGES", "CHG", "CHGS", "CHRG", "CHRGS", "FEE", "FEES", "PENALTY", "LOCKER RENT")
 # At least one of these says which service of the bank the charge is for.
 _SERVICE_PHRASES = tuple((
-    "SMS|ALERT|ALERTS|INSTAALERT|EMAIL STATEMENT|STATEMENT|FOLIO|BAL|BALANCE|AMB|MAB|AQB|NMMAB|FALL BELOW|"
-    "SHORTFALL|CARD|DC|ATM|CASH DEPOSIT|CASH HANDLING|CASH TXN|CASH ADVANCE|CHEQUE|CHQ|DD|DEMAND DRAFT|"
-    "RETURNED DD|RETURNED ITEM|UNPAID|BOUNCE|DISHONOUR|DISHONOR|MANDATE|ECS|NACH|ACH|SI FAILURE|"
-    "STANDING INSTRUCTION|EMI BOUNCE|EMI RETURN|NEFT|IMPS|RTGS|UPI|DECLINE|WIRE|STOP PAYMENT|INTERAC|"
-    "ACCOUNT|ACCT|BANK|CONSOLIDATED|MONTHLY SERVICE|PENAL|LATE PAYMENT|OVERDRAFT|OVERLIMIT|OD|NSF|"
-    "INSUFFICIENT FUNDS|FOREIGN|FOREX|FCY|FX|DCC|MARKUP|INTERNATIONAL|INTL|CROSS BORDER|CROSS CURRENCY|"
-    "NON STERLING|NON GBP|DEMAT|DP|CDSL|LOCKER RENT|GST ON|GST FOR|CGST ON|SGST ON|IGST ON|TAX ON"
+    "SMS|ALERT|ALERTS|INSTAALERT|EMAIL STATEMENT|STATEMENT|FOLIO|BAL|BALANCE|AMB|MAB|AQB|NMMAB|"
+    "FALL BELOW|SHORTFALL|CARD|DC|ATM|CASH DEPOSIT|CASH HANDLING|CASH TXN|CASH ADVANCE|CHEQUE|CHQ|"
+    "DD|DEMAND DRAFT|RETURNED DD|RETURNED ITEM|UNPAID|BOUNCE|DISHONOUR|DISHONOR|MANDATE|ECS|NACH|"
+    "ACH|SI FAILURE|STANDING INSTRUCTION|EMI BOUNCE|EMI RETURN|NEFT|IMPS|RTGS|UPI|DECLINE|WIRE|"
+    "STOP PAYMENT|INTERAC|ACCOUNT|ACCT|BANK|CONSOLIDATED|MONTHLY SERVICE|PENAL|LATE PAYMENT|"
+    "OVERDRAFT|OVERLIMIT|OD|NSF|INSUFFICIENT FUNDS|INSUFFICIENT FUND|FOREIGN|FOREX|FCY|FX|DCC|"
+    "MARKUP|INTERNATIONAL|INTL|CROSS BORDER|CROSS CURRENCY|NON STERLING|NON GBP|DEMAT|DP|CDSL|"
+    "LOCKER RENT|GST ON|GST FOR|CGST ON|SGST ON|IGST ON|TAX ON"
 ).split("|"))
 # Words that may stand beside them and say nothing on their own.
 _FILLER_WORDS = """
-    A AND ANNUAL ARRANGED AT AVERAGE AVG BANKING BEYOND BOOK BY CA CASH CGST CLOSURE CONTINUOUS
-    CREDIT CURRENCY D DATE DEBIT DEPOSIT DOMESTIC DR DUPLICATE E ECOM ENDED EXCESS EXCHANGE
-    EXTENDED FAILED FAILURE FOR FREE FROM FY GBP GST IGST INC INCL INCLUDING INCOMING INWARD
-    ISSUANCE ISSUE ITEM JOINING KEEPING LATE LEDGER LIMIT MAINT MAINTAINANCE MAINTENANCE
-    MEMBERSHIP MIN MINIMUM MISC MOBILE MONTH MONTHLY NETWORK NFS NON OF ON OPERATOR OTHER OUT
-    OUTGOING OUTWARD P PACK PAID PAPER PAYMENT PERIODICAL PLUS POS PURCHASE Q QTR QTRLY QUARTER
-    QUARTERLY REGISTRATION REISSUANCE REISSUE RENEWAL REPLACEMENT RETURN RETURNED RTN SB
-    SERVICE SGST STOP TAX THE TO TRANS TRANSACTION TRANSFER TXN TXNS UNARRANGED USAGE VALUE
-    WDL WITH WITHDRAWAL
+    A ADJUSTMENT AND ANNUAL ARRANGED AT AVERAGE AVG BANKING BEYOND BOOK BY CA CASH CASHIERS
+    CGST CHARGEBACK CHECK CHECKING CLOSURE CONTINUOUS CONVERSION CREDIT CURRENCY D DAILY
+    DATE DEBIT DEC DEPOSIT DIRECT DOMESTIC DR DUPLICATE E ECOM ENDED ENDING EXCESS EXCHANGE
+    EXTENDED FAILED FAILURE FOR FREE FROM FUND FY GBP GST IGST INC INCL INCLUDING INCOMING
+    INQ INSUFFICIENT INWARD ISSUANCE ISSUE ITEM JOINING KEEPING LATE LEAVES LEDGER LESS
+    LIMIT LOW MAINT MAINTAINANCE MAINTENANCE MIN MINIMUM MISC MONTH MONTHLY NETWORK NFS NON
+    OF ON OPERATOR ORDER OTHER OUT OUTGOING OUTWARD P PACK PAPER PAYMENT PERIODICAL PLUS POS
+    PROTECTION PURCHASE Q QTR QTRLY QUARTER QUARTERLY RATE REGISTRATION REISSUANCE REISSUE
+    RENEWAL REPLACEMENT RETURN RETURNED RTN SB SERVICE SGST STOP SVC TAX THAN THE TO TRANS
+    TRANSACTION TRANSFER TXN TXNS UNARRANGED USAGE VALUE WDL WITH WITHDRAWAL
 """.split()
 _GIVE_BACK_WORDS = frozenset("REBATE REFUND REFUNDED REV REVERSAL REVERSED REVSL RVSL WAIVED WAIVER".split())
 _FEE_WORDS = frozenset(_FILLER_WORDS).union(*(p.split() for p in _CHARGE_PHRASES + _SERVICE_PHRASES))
@@ -104,11 +113,13 @@ _MONTH_NAMES = frozenset(n.upper() for n in (*calendar.month_abbr, *calendar.mon
 # Spellings a bank runs together or abbreviates with a slash. "AC" alone stays as it is.
 _SPELLED = tuple((re.compile(pattern), words) for pattern, words in (
     (r"\bA/C\b", "ACCOUNT"), (r"\bI/W\b", "INWARD"), (r"\bO/W\b", "OUTWARD"),
-    (r"\bSMS(?=CH)", "SMS "), (r"\bDCARDFEE", "DC CARD FEE "),
+    (r"\bOVERDRAFT PAID\b", "OVERDRAFT"), (r"\bSMS(?=CH)", "SMS "), (r"\bDCARDFEE", "DC CARD FEE "),
     (r"\bNON[ -](?:[A-Z]+ ){1,2}(?=ATM\b)", ""),  # "NON-<bank> ATM"
     (r"\b[A-Z]{0,4}\d{6,}\b", " "),  # a reference
 ))
 _AND_ITS_CHARGE = re.compile(rf"\+ *{_CHARGE.pattern}")  # "ATM CASH 5000 + CHARGES" is a withdrawal
+# A transfer's reference and then a charge word is the note written on a payment, not the bank's.
+_A_PAYMENTS_NOTE = re.compile(rf"\b(?:NEFT|IMPS|RTGS|UPI)\b.*?\d{{6,}}.*?{_CHARGE.pattern}")
 
 
 def _fee_words(line: str) -> list[str]:
@@ -123,7 +134,7 @@ def _fee_words(line: str) -> list[str]:
 
 def is_bank_fee(line: str) -> bool:
     """Whether a debit's printed line says it is a charge by the bank."""
-    if _AND_ITS_CHARGE.search(line.upper()):
+    if _AND_ITS_CHARGE.search(line.upper()) or _A_PAYMENTS_NOTE.search(line.upper()):
         return False
     words = _fee_words(line)
     text = " ".join(words)
@@ -175,9 +186,10 @@ def _new_price(item: dict, history: list[sqlite3.Row], charge: sqlite3.Row, sinc
     recent = months[-STEADY_MONTHS:]
     old = {c["month"] for c in then if _about(c, item["amount"])}
     new = {c["month"] for c in then if _about(c, charge["charged"])}
+    cents = {_cents(c["charged"]) for c in then if c["month"] in recent and _about(c, item["amount"])}
     once_steady = any(new.issuperset(months[i:i + STEADY_MONTHS]) for i in range(len(months) - STEADY_MONTHS + 1))
     return (
-        old.issuperset(recent) and not new.intersection(recent) and (not new or once_steady)
+        old.issuperset(recent) and len(cents) == 1 and not new.intersection(recent) and (not new or once_steady)
         and _days_from_usual(charge["txn_date"], item["usual_day"]) <= NEAR_USUAL_DAYS
     )
 
@@ -221,7 +233,7 @@ def _committed(conn: sqlite3.Connection, groups: PayeeGroups, month: str, fees: 
 
 
 def _counts_against_new(prior: sqlite3.Row, amount: float, history: list[sqlite3.Row]) -> bool:
-    """Whether a charge of the month before says the payee was already being paid: at least
+    """Whether an earlier charge says the payee was already being paid: at least
     half the new `amount`, or an amount charged in two months or more (so not a card check)."""
     return (
         2 * _cents(prior["charged"]) >= _cents(amount)
@@ -282,9 +294,12 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         key = item["keys"][0]
         prior = [
             c for c in payees[key]
-            if c["month"] == _month_before(first["month"]) and _counts_against_new(c, item["amount"], payees[key])
+            if c["txn_date"][:10] < paid_on
+            and (c["month"] == _month_before(first["month"]) or (_day(paid_on) - _day(c["txn_date"])).days <= PRIOR_DAYS)
+            and _counts_against_new(c, item["amount"], payees[key])
         ]
-        if prior and not any(_about(c, p["charged"]) for p in prior for c in in_month.get(key, [])):
+        others = [c for c in in_month.get(key, []) if c not in charges]
+        if not all(any(_about(c, p["charged"]) for c in others) for p in prior):
             continue
         say("new", item, amount=item["amount"], first_month=first["month"], date=charges[-1]["txn_date"][:10])
 
@@ -293,8 +308,9 @@ def _commitments(conn: sqlite3.Connection, groups: PayeeGroups, month: str, sinc
         key = item["keys"][0]
         if in_month.get(key):
             continue
-        ids = {c["id"] for c in charges}
-        last = [c for c in payees[key] if c["id"] in ids or _about(c, item["amount"])][-1]
+        if any(_days_from_usual(c["txn_date"], item["usual_day"]) > NEAR_USUAL_DAYS for c in charges[-STEADY_MONTHS:]):
+            continue
+        last = payees[key][-1]
         paid_on = last["txn_date"][:10]
         reach = _covered(spans.get(account_of.get(last["statement_id"]), []), paid_on, end)
         if reach is None or reach < start:
