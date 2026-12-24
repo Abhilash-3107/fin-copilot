@@ -49,6 +49,7 @@ const SETTINGS_TABS = {
   Categories: (page) => expect(page.getByRole('heading', { name: 'Categories', exact: true })).toBeVisible(),
   // The policy row is the only one whose figure is a field.
   'Payees and rules': (page) => expect(page.getByLabel('Amount limit')).toBeVisible(),
+  Assistant: (page) => expect(page.getByRole('heading', { name: 'Always allowed' })).toBeVisible(),
   'Your data': (page) => expect(page.getByRole('heading', { name: 'Sample data' })).toBeVisible(),
 }
 

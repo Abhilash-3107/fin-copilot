@@ -91,7 +91,7 @@ function useStackHost() {
   const [host] = useState(() => {
     const el = document.createElement('div')
     el.dataset.toastStack = ''
-    el.className = 'print:hidden pointer-events-none fixed inset-x-0 bottom-6 max-nav:bottom-20 max-nav:[body:has([data-progress-line])_&]:bottom-32 z-toast flex flex-col items-center gap-2 px-4 text-ink'
+    el.className = 'print:hidden pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+var(--approval-space,0px))] xl:bottom-6 max-nav:bottom-[calc(5rem+var(--approval-space,0px))] max-nav:[body:has([data-progress-line])_&]:bottom-[calc(8rem+var(--approval-space,0px))] z-toast flex flex-col items-center gap-2 px-4 text-ink'
     return el
   })
   const dialog = useTopDialog()

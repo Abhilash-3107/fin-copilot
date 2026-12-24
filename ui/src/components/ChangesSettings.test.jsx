@@ -9,7 +9,7 @@ vi.mock('../contexts/ToastContext.jsx', () => ({ ToastProvider: ({ children }) =
 
 import ChangesSettings from './ChangesSettings.jsx'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
-import { announceUndone } from '../lib/undone.js'
+import { announceDecided, announceUndone } from '../lib/undone.js'
 
 const pad = n => String(n).padStart(2, '0')
 // A stored time is UTC; today and yesterday are the reader's own days.
@@ -227,5 +227,29 @@ describe('rows, one by one', () => {
     show()
     await userEvent.click(await screen.findByRole('button', { name: 'Load more' }))
     await waitFor(() => expect(screen.getByRole('button', { name: /^Change older/ })).toHaveFocus())
+  })
+})
+
+describe('who asked', () => {
+  it('names the assistant, and says when no one was asked', async () => {
+    list = [
+      change('a', { asked_by: 'Codex', decided_by: 'person' }),
+      change('b', { asked_by: 'Claude Code', decided_by: 'permission' }),
+      change('c', { asked_by: null, decided_by: null }),
+    ]
+    show()
+    await screen.findByText('Change a')
+    expect(item('Change a')).toHaveTextContent('12:00 · Asked by Codex')
+    expect(item('Change a')).not.toHaveTextContent('Always allowed')
+    expect(item('Change b')).toHaveTextContent('12:00 · Asked by Claude Code · Always allowed')
+    expect(item('Change c')).not.toHaveTextContent('Asked by')
+  })
+
+  it('reads the list again after an approval', async () => {
+    show()
+    await screen.findByText('Change b')
+    list = [change('new'), ...list]
+    act(() => announceDecided())
+    expect(await screen.findByText('Change new')).toBeInTheDocument()
   })
 })

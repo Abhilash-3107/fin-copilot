@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
-import Amount, { maskRupees } from './Amount.jsx'
+import { maskRupees } from './Amount.jsx'
+import ChangeRow from './ChangeRows.jsx'
 import { Button, Card, EmptyState, InlineError, Pill, Skeleton } from './ui'
-import { formatDate, parseStoredTime } from '../lib/dates.js'
+import { parseStoredTime } from '../lib/dates.js'
 import { leftWords, undoChanges, undoWords } from '../lib/undo.js'
 import { useOnUndone } from '../lib/undone.js'
 
@@ -39,52 +39,11 @@ function secondLine(change) {
   const n = change.again_others
   return [
     timeOf(change),
+    change.asked_by && ` · Asked by ${change.asked_by === 'Another app' ? 'another app' : change.asked_by}`,
+    change.decided_by === 'permission' && ' · Always allowed',
     n > 0 && `, and ${n} ${n === 1 ? 'other' : 'others'} categorised again because of it`,
     change.status !== 'reverted' && !change.can_undo && ', can no longer be undone',
   ].filter(Boolean).join('')
-}
-
-// One value of a fact, before or after.
-function Value({ kind, value, hidden }) {
-  if (value == null || value === '') return <span className="text-muted">none</span>
-  if (kind === 'money') return <Amount value={value} tone="neutral" />
-  if (kind === 'date') return formatDate(value)
-  return hidden ? maskRupees(String(value)) : String(value)
-}
-
-function ChangedRow({ row, hidden }) {
-  const name = hidden ? maskRupees(row.name) : row.name
-  // One the change knows nothing more about is gone: there is nowhere to go.
-  const there = row.transaction_id && row.amount != null
-  return (
-    <li className="py-2">
-      <div className="flex items-start justify-between gap-3 max-nav:flex-col max-nav:gap-0">
-        <p className="min-w-0 break-words text-ink">
-          {there
-            ? <Link to={`/transactions?txn=${encodeURIComponent(row.transaction_id)}`} className="rounded-control underline underline-offset-2 hover:text-muted">{name}</Link>
-            : name}
-          {row.date && <span className="ml-2 whitespace-nowrap text-sm text-muted">{formatDate(row.date)}</span>}
-        </p>
-        {row.amount != null && <Amount value={row.amount} debitCredit={row.direction} />}
-      </div>
-      {row.facts.length > 0 && (
-        <dl className="text-sm">
-          {row.facts.map((fact, i) => (
-            <div key={`${fact.fact}-${i}`} className="break-words">
-              <dt className="inline text-muted">{fact.fact}: </dt>
-              <dd className="inline text-ink">
-                <Value kind={fact.kind} value={fact.before} hidden={hidden} />
-                <span aria-hidden="true" className="text-muted"> → </span>
-                <span className="sr-only"> changed to </span>
-                <Value kind={fact.kind} value={fact.after} hidden={hidden} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {row.again && <p className="text-sm text-muted">Categorised again because of this change.</p>}
-    </li>
-  )
 }
 
 // A deleted statement is kept whole, not row by row, so it has nothing to list.
@@ -116,7 +75,7 @@ function Details({ change, hidden }) {
   return (
     <>
       <ul className="divide-y divide-rule">
-        {rows.map((row, i) => <ChangedRow key={row.transaction_id ?? `${row.name}-${i}`} row={row} hidden={hidden} />)}
+        {rows.map((row, i) => <ChangeRow key={row.transaction_id ?? `${row.name}-${i}`} row={row} hidden={hidden} linked />)}
       </ul>
       {more > 0 && <p className="text-sm text-muted">And {more} more.</p>}
     </>
@@ -217,7 +176,12 @@ export default function ChangesSettings() {
   }
 
   // Marked where they stand, however the undo was asked for: the pages loaded stay.
-  useOnUndone(({ ids, leftBy = {} }) => {
+  useOnUndone(({ ids, leftBy = {}, decided }) => {
+    // An approval adds to the list, so it is read again.
+    if (decided) {
+      load()
+      return
+    }
     setChanges(list => list?.map(c => (ids.includes(c.id)
       ? { ...c, status: 'reverted', can_undo: false, left: leftBy[c.id] ?? c.left }
       : c)) ?? null)
@@ -250,7 +214,7 @@ export default function ChangesSettings() {
     <section aria-labelledby="changes-title">
       <h2 id="changes-title" className="mb-1 text-base font-medium text-ink">Changes</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        Your edits and deletions. You can undo them for 12 months, and put a deleted statement back for 30 days.
+        Your edits and deletions, and what you approved for an assistant. You can undo them for 12 months, and put a deleted statement back for 30 days.
       </p>
 
       {error ? (
