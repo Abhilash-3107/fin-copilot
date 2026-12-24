@@ -648,9 +648,13 @@ function noMonthIsClosedOnUpgrade(before, after) {
 
 const LOCKED = 'month_closed'
 
+// What the app says changed in a month that closed without that being kept: nothing.
+const NO_CHANGES = { available: false, since: null, commitments: [], paid_twice: [], fees: { total: 0, items: [] } }
+
 /**
  * A month the user closed is still closed: the row, the day it was closed, the saved summary and its
- * history are the ones the old release wrote, and the app says closed and shows that summary. Held
+ * history are the ones the old release wrote, the app says closed and shows that summary, and what it
+ * says changed in the month is what the summary kept, or nothing when it kept none. Held
  * whatever expected-changes.json declares.
  */
 function closedMonthsStayClosed(before, after) {
@@ -669,6 +673,9 @@ function closedMonthsStayClosed(before, after) {
     if (!isDeepStrictEqual(history(after, month), history(before, month))) problems.push(`${month}: its history of closing and reopening changed in the upgrade`)
     if (shown?.state !== 'closed') problems.push(`${month} was closed before the upgrade and the app no longer says so`)
     else if (!isDeepStrictEqual(shown.summary, was.summary)) problems.push(`${month}: the app shows another summary than the one saved when it was closed`)
+    if (shown && !isDeepStrictEqual(shown.changes, was.summary.changes ?? NO_CHANGES)) {
+      problems.push(`${month}: the app says something else changed than its saved summary does`)
+    }
   }
   return problems
 }

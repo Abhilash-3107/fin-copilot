@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Path
 
 from finance_copilot import clock
 from finance_copilot.api.deps import get_db
+from finance_copilot.db.queries.changes import month_changes
 from finance_copilot.db.queries.months import (
     MONTH_PATTERN,
     close_month,
@@ -35,6 +36,13 @@ def get_months(conn: sqlite3.Connection = Depends(get_db)):
 @router.get("/{month}")
 def get_month(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
     return month_state(conn, month)
+
+
+@router.get("/{month}/changes")
+def get_changes(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
+    """What changed since the last close, payments that look paid twice and bank fees. For a
+    closed month, as kept at the close (`available` false when it closed without them)."""
+    return month_changes(conn, month)
 
 
 @router.post("/{month}/close")

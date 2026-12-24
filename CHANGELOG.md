@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Two reasons to come back: what changed since you last looked, and your year on one page.
+Nothing here changes your data, and no AI is involved.
+
+### What you will notice
+
+- This month and the month summary say what changed since the last month you closed, or since the month before: a repeating payment charged a new amount, a new one, one that was not paid, a transaction that may have been paid twice on one day (with the UPI references to take to your bank), and the bank's own fees.
+  Nothing shows when there is nothing to say, and closing a month keeps what it said in its summary.
+  A month closed before this has no such part.
+- While a repeating payment is still listed, a charge of another amount is shown in the month summary and on Money Map instead of "Not paid".
+- A year page, from Money Map: April to March or January to December, with what came in, was spent, saved and left, each month, where it went and where you spent most.
+  It lists the totals to take to your tax papers (rent, insurance, investments, donations, education, tax paid, salary, interest) with their transactions, to print or save as CSV.
+  They are what your statements show: what counts for tax is for you or your accountant to decide.
+- Printing with amounts hidden now leaves every hidden figure off the paper: dots stand in its place, or nothing where you were typing or adding a file.
+- The sample data shows a price change, a new repeating payment, a possible double payment, a bank fee and a year with tax totals.
+
 ## 0.6.0rc1 - 2026-12-23
 
 A release candidate: a calmer app.
