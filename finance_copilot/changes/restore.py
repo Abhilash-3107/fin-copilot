@@ -326,12 +326,14 @@ def _restore_unit(
                 write = over.get(entry.id, entry)
                 linked = None
                 if entry.table in _CATEGORISED and entry.before is not None \
+                        and (entry.after is None or "subcategory_id" in write.after) \
                         and entry.before.get("subcategory_id") not in own_categories:
                     # One merged away since: the words stay. One this change removed is
                     # waited for.
                     linked = write.before
                     write = replace(write, before=with_current_category(conn, linked))
-                if entry.table == "transaction_group_members" and entry.before is not None:
+                if entry.table == "transaction_group_members" and entry.before is not None \
+                        and (entry.after is None or "people" in entry.after):
                     write = _by_name(conn, record.id, write)
                 _write(conn, write)
                 if linked is not None:
@@ -398,7 +400,11 @@ def _by_name(conn: sqlite3.Connection, change_id: str, entry: Entry) -> Entry:
     for tag in dict.fromkeys(tags):
         if conn.execute("SELECT 1 FROM people WHERE id = ?", (tag,)).fetchone():
             continue
-        logged = store.entries(conn, "l.table_name = 'people' AND l.row_id = ?", (key_json({"id": tag}),))[::-1]
+        # A rename since undone is not what they were called.
+        logged = store.entries(
+            conn, "l.table_name = 'people' AND l.row_id = ? "
+            "AND (s.status = 'applied' OR l.before_json IS NULL OR l.after_json IS NULL)",
+            (key_json({"id": tag}),))[::-1]
         if logged and not any(e.change_set_id == change_id for e in logged):
             gone.append((tag, logged))
     if not gone:

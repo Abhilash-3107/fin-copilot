@@ -388,3 +388,48 @@ def test_a_pair_taken_back_gives_its_label_back_in_words_when_the_subcategory_is
     with write_transaction(conn):
         statement_bin._take_back_pairs(conn, [contents])
     assert rows(conn, "SELECT subcategory, subcategory_id FROM annotations") == [("Chai", None)]
+
+
+# --- an undo that touched neither the subcategory nor the people hands nothing over ---------
+
+
+def test_an_undone_tag_edit_leaves_the_merge_whole():
+    conn = with_subcategory()
+    before = rows(conn, LABEL)
+    tags = edit(conn, sql("UPDATE annotations SET tags = '[\"new\"]'"))
+    merged = merge(conn)
+    assert changes.undo(conn, tags).left == []
+    assert changes.undo(conn, merged).left == []
+    assert rows(conn, LABEL) == before
+
+
+@pytest.mark.parametrize(("table", "column"), [("user_rules", "enabled = 0"), ("review_policies", "max_amount = 9")])
+def test_an_undone_rule_edit_leaves_the_merge_whole(table, column):
+    conn = with_subcategory()
+    changed = edit(conn, sql(f"UPDATE {table} SET {column}"))
+    merged = merge(conn)
+    assert changes.undo(conn, changed).left == []
+    assert changes.undo(conn, merged).left == []
+    assert rows(conn, f"SELECT subcategory_id FROM {table}") == [("u_x",)]
+
+
+def test_an_undone_role_leaves_the_removal_of_a_person_whole():
+    conn = grouped()
+    role = edit(conn, sql("UPDATE transaction_group_members SET role = 'received' WHERE transaction_id = 't3'"))
+    edit(conn, lambda c: update_member(c, "g1", "t3", ["p1", "p2"], None, None, None))
+    removed = edit(conn, lambda c: delete_person(c, "p1"))
+    changes.undo(conn, role)
+    assert changes.undo(conn, removed).left == []
+    assert dict(people_of(conn))["t3"] == ["p1", "p2"]
+
+
+def test_a_member_comes_back_under_the_name_a_person_had_not_one_since_undone():
+    conn = grouped()
+    added = edit(conn, sql("INSERT INTO people (id, name) VALUES ('p3', 'Meera')"))
+    changes.undo(conn, edit(conn, sql("UPDATE people SET name = 'Typo' WHERE id = 'p3'")))
+    conn.execute("UPDATE transaction_group_members SET people = '[\"p3\"]' WHERE transaction_id = 't3'")
+    conn.commit()
+    group = edit(conn, lambda c: delete_group(c, "g1"))
+    changes.undo(conn, added)
+    changes.undo(conn, group)
+    assert dict(people_of(conn))["t3"] == ["Meera"]
