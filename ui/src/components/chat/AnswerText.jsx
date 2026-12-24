@@ -1,5 +1,5 @@
 import { Fragment, useMemo } from 'react'
-import { Figure, dotDigits } from '../Amount.jsx'
+import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { inline, parseMarkdown } from '../../lib/markdown.js'
 import { plainDirection } from '../../lib/bidi.js'
@@ -26,7 +26,7 @@ export default function AnswerText({ text, figures }) {
       const end = Math.min(figure.end, to)
       if (start >= end) continue
       if (start > at) parts.push(<Fragment key={at}>{words(at, start)}</Fragment>)
-      const amount = <bdi dir="ltr" className="num"><Figure text={words(start, end)} /></bdi>
+      const amount = <bdi dir="ltr" className="num">{words(start, end)}</bdi>
       parts.push(figure.found
         ? <Fragment key={start}>{amount}</Fragment>
         : (
@@ -94,7 +94,7 @@ export default function AnswerText({ text, figures }) {
           {unfound.map((f, i) => (
             <Fragment key={f.start}>
               {i > 0 && ', '}
-              <bdi dir="ltr" className="num"><Figure text={words(f.start, f.end)} /></bdi>
+              <bdi dir="ltr" className="num">{words(f.start, f.end)}</bdi>
             </Fragment>
           ))}
         </p>
