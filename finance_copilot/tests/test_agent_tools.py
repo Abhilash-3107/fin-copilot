@@ -75,7 +75,7 @@ SURFACE = {
     "show": "filter view",
     "skip_item": "transaction_id",
     "start_sorting": "month statement_id",
-    "summarise_payments": "filter group_by limit",
+    "summarise_payments": "filter group_by limit sort",
     "unpair_movements": "transaction_id",
     "unsnooze": "",
     "update_group": "group_id labels name note",
@@ -122,7 +122,7 @@ def test_every_argument_has_a_description():
 
 def test_every_tool_is_a_whole_definition():
     for tool in agent.tools("mcp"):
-        assert tool.summary and len(tool.summary) < 200
+        assert tool.summary and len(tool.summary) < 250
         assert tool.input_schema["type"] == "object" and "anyOf" not in tool.input_schema
         assert tool.input_schema["additionalProperties"] is False
         assert tool.output_schema["properties"]
@@ -194,7 +194,7 @@ def test_an_assistant_is_never_taken_for_the_app(conn, actor, origin):
     (MonthConflict("month_closed", "October is closed."), "October is closed."),
     (HTTPException(409, "Busy sorting."), "Busy sorting."),
     (sqlite3.OperationalError("database is locked"), "busy"),
-    (RuntimeError("Traceback /Users/me/finance.db"), "went wrong"),
+    (RuntimeError("Traceback /Users/me/finance.db"), "did not work"),
 ])
 def test_every_failure_is_words_for_the_assistant(conn, monkeypatch, error, words):
     def broken(*args, **kwargs):
@@ -269,3 +269,104 @@ def test_a_job_never_repeats_what_a_provider_said(conn):
     conn.commit()
     answer = ask(conn, "get_job", {"id": "j1"})
     assert "sk-secret" not in json.dumps(answer) and answer["facts"]["counts"] == {"total_processed": 3}
+
+
+# --- what the chat's review of the reads asked for ---------------------------------------
+
+
+def payees(conn):
+    """30 payees paid once with a large amount, and one paid 40 times with a small one."""
+    sid = conn.execute("SELECT id FROM statements LIMIT 1").fetchone()[0]
+    rows = [(f"big{i}", f"UPI/BIGSHOP{i:02d}/1", 900000.0 + i) for i in range(30)]
+    rows += [(f"often{i}", "UPI/CHAIWALLA/1", 10.0) for i in range(40)]
+    conn.executemany(
+        "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, "
+        "counterparty_key) VALUES (?, ?, '2099-01-05', ?, 'debit', ?, ?)",
+        [(i, sid, amount, line, line.split("/")[1]) for i, line, amount in rows])
+    conn.commit()
+
+
+def test_payees_can_be_ordered_by_how_often_they_are_paid(conn):
+    payees(conn)
+    asked = {"group_by": "payee", "filter": {"period": {"month": "2099-01"}}}
+    largest = ask(conn, "summarise_payments", asked)
+    assert largest["rows"][0]["count"] == 1 and all(r["count"] == 1 for r in largest["rows"])
+    most = ask(conn, "summarise_payments", {**asked, "sort": "most"})
+    assert most["rows"][0]["count"] == 40 and "chaiwalla" in most["rows"][0]["name"].lower()
+    assert most["more"] == 11, "the answer says the list was cut"
+    assert ask(conn, "summarise_payments", {**asked, "sort": "largest"})["rows"] == largest["rows"]
+
+
+@pytest.mark.parametrize("name", ["search_payments", "summarise_payments"])
+def test_totals_say_they_are_before_refunds(name):
+    said = next(t.summary for t in agent.tools("chat") if t.name == name)
+    assert "before refunds" in said and "get_overview" in said
+
+
+def test_a_closed_month_is_answered_in_its_own_words(conn):
+    from finance_copilot.changes.engine import apply_now
+
+    tid, month = conn.execute(
+        "SELECT id, substr(txn_date, 1, 7) FROM transactions ORDER BY txn_date LIMIT 1").fetchone()
+    apply_now(conn, "close_month", {"month": month})
+    with pytest.raises(ActionError, match="is closed. Reopen it"):
+        ask(conn, "set_category", {"transaction_ids": [tid], "category": "Shopping"})
+
+
+def test_an_unexpected_failure_is_logged_and_says_nothing_inside(conn, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise KeyError("secret_column /Users/me")
+
+    monkeypatch.setattr(get_action("list_accounts").handler, "run", broken)
+    with pytest.raises(ActionError) as told:
+        ask(conn, "list_accounts")
+    assert told.value.message == "That did not work. Finance Copilot's log has the detail."
+    assert "secret_column" in caplog.text
+
+
+@pytest.mark.parametrize("month", ["0000-12", "0001-01", "2026-13", "2026-1", "२०२६-01", "2026-01\n"])
+def test_an_impossible_month_is_refused_as_input(conn, month):
+    for name, arguments in [
+        ("get_month_status", {"month": month}), ("list_recurring", {"month": month}),
+        ("get_overview", {"period": {"month": month}}), ("start_sorting", {"month": month}),
+        ("close_month", {"month": month}),
+    ]:
+        with pytest.raises(ActionError) as told:
+            ask(conn, name, arguments)
+        assert told.value.code == "invalid_input", name
+
+
+DAYS = [{"from": "0001-01-01"}, {"to": "0001-01-01"}, {"from": "9999-12-31"}, {"to": "9999-12-31"},
+        {"month": "1900-01"}, {"month": "2099-12"},
+        {"from": "0001-01-01", "to": "0001-01-31"}, {"financial_year": 1990}, {"financial_year": 2100}]
+FILTERS = [{}, *({"period": p} for p in DAYS), {"text": "%_\\"}, {"payee": "\x00"}, {"tags": ["x" * 200]},
+           {"amount": {"min": float("inf")}}, {"categories": []}, {"person": "nobody"}]
+ODD = {
+    "get_change": [{"id": "x" * 200}], "get_job": [{"id": "'; --"}], "get_payment": [{"id": "\x00"}],
+    "get_person": [{"id": "%"}], "get_group": [{"id": "_", "limit": 100}],
+    "get_month_status": [{"month": "1900-01"}, {"month": "2099-12"}],
+    "list_recurring": [{"month": "1900-01"}, {"month": "2099-12"}, {"account": "none"}],
+    "get_overview": [*({"period": p} for p in DAYS), {"account": "none"}],
+    "get_sort_queue": [{"limit": 1}, {"limit": 100}],
+    "search_payments": [{"filter": f, "sort": "largest", "limit": 1} for f in FILTERS],
+    "summarise_payments": [{"filter": f, "group_by": g} for f in FILTERS
+                           for g in ("category", "payee", "month", "account", "person")],
+    "show": [{"view": v, "filter": f} for v in ("month", "money_map", "year", "transactions") for f in FILTERS],
+}
+
+
+def test_every_read_takes_odd_input(conn):
+    reads = {t.name for t in agent.tools("mcp", "read")}
+    failed = []
+    for name in sorted(reads):
+        for arguments in ODD.get(name, [{}]):
+            try:
+                ask(conn, name, arguments)
+            except ActionError as error:
+                if error.message.startswith("That did not work"):
+                    failed.append((name, arguments))
+    assert failed == [], "\n".join(map(str, failed))
+
+
+def test_patterns_every_runtime_can_read():
+    assert "\\\\d" not in json.dumps([t.input_schema for t in agent.tools("mcp")])

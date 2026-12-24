@@ -159,7 +159,7 @@ _NO_POINT = (
     "on their disk. A change that was waiting still waits: do not ask for it again."
 )
 _BUSY = "Finance Copilot is busy. Try again in a moment."
-_FAILED = "Something went wrong in Finance Copilot. Its log has the detail."
+_FAILED = "That did not work. Finance Copilot's log has the detail."
 
 
 def _told(error: Exception, name: str) -> ActionError:
