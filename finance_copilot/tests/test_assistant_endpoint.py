@@ -440,7 +440,7 @@ def test_mistakes_come_back_as_tool_errors(port, token, mode):
 
 
 @pytest.mark.parametrize("mode", PROTOCOLS)
-def test_an_unexpected_failure_says_only_that_something_went_wrong(port, token, mode, monkeypatch, caplog):
+def test_an_unexpected_failure_says_only_that_it_did_not_work(port, token, mode, monkeypatch, caplog):
     def broken(conn, inp):
         raise RuntimeError("secret detail /Users/someone/finance.db")
 
@@ -449,7 +449,7 @@ def test_an_unexpected_failure_says_only_that_something_went_wrong(port, token, 
     async def work(client):
         result = await client.call_tool("list_accounts", {})
         assert result.is_error
-        assert "went wrong" in result.content[0].text
+        assert "did not work" in result.content[0].text
         assert "secret detail" not in result.content[0].text
 
     session(port, token, mode, work)
