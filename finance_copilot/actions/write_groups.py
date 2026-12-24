@@ -74,10 +74,12 @@ class CreateGroup:
 @action(name="update_group", effect="write", summary="Rename a group or change its note or labels",
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroup:
+    unclearable = {"name": "A group needs a name."}
+
     class Input(PatchInput):
         group_id: str = Field(description="A group's id, from list_groups")
         name: str | None = Field(None, description="The new name")
-        note: str | None = Field(None, description="The new note. null clears it")
+        note: str | None = Field(None, description="The new note. Empty text clears it")
         labels: list[str] | None = Field(None, description="The new labels. An empty list clears them")
 
     Output = _Group
@@ -147,13 +149,17 @@ class AddToGroup:
 @action(name="update_group_member", effect="write", summary="Change one transaction's part in a group",
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroupMember:
+    unclearable = {
+        field: f"{word} cannot be cleared. Take the transaction out of the group and add it again."
+        for field, word in (("role", "A role"), ("txn_type", "A type"))}
+
     class Input(ActionInput):
         group_id: str = Field(description="A group's id, from list_groups")
         transaction_id: str = Field(description="A transaction in the group, from get_group")
         people: list[str] | None = Field(
-            None, description="The people it concerns. null leaves them, an empty list clears them")
+            None, description="The people it concerns. Left out: unchanged; an empty list clears them")
         labels: list[str] | None = Field(
-            None, description="Words on this member. null leaves them, an empty list clears them")
+            None, description="Words on this member. Left out: unchanged; an empty list clears them")
         txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
         role: Role | None = Field(None, description="Whether this side paid, received or covers part")
 

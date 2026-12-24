@@ -68,12 +68,14 @@ class AddPerson:
 @action(name="update_person", effect="write", summary="Change a person's name, match or relationship",
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdatePerson:
+    unclearable = {"name": "A person needs a name."}
+
     class Input(PatchInput):
         person_id: str = Field(description="A person's id, from list_people")
         name: str | None = Field(None, description="The new name")
         upi: str | None = Field(
-            None, description="Words or a UPI address their transactions are recognised by. null clears it")
-        relationship: str | None = Field(None, description="Who they are to the user. null clears it")
+            None, description="Words or a UPI address their transactions are recognised by. Empty text clears it")
+        relationship: str | None = Field(None, description="Who they are to the user. Empty text clears it")
 
     Output = _Person
 

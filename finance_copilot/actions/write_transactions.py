@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action, in_summary
+from finance_copilot.actions.registry import ActionInput, action, in_summary, validate
 from finance_copilot.db.queries.payee import (
     MAX_NAME_LENGTH,
     MAX_NOTE_LENGTH,
@@ -48,7 +48,15 @@ class RenameTransaction:
         def _cap(cls, value):
             return _within(value, MAX_NAME_LENGTH)
 
+    class AgentInput(_One):
+        name: str = Field(description="The new name. Empty text goes back to the payee's name")
+
+    needed = {"name": "name is needed. Send empty text to clear it."}
     Output = _Changed
+
+    @staticmethod
+    def from_agent(conn, inp) -> RenameTransaction.Input:
+        return validate(RenameTransaction.Input, inp.model_dump())
 
     @staticmethod
     def apply(conn, inp, change) -> _Changed:
@@ -73,7 +81,15 @@ class AddNote:
         def _cap(cls, value):
             return _within(value, MAX_NOTE_LENGTH)
 
+    class AgentInput(_One):
+        note: str = Field(description="The note. Empty text clears it")
+
+    needed = {"note": "note is needed. Send empty text to clear it."}
     Output = _Changed
+
+    @staticmethod
+    def from_agent(conn, inp) -> AddNote.Input:
+        return validate(AddNote.Input, inp.model_dump())
 
     @staticmethod
     def apply(conn, inp, change) -> _Changed:
