@@ -14,7 +14,7 @@ from finance_copilot.chat.fixture import TODAY, fixture_ledger
 from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.prompt import system_prompt
 from finance_copilot.chat.providers.openai import OpenAIProvider
-from finance_copilot.chat.types import Message, ToolCall, TurnDone
+from finance_copilot.chat.types import Message, Reply, Tool, ToolCall, TurnDone
 from finance_copilot.config import settings
 
 NOTE = "paid Rs. 1,200/- and 1.2k, AMOUNT_7 more"
@@ -77,35 +77,62 @@ def test_every_number_in_text_is_a_name_and_comes_back_as_written(text, written)
     "on 2026-03-04", "at 2026-03-04T10:15:00Z", "on 04/03/2026", "4 March 2026", "March 4, 2026",
     "in March 2026", "in 2026 Feb", "Feb-2026", "since 2026-03", "at 10:15",
     "(01J9ZQ4C8N5T2K7M3P6R1S8V0W)", "conv_01J9ZQ4C8N5T2K7M3P6R1S8V0W", "3 of them", "a 2x return",
-    "1 to 14 March", "in FY 2026-27",
+    "1 to 14 March", "in FY 2026-27", "on 4 Mar", "rent Mar 2000", "Dec 2050", "2000-10", "at 9:05 pm",
+    "2026-03-04T10:15:00.000+05:30", "on 04.03.2026", "due 12/04/26", 
 ])
 def test_dates_times_and_ids_stay(text):
     names = Names()
     assert names.hide_text(text) == text
-    assert names.hide_text(text, own=True) == text
+
+
+@pytest.mark.parametrize("text, sent", [
+    ("12 Mar 2026 500", "12 Mar 2026 AMOUNT_1"), ("2026-03-04 500", "2026-03-04 AMOUNT_1"),
+    ("\u20b912 Mar", "\u20b9AMOUNT_1 Mar"),
+])
+def test_a_number_beside_a_date_is_hidden_and_the_date_stays(text, sent):
+    assert Names().hide_text(text) == sent.replace("\u20b9AMOUNT_1", "AMOUNT_1")
 
 
 @pytest.mark.parametrize("text", [
-    "14 payments", "40% of it", "12 UPI transactions"])
-def test_counts_and_shares_stay_only_in_the_apps_and_the_models_own_words(text):
-    assert Names().hide_text(text, own=True) == text
-    assert Names().hide_text(text) != text
-
-
-def test_an_answer_that_quoted_a_bare_year_like_amount_sends_it_hidden():
-    assert "2000" not in Names().hide_text("The note says advance 2000.", own=True)
-
-
-def test_what_only_looks_like_a_month_of_a_year_is_hidden():
-    sent = Names().hide_text("paid 2000-50 to Meera")
-    assert "2000" not in sent and "50" not in sent
-
-
-def test_results_are_read_by_who_wrote_the_words():
+    # No count or share is excepted: the same words carry an amount.
+    "Matches 3 earlier 649 payments to Netflix", "Recurring 649 payment", "Rent 12000 transfer on 5 March",
+    "a 45000 credit from Acme", "45000 credits", "You paid 12000 monthly rent payments", "12000 debit",
+    "Your rent is a 45000 debit", "Tag P 881098 payments: a", "14 payments", "40% of it",
+    # Only what lies wholly inside a real date or time stays.
+    "Day 12:4500", "flat 10:1200", "12:30:4500", "items 10/12/1200", "10-20-4500", "rent Mar 12 000",
+    "Mar 12 500", "500'12 Mar 2026", "45.50 pm", "FY 1200", "fy2500", "May 45", "2 Mar-4500", "paid 1200:50",
+])
+def test_a_number_beside_words_or_like_a_date_is_hidden(text):
     names = Names()
-    hidden = names.hide({"summary": "14 payments", "payee": "14 payments", "error": "no 14 payments"})
-    assert hidden["summary"] == "14 payments"
-    assert hidden["payee"] == "AMOUNT_1 payments" and hidden["error"] == "no AMOUNT_1 payments"
+    sent = names.hide_text(text)
+    left = re.sub(r"AMOUNT_\d+| Mar 2026", "", sent)
+    assert not re.search(r"\d{3}|45|12000|12 000", left), sent
+    assert names.entries and names.fill(sent) == text
+
+
+def test_the_apps_words_and_the_models_are_read_like_any_other():
+    names = Names()
+    hidden = names.hide({"summary": "Tag P 881098 payments: a", "reason": "a 45000 debit", "message": "649 payments"})
+    (answer_,) = hide_messages([Message("assistant", "Your rent is a 45000 debit.")], names)
+    assert not re.search(r"\d{3}", re.sub(r"AMOUNT_\d+", "", json.dumps(hidden) + answer_.content))
+
+
+def test_a_long_name_in_a_note_is_text_like_any_other():
+    """It once pushed every later name past what was read back."""
+    names = Names()
+    sent = names.hide_text("see AMOUNT_999999")
+    assert "999999" not in sent and names.fill(sent) == "see AMOUNT_999999"
+    later = names.hide({"total": 8404.0})["total"]
+    assert len(later) <= len("AMOUNT_99") and names.fill(f"You spent {later}.") == "You spent \u20b98,404."
+    far = Names({10_000_000: 5.0})
+    assert far.fill("AMOUNT_10000000") == "\u20b95"
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("AMOUNT_1 Cr", "\u20b98,054 Cr"), ("AMOUNT_1 Dr", "\u20b98,054 Dr"), ("**AMOUNT_1** CR.", "**\u20b98,054** CR."),
+])
+def test_credit_and_debit_after_a_name_are_no_scale(said, shown):
+    assert Names({1: 8054.0}).fill(said) == shown
 
 
 def test_names_start_after_the_ones_typed_or_written_in_the_ledger():
@@ -154,13 +181,39 @@ def test_a_name_split_over_pieces_is_filled(size):
 
 def test_a_name_in_arguments_becomes_what_it_stands_for_only_where_that_belongs():
     names = Names({1: 8054.0, 2: "12 000"})
-    assert names.unhide({"filter": {"amount": {"min": "AMOUNT_1", "max": "-₹AMOUNT_1"}, "text": "AMOUNT_2",
-                                    "payee": "Cab AMOUNT_2", "person": "AMOUNT_1", "accounts": ["AMOUNT_1"]},
+    assert names.unhide({"filter": {"amount": {"min": "AMOUNT_1", "max": "-\u20b9AMOUNT_1"}, "text": "AMOUNT_2",
+                                    "payee": "Cab AMOUNT_2", "accounts": ["AMOUNT_1"]},
                          "tags": ["AMOUNT_2"], "limit": "AMOUNT_1", "transaction_ids": ["AMOUNT_1"]}) == {
         "filter": {"amount": {"min": 8054, "max": -8054}, "text": "12 000", "payee": "Cab 12 000",
-                   "person": "AMOUNT_1", "accounts": ["AMOUNT_1"]},
+                   "accounts": ["AMOUNT_1"]},
         "tags": ["12 000"], "limit": "AMOUNT_1", "transaction_ids": ["AMOUNT_1"]}
     assert names.unhide({"filter": {"amount": {"min": "AMOUNT_2"}}}) == {"filter": {"amount": {"min": "AMOUNT_2"}}}
+    assert names.unhide({"note": "paid AMOUNT_1 and \u20b9AMOUNT_1, ref AMOUNT_2"}) == {
+        "note": "paid \u20b98,054 and \u20b98,054, ref 12 000"}
+
+
+@pytest.mark.parametrize("arguments", [
+    {"filter": {"text": "AMOUNT_1"}}, {"filter": {"payee": "x AMOUNT_1"}}, {"name": "as \u20b9AMOUNT_1"},
+    {"tags": ["ok", "AMOUNT_1"]}, {"filter": {"categories": ["AMOUNT_1"]}},
+])
+def test_a_values_name_among_words_refuses_the_call(arguments):
+    """Searched for as it is, it answers a false "none"; in a name it would be kept."""
+    names = Names({1: 8054.0})
+    ran = []
+
+    class Model:
+        provider, model, hosted, context_tokens = "openai", "m", True, None
+        replies = [Reply("", (ToolCall("c", "search_payments", arguments),)), Reply("done")]
+
+        def complete(self, messages, offered, *, deadline):
+            yield self.replies.pop(0)
+
+    offered = [Tool("search_payments", "", {})]
+    events = list(run_turn(Hidden(Model(), names), [Message("user", "q")], offered,
+                           run=lambda n, a: ran.append(a) or {}))
+    (result,) = [m for m in events[-1].messages if m.role == "tool"]
+    assert not ran and json.loads(result.content) == {
+        "error": "AMOUNT_1 is an amount. Use filter.amount for it, or write the words the person gave."}
 
 
 def _paths(schema, defs, path=()):

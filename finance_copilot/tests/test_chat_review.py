@@ -25,7 +25,7 @@ from test_chat_routes import (  # noqa: F401
     tool_call,
 )
 
-from finance_copilot.chat import check, turn
+from finance_copilot.chat import check, store, turn
 from finance_copilot.chat.cancel import current
 from finance_copilot.chat.suite import RunResult
 from finance_copilot.config import settings
@@ -286,3 +286,61 @@ def test_quitting_stops_a_check_and_the_turns(model, client, monkeypatch):
         _until(lambda: seen)
         assert current() is None
     assert seen[0].event.is_set()
+
+
+@pytest.mark.parametrize("which", ["one", "all"])
+def test_deleting_while_the_ledger_is_locked_is_refused_and_deletes_nothing(model, client, which):
+    passed()
+    saved_one = new(client)
+    client.put("/api/chat/settings", json={"save": False})
+    in_memory = new(client)
+    client.put("/api/chat/settings", json={"save": True})
+    path = "/api/chat/conversations" + (f"/{saved_one}" if which == "one" else "")
+    other = get_connection()
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        refused = client.delete(path)
+    finally:
+        other.rollback()
+        other.close()
+    assert refused.status_code == 409
+    assert {c["id"] for c in client.get("/api/chat/conversations").json()} == {saved_one, in_memory}
+
+
+def test_a_conversation_deleted_while_it_is_copied_to_memory_stays_gone(model, client, monkeypatch):
+    """Saving turned off during an answer, then the conversation deleted."""
+    passed()
+    conversation = new(client)
+    real = store.get
+    conn = get_connection()
+
+    def get(connection, conversation_id):
+        found = real(connection, conversation_id)
+        monkeypatch.setattr(store, "get", real)
+        deleting = threading.Thread(target=lambda: store.delete(get_connection(), conversation_id))
+        deleting.start()
+        deleting.join(0.5)
+        return found
+
+    monkeypatch.setattr(store, "get", get)
+    store.keep_off_disk(conn, conversation)
+    time.sleep(0.3)
+    assert store.listing(conn) == []
+    store.keep_off_disk(conn, conversation)  # nothing left to copy
+    assert store.listing(conn) == []
+
+
+def test_a_hosted_check_ends_after_three_timeouts_in_a_row(model, client, monkeypatch):
+    passed()
+    asked: list = []
+
+    class Counted(Slow):
+        def complete(self, messages, tools, *, deadline):
+            asked.append(1)
+            yield from super().complete(messages, tools, deadline=deadline)
+
+    monkeypatch.setattr(check, "current_provider", lambda: Counted("openai", True))
+    status = _checked(client)
+    assert len(asked) <= 3 + check.HOSTED_AT_ONCE
+    assert status["state"] == "ready" and status["check"]["right"] == 24
+    assert status["reason"] == "The check could not finish: the model did not answer in time"

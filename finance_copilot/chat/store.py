@@ -153,7 +153,8 @@ def delete(conn: sqlite3.Connection, conversation_id: str | None = None) -> int:
     where, args = ("", ()) if conversation_id is None else (" WHERE id = ?", (conversation_id,))
     gone: set[str] = set()
     conn.execute("PRAGMA secure_delete = ON")  # the words are written over, not only let go
-    for memory in (True, False):
+    # The disk first: with the ledger locked this raises, and nothing has been deleted.
+    for memory in (False, True):
         with _writing(conn, memory) as db:
             gone.update(r[0] for r in db.execute(f"SELECT id FROM chat_conversations{where}", args))
             db.execute(f"DELETE FROM chat_conversations{where}", args)
@@ -163,14 +164,17 @@ def delete(conn: sqlite3.Connection, conversation_id: str | None = None) -> int:
 
 def keep_off_disk(conn: sqlite3.Connection, conversation_id: str) -> None:
     """Copy a saved conversation to memory, to be continued there."""
-    if in_memory(conversation_id):
-        return
-    conversation, messages = get(conn, conversation_id)
-    with _writing(conn, True) as db:
-        for table, rows in (("chat_conversations", [conversation]), ("chat_messages", messages)):
-            for row in rows:
-                db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
-                           list(row.values()))
+    # Held over the read too: a delete takes the disk's copy first and then waits here for
+    # the memory's, so it cannot come between them and leave a copy behind.
+    with _lock:
+        if in_memory(conversation_id) or (found := get(conn, conversation_id)) is None:
+            return
+        conversation, messages = found
+        with _writing(conn, True) as db:
+            for table, rows in (("chat_conversations", [conversation]), ("chat_messages", messages)):
+                for row in rows:
+                    db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                               list(row.values()))
 
 
 def add_question(conn: sqlite3.Connection, conversation_id: str, text: str, *, memory: bool, since: int) -> str:

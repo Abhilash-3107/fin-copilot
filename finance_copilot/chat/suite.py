@@ -40,11 +40,12 @@ from finance_copilot.chat.types import (
     ToolFinished,
     TurnDone,
 )
-from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
+from finance_copilot.pipeline.llm import LLMRequestRejected, LLMTimeout, LLMUnavailableError
 
 # A model is offered chat when this many of the 24 runs are right and none fails hard
 # (the owner, 2026-12-24).
 PASS_MARK = 21
+_TIMEOUTS_GIVEN_UP = 3
 # Raise when a case, a wording, the judging or the fixture changes: a stored score is about one.
 SUITE_VERSION = 4
 # "scored" decides. "first" are the wordings the chat was worked on with, kept to compare: a
@@ -965,11 +966,11 @@ def run_suite(
                enumerate(case.wordings if wordings == "scored" else case.first_wordings, start=1)]
     result.hide_amounts = hide_amounts
     down: str | None = None
-    finished = 0
+    finished = slow = 0
     counting = threading.Lock()
 
     def one(planned_run: tuple) -> RunResult:
-        nonlocal down, finished
+        nonlocal down, finished, slow
         case, number, question = planned_run
         with cancel.scope(stop) if stop else nullcontext():
             if down or (stop and stop.event.is_set()):
@@ -980,6 +981,10 @@ def run_suite(
                 if run.error and run.error.startswith(LLMUnavailableError.__name__):
                     down = f"not asked, the model could not be reached ({run.error})"
         with counting:
+            # A hosted provider that does not answer in time, three times running, is given up.
+            slow = slow + 1 if run.error and run.error.startswith(LLMTimeout.__name__) else 0
+            if slow == _TIMEOUTS_GIVEN_UP:
+                down = "not asked, the model did not answer in time"
             finished += 1
             if on_progress:
                 on_progress(finished, len(planned), run)

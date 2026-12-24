@@ -1,9 +1,10 @@
 """What is sent fits the model's window, before every call of a turn.
 
 Counted on the careful side: a token for each character that is not ASCII, for two
-characters of JSON and for three of other text. What goes first: the results of earlier
-turns but their facts, then this turn's earlier results, then the oldest turns. The
-question just asked is never cut.
+characters of a result or of a call, and for three of other text and of the tools. What goes
+first: the results of earlier turns but their facts, then this turn's earlier results, then
+the oldest turns, then the newest result's rows from its end. The question just asked is
+never cut.
 """
 from __future__ import annotations
 
@@ -33,8 +34,8 @@ def size(messages: list[Message]) -> int:
 
 def tools_size(tools: list[Tool], provider: ChatProvider) -> int:
     if provider.provider == "local" or getattr(provider, "constrained", False):
-        return tokens(constrained.describe(tools), 2)
-    return tokens(json.dumps([[t.name, t.description, t.schema] for t in tools], ensure_ascii=False), 2)
+        return tokens(constrained.describe(tools), 3)
+    return tokens(json.dumps([[t.name, t.description, t.schema] for t in tools], ensure_ascii=False), 3)
 
 
 def facts_only(message: Message) -> Message:
@@ -45,6 +46,26 @@ def facts_only(message: Message) -> Message:
     except ValueError:
         return message
     return replace(message, content=compact_json({k: result[k] for k in ("facts", "error") if k in result}))
+
+
+def _drop_a_row(messages: list[Message], after: int) -> bool:
+    """Take the last row off the largest result from `after` on, and count it in `more`."""
+    found = []
+    for i in range(after, len(messages)):
+        if messages[i].role == "tool":
+            try:
+                result = json.loads(messages[i].content)
+            except ValueError:
+                continue
+            if result.get("rows"):
+                found.append((len(messages[i].content), i, result))
+    if not found:
+        return False
+    _, i, result = max(found, key=lambda f: f[0])
+    result["rows"].pop()
+    result["more"] = result.get("more", 0) + 1
+    messages[i] = replace(messages[i], content=compact_json(result))
+    return True
 
 
 def fit(messages: list[Message], tools: list[Tool], provider: ChatProvider) -> list[Message]:
@@ -62,11 +83,14 @@ def fit(messages: list[Message], tools: list[Tool], provider: ChatProvider) -> l
 
     if over():
         past = [[facts_only(m) for m in turn] for turn in past]
+    latest = max((i for i, m in enumerate(now) if m.tool_calls), default=0)
     if over():
-        latest = max((i for i, m in enumerate(now) if m.tool_calls), default=0)
         now = [facts_only(m) for m in now[:latest]] + now[latest:]
     while past and over():
         past = past[1:]
+    now = list(now)
+    while over() and _drop_a_row(now, latest):
+        pass
     if over():  # nothing else is left to give
         now = [facts_only(m) for m in now]
     return [*system, *(m for turn in past for m in turn), *now]

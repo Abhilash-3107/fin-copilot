@@ -227,7 +227,7 @@ class Turn:
                                 self._emit("reset", {})
                                 said = []
                             step = None
-                            if event.call.name in OFFERED:
+                            if event.call.name in OFFERED and not event.call.refused:
                                 step = {"id": f"s{len(steps) + 1}",
                                         "label": shown.step_label(event.call.name, event.call.arguments)}
                                 steps.append(step)
