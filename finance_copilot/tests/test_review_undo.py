@@ -156,7 +156,7 @@ class TestUndoRefusals:
         _label(client, ["u"], "Health")  # a later answer prunes the expired change
         resp = _undo(client, token)
         assert resp.status_code == 404  # no longer listed at all
-        assert resp.json()["detail"] == "That answer can no longer be undone."
+        assert resp.json()["detail"] == "There is no such change."
 
     def test_answers_are_kept_however_many_follow(self, client, conn):
         for i in range(53):
