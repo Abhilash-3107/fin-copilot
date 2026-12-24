@@ -96,6 +96,11 @@ def test_an_answer_that_quoted_a_bare_year_like_amount_sends_it_hidden():
     assert "2000" not in Names().hide_text("The note says advance 2000.", own=True)
 
 
+def test_what_only_looks_like_a_month_of_a_year_is_hidden():
+    sent = Names().hide_text("paid 2000-50 to Meera")
+    assert "2000" not in sent and "50" not in sent
+
+
 def test_results_are_read_by_who_wrote_the_words():
     names = Names()
     hidden = names.hide({"summary": "14 payments", "payee": "14 payments", "error": "no 14 payments"})
@@ -126,7 +131,7 @@ def test_names_start_after_the_ones_typed_or_written_in_the_ledger():
     ("- AMOUNT_1", "- ₹8,054"), ("(AMOUNT_1)", "(₹8,054)"),
     ("AMOUNT_1 lakh", amounts.NOT_FOUND), ("AMOUNT_1k", amounts.NOT_FOUND), ("AMOUNT_1 crore", amounts.NOT_FOUND),
     ("AMOUNT_9", amounts.NOT_FOUND), ("AMOUNT_1 more", "₹8,054 more"), ("AMOUNT_1 last", "₹8,054 last"),
-    ("the amount 9 times", "the amount 9 times"),
+    ("the amount 9 times", "the amount 9 times"), ("the amount 1 of them paid", "the amount 1 of them paid"),
     ("AMOUNT_3", "12 000"), ("₹AMOUNT_3", "₹12 000"), ("₹AMOUNT_4", "Rs 700"), ("AMOUNT_4 rupees", "Rs 700 rupees"),
 ])
 def test_filling_in(said, shown):

@@ -57,6 +57,7 @@ _KEPT = (*_DATES, re.compile(
     # A ULID, a UUID or a 32 digit hex id.
     r"(?<![0-9A-Za-z])(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})"
     r"(?![0-9A-Za-z])"))
+_NO_MONTH = re.compile(r"\d{4}-(?!0[1-9]|1[0-2])\d\d")  # "2000-50" is no month of a year
 # Kept too in the app's and the model's own words: a share, and (below) a number followed by
 # what it counts.
 _SHARE = re.compile(r"(?<![\d.,\u20b9])\d+(?:\.\d+)?(?= ?(?:%|percent\b|per cent\b))", re.IGNORECASE)
@@ -65,7 +66,8 @@ _SHARE = re.compile(r"(?<![\d.,\u20b9])\d+(?:\.\d+)?(?= ?(?:%|percent\b|per cent
 _WRITTEN = re.compile(r"(?<![A-Za-z])AMOUNT[_-](\d{1,6})", re.IGNORECASE)
 # A name as a model writes it, and what may stand around it.
 # Glued to letters only when written exactly: "AMTAMOUNT_1" is how "AMT1200" was sent.
-_NAME = r"(?:AMOUNT\\?_|(?<![A-Za-z])AMOUNT[ \u00a0-]{0,2})(?P<n>\d{1,6})"
+# Without its underscore only in capitals: "amount 5 times" is prose.
+_NAME = r"(?:AMOUNT\\?_|(?<![A-Za-z])(?-i:AMOUNT)[ \u00a0-]{0,2})(?P<n>\d{1,6})"
 _MARKS = r"[*_`~]{0,3}"
 _BEFORE = rf"(?:{_CURRENCY}|(?<![A-Za-z])rupees?)"
 _FILL = re.compile(
@@ -119,7 +121,8 @@ class Names:
         the model wrote, where counts and shares stay; `quoted` for what may repeat a name
         the model wrote, which stays that name."""
         self.reserve(text)
-        kept = [m.span() for pattern in (*_KEPT, *((_SHARE,) if own else ())) for m in pattern.finditer(text)]
+        kept = [m.span() for pattern in (*_KEPT, *((_SHARE,) if own else ())) for m in pattern.finditer(text)
+                if not _NO_MONTH.fullmatch(m[0])]
         # A name the person or a bank wrote is text like any other: it must come back as
         # written, not as what that name stands for here.
         found = [] if own or quoted else [m.span() for m in _WRITTEN.finditer(text)]
