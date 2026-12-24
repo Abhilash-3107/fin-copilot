@@ -13,12 +13,11 @@ from fastapi import APIRouter, Depends, Path
 
 from finance_copilot import clock
 from finance_copilot.api.deps import get_db
+from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.months import (
     MONTH_PATTERN,
-    close_month,
     month_state,
     month_states,
-    reopen_month,
 )
 
 router = APIRouter()
@@ -40,10 +39,12 @@ def get_month(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
 @router.post("/{month}/close")
 def post_close(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
     """Close a ready month. 409 `not_ready` (with `open_steps`) or `already_closed`."""
-    return close_month(conn, month)
+    _, change_id = apply_now(conn, "close_month", {"month": month})
+    return {**month_state(conn, month), "change_id": change_id}
 
 
 @router.post("/{month}/reopen")
 def post_reopen(month: str = _MONTH, conn: sqlite3.Connection = Depends(get_db)):
     """Reopen a closed month, deleting its snapshot. 409 `not_closed`."""
-    return reopen_month(conn, month)
+    _, change_id = apply_now(conn, "reopen_month", {"month": month})
+    return {**month_state(conn, month), "change_id": change_id}

@@ -4,10 +4,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import asdict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel
 
 from finance_copilot import changes
+from finance_copilot.actions.write_common import after_response
 from finance_copilot.api.deps import get_db
 
 router = APIRouter()
@@ -28,9 +29,10 @@ def get_change(change_id: str, conn: sqlite3.Connection = Depends(get_db)):
 
 
 @router.post("/{change_id}/undo")
-def undo_change(change_id: str, conn: sqlite3.Connection = Depends(get_db)):
+def undo_change(change_id: str, background_tasks: BackgroundTasks, conn: sqlite3.Connection = Depends(get_db)):
     """Put back what is still as the change left it, and name what was left."""
-    done = asdict(changes.undo(conn, change_id))
+    with after_response(background_tasks.add_task):
+        done = asdict(changes.undo(conn, change_id))
     return {key: done[key] for key in ("restored", "handed_on", "transactions", "left")}
 
 

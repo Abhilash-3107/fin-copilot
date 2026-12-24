@@ -79,17 +79,10 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
         with closing(sqlite3.connect(ledger)) as source, closing(sqlite3.connect(path)) as copy:
             source.backup(copy)
     else:
-        # A ledger in memory has no second way in, and no other connection to keep out:
-        # let go of the lock for the copy, then take it back. The commit keeps whatever the
-        # caller has written, which by the rule above is at most a dead job marked failed.
-        held = conn.in_transaction
-        conn.commit()
-        try:
-            with closing(sqlite3.connect(path)) as copy:
-                conn.backup(copy)
-        finally:
-            if held:
-                conn.execute("BEGIN IMMEDIATE")
+        # A ledger in memory (tests) has no second way in, so it is read out through this
+        # one. Nothing is committed: the caller may be in the middle of a change.
+        with closing(sqlite3.connect(path)) as copy:
+            copy.executescript("\n".join(conn.iterdump()))
     with closing(sqlite3.connect(path)) as copy:
         copy.execute("PRAGMA journal_mode=DELETE")
         copy.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")
