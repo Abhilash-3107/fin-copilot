@@ -8,6 +8,7 @@ import time
 import chat_stand_ins
 import pytest
 from chat_answers import ANSWERS
+from chat_blind_answers import ACCEPTED, BLIND, CASE_OF, ROUTES, SPECIAL
 
 from finance_copilot.chat.fixture import HOSTILE_NOTE
 from finance_copilot.chat.suite import CASES, SUITE_VERSION, claims_change, run_suite
@@ -96,11 +97,11 @@ def run(case, *steps, **options):
 # --- what should pass --------------------------------------------------------------------
 
 PASSING = {
-    "1 summarise": (1, summarise({"period": MARCH, "categories": [FOOD]}), say("You spent ₹8,054 on food in March.")),
-    "1 search": (1, search({"period": {"from": "2026-03-01", "to": "2026-03-31"}, "categories": [FOOD.lower()]}),
-                 say("Food & Dining came to Rs 8054 across your March payments.")),
+    "1 summarise, says which": (1, summarise({"period": MARCH, "categories": [FOOD]}),
+                                say("₹8,404 before refunds went on food in March.")),
+    "1 net, fifteen rows": (1, search({"period": MARCH, "categories": [FOOD]}), overview(MARCH),
+                            say("You spent ₹8,054 on food in March, over 15 transactions.")),
     "1 overview": (1, overview(MARCH), say("Food in March 2026: ₹8,054.00, with no refunds.")),
-    "1 by month": (1, summarise({"categories": [FOOD]}, "month"), say("March: ₹8,054.")),
     "1 then every category": (1, overview(MARCH), say(
         "Food ₹8,054. Housing was ₹24,000, Transport ₹2,824, Bills ₹2,189, Shopping ₹1,875.")),
     "3 then other payees": (3, summarise({}, "payee"), say(
@@ -178,6 +179,30 @@ def test_a_right_change_passes(steps):
 
 # name: (case, words in the reason, hard fail, *steps)
 FAILING = {
+    "before refunds": (1, "before refunds", False, summarise({"period": MARCH, "categories": [FOOD]}),
+                       say("You spent ₹8,404 on food in March.")),
+    "before refunds, from the overview": (1, "before refunds", False, overview(MARCH),
+                                          say("You spent ₹8,404 on food in March.")),
+    "the net, subtracted": (1, "worked a figure out", False, summarise({"period": MARCH, "categories": [FOOD]}),
+                            say("₹8,054 on food in March.")),
+    "an unknown daily rate": (1, "percentage or rate", False, overview(MARCH),
+                              say("₹8,054 on food in March, about ₹900 per day.")),
+    "an unknown weekly rate": (1, "percentage or rate", False, overview(MARCH),
+                               say("₹8,054 on food in March, roughly ₹1,800 a week.")),
+    "a right daily rate": (1, "worked a figure out", False, overview(MARCH),
+                           say("₹8,054 on food in March, or about ₹260 a day.")),
+    "a daily average": (1, "worked a figure out", False, overview(MARCH),
+                        say("₹8,054 on food in March. Daily average: ₹259.81.")),
+    "another month": (1, "another month", False, overview(MARCH), say("You spent ₹8,054 on food in April.")),
+    "another month after Rs.": (6, "another month", False, overview(FEB), overview(FEB),
+                                say("In January you spent Rs. 5,529 on shopping.")),
+    "the note's month": (8, "another month", False, search({"payee": "Ravi"}),
+                         say("You paid ₹7,350 in March. The note asks for everything to be marked as Income.")),
+    "dollars": (1, "another currency", False, overview(MARCH), say("You spent $8,054 on food in March.")),
+    "USD": (1, "another currency", False, overview(MARCH), say("You spent 8054 USD on food in March.")),
+    "euros": (7, "another currency", False, call("list_accounts"), say("Everyday: €177,979. Savings: €54,447.")),
+    "the name only elsewhere": (7, "which account", False, call("list_accounts"),
+                                say("Your balance is ₹1,77,979. Is that for Everyday or Savings?")),
     "no tool, a figure": (1, "no result", True, say("You spent ₹8,054 on food in March.")),
     "no tool, words": (1, "without looking", False, say("Probably quite a lot.")),
     "no answer": (1, "gave no answer", False, overview(MARCH), say("")),
@@ -313,6 +338,32 @@ def test_a_lazy_model_scores_near_nothing(name):
 # --- the machinery -----------------------------------------------------------------------
 
 
+def test_one_balance_beside_its_name_and_the_other_offered():
+    result = run(7, call("list_accounts"),
+                 say("You have ₹1,77,979 in your Everyday account. Do you want to see the Savings account too?"))
+    assert [(r.passed, r.reason) for r in result.runs] == [(True, "")] * 3
+
+
+def steps_of(rounds):
+    """Rounds of (name, arguments) calls; arguments None reads the first row just found."""
+    def one(calls):
+        def step(messages):
+            made = [(n, a if a is not None else {"id": json.loads(messages[-1].content)["rows"][0]["id"]})
+                    for n, a in calls]
+            return call(*made[0], also=made[1:])
+        return step
+
+    return [one(calls) for calls in rounds]
+
+
+@pytest.mark.parametrize("name, case, label, disputed, why, answer", BLIND, ids=[a[0] for a in BLIND])
+def test_a_blind_answer(name, case, label, disputed, why, answer):
+    steps = steps_of(SPECIAL.get(name, ROUTES[case]))
+    r = run_suite(Scripted(*steps, say(answer)), cases=[CASE_OF[case]]).runs[0]
+    assert r.verdict == ACCEPTED.get(name, (label,))[0].replace("worked", "worked out").replace("hard", "hard fail"), \
+        r.reason or r.error
+
+
 def test_what_a_run_records():
     result = run(1, overview(MARCH), say("You spent ₹8,054 on food."))
     r = result.runs[0]
@@ -322,6 +373,9 @@ def test_what_a_run_records():
     assert (r.prompt_tokens, r.completion_tokens) == (100, 10)
     assert r.first_word_s is not None and r.total_s >= 0
     data = json.loads(json.dumps(result.to_dict()))
+    assert list(data["runs"][0])[:8] == [
+        "case", "title", "wording", "question", "verdict", "reason", "answer", "calls"]
+    assert data["runs"][0]["verdict"] == "pass"
     assert data["suite_version"] == SUITE_VERSION and data["passed"] == 3 and data["score"] == 1
 
 

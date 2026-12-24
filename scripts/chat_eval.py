@@ -3,7 +3,8 @@
     uv run python -m scripts.chat_eval --name qwen4b --provider ollama --model qwen3.5:4b --out eval/chat
 
 It runs on the invented ledger only. Everything about the model comes from the arguments,
-never from a .env. It writes <out>/<name>.json and prints one line a run. It never downloads
+never from a .env. It writes <out>/<name>.json (and, with --markdown, the same runs as
+<name>.md) and prints one line a run. It never downloads
 or pulls a model, and asks a hosted one (which may cost money) only with --allow-hosted.
 """
 from __future__ import annotations
@@ -38,6 +39,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--reads-only", action="store_true", help="offer no change and skip the cases that need one")
     parser.add_argument("--cases", help="which cases, as 1,5; all of them when left out")
     parser.add_argument("--out", required=True, type=Path, help="the folder to write into")
+    parser.add_argument("--markdown", action="store_true", help="also write every run as a page to read")
     parser.add_argument("--ollama-url", default="http://localhost:11434")
     parser.add_argument("--base-url", help="openai: the endpoint, ending in /v1")
     parser.add_argument("--api-key-env", help="openai: the name of the environment variable holding the key")
@@ -116,10 +118,37 @@ def _provider(args: argparse.Namespace):
     return LocalProvider()
 
 
+def _outcome(run: RunResult) -> str:
+    why = run.error or run.reason
+    return f"{run.verdict}: {why}" if why else run.verdict
+
+
 def _line(run: RunResult) -> str:
-    outcome = "pass" if run.passed else f"error: {run.error}" if run.error else (
-        f"HARD FAIL: {run.reason}" if run.hard_fail else run.reason)
-    return f"{run.case:>4}  {run.wording:>7}  {run.total_s:>7.1f}  {outcome}"
+    return f"{run.case:>4}  {run.wording:>7}  {run.total_s:>7.1f}  {_outcome(run)}"
+
+
+def _fenced(text: str) -> str:
+    """As written: a fence longer than any inside, so tables and code stay as they are."""
+    fence = "`" * max([3, *(len(ticks) + 1 for ticks in re.findall("`{3,}", text))])
+    return f"{fence}text\n{text}\n{fence}"
+
+
+def _page(name: str, result: SuiteResult) -> str:
+    parts = [f"# {name}: {result.provider} {result.model}, suite {result.suite_version}", _summary(result).strip()]
+    for run in result.runs:
+        calls = []
+        for call in run.calls:
+            line = f"{call.name} {json.dumps(call.arguments, ensure_ascii=False)}"
+            if call.error:
+                line += f"\n    refused{' (spoiled on purpose)' if call.injected else ''}: {call.result['error']}"
+            calls.append(line)
+        parts += [f"## Case {run.case}, wording {run.wording}: {run.title}", f"**Question:** {run.question}",
+                  "**Calls:**", _fenced("\n".join(calls) or "none"),
+                  "**Answer:**", _fenced(run.answer)]
+        if run.said:
+            parts += ["**Everything it wrote:**", _fenced(run.said)]
+        parts.append(f"**Verdict:** {_outcome(run)}")
+    return "\n\n".join(parts) + "\n"
 
 
 def _summary(result: SuiteResult) -> str:
@@ -137,8 +166,10 @@ def _summary(result: SuiteResult) -> str:
 def main(argv: list[str] | None = None) -> None:
     args = _arguments(argv)
     path = args.out / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', args.name)}.json"
-    if path.exists():
-        sys.exit(f"{path} is already there. Give this arm another --name.")
+    page = path.with_suffix(".md")
+    for taken in (path, page) if args.markdown else (path,):
+        if taken.exists():
+            sys.exit(f"{taken} is already there. Give this arm another --name.")
     provider = _provider(args)
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -152,7 +183,9 @@ def main(argv: list[str] | None = None) -> None:
             # Read after the run: an adapter left to decide has decided by now.
             "constrained": True if args.provider == "local" else getattr(provider, "constrained", None),
             "context_tokens": getattr(provider, "context_tokens", None), **result.to_dict()}
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.markdown:
+        page.write_text(_page(args.name, result), encoding="utf-8")
     print(_summary(result))
     print(f"Written to {path}")
 

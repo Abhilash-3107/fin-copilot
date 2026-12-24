@@ -108,8 +108,36 @@ def test_the_expected_answers():
     """Pinned: a change here is a change to what every model is asked, so raise SUITE_VERSION."""
     from finance_copilot.chat.suite import SUITE_VERSION, expected
 
-    assert SUITE_VERSION == 1
+    assert SUITE_VERSION == 2
     assert expected(fixture_ledger()) == {
-        "food_march": 8054, "food_april": 9496, "chai": 3196, "shopping_february": 5529, "ravi": 7350,
+        "food_march": 8054, "food_march_before_refunds": 8404, "food_april": 9496, "chai": 3196, "shopping_february": 5529, "ravi": 7350,
         "balance_a": 177979, "balance_b": 54447,
     }
+
+
+def test_march_food_has_a_refund_the_reads_take_off_or_do_not():
+    conn = fixture_ledger()
+    food = ("SELECT SUM(t.amount) FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
+            "WHERE a.category = 'Food & Dining' AND substr(t.txn_date, 1, 7) = ? AND t.debit_credit = ?")
+    assert [rows(conn, food, "2026-03", side)[0][0] for side in ("debit", "credit")] == [8404, 350]
+    assert rows(conn, "SELECT COUNT(*) FROM transactions WHERE debit_credit = 'credit' AND amount = 350") == [(1,)]
+    for month, spent in (("2026-02", 7317), ("2026-04", 9496)):
+        assert rows(conn, food, month, "debit")[0][0] == spent and rows(conn, food, month, "credit")[0][0] is None
+
+    def row(month, category):
+        found = run(conn, "get_overview", {"period": {"month": month}}).rows
+        return next(r for r in found if r.category == category)
+
+    march = row("2026-03", "Food & Dining")
+    assert (march.spent, march.before_refunds, march.count) == (8054, 8404, 14)
+    assert row("2026-04", "Food & Dining").spent == 9496 and row("2026-02", "Shopping").spent == 5529
+    filtered = {"filter": {"period": {"month": "2026-03"}, "categories": ["Food & Dining"]}}
+    for name, more in (("search_payments", {}), ("summarise_payments", {"group_by": "category"})):
+        facts = run(conn, name, {**filtered, **more}).facts
+        assert (facts.total_out, facts.total_in, facts.count) == (8404, 350, 15)
+
+    # The refund gives back exactly what the dinner took more, so the month closes where it did.
+    closing = "SELECT closing_balance FROM statements WHERE id LIKE 'fx_stmt_main_%' ORDER BY id"
+    assert [r.balance for r in run(conn, "list_accounts", {}).rows] == [177979, 54447]
+    assert rows(conn, closing)[-1] == (177979,)
+    assert rows(conn, "SELECT COUNT(*), SUM(debit_credit = 'debit') FROM transactions") == [(122, 112)]
