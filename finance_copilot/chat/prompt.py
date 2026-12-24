@@ -41,7 +41,7 @@ def system_prompt(conn: sqlite3.Connection, today: date) -> str:
     ]
     months = payment_months(conn)
     if not months:
-        parts.append("The ledger has no transactions yet.")
+        parts.append("There are no transactions yet.")
     else:
         parts.append(f"Transactions run from month {months[0]} to {months[-1]}.")
         spans = statement_spans(conn)
