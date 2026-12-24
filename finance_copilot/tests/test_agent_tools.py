@@ -387,6 +387,19 @@ def test_a_waiting_change_is_answered_as_a_request(conn):
     assert ask(conn, "get_change", {"id": answer["change_id"]})["facts"]["summary"] == "Make the group Goa"
 
 
+def test_a_failed_change_leaves_no_transaction_open(conn, monkeypatch):
+    """Making an assistant's arguments into an action's is outside every transaction."""
+    def broken(conn, inp):
+        conn.execute("UPDATE transactions SET user_note = 'half'")
+        assert conn.in_transaction
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(get_action("set_category").handler, "from_agent", broken)
+    with pytest.raises(ActionError):
+        ask(conn, "set_category", {"transaction_ids": ["x"], "category": "Shopping"})
+    assert not conn.in_transaction
+
+
 def test_a_failed_call_leaves_no_transaction_open(conn, monkeypatch):
     def broken(conn, inp):
         conn.execute("UPDATE transactions SET user_note = 'half'")
