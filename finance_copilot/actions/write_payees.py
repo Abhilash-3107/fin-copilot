@@ -9,7 +9,8 @@ from finance_copilot.actions.write_common import payee_of
 from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, set_payee_name
 
 
-@action(name="rename_payee", effect="write", summary="Name a payee, for every transaction to it")
+@action(name="rename_payee", effect="write", summary="Name a payee, for every transaction to it",
+        tier="change", destructive=False, idempotent=True, always=True)
 class RenamePayee:
     class Input(ActionInput):
         transaction_id: str  # any transaction to the payee

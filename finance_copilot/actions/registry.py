@@ -55,6 +55,28 @@ Optional, on the same class (all static methods or class attributes):
   recorded = False                   no rows are logged; then `undo` is required.
   undo(conn, record) -> Undone       instead of the generic undo, inside its transaction.
   undo_until(conn, record)           until when (UTC text), None when it cannot be undone.
+  leave_out(inp, ids) -> inp         the input without those transactions, so a person can
+                                     untick them on the approval. `change.left_out` then
+                                     holds them: follow-up work must leave them alone.
+  saves_point = True                 apply saves its own restore point, so the engine
+                                     does not save a second one.
+
+A write also says how it is approved (finance_copilot/changes/engine.py, permissions.py):
+`tier` "change" (undone row by row), "heavy" (only a restore point brings it back) or
+"access" (who may do what); `destructive` (it removes or merges something) and
+`idempotent` (asking twice does no more than asking once), which tools tell an agent; and
+`always=True` when a standing permission may cover it.
+
+An action whose work is not rows of the ledger (deleting everything, the model, access)
+sets `outside = True` and, in place of `apply`, has
+
+    describe(conn, inp, change)       the checks, `change.summary` and `change.consequence`.
+                                      Writes nothing: this is all a proposal runs.
+    perform(conn, inp, change) -> Output   the work, after a person approved. It is not
+                                      inside a transaction and commits what it writes. It
+                                      runs once: nothing runs it again, and it has no undo.
+                                      Raise ActionError to refuse; any other failure is
+                                      told as "may be only partly done".
 """
 from __future__ import annotations
 
@@ -70,6 +92,7 @@ from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.queries.accounts import MASK
 
 Effect = Literal["read", "write"]
+Tier = Literal["change", "heavy", "access"]
 
 _METHODS: dict[str, tuple[str, ...]] = {
     "read": ("run",),
@@ -90,6 +113,18 @@ class Action:
     summary: str
     effect: Effect
     handler: type
+    tier: Tier | None = None  # None only for reads (a test holds every write to that)
+    destructive: bool | None = None
+    idempotent: bool | None = None
+    always: bool = False  # may a standing permission cover it?
+
+    @property
+    def outside(self) -> bool:
+        return getattr(self.handler, "outside", False)
+
+    @property
+    def can_leave_out(self) -> bool:
+        return getattr(self.handler, "leave_out", None) is not None
 
     @property
     def input_model(self) -> type[BaseModel]:
@@ -132,16 +167,20 @@ def mask_numbers(text: str) -> str:
     return _LONG_NUMBER.sub(f"{MASK}\\1", text)
 
 
-def _with_masked_summary(apply: Callable) -> Callable:
+def _with_masked_text(method: Callable) -> Callable:
     def masked(conn, inp, change):
-        out = apply(conn, inp, change)
+        out = method(conn, inp, change)
         change.summary = mask_numbers(change.summary)
+        change.consequence = mask_numbers(change.consequence)
         return out
 
     return masked
 
 
-def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]:
+def action(
+    *, name: str, effect: Effect, summary: str, tier: Tier | None = None, destructive: bool | None = None,
+    idempotent: bool | None = None, always: bool = False,
+) -> Callable[[type], type]:
     """Register the decorated class as the action `name`."""
 
     def register(handler: type) -> type:
@@ -151,14 +190,21 @@ def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]
             found = getattr(handler, model, None)
             if not (isinstance(found, type) and issubclass(found, BaseModel)):
                 raise TypeError(f"action {name!r} needs a pydantic {model}")
-        for method in _METHODS[effect]:
+        outside = effect == "write" and getattr(handler, "outside", False)
+        methods = ("describe", "perform") if outside else _METHODS[effect]
+        for method in methods:
             if not callable(getattr(handler, method, None)):
                 raise TypeError(f"action {name!r} ({effect}) needs {method}()")
         if not getattr(handler, "recorded", True) and not callable(getattr(handler, "undo", None)):
             raise TypeError(f"action {name!r} records nothing, so it needs its own undo()")
+        if always and (tier != "change" or outside):
+            raise TypeError(f"action {name!r}: only a plain change can be allowed for good")
         if effect == "write":
-            handler.apply = staticmethod(_with_masked_summary(handler.apply))
-        _registry[name] = Action(name=name, summary=summary, effect=effect, handler=handler)
+            for method in methods:
+                setattr(handler, method, staticmethod(_with_masked_text(getattr(handler, method))))
+        _registry[name] = Action(
+            name=name, summary=summary, effect=effect, handler=handler, tier=tier, destructive=destructive,
+            idempotent=idempotent, always=always)
         return handler
 
     return register

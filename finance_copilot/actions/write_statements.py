@@ -123,7 +123,8 @@ def _refuse_into_closed_months(conn: sqlite3.Connection, record) -> None:
     refuse_closed_payments(conn, ids, action="undo this move", with_partners=True)
 
 
-@action(name="move_statement", effect="write", summary="Move a statement to another account")
+@action(name="move_statement", effect="write", summary="Move a statement to another account",
+        tier="change", destructive=True, idempotent=False)
 class MoveStatement:
     """An account left with no statements goes away."""
 
@@ -264,7 +265,8 @@ class MoveStatement:
 # --- start over --------------------------------------------------------------------------
 
 
-@action(name="clear_statement_labels", effect="write", summary="Start over with a statement's categories")
+@action(name="clear_statement_labels", effect="write", summary="Start over with a statement's categories",
+        tier="change", destructive=True, idempotent=True)
 class ClearStatementLabels:
     """Remove every category and tag on a statement's transactions, keeping the statement
     and its transactions."""
@@ -348,12 +350,14 @@ def queue_the_waiting_sort(conn: sqlite3.Connection, statement_id: str, result: 
             logger.exception("could not queue sorting for statement %s", statement_id)
 
 
-@action(name="delete_statement", effect="write", summary="Delete a statement with everything on it")
+@action(name="delete_statement", effect="write", summary="Delete a statement with everything on it",
+        tier="heavy", destructive=True, idempotent=True)
 class DeleteStatement:
     """It goes to the bin, where it can be put back for 30 days, and a restore point of the
     whole ledger is saved first."""
 
     recorded = False
+    saves_point = True
 
     class Input(ActionInput):
         statement_id: str

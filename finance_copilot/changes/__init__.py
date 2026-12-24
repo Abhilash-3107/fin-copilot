@@ -4,7 +4,8 @@
     out, change_id = changes.apply_now(conn, "add_note", {"transaction_id": t, "note": "rent"})
     changes.undo(conn, change_id)
 
-recorder.py records the rows a change writes, engine.py runs actions under it, restore.py puts
+recorder.py records the rows a change writes, engine.py runs actions under it (at once, or
+proposed and then approved), permissions.py says what may be approved for good, restore.py puts
 rows back, view.py says in words what a change did and store.py holds the two tables. How to
 write an action is described in actions/registry.py.
 
@@ -15,9 +16,9 @@ from __future__ import annotations
 
 _EXPORTS = {
     "apply_now": "engine", "propose": "engine", "decide": "engine", "carrying": "engine",
-    "Change": "engine",
+    "Change": "engine", "propose_or_apply": "engine", "Submitted": "engine", "Decided": "engine",
     "undo": "restore", "Undone": "restore",
-    "list_changes": "view", "get_change": "view",
+    "list_changes": "view", "get_change": "view", "waiting": "view", "outcome": "view",
     "prune": "store",
 }
 
