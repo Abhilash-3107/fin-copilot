@@ -223,6 +223,20 @@ def test_the_server_of_a_failing_model_is_not_recorded(model, client, monkeypatc
     assert KEY not in stored()[0] and model.url not in stored()[0]
 
 
+def test_a_stopped_answer_keeps_what_was_recorded(client, scripted):  # noqa: F811
+    dev(client)
+    conversation = new(client)
+
+    def stopped(messages, deadline):
+        turn.stop(conversation)
+        raise LLMUnavailableError("the request was stopped")
+
+    scripted.steps = [asks(call("list_accounts")), stopped]
+    message = told(client, conversation, text="Which accounts?")
+    assert message["stopped"] == "This answer was stopped before it was finished."
+    assert [s.get("ended", s["kind"]) for s in message["trace"]["steps"]] == ["tools", "tool", "stopped"]
+
+
 def test_both_parts_of_an_approved_change_are_recorded(client, scripted):  # noqa: F811
     dev(client)
     one, two, _ = payments()
