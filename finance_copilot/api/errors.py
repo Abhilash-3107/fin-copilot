@@ -18,7 +18,7 @@ from finance_copilot.db.queries.months import CLOSED_PAYMENT_MESSAGE, MonthConfl
 from finance_copilot.db.queries.statement_bin import BinError
 from finance_copilot.db.restore_points import RestorePointError
 
-_ACTION_STATUS = {"not_found": 404, "unknown_action": 404, "invalid_input": 422, "conflict": 409}
+_ACTION_STATUS = {"not_found": 404, "unknown_action": 404, "invalid_input": 422, "conflict": 409, "month_closed": 409}
 
 
 def install(app: FastAPI) -> None:

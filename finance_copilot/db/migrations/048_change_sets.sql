@@ -14,7 +14,9 @@ CREATE TABLE change_sets (
     decided_at   TIMESTAMP,
     reverted_at  TIMESTAMP,
     expires_at   TIMESTAMP,
-    fingerprint  TEXT
+    fingerprint  TEXT,
+    -- JSON: what the action noted about how it left things, for its check_undo.
+    remember_json TEXT
 );
 
 CREATE TABLE change_log (
