@@ -59,11 +59,14 @@ _NOT_MONEY = [re.compile(p) for p in (
     rf"\b{_MONTH} \d{{1,2}}(?:st|nd|rd|th)?(?![\d,]|\.\d)(?:,? (?:19|20)\d\d(?![\d,]))?",
 )]
 
-# Numbers under these names in a result are how many, not how much.
-_COUNTS = frozenset({
-    "count", "more", "groups", "statements", "usual_day", "days_left", "unsorted", "guessed", "skipped", "waiting",
-    "questions", "to_confirm", "times_sorted", "monthly_count", "payments", "your_rules", "remembered_payees",
-    "number_ends", "financial_year", "limit",
+# The numbers in what the tools answer (and are asked) that are not money: counts, days of a
+# month, a year, and a share (kept_rate). amounts.py reads the same list: a test holds every
+# number the tools can answer to this one or to its list of money.
+NOT_MONEY = frozenset({
+    "count", "more", "groups", "statements", "transactions", "payments", "unsorted", "guessed", "skipped",
+    "waiting", "questions", "to_confirm", "days_left", "usual_day", "times_sorted", "monthly_count",
+    "your_rules", "remembered_payees", "small_payment_rules", "kept_rate",
+    "limit", "financial_year",  # asked, never answered
 })
 _SHARES = frozenset({"kept_rate"})  # 0 to 1
 
@@ -213,7 +216,7 @@ def held(results: Iterable) -> tuple[set[float], set[float], set[float]]:
             if key in _SHARES:
                 percents.add(abs(value) * 100)
             else:
-                (counts if key in _COUNTS else amounts).add(abs(float(value)))
+                (counts if key in NOT_MONEY else amounts).add(abs(float(value)))
         elif isinstance(value, str):
             for figure in figures(value):
                 (percents if figure.percent else amounts).add(figure.value)

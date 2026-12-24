@@ -177,7 +177,7 @@ def add_question(conn: sqlite3.Connection, conversation_id: str, text: str, *, m
 
 def add_answer(
     conn: sqlite3.Connection, conversation_id: str, *, text: str, turn: list, shown: dict, stopped: str | None,
-    names: list | None, memory: bool, since: int,
+    names: dict | None, memory: bool, since: int,
 ) -> tuple[dict, str] | None:
     """The answer in one write: (the stored message, the title). None when the
     conversation was deleted meanwhile."""

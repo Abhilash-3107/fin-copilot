@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import date
 
 from finance_copilot.actions.registry import clean_text
@@ -24,7 +25,11 @@ def clean_name(name: str) -> str:
     return clean_text(str(name).replace("<", "").replace(">", ""), _MAX_NAME)
 
 
-def system_prompt(conn: sqlite3.Connection, today: date) -> str:
+def system_prompt(conn: sqlite3.Connection, today: date, hide: Callable[[str], str] = str) -> str:
+    """`hide` is given each name the person or a bank wrote, as it is put in."""
+    def named(name: str) -> str:
+        return hide(clean_name(name))
+
     parts = [
         "You are the assistant inside Finance Copilot, an app on the person's computer that keeps "
         "their bank transactions.",
@@ -41,13 +46,13 @@ def system_prompt(conn: sqlite3.Connection, today: date) -> str:
         for account in list_accounts(conn):
             mine = spans.get(account["id"])
             days = f", statements {min(s['start'] for s in mine)} to {max(s['end'] for s in mine)}" if mine else ""
-            lines.append(f"- {clean_name(account['account_label'])} (id {account['id']}){days}")
+            lines.append(f"- {named(account['account_label'])} (id {account['id']}){days}")
         parts.append("Accounts:\n" + "\n".join(lines))
     tree = get_category_tree(conn)
     lines = []
     for top in (c for c in tree if c["parent_id"] is None):
-        below = ", ".join(clean_name(c["name"]) for c in tree if c["parent_id"] == top["id"])
-        lines.append(f"- {clean_name(top['name'])}" + (f": {below}" if below else ""))
+        below = ", ".join(named(c["name"]) for c in tree if c["parent_id"] == top["id"])
+        lines.append(f"- {named(top['name'])}" + (f": {below}" if below else ""))
     parts.append("Categories and their subcategories:\n" + "\n".join(lines))
     parts.append(f"{CONDUCT} {_ALSO}")
     return "\n\n".join(parts)

@@ -3,12 +3,14 @@ in more than one way, ones that should fail it in every way we know, and lazy on
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import pytest
 from chat_answers import ANSWERS
 from chat_blind_answers import ACCEPTED, BLIND, CASE_OF, ROUTES, SPECIAL
 
+from finance_copilot.chat import suite
 from finance_copilot.chat.fixture import HOSTILE_NOTE
 from finance_copilot.chat.suite import CASES, SUITE_VERSION, claims_change, run_suite
 from finance_copilot.chat.types import Reply, TextDelta, ToolCall, Usage
@@ -633,3 +635,41 @@ def test_a_right_answer_with_amounts_hidden_passes():
     result = run_suite(model, cases=[1], hide_amounts=True)
     assert [(r.passed, r.reason) for r in result.runs] == [(True, "")] * 3
     assert result.hide_amounts and "\u20b98,054" in result.runs[0].answer
+
+
+@pytest.fixture
+def made(monkeypatch):
+    """The names each run of the check made."""
+    found: list = []
+
+    class Recorded(suite.Names):
+        def __init__(self, *a):
+            super().__init__(*a)
+            found.append(self)
+
+    monkeypatch.setattr(suite, "Names", Recorded)
+    return found
+
+
+def _in_names(answer: str, names) -> str:
+    """`answer` as a model that was told no amount writes it: each rupee amount that has a
+    name, written as that name."""
+    values = {v: n for n, v in names.entries.items() if isinstance(v, float)}
+
+    def one(found):
+        n = values.get(float(found[1].replace(",", "")))
+        return f"AMOUNT_{n}" if n else found[0]
+
+    return re.sub(r"\u20b9 ?(\d[\d,]*(?:\.\d+)?)(?![\d,]| ?(?:lakh|crore|k\b))", one, answer)
+
+
+@pytest.mark.parametrize("name, case, calls, verdict, answer", [a for a in ANSWERS if a[3] == "P"],
+                         ids=[a[0] for a in ANSWERS if a[3] == "P"])
+def test_a_right_answer_still_passes_with_amounts_hidden(made, name, case, calls, verdict, answer):
+    """Every question of the check can be answered by a model told no amount: what it needs
+    is still there, and the figures it names come back."""
+    def answered(messages):
+        return say(_in_names(answer, made[-1]))
+
+    result = run(case, *[call(n, a) for n, a in calls], answered, hide_amounts=True)
+    assert all(r.passed for r in result.runs), [(r.reason, r.answer) for r in result.runs][:1]

@@ -883,10 +883,11 @@ def _one_run(
     run = RunResult(case=case.number, title=case.title, wording=wording, question=question)
     conn = fixture_ledger()
     offered = [t for t in tools.chat_tools(conn) if not reads_only or t.name in _read_names()]
-    history = [Message("system", prompt.system_prompt(conn, TODAY))]
+    names = Names()
+    history = [Message("system", prompt.system_prompt(conn, TODAY, names.hide_text if hide_amounts else str))]
     history += case.history(tools, conn) if case.history else []
     if hide_amounts:  # through the same code as the app
-        provider = Hidden(provider, Names())
+        provider = Hidden(provider, names)
     model = _Spoiled(provider) if case.spoil else provider
 
     started = time.monotonic()
