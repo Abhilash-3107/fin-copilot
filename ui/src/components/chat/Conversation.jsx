@@ -77,7 +77,6 @@ export default function Conversation({ threadKey, panel = false, focusRequest, o
   if (!thread) return <div className="px-4"><Skeleton lines={3} label="Loading the conversation" /></div>
   return (
     <Open
-      key="open"
       thread={thread}
       threadKey={threadKey}
       panel={panel}
@@ -102,7 +101,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
 
   useEffect(() => {
     if (focusRequest) box.current?.focus()
-  }, [focusRequest, consent, threadKey, started])
+  }, [focusRequest, consent, thread.uid, started])
 
   // A new question, or another conversation, is shown from its end.
   useLayoutEffect(() => { atEnd.current = true }, [asked, thread.uid])
