@@ -293,9 +293,11 @@ class SetCategory:
         transaction_ids: list[str] | None = Field(
             None, description="The transactions, by id from search_payments. Give them or a filter, not both")
         category: str = Field(description="The category name, from list_categories")
-        subcategory: str | None = Field(None, description="A subcategory name under that category")
-        merchant: str | None = Field(None, description="The merchant name to give them")
-        tags: list[str] | None = Field(None, description="The tags they should have. Left out: unchanged")
+        subcategory: str | None = Field(
+            None, description="A subcategory name under that category. Empty text leaves none")
+        merchant: str | None = Field(None, description="The merchant name to give them. Empty text clears it")
+        tags: list[str] | None = Field(
+            None, description="The tags they should have. An empty list clears them; left out: unchanged")
 
     @staticmethod
     def from_agent(conn, inp) -> SetCategory.Input:
@@ -379,6 +381,9 @@ class SetCategory:
             "SELECT id FROM transactions WHERE id IN (SELECT value FROM json_each(?))", (dump_string_list(ids),))}
         taught, changed = [t for t in ids if t in known], set()
         who = _who(conn, taught) if taught else ""
+        # An assistant that names a category again has not asked to drop what is under it;
+        # it sends empty text for that. The app sends the label it shows.
+        keep_under = "subcategory" not in values and change.actor != "ui"
         with bulk_guard(conn, change, taught):
             for tid in taught:
                 existing = get_annotation_by_transaction(conn, tid)
@@ -389,14 +394,17 @@ class SetCategory:
                 else:
                     # A label that appeared since the look (a sorting run) is corrected too.
                     existing = existing or _existing(conn, tid)
-                    changed.update(c for c in ("category", "subcategory") if existing[c] != patch[c])
+                    wanted = dict(patch)
+                    if keep_under and existing["category"] == values["category"]:
+                        del wanted["subcategory"], wanted["subcategory_id"]
+                    changed.update(c for c in ("category", "subcategory") if c in wanted and existing[c] != wanted[c])
                     if existing["source"] in MACHINE_SOURCES:
                         changed.add("checked")
                     if "merchant" in patch and existing["merchant"] != patch["merchant"]:
                         changed.add("merchant")
                     if "tags" in patch and parse_string_list(existing["tags"]) != parse_string_list(patch["tags"]):
                         changed.add("tags")
-                    _apply_correction(conn, existing, patch)
+                    _apply_correction(conn, existing, wanted)
         if taught:
             if changed & {"category", "subcategory"}:
                 category = _pair_name(values["category"], patch["subcategory"] if "subcategory" in changed else None)
@@ -426,6 +434,16 @@ class SetTags:
     class Input(ActionInput):
         transaction_id: str = Field(description="A transaction's id, from search_payments")
         tags: list[str] | None = Field(None, description="Every tag it should have. null or empty removes them")
+
+    class AgentInput(ActionInput):
+        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        tags: list[str] = Field(description="Every tag it should have. An empty list clears them")
+
+    needed = {"tags": "tags is needed. Send an empty list to clear them."}
+
+    @staticmethod
+    def from_agent(conn, inp) -> SetTags.Input:
+        return SetTags.Input(**inp.model_dump())
 
     class Output(_Taught):
         transaction_id: str

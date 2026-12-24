@@ -129,16 +129,33 @@ def call(
 
 
 def _arguments(found: actions.Action, arguments) -> BaseModel:
-    """The arguments, read with two slips in mind that small models make: an object or a
-    list sent as JSON text is read as what it is, and a field put beside the object it
-    belongs in is told where it goes."""
+    """The arguments, read with the slips in mind that small models make: null for an
+    argument not meant counts as not given, an object or a list sent as JSON text is read
+    as what it is, and a field put beside the object it belongs in is told where it goes.
+
+    For a write, empty text where nothing may stand clears it. A handler names the values
+    it cannot do without (`needed`) and those that cannot be emptied (`unclearable`), each
+    with the sentence that says so."""
     schema = schema_of(found.agent_input_model)
     defs = schema.get("$defs", {})
+    fields = schema.get("properties", {})
     given = _unpacked(arguments, schema, defs)
+    writes = found.effect == "write"
+    if given is None or isinstance(given, dict):
+        given = {name: value for name, value in (given or {}).items() if value is not None}
+        if writes:
+            for name, sentence in getattr(found.handler, "needed", {}).items():
+                if name not in given:
+                    raise ActionError("invalid_input", sentence)
+            for name, value in given.items():
+                if isinstance(value, str) and not value.strip() and name in fields and any(
+                        kind.get("type") == "null" for kind in _kinds(fields[name], defs)):
+                    if sentence := getattr(found.handler, "unclearable", {}).get(name):
+                        raise ActionError("invalid_input", sentence)
+                    given[name] = None
     try:
-        return validate(found.agent_input_model, given)
+        data = validate(found.agent_input_model, given)
     except ActionError as error:
-        fields = schema.get("properties", {})
         inside = {
             name: outer for outer, part in reversed(fields.items())
             for kind in _kinds(part, defs) for name in kind.get("properties", {})}
@@ -148,6 +165,10 @@ def _arguments(found: actions.Action, arguments) -> BaseModel:
         if hints:
             raise ActionError(error.code, "; ".join([error.message, *hints])) from None
         raise
+    if found.name.startswith("update_") or found.name == "set_model":
+        if not data.model_fields_set - set(schema.get("required", [])):
+            raise ActionError("invalid_input", "Nothing to change. Give at least one new value.")
+    return data
 
 
 def _kinds(schema: dict, defs: dict) -> list[dict]:
@@ -198,7 +219,7 @@ def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: 
         data = from_agent(conn, data)
     submitted = changes.propose_or_apply(
         conn, found.name, data, actor=actor, conversation_id=conversation_id)
-    message = _message(submitted)
+    message = _message(submitted, "chat" if actor == "chat" else "mcp")
     if submitted.status == "waiting" and (
         found.name == "delete_all_data" or (found.name == "set_assistant_access" and data.mode == "off")
     ):
@@ -208,11 +229,13 @@ def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: 
     ).model_dump(mode="json")
 
 
-def _message(submitted) -> str:
+def _message(submitted, origin: str) -> str:
     if submitted.status == "waiting":
+        # The chat shows the outcome itself and has no such tool.
+        look = "Use get_change with this id to learn the outcome. " if origin == "mcp" else ""
         return (
             f"Waiting for approval in Finance Copilot, change id {submitted.change_id}. The person decides "
-            "there. Use get_change with this id to learn the outcome. Do not ask again."
+            f"there. {look}Do not ask again."
         )
     if submitted.status == "applied":
         return f"Done at once, because the person allows this kind of change. Change id {submitted.change_id}."

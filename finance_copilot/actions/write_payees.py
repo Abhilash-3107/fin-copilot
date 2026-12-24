@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action, in_summary
+from finance_copilot.actions.registry import ActionInput, action, in_summary, validate
 from finance_copilot.actions.write_common import payee_of
 from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, set_payee_name
 
@@ -22,6 +22,16 @@ class RenamePayee:
             if value is not None and len(value.strip()) > MAX_NAME_LENGTH:
                 raise ValueError(f"must be at most {MAX_NAME_LENGTH} characters")
             return value
+
+    class AgentInput(ActionInput):
+        transaction_id: str = Field(description="Any transaction to the payee, from search_payments")
+        name: str = Field(description="The new name. Empty text goes back to the printed name")
+
+    needed = {"name": "name is needed. Send empty text to clear it."}
+
+    @staticmethod
+    def from_agent(conn, inp) -> RenamePayee.Input:
+        return validate(RenamePayee.Input, inp.model_dump())
 
     class Output(BaseModel):
         transaction_id: str

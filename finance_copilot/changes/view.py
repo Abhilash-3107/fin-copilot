@@ -444,6 +444,7 @@ class _Words:
             kind = _KINDS.get(column, "text")
             if kind == "text":
                 was, now = _shown(was, now, (entry.table, column) in _EXACT)
+                was, now = (None if v == "" else v for v in (was, now))  # nothing is "none", not a blank
                 if namesakes:
                     now = f"{now} (another of the same name)"
             found.append({"fact": word, "kind": kind, "before": was, "after": now})
