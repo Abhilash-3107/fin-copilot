@@ -38,12 +38,12 @@ def quiet_models(monkeypatch) -> None:
 
 
 @contextlib.contextmanager
-def serve(**config):
+def serve(host="127.0.0.1", **config):
     """The app on a free loopback port, lifespan and all. Yields the port."""
     from finance_copilot.main import app
 
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+    sock.bind((host, 0))
     port = sock.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", **config))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -60,11 +60,11 @@ def serve(**config):
         sock.close()
 
 
-def raw(port, method="POST", path="/mcp", headers=(), body=None, host=None):
+def raw(port, method="POST", path="/mcp", headers=(), body=None, host=None, to="127.0.0.1"):
     """One request with exactly these headers (pairs, so one can be sent twice).
     Returns (status, headers, text)."""
     payload = b"" if body is None else json.dumps(body).encode()
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    conn = http.client.HTTPConnection(to, port, timeout=20)
     try:
         conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
         for value in [f"127.0.0.1:{port}"] if host is None else [host] if isinstance(host, str) else host:
@@ -77,6 +77,28 @@ def raw(port, method="POST", path="/mcp", headers=(), body=None, host=None):
         return response.status, dict(response.getheaders()), response.read().decode()
     finally:
         conn.close()
+
+
+def held(port, headers, body):
+    """Send a request's headers and the start of its body, so the guard has run, and
+    return a function that sends the rest and reads the answer."""
+    payload = json.dumps(body).encode()
+    sock = socket.create_connection(("127.0.0.1", port), timeout=20)
+    head = [("Host", f"127.0.0.1:{port}"), *headers, ("Content-Length", str(len(payload))), ("Connection", "close")]
+    lines = "".join(f"{name}: {value}\r\n" for name, value in head)
+    sock.sendall(f"POST /mcp HTTP/1.1\r\n{lines}\r\n".encode() + payload[:5])
+    time.sleep(0.3)
+
+    def finish():
+        sock.sendall(payload[5:])
+        response = http.client.HTTPResponse(sock)
+        response.begin()
+        try:
+            return response.status, response.read().decode()
+        finally:
+            sock.close()
+
+    return finish
 
 
 def bearer(token):

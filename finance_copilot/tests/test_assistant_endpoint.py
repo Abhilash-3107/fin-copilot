@@ -8,7 +8,7 @@ from contextlib import closing
 import anyio
 import httpx2
 import pytest
-from assistant_helpers import LIST_TOOLS, bearer, quiet_models, raw, seeded_ledger, serve
+from assistant_helpers import LIST_TOOLS, bearer, held, quiet_models, raw, seeded_ledger, serve
 
 from finance_copilot import actions
 from finance_copilot.assistant import access
@@ -77,6 +77,82 @@ def test_a_request_without_the_token_is_refused(port, token, authorization):
 def test_two_authorization_headers_are_refused(port, token):
     status, _, _ = status_of(port, bearer(token) + [("Authorization", "Bearer other")])
     assert status == 401
+
+
+@pytest.mark.parametrize("bad_first", [True, False])
+def test_a_second_authorization_header_is_refused_whichever_is_good(port, token, bad_first):
+    good = ("Authorization", f"Bearer {token}")
+    pair = [("Authorization", "Bearer bad"), good] if bad_first else [good, ("Authorization", "Bearer bad")]
+    headers = [h for h in bearer(token) if h[0] != "Authorization"]
+    assert status_of(port, headers + pair)[0] == 401
+
+
+def test_the_guard_refuses_the_demo_by_itself(port, token, monkeypatch):
+    from finance_copilot.assistant.server import _refusal
+
+    scope = {
+        "client": ("127.0.0.1", 1),
+        "headers": [(b"host", b"127.0.0.1"), (b"authorization", f"Bearer {token}".encode())],
+    }
+    assert _refusal(scope) is None
+    monkeypatch.setattr(settings, "demo_mode", True)
+    assert _refusal(scope)[0] == 403
+
+
+def test_a_call_looks_at_access_again(port, token):
+    from finance_copilot.actions.errors import ActionError
+    from finance_copilot.assistant.server import _call
+
+    given = [f"Bearer {token}"]
+    assert _call("list_accounts", {}, "mcp:Codex", given)["rows"]
+    turn("off")
+    with pytest.raises(ActionError, match="off"):
+        _call("list_accounts", {}, "mcp:Codex", given)
+
+
+def replace_token():
+    with closing(get_connection()) as conn:
+        access.new_token(conn)
+
+
+def off_and_on():
+    turn("off")
+    turn("change")
+
+
+@pytest.mark.parametrize("take_away", [replace_token, lambda: turn("off"), off_and_on])
+@pytest.mark.parametrize("version", [None, "2025-06-18"])
+@pytest.mark.parametrize(
+    "body",
+    [LIST_TOOLS, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                  "params": {"name": "search_payments", "arguments": {"limit": 1}}}],
+    ids=["list", "call"],
+)
+def test_a_request_already_let_in_is_stopped_when_its_token_stops_working(port, token, take_away, version, body):
+    extra = [("MCP-Protocol-Version", version)] if version else []
+    finish = held(port, bearer(token) + extra, body)
+    take_away()
+    status, text = finish()
+    answer = json.loads(text)
+    assert status == 200
+    assert "error" in answer or answer["result"]["isError"], text
+    assert '"rows"' not in text and '"tools"' not in text and "facts" not in text
+
+
+def test_output_schemas_are_built_only_when_read(monkeypatch):
+    from finance_copilot.actions import agent
+    from finance_copilot.actions.registry import Action
+
+    built = []
+    real = Action.output_schema.fget
+    monkeypatch.setattr(Action, "output_schema", property(lambda self: built.append(self.name) or real(self)))
+    tools = agent.tools("mcp", "change")
+    assert built == []
+    read = next(t for t in tools if t.read_only)
+    assert read.output_schema["type"] == "object"
+    assert built == [read.name]
+    write = next(t for t in tools if not t.read_only)
+    assert "change_id" in write.output_schema["properties"]
 
 
 def test_the_token_counts_only_in_the_authorization_header(port, token):
