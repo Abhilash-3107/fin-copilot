@@ -13,6 +13,9 @@ class Tool:
     name: str
     description: str
     schema: dict[str, Any]
+    # What a model held to a grammar is held to, where that is narrower than `schema`. It
+    # is never read by the model.
+    grammar: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

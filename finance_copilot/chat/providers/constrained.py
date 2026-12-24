@@ -25,7 +25,7 @@ def schema_for(tools: list[Tool]) -> dict:
         return {"type": "object", "properties": properties, "required": list(properties),
                 "additionalProperties": False}
 
-    steps = [step({"tool": {"const": t.name}, "arguments": t.schema}) for t in tools]
+    steps = [step({"tool": {"const": t.name}, "arguments": t.grammar or t.schema}) for t in tools]
     steps.append(step({"answer": {"type": "string"}}))
     return {"anyOf": steps}
 

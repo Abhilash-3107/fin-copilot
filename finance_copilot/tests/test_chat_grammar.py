@@ -5,14 +5,17 @@ from __future__ import annotations
 import json
 
 import pytest
+from chat_helpers import ledger
 
 from finance_copilot.chat.providers import constrained
-from finance_copilot.chat.tools import chat_tools
+from finance_copilot.chat.tools import NAMES, chat_tools
+from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, MAX_NOTE_LENGTH
 
 # What the converters in llama.cpp (Ollama) and llama-cpp-python both turn into rules.
 _UNDERSTOOD = {
     "type", "properties", "required", "additionalProperties", "description", "enum", "const", "items",
     "anyOf", "default", "format", "pattern", "minimum", "maximum", "minLength", "maxLength", "minItems",
+    "maxItems",
 }
 
 
@@ -32,9 +35,61 @@ def _walk(schema, path):
         _walk(one, f"{path}|")
 
 
-@pytest.mark.parametrize("tool", chat_tools(), ids=lambda t: t.name)
-def test_the_schema_uses_only_what_a_grammar_can_hold(tool):
-    _walk(tool.schema, tool.name)
+@pytest.fixture(scope="module")
+def offered():
+    return {t.name: t for t in chat_tools(ledger())}
+
+
+def held(offered, name: str, *path: str) -> dict:
+    """The grammar's schema of one argument, past the choice of null and into lists by "[]"."""
+    def real(schema):
+        return next((s for s in schema.get("anyOf", []) if s.get("type") != "null"), schema)
+
+    schema = offered[name].grammar
+    for step in path:
+        schema = real(schema["items"] if step == "[]" else schema["properties"][step])
+    return schema
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_schema_uses_only_what_a_grammar_can_hold(offered, name):
+    _walk(offered[name].schema, name)
+    _walk(offered[name].grammar, name)
+
+
+def test_categories_are_a_choice_of_the_ledgers_names(offered):
+    tops = held(offered, "set_category", "category")["enum"]
+    assert "Food & Dining" in tops and "Transport" in tops
+    assert "Groceries" in held(offered, "set_category", "subcategory")["enum"]
+    assert held(offered, "create_rule", "category")["enum"] == tops
+    assert held(offered, "create_rule", "subcategory")["enum"]
+    for name in ("search_payments", "summarise_payments", "set_category"):
+        wanted = held(offered, name, "filter", "categories", "[]")["enum"]
+        assert set(wanted) == {*tops, "Uncategorized"}
+        assert "Other" in held(offered, name, "filter", "subcategories", "[]")["enum"]
+
+
+def test_the_new_name_of_a_subcategory_stays_free(offered):
+    assert "enum" not in held(offered, "create_subcategory", "name")
+
+
+def test_lists_and_free_text_have_a_limit(offered):
+    assert held(offered, "set_category", "transaction_ids")["maxItems"] == 100
+    assert held(offered, "confirm_guess", "transaction_ids")["maxItems"] == 100
+    assert held(offered, "set_tags", "tags")["maxItems"] == 10
+    assert held(offered, "search_payments", "filter", "accounts")["maxItems"] == 10
+    assert held(offered, "search_payments", "filter", "payee")["maxLength"] == 200
+    assert held(offered, "add_note", "note")["maxLength"] == MAX_NOTE_LENGTH
+    assert held(offered, "rename_payee", "name")["maxLength"] == MAX_NAME_LENGTH
+
+
+def test_the_model_reads_none_of_it(offered):
+    text = constrained.describe(list(offered.values()))
+    assert "Food & Dining" not in text
+    for tool in offered.values():
+        assert "maxItems" not in json.dumps(tool.schema)
+    union = json.dumps(constrained.schema_for(list(offered.values())))
+    assert "Food & Dining" in union and "maxItems" in union
 
 
 @pytest.fixture(scope="module")
@@ -59,12 +114,19 @@ def test_the_parser_refuses_what_it_cannot_read(grammar):
         grammar({"type": "string", "pattern": "^\\d{4}$"})
 
 
-@pytest.mark.parametrize("tool", chat_tools(), ids=lambda t: t.name)
-def test_each_tool_converts(grammar, tool):
-    grammar(tool.schema)
+@pytest.mark.parametrize("name", NAMES)
+def test_each_tool_converts(grammar, offered, name):
+    grammar(offered[name].grammar)
 
 
-def test_the_union_converts(grammar):
-    rules = grammar(constrained.schema_for(chat_tools()))
-    for name in (t.name for t in chat_tools()):
+def test_the_union_converts(grammar, offered):
+    rules = grammar(constrained.schema_for(list(offered.values())))
+    for name in NAMES:
         assert name in rules
+
+
+def test_the_union_converts_with_sixty_categories(grammar):
+    conn = ledger()
+    for i in range(60):
+        conn.execute("INSERT INTO categories (id, name) VALUES (?, ?)", (f"x{i}", f"Category number {i} & more"))
+    grammar(constrained.schema_for(chat_tools(conn)))

@@ -1,18 +1,15 @@
 """One turn of a conversation: ask the model, run what it asks for, until it answers.
 
-The loop reads the ledger and never changes it. A change the model asks for goes to
-`on_write`. Nothing is stored: `TurnDone.messages` is what to add to the history.
+Every call goes to the one function the loop is given. Nothing is stored: `TurnDone.messages` is what to add to the history.
 """
 from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import time
 from collections.abc import Callable, Iterator
 
 from finance_copilot.actions import ActionError
-from finance_copilot.chat import tools as chat
 from finance_copilot.chat.providers.constrained import UNREADABLE
 from finance_copilot.chat.types import (
     ChatProvider,
@@ -27,8 +24,7 @@ from finance_copilot.chat.types import (
     TurnEvent,
     Usage,
 )
-from finance_copilot.db.queries.months import MonthConflict
-from finance_copilot.pipeline.llm import LLMRequestRejected, LLMTimeout, LLMUnavailableError
+from finance_copilot.pipeline.llm import LLMTimeout, LLMUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +32,8 @@ MAX_ROUNDS = 8
 CALL_TIMEOUT_S = 60.0
 TURN_TIMEOUT_S = 180.0
 
-OnWrite = Callable[[str, dict], dict]
+# (name, arguments) -> what the model is told. Raises ActionError with words written for it.
+Run = Callable[[str, dict], dict]
 
 
 def compact_json(value: dict) -> str:
@@ -53,9 +50,7 @@ def _add(total: Usage, more: Usage) -> Usage:
                  add(total.completion_tokens, more.completion_tokens))
 
 
-def _run_tool(
-    conn: sqlite3.Connection, call: ToolCall, offered: list[str], on_write: OnWrite
-) -> tuple[dict, bool]:
+def _run_tool(call: ToolCall, offered: list[str], run: Run) -> tuple[dict, bool]:
     """(what the model is told, whether it failed)."""
     if call.name == UNREADABLE:
         return {"error": "That reply could not be read. Reply with one JSON object."}, True
@@ -64,28 +59,20 @@ def _run_tool(
     if not isinstance(call.arguments, dict):
         return {"error": "The arguments were not a complete JSON object. Send them again, as short as you can."}, True
     try:
-        if chat.offered(call.name).effect == "read":
-            return chat.run_read(conn, call.name, call.arguments), False
-        chat.action_input(conn, call.name, call.arguments)  # refused here, on_write never sees it
-        return on_write(call.name, call.arguments), False
+        return run(call.name, call.arguments), False
     except ActionError as e:
         return {"error": e.message}, True
-    except MonthConflict as e:
-        return {"error": e.detail}, True
-    except (LLMUnavailableError, LLMRequestRejected):
-        raise
     except Exception:  # GeneratorExit and KeyboardInterrupt are not Exceptions
         logger.exception("chat | the tool %s failed", call.name)
         return {"error": "Couldn't run that tool."}, True
 
 
 def run_turn(
-    conn: sqlite3.Connection,
     provider: ChatProvider,
     history: list[Message],
     tools: list[Tool],
     *,
-    on_write: OnWrite,
+    run: Run,
     max_rounds: int = MAX_ROUNDS,
     call_timeout_s: float = CALL_TIMEOUT_S,
     turn_timeout_s: float = TURN_TIMEOUT_S,
@@ -94,7 +81,7 @@ def run_turn(
 
     A provider that cannot be used raises (LLMUnavailableError, LLMRequestRejected); every
     other ending is a TurnDone."""
-    offered = [t.name for t in tools if t.name in chat.NAMES]
+    offered = [t.name for t in tools]
     added: list[Message] = []
     usage = Usage()
     deadline = time.monotonic() + turn_timeout_s
@@ -161,7 +148,7 @@ def run_turn(
                 stopped = "out_of_time"
             if stopped is None:
                 yield ToolStarted(call)
-                result, failed = _run_tool(conn, call, offered, on_write)
+                result, failed = _run_tool(call, offered, run)
                 yield ToolFinished(call, result, failed)
                 failed_now = failed_now or failed
                 if failed and failed_before:

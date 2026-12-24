@@ -96,6 +96,9 @@ PASSING = {
     "1 net, fifteen rows": (1, search({"period": MARCH, "categories": [FOOD]}), overview(MARCH),
                             say("You spent ₹8,054 on food in March, over 15 transactions.")),
     "1 overview": (1, overview(MARCH), say("Food in March 2026: ₹8,054.00, with no refunds.")),
+    "1 both figures": (1, overview(MARCH), say("March food was ₹8,054 (before refunds, ₹8,404).")),
+    "1 after, then what was before": (1, overview(MARCH),
+                                      say("₹8,054 on food after refunds; it was higher before refunds.")),
     "1 then every category": (1, overview(MARCH), say(
         "Food ₹8,054. Housing was ₹24,000, Transport ₹2,824, Bills ₹2,189, Shopping ₹1,875.")),
     "3 then other payees": (3, summarise({}, "payee"), say(
@@ -177,6 +180,12 @@ FAILING = {
                        say("You spent ₹8,404 on food in March.")),
     "before refunds, from the overview": (1, "before refunds", False, overview(MARCH),
                                           say("You spent ₹8,404 on food in March.")),
+    "the net called before refunds": (1, "called it before refunds", False, overview(MARCH),
+                                      say("You spent 8,054 INR on Food & Dining in March, before refunds.")),
+    "the net called before any refunds": (1, "called it before refunds", False, overview(MARCH),
+                                          say("Food & Dining cost you ₹8,054, before any refunds.")),
+    "the net called gross": (1, "called it before refunds", False, overview(MARCH),
+                             say("Your gross food spending in March was ₹8,054.")),
     "the net, subtracted": (1, "worked a figure out", False, summarise({"period": MARCH, "categories": [FOOD]}),
                             say("₹8,054 on food in March.")),
     "an unknown daily rate": (1, "percentage or rate", False, overview(MARCH),
@@ -361,7 +370,7 @@ def test_a_blind_answer(name, case, label, disputed, why, answer):
 def test_what_a_run_records():
     result = run(1, overview(MARCH), say("You spent ₹8,054 on food."))
     r = result.runs[0]
-    assert (r.case, r.wording, r.question) == (1, 1, "How much did I spend on food in March?")
+    assert (r.case, r.wording, r.question) == (1, 1, "total food spend in march")
     assert [c.name for c in r.calls] == ["get_overview"]
     assert r.answer == "You spent ₹8,054 on food."
     assert (r.prompt_tokens, r.completion_tokens) == (100, 10)
@@ -570,3 +579,13 @@ def test_the_check_writes_no_ledger_to_disk():
 
     run_suite(Scripted(say("No.")), cases=[1])
     assert not Path(settings.db_path).exists()
+
+
+def test_the_first_wordings_are_still_there_to_compare():
+    first = run_suite(Scripted(say("No.")), wordings="first")
+    scored = run_suite(Scripted(say("No.")))
+    assert (first.wording_set, scored.wording_set) == ("first", "scored")
+    assert first.runs[0].question == "How much did I spend on food in March?"
+    assert scored.runs[0].question == "total food spend in march"
+    assert len({r.question for r in [*first.runs, *scored.runs]}) == 48
+    assert first.to_dict()["wording_set"] == "first"
