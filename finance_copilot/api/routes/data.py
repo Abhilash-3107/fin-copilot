@@ -52,6 +52,8 @@ _WIPE_ORDER = (
     "month_closes",
     "month_events",
     "statement_bin",
+    "change_log",
+    "change_sets",
     "transaction_links",
     "transfer_unpaired",
     "transaction_group_members",

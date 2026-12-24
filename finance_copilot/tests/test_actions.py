@@ -98,6 +98,8 @@ class TestRegistry:
         """What a model or an external agent calls. A change here breaks them: make it on purpose."""
         surface = {a.name: (a.effect, sorted(a.input_schema.get("properties", {}))) for a in actions()}
         assert surface == {
+            "add_note": ("write", ["note", "transaction_id"]),
+            "rename_transaction": ("write", ["name", "transaction_id"]),
             "get_group": ("read", ["id", "limit"]),
             "get_month_status": ("read", ["month"]),
             "get_overview": ("read", ["account", "period"]),
@@ -127,7 +129,8 @@ class TestRegistry:
             # Tool formats take an object at the top, never a union.
             assert schema["type"] == "object" and "anyOf" not in schema
             assert schema["additionalProperties"] is False
-            assert {"facts", "rows", "more", "link", "ref"} <= set(a.output_schema["properties"])
+            if a.effect == "read":
+                assert {"facts", "rows", "more", "link", "ref"} <= set(a.output_schema["properties"])
             assert '"title": "' not in json.dumps([schema, a.output_schema])
 
     def test_an_action_must_be_whole(self, monkeypatch):
@@ -146,14 +149,18 @@ class TestRegistry:
         action(name="a", effect="read", summary="A")(Read)
         with pytest.raises(ValueError, match="already"):
             action(name="a", effect="read", summary="A")(Read)
-        with pytest.raises(TypeError, match="preview"):
+        with pytest.raises(TypeError, match="apply"):
             action(name="b", effect="write", summary="B")(Read)
+        unrecorded = type("D", (), {"Input": Model, "Output": Model, "recorded": False,
+                                    "apply": staticmethod(lambda *a: Model())})
+        with pytest.raises(TypeError, match="undo"):
+            action(name="d", effect="write", summary="D")(unrecorded)
         with pytest.raises(TypeError, match="Output"):
             action(name="c", effect="read", summary="C")(type("C", (), {"Input": Model}))
 
     def test_a_write_never_runs_as_a_read(self, conn, monkeypatch):
         monkeypatch.setattr(registry, "_registry", {})
-        steps = {m: staticmethod(lambda *a: pytest.fail("ran")) for m in ("run", "preview", "apply", "inverse")}
+        steps = {m: staticmethod(lambda *a: pytest.fail("ran")) for m in ("run", "apply")}
         action(name="w", effect="write", summary="W")(type("W", (), {"Input": BaseModel, "Output": BaseModel, **steps}))
         with pytest.raises(TypeError, match="cannot be run as a read"):
             run(conn, "w", {})

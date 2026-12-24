@@ -6,9 +6,11 @@ class ActionError(Exception):
     """A call that cannot be answered as asked. `message` is written for whoever made the
     call, a person or a model, and says what to do differently.
 
-    code: `unknown_action`, `invalid_input` or `not_found`."""
+    code: `unknown_action`, `invalid_input`, `not_found`, `conflict` (the ledger is not in a
+    state that allows it) or `month_closed`. `extra` is added to the API's answer."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, **extra):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.extra = extra

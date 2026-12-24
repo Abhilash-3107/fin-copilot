@@ -7,6 +7,22 @@ from typing import Literal
 FeedbackType = Literal["confirmed", "refined", "corrected"]
 
 
+def classify_feedback(existing: dict, patch: dict) -> FeedbackType:
+    """Detect whether a patch represents a confirmation, refinement, or correction.
+
+    - corrected: category field changed
+    - refined:   category unchanged but subcategory/merchant/tags changed
+    - confirmed: no meaningful fields changed (e.g. only confidence patched)
+    """
+    new_category = patch.get("category")
+    if new_category is not None and new_category != existing["category"]:
+        return "corrected"
+    for field in ("subcategory", "merchant", "tags"):
+        if field in patch and patch[field] != existing.get(field):
+            return "refined"
+    return "confirmed"
+
+
 def record_feedback(
     conn: sqlite3.Connection,
     source: str,

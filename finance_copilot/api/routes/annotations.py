@@ -37,6 +37,7 @@ from finance_copilot.db.queries.categories import (
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
+from finance_copilot.db.queries.feedback_stats import classify_feedback as _classify_feedback
 from finance_copilot.db.queries.months import (
     closed_months_among,
     ids_touching_closed,
@@ -873,16 +874,15 @@ def similar_candidates(
     if not candidate_ids:
         return []
 
-    placeholders = ",".join("?" * len(candidate_ids))
     rows = conn.execute(
-        f"""
+        """
         SELECT a.id AS annotation_id, a.category, a.subcategory, a.merchant, a.source,
                a.confidence, t.id AS transaction_id, t.txn_date, t.amount,
                t.debit_credit, t.raw_description, t.counterparty_key, t.display_name, t.user_note, t.upi_meta
         FROM annotations a JOIN transactions t ON t.id = a.transaction_id
-        WHERE t.id IN ({placeholders})
+        WHERE t.id IN (SELECT value FROM json_each(?))
         """,
-        list(candidate_ids),
+        (json.dumps(list(candidate_ids)),),
     ).fetchall()
 
     out = []
@@ -1131,22 +1131,6 @@ def undo_review_answer(body: UndoRequest, conn: sqlite3.Connection = Depends(get
             conn, undone["taught"], undone["since"], undone["restored"]
         )),
     }
-
-
-def _classify_feedback(existing: dict, patch: dict) -> str:
-    """Detect whether a patch represents a confirmation, refinement, or correction.
-
-    - corrected: category field changed
-    - refined:   category unchanged but subcategory/merchant/tags changed
-    - confirmed: no meaningful fields changed (e.g. only confidence patched)
-    """
-    new_category = patch.get("category")
-    if new_category is not None and new_category != existing["category"]:
-        return "corrected"
-    for field in ("subcategory", "merchant", "tags"):
-        if field in patch and patch[field] != existing.get(field):
-            return "refined"
-    return "confirmed"
 
 
 def _annotation_response(annotation: Annotation) -> dict:

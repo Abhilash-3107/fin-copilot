@@ -134,18 +134,19 @@ def delete_payments(conn: sqlite3.Connection, txn_ids: list[str]) -> None:
     caller runs it again afterwards."""
     if not txn_ids:
         return
-    placeholders = ",".join("?" * len(txn_ids))
+    ids = json.dumps(txn_ids)  # one variable however many there are
+    listed = "(SELECT value FROM json_each(?))"
     release_transfers(conn, txn_ids, drop_decisions=True)
-    conn.execute(f"DELETE FROM annotations WHERE transaction_id IN ({placeholders})", txn_ids)
+    conn.execute(f"DELETE FROM annotations WHERE transaction_id IN {listed}", (ids,))
     delete_embeddings(conn, txn_ids)
     # transaction_links references transactions(id) without ON DELETE CASCADE, so
     # links must go before the transactions or the FK check aborts the delete. A
     # link can cross a statement boundary, so match on either endpoint.
     conn.execute(
-        f"DELETE FROM transaction_links WHERE txn_a IN ({placeholders}) OR txn_b IN ({placeholders})",
-        txn_ids + txn_ids,
+        f"DELETE FROM transaction_links WHERE txn_a IN {listed} OR txn_b IN {listed}",
+        (ids, ids),
     )
-    conn.execute(f"DELETE FROM transactions WHERE id IN ({placeholders})", txn_ids)
+    conn.execute(f"DELETE FROM transactions WHERE id IN {listed}", (ids,))
 
 
 def merge_duplicate_payments(
@@ -525,9 +526,8 @@ def _filter_conditions(
 
         ids = matched_transaction_ids(conn, person_token)
         if ids:
-            placeholders = ",".join("?" * len(ids))
-            conditions.append(f"t.id IN ({placeholders})")
-            params += ids
+            conditions.append("t.id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(list(ids)))
         else:
             conditions.append("1 = 0")
 

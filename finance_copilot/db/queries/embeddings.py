@@ -1,6 +1,7 @@
 """Embedding metadata and vec_items (sqlite-vec) query/upsert helpers."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import struct
@@ -138,20 +139,17 @@ def delete_embeddings(conn: sqlite3.Connection, transaction_ids: list[str]) -> i
     vec_items is a virtual table that only exists when the sqlite-vec extension
     loaded; tolerate its absence so deletes work everywhere.
     """
-    if not transaction_ids:
-        return 0
-    placeholders = ",".join("?" * len(transaction_ids))
-    deleted = conn.execute(
-        f"DELETE FROM embedding_meta WHERE transaction_id IN ({placeholders})",
-        transaction_ids,
-    ).rowcount
-    try:
-        conn.execute(
-            f"DELETE FROM vec_items WHERE transaction_id IN ({placeholders})",
-            transaction_ids,
-        )
-    except sqlite3.OperationalError:
-        pass  # sqlite-vec not loaded → table never created
+    deleted = 0
+    for start in range(0, len(transaction_ids), 500):  # one variable each, and a limit on them
+        chunk = transaction_ids[start:start + 500]
+        placeholders = ",".join("?" * len(chunk))
+        deleted += conn.execute(
+            f"DELETE FROM embedding_meta WHERE transaction_id IN ({placeholders})", chunk
+        ).rowcount
+        try:
+            conn.execute(f"DELETE FROM vec_items WHERE transaction_id IN ({placeholders})", chunk)
+        except sqlite3.OperationalError:
+            pass  # sqlite-vec not loaded → table never created
     return deleted
 
 
@@ -194,15 +192,14 @@ def find_similar(
     if not candidate_ids:
         return []
 
-    placeholders = ",".join("?" * len(candidate_ids))
     # The model-version join guards against mixing incompatible vector spaces:
     # vectors embedded by a different model must never match a query vector.
     query = (
-        f"SELECT t.id FROM transactions t "
-        f"JOIN embedding_meta em ON em.transaction_id = t.id "
-        f"WHERE t.id IN ({placeholders}) AND em.model_version = ?"
+        "SELECT t.id FROM transactions t "
+        "JOIN embedding_meta em ON em.transaction_id = t.id "
+        "WHERE t.id IN (SELECT value FROM json_each(?)) AND em.model_version = ?"
     )
-    params: list = list(candidate_ids) + [current_embedding_model()]
+    params: list = [json.dumps(candidate_ids), current_embedding_model()]
     if before_txn_date is not None:
         query += " AND t.txn_date < ?"
         params.append(before_txn_date)
