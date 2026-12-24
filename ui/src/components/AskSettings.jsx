@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import { Button, Card, InlineError, Skeleton, Switch } from './ui'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import AnswerText from './chat/AnswerText.jsx'
-import { maskRupees } from './Amount.jsx'
+import { dotDigits } from './Amount.jsx'
 import { useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -22,7 +22,7 @@ function Missed({ missed }) {
   const { hidden } = usePrivacy()
   const words = text => {
     const plain = plainDirection(text)
-    return hidden ? maskRupees(plain) : plain
+    return hidden ? dotDigits(plain) : plain
   }
   return (
     <details className="mt-2">

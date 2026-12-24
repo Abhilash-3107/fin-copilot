@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { Button, InlineError, Skeleton } from '../ui'
-import { maskRupees } from '../Amount.jsx'
+import { dotDigits } from '../Amount.jsx'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { cx } from '../ui/cx.js'
@@ -37,13 +37,13 @@ function Turn({ turn, onRetry }) {
           <MessageSquare size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-accent motion-safe:animate-pulse" />
           <div>
             <p>Looking through your transactions</p>
-            {current && <p className="text-sm">{hidden ? maskRupees(current.label) : current.label}</p>}
+            {current && <p className="text-sm">{hidden ? dotDigits(current.label) : current.label}</p>}
           </div>
         </div>
       )}
       {turn.error && (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p className="text-negative [overflow-wrap:anywhere]">{hidden ? maskRupees(turn.error) : turn.error}</p>
+          <p className="text-negative [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>
           {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
         </div>
       )}

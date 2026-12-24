@@ -311,17 +311,62 @@ describe('an answer', () => {
 
 describe('hidden amounts', () => {
   beforeEach(() => localStorage.setItem('fc_privacy_hidden', '1'))
+  const readable = () => {
+    const copy = document.body.cloneNode(true)
+    copy.querySelector('[data-testid="where"]')?.remove()
+    return copy.textContent + [...copy.querySelectorAll('[aria-label]')].map(n => n.getAttribute('aria-label')).join(' ')
+  }
 
-  it('shows digits as dots while the answer arrives, then hides figures and the block', async () => {
+  it('shows every digit as a dot while the answer arrives and after', async () => {
     const server = chatServer()
     app()
-    await ask('Is ₹500 a lot?')
-    expect(log().textContent).not.toContain('500')
-    await server.turns[0].send('text', { delta: 'You spent ₹8,054 in 14 payments' })
-    expect(log().textContent).not.toMatch(/\d/)
-    await server.turns[0].done({ text: 'You spent ₹8,054.', figures: [{ start: 10, end: 16, found: true }], blocks: [BLOCK] }, 'Over ₹500')
+    await ask('Is 8054 a lot?')
+    expect(readable()).not.toMatch(/\d/)
+    await server.turns[0].send('step', { id: '1', label: 'Looking for 23685', state: 'started' })
+    expect(readable()).not.toMatch(/\d/)
+    await server.turns[0].send('text', { delta: 'You spent 41200 in 14 payments' })
+    expect(readable()).not.toMatch(/\d/)
+    await server.turns[0].done({
+      text: '41200 and ₹8,054.\n\n8054. The first\n\n| Month | Total |\n|---|---|\n| March 2026 | 23685 |',
+      figures: [{ start: 10, end: 16, found: false }],
+      steps: [{ label: 'Looked for 23685', failed: false }],
+      blocks: [BLOCK],
+    }, 'Over 500')
     for (const node of document.querySelectorAll('[data-privacy-mask]')) node.remove()
-    expect(document.body.textContent).not.toMatch(/8,054|8,404|240|350|500/)
+    expect(log().textContent.replace(/\d+ (Mar|transactions?|more)( \d{4})?/g, '')).not.toMatch(/\d/)
+    for (const list of log().querySelectorAll('ol')) expect(list.getAttribute('start')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Over •••')
+    expect(screen.getByTestId('chat-announcement').textContent).not.toMatch(/\d/)
+  })
+
+  it('covers a kept conversation, its title in the list and the question to delete it', async () => {
+    const message = (role, text, more) => ({ id: role, role, created_at: '', text, figures: [], steps: [], blocks: [], stopped: null, ...more })
+    chatServer({
+      conversations: [{ id: 'a', title: 'Is 8054 a lot?', updated_at: '' }],
+      stored: { a: { id: 'a', title: 'Is 8054 a lot?', mode: 'answer', messages: [
+        message('user', 'Is 8054 a lot?'),
+        message('assistant', 'Not 23685.', { steps: [{ label: 'Looked for 8054', failed: false }, { label: 'Looked for 2', failed: false }] }),
+      ] } },
+    })
+    app('/ask/a')
+    await within(await screen.findByTestId('chat-log')).findByText(/Not/)
+    expect(readable().replace('and 1 more', '')).not.toMatch(/\d/) // a count of steps
+    await userEvent.click(screen.getByRole('button', { name: /^Delete Is/ }))
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/\d/)
+  })
+})
+
+describe('what a screen reader is told', () => {
+  it('says which figure was not found, and reads a table as its cells', async () => {
+    const server = chatServer()
+    app()
+    await ask('Spending?')
+    await server.turns[0].done({
+      text: '**About** ₹900 in all.\n\n| Month | Total |\n|---|--:|\n| March | ₹400 |\n\n- one\n- two',
+      figures: [{ start: 10, end: 14, found: false }],
+    })
+    expect(screen.getByTestId('chat-announcement').textContent).toBe(
+      'About ₹900 (not found in your transactions) in all. Month, Total. March, ₹400. one. two.')
   })
 })
 

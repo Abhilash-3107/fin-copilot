@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
-import Amount, { maskRupees } from '../Amount.jsx'
+import Amount, { dotDigits, maskRupees } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
 import { count } from '../../lib/plural.js'
@@ -36,7 +36,7 @@ export default function ResultBlock({ block }) {
   return (
     <section aria-labelledby={titleId} className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 pb-2">
-        <h3 id={titleId} className="text-base font-medium text-ink [overflow-wrap:anywhere]"><bdi>{words(block.title)}</bdi></h3>
+        <h3 id={titleId} className="text-base font-medium text-ink [overflow-wrap:anywhere]"><bdi>{hidden ? dotDigits(plainDirection(block.title)) : plainDirection(block.title)}</bdi></h3>
         {payments && (
           <p className="text-sm text-muted">
             {count(block.count, 'transaction')}, total <Amount value={block.total} decimals={whole(block.total)} />

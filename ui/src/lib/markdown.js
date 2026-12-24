@@ -97,3 +97,25 @@ export function parseMarkdown(text) {
   }
   return blocks
 }
+
+// An answer as it is read out: the words without their marks, a table as its cells and each
+// line of a list or table ending as a sentence does. `after` follows the figure ending there.
+export function spokenText(text, after = new Map()) {
+  const run = ([from, to]) => inline(text, from, to).map(piece => {
+    let out = ''
+    let at = piece.from
+    for (const [end, words] of after) {
+      if (end <= at || end > piece.to) continue
+      out += text.slice(at, end) + words
+      at = end
+    }
+    return out + text.slice(at, piece.to)
+  }).join('')
+  const ended = words => (/[.!?:…]$/.test(words) ? words : `${words}.`)
+  const said = parseMarkdown(text).flatMap(block => {
+    if (block.kind === 'paragraph') return [block.spans.map(run).join(' ')]
+    if (block.kind === 'list') return block.items.map(item => ended(item.spans.map(run).join(' ')))
+    return [block.head, ...block.rows].map(row => ended(row.map(run).filter(Boolean).join(', ')))
+  })
+  return said.join(' ')
+}

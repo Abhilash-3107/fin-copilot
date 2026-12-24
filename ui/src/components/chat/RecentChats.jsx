@@ -3,7 +3,7 @@ import { Link, useMatch, useNavigate } from 'react-router-dom'
 import { Trash2 } from 'lucide-react'
 import { IconButton, InlineError } from '../ui'
 import ConfirmDialog from '../ConfirmDialog.jsx'
-import { maskRupees } from '../Amount.jsx'
+import { dotDigits } from '../Amount.jsx'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
@@ -23,7 +23,7 @@ export default function RecentChats({ className, onChoose }) {
   const [refused, setRefused] = useState(null)
   const title = c => {
     const plain = plainDirection(c.title) || 'Untitled'
-    return hidden ? maskRupees(plain) : plain
+    return hidden ? dotDigits(plain) : plain
   }
 
   async function confirm() {
