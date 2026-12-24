@@ -526,8 +526,7 @@ class TestTransactionsList:
         embed_mock.assert_not_called()
         bg.assert_called_once()
         with patch("finance_copilot.actions.write_labels.embed_transactions") as embed_many:
-            for work in bg.call_args.args[0]:
-                work(conn)
+            bg.call_args.args[0](conn)
         assert embed_many.call_args.args[1] == ["b0", "b1", "b2"]
 
     def test_bulk_unknown_category_rejected(self, client_conn):
@@ -1650,43 +1649,43 @@ class TestSimultaneousCreates:
         return sorted(results)
 
     def test_two_creates_of_one_group_make_one(self, file_db, monkeypatch):
-        from finance_copilot.api.routes import groups as groups_routes
+        from finance_copilot.actions import write_groups
 
         app, conn = file_db
-        self._slow(monkeypatch, groups_routes, "find_group_by_name")
+        self._slow(monkeypatch, write_groups, "find_group_by_name")
         post = lambda c: c.post("/api/groups", json={"name": "Goa"})  # noqa: E731
         assert self._fire(app, [post, post]) == [201, 409]
         assert conn.execute("SELECT COUNT(*) FROM transaction_groups").fetchone()[0] == 1
 
     def test_two_creates_of_one_person_make_one(self, file_db, monkeypatch):
-        from finance_copilot.api.routes import people as people_routes
+        from finance_copilot.actions import write_people
 
         app, conn = file_db
-        self._slow(monkeypatch, people_routes, "find_duplicate_person")
+        self._slow(monkeypatch, write_people, "find_duplicate_person")
         post = lambda c: c.post("/api/people", json={"name": "Neha", "upi": "neha@paytm"})  # noqa: E731
         assert self._fire(app, [post, post]) == [201, 409]
         assert conn.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 1
 
     def test_two_renames_to_one_group_name_leave_one(self, file_db, monkeypatch):
-        from finance_copilot.api.routes import groups as groups_routes
+        from finance_copilot.actions import write_groups
 
         app, conn = file_db
         client = TestClient(app)
         a = client.post("/api/groups", json={"name": "A"}).json()["id"]
         b = client.post("/api/groups", json={"name": "B"}).json()["id"]
-        self._slow(monkeypatch, groups_routes, "find_group_by_name")
+        self._slow(monkeypatch, write_groups, "find_group_by_name")
         rename = lambda gid: (lambda c: c.patch(f"/api/groups/{gid}", json={"name": "Same"}))  # noqa: E731
         assert self._fire(app, [rename(a), rename(b)]) == [200, 409]
         assert conn.execute("SELECT COUNT(*) FROM transaction_groups WHERE name = 'Same'").fetchone()[0] == 1
 
     def test_two_edits_to_one_person_identity_leave_one(self, file_db, monkeypatch):
-        from finance_copilot.api.routes import people as people_routes
+        from finance_copilot.actions import write_people
 
         app, conn = file_db
         client = TestClient(app)
         a = client.post("/api/people", json={"name": "Neha", "upi": "a@paytm"}).json()["id"]
         b = client.post("/api/people", json={"name": "Neha", "upi": "b@paytm"}).json()["id"]
-        self._slow(monkeypatch, people_routes, "find_duplicate_person")
+        self._slow(monkeypatch, write_people, "find_duplicate_person")
         edit = lambda pid: (lambda c: c.patch(f"/api/people/{pid}", json={"upi": "same@paytm"}))  # noqa: E731
         assert self._fire(app, [edit(a), edit(b)]) == [200, 409]
         assert conn.execute("SELECT COUNT(*) FROM people WHERE upi = 'same@paytm'").fetchone()[0] == 1
@@ -1750,7 +1749,7 @@ class TestPeopleListKeepsEveryone:
         gid = self._setup(client, conn)
         neha = client.post("/api/people", json={"name": "Neha"}).json()["id"]
         client.post(f"/api/groups/{gid}/members", json={"transaction_id": "t1", "people": [neha]})
-        assert client.delete(f"/api/people/{neha}").status_code == 204
+        assert client.delete(f"/api/people/{neha}").status_code == 200
         rows = client.get("/api/people").json()
         assert [(p["name"], p["balance"], p["tag_only"]) for p in rows] == [("Neha", 440.0, True)]
         card = client.get(f"/api/groups/{gid}").json()["summary"]["settle_up"][0]
@@ -1763,7 +1762,7 @@ class TestPeopleListKeepsEveryone:
         client.post(f"/api/groups/{gid}/members", json={"transaction_id": "t1", "people": [neha]})
         conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-01', '{}')")
         conn.commit()
-        assert client.delete(f"/api/people/{neha}").status_code == 204
+        assert client.delete(f"/api/people/{neha}").status_code == 200
         assert client.get("/api/people").json()[0]["balance"] == 440.0
 
 

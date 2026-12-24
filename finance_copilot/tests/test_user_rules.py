@@ -195,7 +195,7 @@ class TestRoutes:
         r = client.patch(f"/api/rules/{rule['id']}", json={"category": "Shopping", "subcategory": "Online Shopping"})
         assert (r.json()["category"], r.json()["subcategory"]) == ("Shopping", "Online Shopping")
 
-        assert client.delete(f"/api/rules/{rule['id']}").status_code == 204
+        assert client.delete(f"/api/rules/{rule['id']}").status_code == 200
         assert client.get("/api/rules").json() == []
         assert client.delete(f"/api/rules/{rule['id']}").status_code == 404
 
@@ -205,7 +205,7 @@ class TestRoutes:
         assert client.post("/api/rules/preview", json={"pattern": "x", "category": "Nope"}).status_code == 422
 
     def test_preview_then_apply(self, client_conn):
-        client, conn, bg = client_conn
+        client, conn, _ = client_conn
         _txn(conn, "t1", "UPI/ZEPTO/1")
         _txn(conn, "t2", "UPI/ZEPTO/2")
         conn.commit()
@@ -213,10 +213,16 @@ class TestRoutes:
         p = client.post("/api/rules/preview", json=body).json()
         assert (p["matches"], p["unlabeled"]) == (2, 2)
         rule = client.post("/api/rules", json=body).json()
-        r = client.post(f"/api/rules/{rule['id']}/apply").json()
-        assert r == {"relabeled": 0, "labeled": 2, "protected": 0, "unchanged": 0}
-        bg.assert_called_once()
-        assert sorted(bg.call_args.args[0]) == ["t1", "t2"]
+        # Embedding and learning from the labels wait for the answer to be sent.
+        with patch("finance_copilot.actions.write_rules.later") as deferred:
+            r = client.post(f"/api/rules/{rule['id']}/apply").json()
+        assert r.pop("change_id")
+        assert r == {
+            "relabeled": 0, "labeled": 2, "protected": 0, "unchanged": 0, "reevaluation_failed": False}
+        deferred.assert_called_once()
+        with patch("finance_copilot.pipeline.embed.embed_transactions") as embed:
+            deferred.call_args.args[1](conn)
+        assert sorted(embed.call_args.args[1]) == ["t1", "t2"]
 
     def test_delete_everything_wipes_rules(self, client_conn):
         client, conn, _ = client_conn

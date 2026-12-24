@@ -3,16 +3,13 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.api.deps import get_db
-from finance_copilot.db.queries.accounts import (
-    NAME_MAX_LENGTH,
-    get_account,
-    list_accounts,
-    set_account_name,
-)
+from finance_copilot.changes.engine import apply_now
+from finance_copilot.db.queries.accounts import get_account, list_accounts
 from finance_copilot.db.queries.books import books
 
 router = APIRouter()
@@ -44,13 +41,5 @@ def patch_account(
     conn: sqlite3.Connection = Depends(get_db),
 ):
     """Name an account. A blank name clears it, back to the bank and last digits."""
-    name = body.name.strip()
-    if len(name) > NAME_MAX_LENGTH:
-        raise HTTPException(
-            status_code=422, detail=f"An account name can be at most {NAME_MAX_LENGTH} characters."
-        )
-    if get_account(conn, account_id) is None:
-        raise HTTPException(status_code=404, detail="Account not found")
-    set_account_name(conn, account_id, name)
-    conn.commit()
-    return get_account(conn, account_id)
+    _, change_id = apply_now(conn, "rename_account", {"account_id": account_id, "name": body.name})
+    return {**still_there(get_account(conn, account_id), "Account"), "change_id": change_id}

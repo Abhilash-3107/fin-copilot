@@ -170,11 +170,11 @@ class TestApi:
         body = client.get("/api/categories/tidy-up").json()
         assert [d["merge"]["id"] for d in body["duplicates"]] == ["u_cafes"]
         assert client.post("/api/categories/tidy-up/dismiss",
-                           json={"keep_id": "cat_food_cafe", "merge_id": "u_cafes"}).status_code == 204
+                           json={"keep_id": "cat_food_cafe", "merge_id": "u_cafes"}).status_code == 200
         assert client.get("/api/categories/tidy-up").json()["duplicates"] == []
         resp = client.post("/api/categories/tidy-up/orphans",
                            json={"category_id": "cat_food_dining", "name": "Dining", "target_id": "cat_food_restaurants"})
-        assert resp.json() == {"moved": 1}
+        assert resp.json()["moved"] == 1
         bad = client.post("/api/categories/tidy-up/orphans",
                           json={"category_id": "cat_food_dining", "name": "Dining", "target_id": "cat_trans_cab"})
         assert bad.status_code == 422
