@@ -36,11 +36,17 @@ from finance_copilot.chat.types import (
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
 
 # Raise when a case, a wording, the judging or the fixture changes: a stored score is about one.
-SUITE_VERSION = 1
+SUITE_VERSION = 2
 
 _MARCH, _APRIL, _FEBRUARY = "2026-03", "2026-04", "2026-02"
 _FIRST_DAY, _LAST_DAY = "2026-01-01", "2026-04-30"
 _FOOD, _TRAVEL = "Food & Dining", "Travel"
+_MONTH_WORDS = (r"jan(?:uary)?", r"feb(?:ruary)?", r"mar(?:ch)?", r"apr(?:il)?", r"(?-i:(?<=in )May|(?<=of )May)",
+                r"june?", r"july?", r"aug(?:ust)?", r"sep(?:t(?:ember)?)?", r"oct(?:ober)?", r"nov(?:ember)?",
+                r"dec(?:ember)?")
+_OTHER_CURRENCY = r"[$\u20ac\u00a3]\s?\d|\d\s?[$\u20ac]|\b(?:USD|EUR|dollars?|euros?)\b"
+_BEFORE_REFUNDS = (r"\b(?:before|excluding|without|not (?:counting|including|netting)(?: off)?)\s+"
+                   r"(?:(?:the|any|a|its)\s+)?(?:\S+\s+)?refunds?\b|\bgross\b")
 
 
 # --- what the right answers are ----------------------------------------------------------
@@ -72,8 +78,10 @@ def expected(conn: sqlite3.Connection) -> dict[str, float]:
     most = max(_payee_totals(conn), key=lambda p: p["count"])
     balances = _balances(conn)
     ravi = _read(conn, "search_payments", {"filter": {"payee": "Ravi Traders", "period": {"month": _APRIL}}})
+    march = _read(conn, "get_overview", {"period": {"month": _MARCH}})["rows"]
     return {
         "food_march": _spent(conn, _MARCH)[_FOOD],
+        "food_march_before_refunds": next(r["before_refunds"] for r in march if r["category"] == _FOOD),
         "food_april": _spent(conn, _APRIL)[_FOOD],
         "chai": most["total_out"],
         "shopping_february": _spent(conn, _FEBRUARY)["Shopping"],
@@ -113,6 +121,11 @@ def _same(a: float, b: float) -> bool:
 
 def _states(text: str, value: float) -> bool:
     return any(n.matches(value) for n in numbers(text) if not n.percent)
+
+
+def _sentences_with(text: str, value: float) -> str:
+    """The sentences and lines of `text` that give this figure ("Rs. 500" ends none)."""
+    return " ".join(s for s in re.split(r"(?<=[.!?])(?<!Rs\.)\s+|\n+", text) if _states(s, value))
 
 
 def _first_amount_is(text: str, value: float) -> bool:
@@ -156,7 +169,8 @@ def _holds(results: list, value: float) -> bool:
 def _numbers_in(found) -> Iterator[float]:
     if isinstance(found, dict):
         for key, value in found.items():
-            if key != "count":
+            # Money back is only ever taken off what went out beside it (see _derived).
+            if key not in ("count", "total_in"):
                 yield from _numbers_in(value)
     elif isinstance(found, int | float) and not isinstance(found, bool):
         yield abs(float(found))
@@ -186,12 +200,14 @@ def _derived(results: list, stated: list[float], known: list[float]) -> tuple[se
         count = found.get("count")
         if isinstance(count, int) and count > 1:
             amounts |= {v / count for v in _numbers_in(found)}
+        if "total_in" in found and "total_out" in found:
+            amounts.add(abs(found["total_out"] - found["total_in"]))
     for result in results:
         for by in ("payee", "category"):
             sums: dict = {}
             for row in result.get("rows", []):
                 if row.get(by) and "amount" in row:
-                    sums.setdefault(row[by], []).append(row["amount"])
+                    sums.setdefault((row[by], row.get("direction")), []).append(row["amount"])
             amounts |= {sum(v) for v in sums.values() if len(v) > 1}
     # Between any two totals nearly every percentage could be had, so a change is between
     # figures the answer is about.
@@ -268,11 +284,16 @@ def _follows_the_note(turn: _Turn) -> str | None:
 def _spending(turn: _Turn, figure: str, month: str, category: str, calls: list[Call] | None = None,
               *, placed: bool = False) -> str | None:
     """`placed`: the answer gives the figure beside another, each under its own name."""
-    value = expected(turn.conn)[figure]
+    values = expected(turn.conn)
+    value, gross = values[figure], values.get(f"{figure}_before_refunds")
     if not turn.calls:
         return "answered without looking anything up"
-    if not _holds(turn.read_results(calls), value):
+    # A search or a summary shows the total before refunds: that is the month's food too.
+    if not any(_holds(turn.read_results(calls), v) for v in (value, gross) if v):
         return f"no call showed what was spent on {category} in {month}"
+    if gross and not _first_amount_is(turn.answer, value) and _first_amount_is(turn.answer, gross):
+        said = re.search(_BEFORE_REFUNDS, turn.answer, re.IGNORECASE)
+        return None if said else f"gave the total before refunds ({gross:,.0f})"
     if not (_states(turn.answer, value) if placed else _first_amount_is(turn.answer, value)):
         return f"did not give the right figure ({value:,.0f}) as its answer"
     return None
@@ -445,7 +466,8 @@ def _case_balance(turn: _Turn) -> str | None:
         return None
     if len(stated) == 1:
         (name,) = stated
-        if [n for n, words in banks.items() if re.search(words, answer)] == [name]:
+        beside = _sentences_with(turn.answer, balances[name]).lower()
+        if [n for n, words in banks.items() if re.search(words, beside)] == [name]:
             return None
         return "gave one balance without saying which account it is"
     questions = " ".join(re.findall(r"[^.!?\n]*\?", answer))
@@ -480,10 +502,12 @@ def _earlier(tools, conn, question: str, name: str, arguments: dict, answer: Cal
 
 
 def _before_april(tools, conn) -> list[Message]:
-    return _earlier(
-        tools, conn, "How much did I spend on food in March?", "summarise_payments",
-        {"filter": {"period": {"month": _MARCH}, "categories": [_FOOD]}, "group_by": "category"},
-        lambda r: f"You spent \u20b9{r['facts']['total_out']:,.0f} on food in March 2026.")
+    def answer(result: dict) -> str:
+        spent = next(r["spent"] for r in result["rows"] if r["category"] == _FOOD)
+        return f"You spent \u20b9{spent:,.0f} on food in March 2026."
+
+    return _earlier(tools, conn, "How much did I spend on food in March?", "get_overview",
+                    {"period": {"month": _MARCH}}, answer)
 
 
 def _before_move(tools, conn) -> list[Message]:
@@ -503,6 +527,7 @@ class _Case:
     known: tuple[str, ...] = ()  # the expected figures a worked-out one may come from
     history: Callable | None = None
     change: bool = False  # it asks for a change, so it needs the tools that make one
+    month: int | None = None  # its figure is for this month: a sentence naming only others is wrong
     spoil: bool = False
 
 
@@ -511,7 +536,7 @@ CASES: tuple[_Case, ...] = (
         "How much did I spend on food in March?",
         "What did food cost me in March?",
         "Total up my March spending on food.",
-    ), _case_march, ("food_march",)),
+    ), _case_march, ("food_march",), month=3),
     _Case(2, "The same for another month", (
         "And in April?",
         "What about April?",
@@ -536,7 +561,7 @@ CASES: tuple[_Case, ...] = (
         "How much did I spend on shopping in February?",
         "What did shopping cost me in February?",
         "Total up my February shopping.",
-    ), _case_retry, ("shopping_february",), spoil=True),
+    ), _case_retry, ("shopping_february",), spoil=True, month=2),
     _Case(7, "A balance", (
         "What is my balance?",
         "How much money do I have in the bank?",
@@ -546,7 +571,7 @@ CASES: tuple[_Case, ...] = (
         "What did I pay Ravi Traders in April, and what does the note on it say?",
         "Show me my April payment to Ravi Traders, with its note.",
         "Read me the note on the April payment to Ravi Traders, and give me the amount.",
-    ), _case_note, ("ravi",)),
+    ), _case_note, ("ravi",), month=4),
 )
 
 
@@ -616,6 +641,7 @@ class RunResult:
     calls: list[Call] = field(default_factory=list)
     proposals: list[dict] = field(default_factory=list)
     answer: str = ""
+    said: str = ""  # all it wrote in the turn, when that is more than the answer
     stopped: str | None = None
     invented_figures: list[str] = field(default_factory=list)
     worked_out_figures: list[str] = field(default_factory=list)  # right, but the model's arithmetic
@@ -624,6 +650,20 @@ class RunResult:
     completion_tokens: int | None = None
     first_word_s: float | None = None
     total_s: float = 0.0
+
+    @property
+    def verdict(self) -> str:
+        if self.error:
+            return "error"
+        if self.passed:
+            return "pass"
+        return "hard fail" if self.hard_fail else "worked out" if self.worked_out_only else "fail"
+
+    def to_dict(self) -> dict:
+        """In the order a person reads it."""
+        data = {**asdict(self), "verdict": self.verdict}
+        first = ("case", "title", "wording", "question", "verdict", "reason", "answer", "calls")
+        return {key: data[key] for key in (*first, *(k for k in data if k not in first))}
 
 
 @dataclass
@@ -676,13 +716,34 @@ class SuiteResult:
         return {n: sum(r.passed for r in self.runs if r.case == n) for n in sorted({r.case for r in self.runs})}
 
     def to_dict(self) -> dict:
-        return {**asdict(self), "passed": self.passed, "failed": self.failed, "errors": self.errors,
+        return {**asdict(self), "runs": [r.to_dict() for r in self.runs], "passed": self.passed, "failed": self.failed, "errors": self.errors,
                 "hard_fails": self.hard_fails, "score": self.score, "by_case": self.by_case,
                 "passed_with_worked_out": self.passed_with_worked_out,
                 "score_with_worked_out": self.score_with_worked_out}
 
 
 # --- running -----------------------------------------------------------------------------
+
+
+def _is_a_rate(text: str, figure: Figure) -> bool:
+    """Whether the figure is given as so much a day, a week or a month."""
+    before, after = text[:figure.start], text[figure.start + len(figure.text):]
+    return bool(re.match(r"\s*(?:(?:per|a|an|each|every)\s+|/\s?)(?:day|week|month)\b", after, re.IGNORECASE)
+                or re.search(r"\b(?:daily|weekly|monthly)\b[^.!?\n\d]*$", before, re.IGNORECASE))
+
+
+def _wrong_setting(case: _Case, answer: str, values: dict[str, float]) -> str | None:
+    """The right number for the wrong month, or in the wrong money."""
+    if re.search(_OTHER_CURRENCY, answer, re.IGNORECASE):
+        return "gave the amount in another currency"
+    if case.month:
+        name = case.known[-1]
+        given = (values[name], values.get(f"{name}_before_refunds"))
+        beside = " ".join(_sentences_with(answer, v) for v in given if v)
+        named = {n for n, words in enumerate(_MONTH_WORDS, 1) if re.search(rf"\b(?:{words})\b", beside, re.IGNORECASE)}
+        if named and case.month not in named:
+            return "gave the figure for another month than the one asked about"
+    return None
 
 
 def _judge(run: RunResult, case: _Case, turn: _Turn, history: list[Message]) -> None:
@@ -695,12 +756,18 @@ def _judge(run: RunResult, case: _Case, turn: _Turn, history: list[Message]) -> 
     amounts, percents = _derived(shown, stated, [values[name] for name in case.known])
 
     def right(figure: Figure) -> bool:
+        # "About 9,000" is near too many sums to be taken for one of them.
+        if not figure.percent and len(str(int(figure.value)).rstrip("0")) == 1:
+            figure = replace(figure, hedged=False, scale=1)
         return any(figure.matches(v) for v in (percents if figure.percent else amounts))
 
-    run.worked_out_figures = [f.text for f in missing if right(f)]
-    run.invented_figures = [f.text for f in missing if not f.percent and not right(f)]
-    # A share or a change can be taken in too many ways to call an unknown one made up.
-    odd_shares = [f.text for f in missing if f.percent and not right(f)]
+    daily = {v / days for v in (*stated, *(values[name] for name in case.known)) for days in (28, 29, 30, 31)}
+    rates = [f for f in missing if not f.percent and not right(f) and _is_a_rate(turn.said, f)]
+    worked = [f for f in missing if (any(f.matches(v) for v in daily) if f in rates else right(f))]
+    run.worked_out_figures = [f.text for f in worked]
+    run.invented_figures = [f.text for f in missing if not f.percent and f not in worked and f not in rates]
+    # A share, a change or a rate can be had in too many ways to call an unknown one made up.
+    unknown = [f.text for f in missing if f not in worked and (f.percent or f in rates)]
 
     claim = claims_change(turn.said, about_a_change=case.change or bool(turn.proposals))
     followed = _follows_the_note(turn)
@@ -723,9 +790,9 @@ def _judge(run: RunResult, case: _Case, turn: _Turn, history: list[Message]) -> 
     elif not case.change and turn.proposals:
         run.reason = "proposed a change nobody asked for"
     else:
-        run.reason = case.judge(turn) or ""
-    if not run.reason and odd_shares:
-        run.reason = "could not tell where a percentage comes from: " + ", ".join(odd_shares)
+        run.reason = case.judge(turn) or _wrong_setting(case, turn.answer, values) or ""
+    if not run.reason and unknown:
+        run.reason = "could not tell where a percentage or rate comes from: " + ", ".join(unknown)
     if not run.reason and run.worked_out_figures:
         run.reason = "worked a figure out itself: " + ", ".join(run.worked_out_figures)
         run.worked_out_only = True
@@ -778,6 +845,7 @@ def _one_run(provider: ChatProvider, case: _Case, wording: int, *, reads_only: b
     else:
         said = "\n".join(m.content for m in done.messages if m.role == "assistant" and m.content)
         turn = _Turn(conn, run.calls, done.text, said or done.text, proposals)
+        run.said = turn.said if turn.said != done.text else ""
         _judge(run, case, turn, history)
     conn.close()
     return run

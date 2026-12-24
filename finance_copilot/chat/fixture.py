@@ -56,7 +56,7 @@ _CHAI_AMOUNTS = ((62, 104, 88, 132, 56, 118, 76, 96), (92, 140, 68, 112, 82, 58,
                  (108, 78, 100, 90, 150, 72, 64, 138), (84, 116, 134, 98, 94, 110, 66, 160))
 _SWIGGY_AMOUNTS = ((412, 365, 508), (389, 455, 276), (534, 298, 467), (623, 341, 585))
 _GROCER_AMOUNTS = ((2140, 1675), (1980, 2230), (2415, 1850), (2760, 2085))
-_DINNER_AMOUNTS = (1420, 1185, 1690, 2240)
+_DINNER_AMOUNTS = (1420, 1185, 2040, 2240)
 _POWER_AMOUNTS = (1420, 1730, 1290, 1985)
 _UBER_RIDES = (((8, 231), (21, 188)), ((4, 265), (15, 342), (24, 207)), ((11, 296), (27, 178)),
                ((3, 254), (10, 318), (18, 193), (25, 405)))
@@ -92,6 +92,8 @@ def _payments() -> list[tuple]:
         pay(month, 12, _FUEL_AMOUNTS[i], "UPI/NORTHSIDE FUELS/{ref}/UPI", _FUEL, account="savings")
         pay(month, 20, _PHARMACY_AMOUNTS[i], "UPI/GREENLEAF PHARMACY/{ref}/UPI", _PHARMACY, account="savings")
 
+    # Part of March's dinner given back, so that month's food differs before and after refunds.
+    pay(3, 19, 350, "UPI/TAMARIND TABLE/{ref}/Refund", _DINNER, dc="credit")
     pay(1, 13, 1299, "UPI/KITE STORE/{ref}/Order", _KITE)
     pay(2, 9, 2149, "UPI/KITE STORE/{ref}/Order", _KITE)
     pay(2, 21, 3380, "UPI/LOOM AND CO/{ref}/UPI", _LOOM)

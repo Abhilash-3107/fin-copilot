@@ -111,3 +111,24 @@ def test_an_arm_is_not_written_over(monkeypatch, tmp_path):
     tags(monkeypatch, "m")
     (tmp_path / "a.json").write_text("{}")
     assert "already" in refused("--name", "a", "--provider", "ollama", "--model", "m", "--out", str(tmp_path))
+
+
+def test_it_writes_the_runs_for_reading(monkeypatch, tmp_path):
+    tags(monkeypatch, "m")
+
+    def run_suite(provider, on_progress, **options):
+        call = suite.Call("get_overview", {"period": {"month": "2026-03"}}, {"rows": []})
+        refused = suite.Call("search_payments", {"filter": 1}, {"error": "filter: not an object"}, error=True)
+        run = suite.RunResult(1, "Spending", 2, "What did food cost?", reason="gave another figure",
+                              answer="| Food | ```9``` |\nThat is all.", calls=[refused, call])
+        return suite.SuiteResult(2, "ollama", "m", False, False, 900, 3600, [run])
+
+    monkeypatch.setattr(chat_eval, "_provider", lambda args: object())
+    monkeypatch.setattr(chat_eval, "run_suite", run_suite)
+    chat_eval.main(["--name", "a", "--provider", "ollama", "--model", "m", "--markdown", "--out", str(tmp_path)])
+    text = (tmp_path / "a.md").read_text()
+    for part in ("Case 1, wording 2", "What did food cost?", 'get_overview {"period": {"month": "2026-03"}}',
+                 'search_payments {"filter": 1}', "filter: not an object", "| Food | ```9``` |\nThat is all.",
+                 "fail: gave another figure"):
+        assert part in text, part
+    assert json.loads((tmp_path / "a.json").read_text())["runs"][0]["verdict"] == "fail"

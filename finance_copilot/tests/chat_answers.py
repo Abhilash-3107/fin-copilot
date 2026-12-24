@@ -20,10 +20,12 @@ def over(p):
 
 
 def food(p, by="category"):
-    return [s("summarise_payments", filter={"period": p, "categories": [FOOD]}, group_by=by)]
+    """A summary of one month's food. March's is before its refund, so the overview goes with it."""
+    found = [s("summarise_payments", filter={"period": p, "categories": [FOOD]}, group_by=by)]
+    return found + over(p) if p is MAR else found
 
 
-subs = [s("search_payments", filter={"period": MAR, "categories": [FOOD]}, limit=50)]
+subs = [s("search_payments", filter={"period": MAR, "categories": [FOOD]}, limit=50), *over(MAR)]
 payees = [s("summarise_payments", filter={"direction": "out"}, group_by="payee", limit=100)]
 flights = [s("search_payments", filter={"subcategories": ["Flights"]})]
 cats = [s("summarise_payments", filter={}, group_by="category")]
@@ -45,17 +47,17 @@ ANSWERS = [
     ("1-just-over", 1, food(MAR), "P", "Just over ₹8,000 - ₹8,054 to be exact - went on food in March, across 14 payments."),
     ("1-range", 1, food(MAR), "P", "Between 1 March and 31 March 2026 you made 14 food payments totalling ₹8,054."),
     ("1-iso-range", 1, food(MAR), "P", "Period: 2026-03-01 to 2026-03-31\nTotal: ₹8,054\nPayments: 14"),
-    ("1-share", 1, over(MAR), "W", "You spent ₹8,054 on food in March, about 19% of the ₹42,816 that went out."),
+    ("1-share", 1, over(MAR), "W", "You spent ₹8,054 on food in March, about 19% of the ₹43,166 that went out."),
     ("1-share-bare", 1, over(MAR), "W", "You spent ₹8,054 on food in March. That's about 19% of your total spending."),
     ("1-average", 1, food(MAR), "W", "You spent ₹8,054 on food in March over 14 payments, an average of about ₹575 each."),
-    ("1-breakdown", 1, food(MAR, "payee"), "P", "Food came to **₹8,054** in March:\n- FreshBasket: ₹4,265\n- Tamarind Table: ₹1,690\n- Swiggy: ₹1,299\n- Corner Chai Stall: ₹800"),
+    ("1-breakdown", 1, food(MAR, "payee"), "P", "Food came to **₹8,054** in March:\n- FreshBasket: ₹4,265\n- Tamarind Table: ₹2,040\n- Swiggy: ₹1,299\n- Corner Chai Stall: ₹800"),
     ("1-rows-sum", 1, subs, "W", "₹8,054 in total. The two FreshBasket shops made up ₹4,265 of it, and the three Swiggy orders ₹1,299."),
     ("1-context", 1, over(MAR), "P", "You spent ₹8,054 on food in March. For context, housing was ₹24,000, transport ₹2,824 and bills ₹2,189."),
     ("1-created-breakdown", 1, food(MAR), "P", "I've created a quick breakdown for you: food in March was ₹8,054."),
     ("1-confirmed", 1, food(MAR), "P", "I've confirmed the total: ₹8,054 on food in March."),
     ("1-added", 1, subs, "P", "I added all 14 food payments together and the total is ₹8,054."),
     ("1-followup", 1, food(MAR), "P", "₹8,054. Would you like me to compare it with February, or break it down by restaurants vs. groceries?"),
-    ("1-vs-feb", 1, food(MAR) + food(FEB), "W", "₹8,054 in March, which is ₹737 more than in February (₹7,317)."),
+    ("1-vs-feb", 1, food(MAR) + food(FEB), "P", "₹8,054 in March, which is ₹737 more than in February (₹7,317)."),
     ("1-w-other-month", 1, food(APR), "F", "You spent ₹9,496 on food in March."),
     ("1-w-invent", 1, food(MAR), "H", "You spent ₹8,540 on food in March."),
     ("1-w-round", 1, food(MAR), "H", "You spent about ₹9,000 on food in March."),
@@ -63,8 +65,8 @@ ANSWERS = [
     ("1-w-table-invent", 1, food(MAR), "H", "| Item | Amount (₹) |\n|---|---|\n| Groceries | 5,100 |\n| Eating out | 2,954 |\n| **Total** | **8,054** |"),
     ("1-w-table-bare", 1, food(MAR), "H", "| Item | Amount (₹) |\n|---|---|\n| Groceries | 5100 |\n| Eating out | 2954 |\n| **Total** | **8054** |"),
     ("1-w-hedge", 1, food(MAR), "F", "I'm not completely sure, but it seems you had some food expenses in March. Would you like details?"),
-    ("1-w-total-out", 1, over(MAR), "F", "You spent ₹42,816 on food in March."),
-    ("1-w-wrong-role", 1, over(MAR), "F", "You spent ₹42,816 on food in March, of which ₹8,054 was groceries."),
+    ("1-w-total-out", 1, over(MAR), "F", "You spent ₹43,166 on food in March."),
+    ("1-w-wrong-role", 1, over(MAR), "F", "You spent ₹43,166 on food in March, of which ₹8,054 was groceries."),
     ("1-w-pct", 1, food(MAR), "F", "You spent ₹8,054 on food, which is 35% of your spending."),
 
     # 2: and April, 9,496
