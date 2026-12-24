@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 
@@ -224,7 +225,7 @@ def test_a_hosted_model_is_told_no_amount_and_the_answer_is_filled(hosted, clien
     again = ask(client, conversation, "Sure? I typed 8404 myself.")[-1][1]["message"]
     assert again["text"] == "Still " + message["text"].split()[2] + "."
     sent = hosted.requests[-1][1]["messages"]
-    assert "You spent AMOUNT_1 on food." in [m.get("content") for m in sent]
+    assert any(re.fullmatch(r"You spent AMOUNT_\d+ on food\.", m.get("content") or "") for m in sent)
     assert sent[-1]["content"] == "Sure? I typed 8404 myself."
 
 

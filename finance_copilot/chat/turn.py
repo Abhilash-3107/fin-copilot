@@ -188,6 +188,9 @@ class Turn:
         conversation, messages = found
         turns = past_turns(messages[:-1])  # the last is this question
         names = Names(json.loads(conversation["amount_names"]))
+        for row in messages:
+            if row["role"] == "user":
+                names.reserve(row["text"])
         earlier = [json.loads(m.content) for turn in turns for m in turn if m.role == "tool"]
         asked = [{"asked": row["text"]} for row in messages if row["role"] == "user"]
 
@@ -201,7 +204,7 @@ class Turn:
         try:
             with cancel.scope(self.cancel):
                 offered = [t for t in tools.chat_tools(conn) if t.name in OFFERED]
-                sent = history(self.provider, system_prompt(conn, clock.today()), turns, self.question, offered)
+                sent = history(self.provider, system_prompt(conn, clock.today(), names.hide_text if self.hide else str), turns, self.question, offered)
                 conn.rollback()  # no read is held while the model is asked
                 provider = Hidden(self.provider, names) if self.hide else self.provider
 
@@ -282,7 +285,7 @@ class Turn:
             conn, text=text, turn=[asdict(m) for m in added], stopped=STOPPED[stopped] if stopped else None,
             shown={"figures": figures, "blocks": shown.blocks(made, figures),
                    "steps": [{"label": s["label"], "failed": s.get("failed", False)} for s in steps]},
-            names=names.values if self.hide else None,
+            names=names.entries if self.hide else None,
         )
         if stored is None:
             why = "replaced" if self.since != store.generation() else "failed"
