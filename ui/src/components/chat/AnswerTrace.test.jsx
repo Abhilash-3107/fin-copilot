@@ -59,7 +59,7 @@ function draw(node, { devMode = true, hidden = false } = {}) {
   )
 }
 
-const line = () => screen.getByText(/model calls?,/).closest('summary')
+const line = () => screen.getByText('What this answer used:', { exact: false }).closest('summary')
 
 describe('what an answer used', () => {
   it('is one folded line of totals', () => {
