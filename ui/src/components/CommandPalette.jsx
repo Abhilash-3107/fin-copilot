@@ -3,13 +3,15 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Search, LayoutDashboard, Map as MapIcon, List, ClipboardCheck, Layers,
-  Users, Upload, Settings as SettingsIcon, Receipt, Plus,
+  Users, Upload, Settings as SettingsIcon, Receipt, Plus, MessageSquare,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
 import Amount from './Amount.jsx'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { useLedger } from '../contexts/LedgerContext.jsx'
+import { useChat } from '../contexts/ChatContext.jsx'
+import { useOpenAsk } from '../lib/useOpenAsk.js'
 import { topDialog, useDialog } from '../lib/useDialog.js'
 import { ALL_TIME } from '../contexts/PeriodContext.jsx'
 import { OPEN_PALETTE_EVENT, PALETTE_KEY } from '../lib/shortcuts.js'
@@ -82,7 +84,8 @@ function Palette({ onClose }) {
   const [txns, setTxns] = useState([])
   const [people, setPeople] = useState([])
   const [groups, setGroups] = useState([])
-  const [active, setActive] = useState(0)
+  // null until the person moves: then the first result, or as `first` says.
+  const [active, setActive] = useState(null)
   // A failed search says so quietly, with a retry; it is never "No matches".
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -91,6 +94,9 @@ function Palette({ onClose }) {
   // anything drawn there: the palette goes inside that dialog, and Escape closes it first.
   // Taken once, before this palette registers itself as the top dialog.
   const [host] = useState(topDialog)
+  // Not over a dialog: the panel would open behind it.
+  const canAsk = useChat().ready && !host
+  const openAsk = useOpenAsk()
 
   // Debounced fetch across payments, people and groups.
   useEffect(() => {
@@ -107,7 +113,7 @@ function Palette({ onClose }) {
         if (!current) return
         setTxns(tx); setPeople(pp.slice(0, 5)); setGroups(gg.slice(0, 5))
         setFailed(false)
-        setActive(0)
+        setActive(null)
       } catch (_) {
         if (current) setFailed(true)
       }
@@ -168,8 +174,21 @@ function Palette({ onClose }) {
       run: () => navigate(`/people/groups?group=${encodeURIComponent(g.id)}`),
     }))
 
-    return [...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches]
-  }, [query, txns, people, groups, navigate, multiple])
+    const typed = query.trim()
+    const askAi = canAsk ? [{
+      kind: 'ask',
+      key: 'ask',
+      icon: MessageSquare,
+      label: typed ? `Ask AI: "${typed}"` : 'Ask AI',
+      run: () => openAsk(typed),
+    }] : []
+
+    return [...askAi, ...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches]
+  }, [query, txns, people, groups, navigate, multiple, canAsk, openAsk])
+
+  // Ask AI is listed first. Enter still opens a page whose name is being typed.
+  const first = canAsk && query.trim() && items[1]?.kind === 'page' ? 1 : 0
+  const highlighted = Math.min(active ?? first, items.length - 1)
 
   const runItem = useCallback((item) => {
     if (!item) return
@@ -178,12 +197,12 @@ function Palette({ onClose }) {
   }, [onClose])
 
   function onKeyDown(e) {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, items.length - 1)) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)) }
-    else if (e.key === 'Enter') { e.preventDefault(); runItem(items[active]) }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(highlighted + 1, items.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(highlighted - 1, 0)) }
+    else if (e.key === 'Enter') { e.preventDefault(); runItem(items[highlighted]) }
   }
 
-  const GROUP_TITLES = { page: 'Go to', payee: 'Payees', txn: 'Transactions', person: 'People', group: 'Groups' }
+  const GROUP_TITLES = { ask: null, page: 'Go to', payee: 'Payees', txn: 'Transactions', person: 'People', group: 'Groups' }
   const optionId = i => `${listId}-${i}`
   let lastKind = null
 
@@ -202,14 +221,14 @@ function Palette({ onClose }) {
           <input
             data-autofocus
             value={query}
-            onChange={e => { setQuery(e.target.value); setActive(0) }}
+            onChange={e => { setQuery(e.target.value); setActive(null) }}
             onKeyDown={onKeyDown}
             placeholder="Search or jump to a page"
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
             aria-autocomplete="list"
-            aria-activedescendant={items.length ? optionId(Math.min(active, items.length - 1)) : undefined}
+            aria-activedescendant={items.length ? optionId(highlighted) : undefined}
             aria-label="Search"
             className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none"
           />
@@ -242,7 +261,7 @@ function Palette({ onClose }) {
               const Icon = item.icon
               return (
                 <div key={item.key} role="presentation">
-                  {showHeader && (
+                  {showHeader && GROUP_TITLES[item.kind] && (
                     <p role="presentation" className="px-4 pb-1 pt-2 text-sm text-muted">
                       {GROUP_TITLES[item.kind]}
                     </p>
@@ -250,11 +269,11 @@ function Palette({ onClose }) {
                   <div
                     id={optionId(i)}
                     role="option"
-                    aria-selected={i === active}
+                    aria-selected={i === highlighted}
                     onClick={() => runItem(item)}
                     onMouseEnter={() => setActive(i)}
                     className={`flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left transition-colors duration-fast pointer-coarse:min-h-11 ${
-                      i === active ? 'bg-active' : ''
+                      i === highlighted ? 'bg-active' : ''
                     }`}
                   >
                     <Icon size={16} aria-hidden="true" className="shrink-0 text-muted" />

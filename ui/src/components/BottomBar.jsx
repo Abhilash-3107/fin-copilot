@@ -3,7 +3,8 @@ import { flushSync } from 'react-dom'
 import { Link, useLocation } from 'react-router-dom'
 import ShellActions from './ShellActions.jsx'
 import { Drawer } from './ui'
-import { BAR, MORE, currentIn } from '../lib/navigation.js'
+import { places, currentIn } from '../lib/navigation.js'
+import { useChat } from '../contexts/ChatContext.jsx'
 
 // The items take the width their words need and share what is left. Below 360px the words are
 // smaller, so all four still fit on one line at 320px.
@@ -18,6 +19,7 @@ export default function BottomBar() {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const chosen = useRef(false)
+  const { bar, more } = places(useChat().ready)
 
   // Any way to another screen closes the sheet: its own links, search, the browser's Back.
   useEffect(() => setOpen(false), [pathname])
@@ -46,7 +48,7 @@ export default function BottomBar() {
   return (
     <>
       <nav aria-label="Main" className="flex shrink-0 gap-1 border-t border-rule bg-ground px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {BAR.map(item => (item.to ? (
+        {bar.map(item => (item.to ? (
           <Link key={item.label} to={item.to} aria-current={currentIn(item, pathname)} className={ITEM}>
             {item.label}
           </Link>
@@ -67,7 +69,7 @@ export default function BottomBar() {
       </nav>
       <Drawer open={open} side="bottom" title="More" onClose={() => setOpen(false)}>
         <nav aria-label="More screens" className="flex flex-col gap-0.5">
-          {MORE.map(item => (
+          {more.map(item => (
             <Link key={item.to} to={item.to} aria-current={currentIn(item, pathname)} onClick={choose} className={ROW}>
               {item.label}
             </Link>
