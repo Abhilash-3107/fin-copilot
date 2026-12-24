@@ -11,13 +11,16 @@ left, which was since decided again by a machine stage, is handed on instead: th
 change takes over this one's `before`, and the transfer records of the unit, so undoing it
 puts the first label back. What is left passes on too (handover.py). A subcategory's name is
 never put back by itself: it follows its id.
+
+An ordinary sort records no change, so a label a machine stage gave with no later change on
+the row is no edit either: what the change held of the row is put back over it.
 """
 from __future__ import annotations
 
 import json
 import logging
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from finance_copilot.actions import ActionError, get_action
 from finance_copilot.actions.registry import Action
@@ -32,7 +35,7 @@ from finance_copilot.db.queries.groups import find_group_by_name
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.people import find_duplicate_person
 from finance_copilot.db.queries.transfers import PAIR_SOURCE, SELF_CATEGORY
-from finance_copilot.pipeline.sources import MACHINE_SOURCES
+from finance_copilot.pipeline.sources import MACHINE_SOURCES, VERIFIED_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,7 @@ class Record:
     transactions: int
     created_at: str
     decided_at: str | None
+    remember: dict = field(default_factory=dict)  # what the action stored: `change.remember`
 
     @property
     def at(self) -> str:
@@ -111,7 +115,7 @@ class _Blocked(Exception):
 def record_of(row: sqlite3.Row) -> Record:
     return Record(
         row["id"], row["action"], json.loads(row["input_json"]), row["summary"], row["actor"], row["status"],
-        row["transactions"], row["created_at"], row["decided_at"])
+        row["transactions"], row["created_at"], row["decided_at"], json.loads(row["remember_json"] or "{}"))
 
 
 def action_of(record: Record) -> Action | None:
@@ -281,11 +285,16 @@ def _restore_unit(
     nothing of the unit has been written."""
     conn.execute("SAVEPOINT fc_unit")
     try:
-        plan, passed, heirs = [], [], set()
+        plan, passed, heirs, over = [], [], set(), {}
         for entry in members:
             current = read_row(conn, entry.table, entry.key)
             if entry.as_left(current) and not _edited_later(conn, record.id, entry):
                 plan.append(entry)
+                continue
+            if _sorted_since(conn, record.id, entry, current):
+                plan.append(entry)
+                held_now = current if entry.after is None else {c: current[c] for c in entry.watched if c in current}
+                over[entry.id] = replace(entry, after=held_now)
                 continue
             heir = None
             if entry.table == "annotations" and not entry.as_left(current):
@@ -304,7 +313,7 @@ def _restore_unit(
             for entry in plan:
                 if entry.before is None:
                     _refuse_if_used(conn, entry, references)
-                _write(conn, entry)
+                _write(conn, over.get(entry.id, entry))
         except sqlite3.IntegrityError as error:
             if str(error) == "month_closed":
                 raise _Blocked("in a closed month", month_closed=True) from error
@@ -329,6 +338,18 @@ def _edited_later(conn: sqlite3.Connection, change_id: str, entry: Entry) -> boo
             conn, "s.status = 'applied' AND l.followed = 0 AND l.change_set_id != ? AND l.table_name = ? "
             "AND l.row_id = ? AND l.id > ?", (change_id, entry.table, key_json(entry.key), entry.id))
     )
+
+
+def _sorted_since(conn: sqlite3.Connection, change_id: str, entry: Entry, current: dict | None) -> bool:
+    """Is the label there now one a machine stage gave outside any change? Not a pair's: its
+    link has to agree with it."""
+    if entry.table != "annotations" or current is None or entry.as_left(current):
+        return False
+    if current["source"] in VERIFIED_SOURCES or current["source"] == PAIR_SOURCE:
+        return False
+    return all(o.name_only for o in store.entries(
+        conn, "s.status = 'applied' AND l.change_set_id != ? AND l.table_name = 'annotations' AND l.row_id = ? "
+        "AND l.id > ?", (change_id, key_json(entry.key), entry.id)))
 
 
 def _pass_on_transfer(conn: sqlite3.Connection, plan: list[Entry], heirs: set[str]) -> None:
@@ -649,4 +670,4 @@ def _closed_refusal(conn: sqlite3.Connection, entries: list[Entry]) -> ActionErr
             f"(SELECT substr(txn_date, 1, 7) FROM transactions WHERE id IN {listed})", (ids,)
         ).fetchone()[0]
     named = month_label(found) if found else "A month"
-    return ActionError("conflict", f"{named} is closed. Reopen it to undo this.", month=found)
+    return ActionError("month_closed", f"{named} is closed. Reopen it to undo this.", month=found)
