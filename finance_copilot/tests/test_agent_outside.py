@@ -372,7 +372,7 @@ def test_restoring_says_what_is_lost_and_does_it(conn):
     approve(conn, answer)
     assert rows(conn, "SELECT COUNT(*) FROM transaction_groups WHERE name = 'Later'") == [0]
     facts = outcome(conn, answer)
-    assert facts["status"] == "applied" and facts["result"]["key_removed"] is False
+    assert facts["status"] == "applied" and facts["result"] == {"key_removed": False}
     assert len(list_restore_points()) == 2
 
 
@@ -680,7 +680,7 @@ def test_a_restore_says_when_it_removed_the_key(conn):
     answer = ask(conn, "restore_backup", {"id": point})
     approve(conn, answer)
     facts = ask(conn, "get_change", {"id": answer["change_id"]})["facts"]
-    assert facts["status"] == "applied" and facts["result"]["key_removed"] is True
+    assert facts["status"] == "applied" and facts["result"] == {"key_removed": True}
 
 
 @pytest.mark.parametrize("address, removed", [

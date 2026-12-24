@@ -480,4 +480,4 @@ def test_a_long_number_in_a_summary_keeps_its_last_four(client, conn):
     conn.execute("UPDATE transactions SET display_name = 'Rent to 000123456789 ref 12345678'")
     conn.commit()
     assert _summary(client, _label(client, ["t"], "Health")) == \
-        "Put a transaction to Rent to ··6789 ref 12345678 in Health"
+        'Put a transaction to "Rent to ··6789 ref 12345678" in Health'
