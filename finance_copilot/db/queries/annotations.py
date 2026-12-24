@@ -198,7 +198,7 @@ def get_annotation_by_transaction(conn: sqlite3.Connection, transaction_id: str)
     return dict(row) if row else None
 
 
-def _queue_condition(threshold: float) -> tuple[str, tuple]:
+def _queue_condition(threshold: float, *, closed_months: bool = False) -> tuple[str, tuple]:
     """The one definition of "belongs in the review queue", over transactions t
     LEFT JOINed to annotations a. Two kinds of payment, in either direction:
     a machine label below the confidence bar (a guess to check), and anything
@@ -208,20 +208,21 @@ def _queue_condition(threshold: float) -> tuple[str, tuple]:
     unsorted can always be reached here. A label the user made or wrote a rule
     for is never a guess to check, whatever its confidence; only an
     Uncategorized one is still queued. A payment in a closed month cannot be
-    answered, so it is never in the queue (it is back when the month reopens)."""
+    answered, so it is never in the queue (it is back when the month reopens);
+    `closed_months` asks the same of those too, for a screen that says what was checked."""
     guessers = sorted(REVIEWABLE_SOURCES - VERIFIED_SOURCES - {"user_rule"})
     placeholders = ",".join("?" for _ in guessers)
-    sql = (
-        f"(((a.source IN ({placeholders}) AND a.confidence < ?) OR {unsorted_sql('a')}) "
-        f"AND {OUTSIDE_CLOSED_MONTHS_SQL})"
-    )
+    sql = f"((a.source IN ({placeholders}) AND a.confidence < ?) OR {unsorted_sql('a')})"
+    if not closed_months:
+        sql = f"({sql} AND {OUTSIDE_CLOSED_MONTHS_SQL})"
     return sql, (*guessers, threshold)
 
 
-def guess_condition(threshold: float) -> tuple[str, tuple]:
+def guess_condition(threshold: float, *, closed_months: bool = False) -> tuple[str, tuple]:
     """The queue's best guesses (same aliases as _queue_condition): the payments that
-    have a category, count under it in every figure, and wait to be checked."""
-    condition, params = _queue_condition(threshold)
+    have a category, count under it in every figure, and wait to be checked.
+    `closed_months` takes in those a closed month keeps from the queue."""
+    condition, params = _queue_condition(threshold, closed_months=closed_months)
     return f"({condition} AND NOT {unsorted_sql('a')})", params
 
 

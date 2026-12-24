@@ -235,3 +235,41 @@ test.describe('J9 failure states', () => {
     await expect(page.locator(`[data-txn-id="${oldest.id}"]`).locator('xpath=ancestor::tr')).toBeFocused()
   })
 })
+
+test.describe('J9 failure states of the changes and the year', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
+  })
+
+  for (const [name, route] of [['This month', '/month/2026-10'], ['the summary', '/month/2026-10/summary']]) {
+    test(`${name} says it could not load what changed, keeps its figures, and recovers`, async ({ page, tolerate }) => {
+      const api = await breakApi(page, tolerate, /\/api\/months\/\d{4}-\d{2}\/changes/)
+      await page.goto(`/#${route}`)
+      await expect(alertWith(page, "Couldn't load what changed.")).toBeVisible()
+      await expect(page.getByRole('region', { name: /^(Since |Worth a look)/ })).toHaveCount(0)
+      await expect(page.getByText('Spent', { exact: true }).first()).toBeVisible()
+
+      api.heal()
+      await alertWith(page, "Couldn't load what changed.").getByRole('button', { name: 'Retry' }).click()
+      await expect(page.getByRole('region', { name: 'Since September' })).toBeVisible()
+      await expect(failures(page)).toHaveCount(0)
+    })
+  }
+
+  for (const [name, text, pattern] of [
+    ['the list of years', "Couldn't load your years.", /\/api\/years$/],
+    ['one year', "Couldn't load that year.", /\/api\/years\/2026-27$/],
+  ]) {
+    test(`the year page without ${name} says so, never that there is no year, and recovers`, async ({ page, tolerate }) => {
+      const api = await breakApi(page, tolerate, pattern)
+      await page.goto('/#/money-map/year')
+      await expect(alertWith(page, text)).toBeVisible()
+      await expect(page.getByText(/No year to show yet|There are no transactions for that year/)).toHaveCount(0)
+
+      api.heal()
+      await alertWith(page, text).getByRole('button', { name: 'Retry' }).click()
+      await expect(page.getByRole('region', { name: 'For your tax papers' })).toBeVisible()
+      await expect(failures(page)).toHaveCount(0)
+    })
+  }
+})
