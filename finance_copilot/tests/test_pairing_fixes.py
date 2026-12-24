@@ -22,7 +22,6 @@ from test_pairing_flows import (
 )
 
 from finance_copilot.db.queries.annotations import list_review_queue, queue_counts
-from finance_copilot.db.queries.review_undo import UndoCapture
 from finance_copilot.pipeline.pairing import pair_transfers, transfer_candidates
 
 # The fixtures of the two modules these tests build on.
@@ -116,27 +115,18 @@ class TestUndoPutsThePartnerBack:
         client, conn, debit, credit = _manual_paired(api)
         before = _state(conn)
         body = {"transaction_ids": [debit], "label": {"category": "Food & Dining", "subcategory": None}}
-        token = client.post("/api/annotations/bulk-label", json=body).json()["undo_token"]
+        token = client.post("/api/annotations/bulk-label", json=body).json()["change_id"]
         assert _state(conn) != before
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 200
+        assert client.post(f"/api/changes/{token}/undo").status_code == 200
         assert _state(conn) == before
 
     def test_undoing_a_bulk_label_of_a_pair_sourced_side_restores_both(self, paired):
         client, conn, k, s, debit, credit = paired
         before = _state(conn)
         body = {"transaction_ids": [debit], "label": {"category": "Food & Dining", "subcategory": None}}
-        token = client.post("/api/annotations/bulk-label", json=body).json()["undo_token"]
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 200
+        token = client.post("/api/annotations/bulk-label", json=body).json()["change_id"]
+        assert client.post(f"/api/changes/{token}/undo").status_code == 200
         assert _state(conn) == before
-
-    def test_the_capture_snapshots_the_partners_of_the_answered_payments(self, paired):
-        client, conn, k, s, debit, credit = paired
-        capture = UndoCapture(conn, [debit])
-        assert set(capture._before) == {debit, credit}
-        capture.include(conn, [debit])
-        other = _ids(conn, k.id, "debit", 450.0)
-        capture.include(conn, [other])
-        assert set(capture._before) == {debit, credit, other}
 
 
 # 4. user rules never relabel a paired payment ------------------------------------------------------
@@ -522,10 +512,10 @@ class TestAUserRuleLabelBlocksPairingLikeAHandLabel:
 # 8. the routes read and snapshot inside the write transaction ----------------------------------------------
 
 
-class TestTheRoutesSnapshotInsideTheWriteLock:
+class TestTheTransferIsMadeInsideTheWriteLock:
     @pytest.mark.parametrize("which", ["pair", "unpair"])
-    def test_the_undo_snapshot_is_taken_with_the_write_lock_held(self, api, monkeypatch, which):
-        from finance_copilot.api.routes import transfers
+    def test_the_check_and_the_write_hold_the_write_lock(self, api, monkeypatch, which):
+        from finance_copilot.actions import write_labels
 
         client, conn = api
         k = _ingest(conn, _Parser("kotak", "XXXXXXXX1111", [_t(20, 7000.0, "debit", "NEFT/A")]), "k")
@@ -533,15 +523,15 @@ class TestTheRoutesSnapshotInsideTheWriteLock:
         debit, credit = _ids(conn, k.id, "debit", 7000.0), _ids(conn, s.id, "credit", 7000.0)
         if which == "unpair":
             client.post("/api/transfers/pair", json={"transaction_id": debit, "with_transaction_id": credit})
+        check = "check_can_pair" if which == "pair" else "transfer_link"
+        real = getattr(write_labels, check)
         seen = []
-        real = transfers.UndoCapture
 
-        class Spy(real):
-            def __init__(self, c, ids):
-                seen.append(c.in_transaction)
-                super().__init__(c, ids)
+        def spy(c, *args):
+            seen.append(c.in_transaction)
+            return real(c, *args)
 
-        monkeypatch.setattr(transfers, "UndoCapture", Spy)
+        monkeypatch.setattr(write_labels, check, spy)
         body = {"transaction_id": debit, "with_transaction_id": credit} if which == "pair" else {"transaction_id": debit}
         assert client.post(f"/api/transfers/{which}", json=body).status_code == 200
         assert seen == [True]
@@ -603,5 +593,5 @@ def test_the_unpair_body_names_each_payments_account(paired):
     client, conn, k, s, debit, credit = paired
     body = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()
     json.dumps(body)
-    assert set(body) == {"unpaired", "to_sort", "account_labels", "undo_token"}
+    assert set(body) == {"unpaired", "to_sort", "account_labels", "change_id"}
     assert body["account_labels"] == {debit: "Kotak ··1111", credit: "SBI ··2222"}

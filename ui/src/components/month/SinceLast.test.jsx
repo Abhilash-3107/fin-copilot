@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { MemoryRouter } from '../../test/router.jsx'
 
 const { mockApi } = vi.hoisted(() => ({ mockApi: { get: vi.fn() } }))
 vi.mock('../../lib/api.js', () => ({ api: mockApi }))
 
+import { announceUndone } from '../../lib/undone.js'
 import { PrivacyProvider } from '../../contexts/PrivacyContext.jsx'
 import SinceLast, { sinceTitle } from './SinceLast.jsx'
 
@@ -228,5 +229,13 @@ describe('SinceLast', () => {
     await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/months/2026-10/changes'))
     resolve(ALL)
     await block()
+  })
+
+  it('reads again when a change is undone, from wherever', async () => {
+    show()
+    expect(await block()).toHaveAccessibleName('Since October')
+    answer = { ...NONE, fees: FEES }
+    act(() => announceUndone({ ids: ['c1'], transactions: [] }))
+    await waitFor(() => expect(screen.getByRole('region')).toHaveAccessibleName('Worth a look'))
   })
 })

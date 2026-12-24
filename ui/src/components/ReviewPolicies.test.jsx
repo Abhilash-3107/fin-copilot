@@ -45,10 +45,10 @@ describe('policy rows', () => {
 
   it('names every row control after its policy, so no two rows share a name', async () => {
     renderPolicies()
-    expect(await screen.findByRole('switch', { name: 'Use the Transport policy' })).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Use the Food & Dining policy' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove the Transport policy' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove the Food & Dining policy' })).toBeInTheDocument()
+    expect(await screen.findByRole('switch', { name: 'Use the rule for small payments to people: Transport' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Use the rule for small payments to people: Food & Dining' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove the rule for small payments to people: Transport' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove the rule for small payments to people: Food & Dining' })).toBeInTheDocument()
     expect(screen.getByLabelText('Amount limit for Transport')).toHaveValue(500)
     expect(screen.getByLabelText('Amount limit for Food & Dining')).toHaveValue(200)
   })
@@ -59,7 +59,7 @@ describe('policy rows', () => {
     mockApi.delete.mockResolvedValue({ returned_to_review: 0 })
     const user = userEvent.setup()
     renderPolicies()
-    const toggle = await screen.findByRole('switch', { name: 'Use the Transport policy' })
+    const toggle = await screen.findByRole('switch', { name: 'Use the rule for small payments to people: Transport' })
     toggle.focus()
     await user.keyboard(' ')
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalledTimes(1))
@@ -69,16 +69,16 @@ describe('policy rows', () => {
     finish()
     await waitFor(() => expect(toggle).not.toBeChecked())
 
-    screen.getByRole('button', { name: 'Remove the Transport policy' }).focus()
+    screen.getByRole('button', { name: 'Remove the rule for small payments to people: Transport' }).focus()
     await user.keyboard('{Enter}')
-    expect(await screen.findByRole('switch', { name: 'Use the Food & Dining policy' })).toHaveFocus()
+    expect(await screen.findByRole('switch', { name: 'Use the rule for small payments to people: Food & Dining' })).toHaveFocus()
   })
 })
 
 describe('policy wording', () => {
   it('names no country\'s payment system', async () => {
     const { container } = render(<PrivacyProvider><ToastProvider><ReviewPolicies /></ToastProvider></PrivacyProvider>)
-    await screen.findByRole('switch', { name: 'Use the Transport policy' })
+    await screen.findByRole('switch', { name: 'Use the rule for small payments to people: Transport' })
     expect(container).toHaveTextContent('Small payments to people')
     expect(container).not.toHaveTextContent(/UPI|autos/)
   })

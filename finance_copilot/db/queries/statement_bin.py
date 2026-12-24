@@ -30,9 +30,9 @@ from finance_copilot.db.queries.accounts import (
     accounts_with_number,
     delete_empty_accounts,
 )
+from finance_copilot.db.queries.categories import with_current_category
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.months import closed_months, refuse_closed
-from finance_copilot.db.queries.review_undo import _snapshot, _write_annotation
 from finance_copilot.db.queries.transactions import delete_payments, merge_duplicate_payments
 from finance_copilot.db.queries.transfers import (
     LINK_TYPE,
@@ -107,6 +107,52 @@ def move_to_bin(conn: sqlite3.Connection, statement_id: str, *, account_label: s
         (statement_id, account_label, span, len(ids), json.dumps(contents)),
     )
     purge_expired(conn)
+
+
+def _snapshot(conn: sqlite3.Connection, transaction_ids: list[str]) -> dict[str, dict]:
+    """{transaction_id: {"annotation": whole row or None, "snoozed_at": str or None,
+    "link": the transfer link row or None, "unpaired": [partner ids]}} for every
+    payment that exists."""
+    out: dict[str, dict] = {}
+    for start in range(0, len(transaction_ids), _CHUNK):
+        chunk = transaction_ids[start:start + _CHUNK]
+        marks = ",".join("?" * len(chunk))
+        for row in conn.execute(f"SELECT id, review_snoozed_at FROM transactions WHERE id IN ({marks})", chunk):
+            out[row["id"]] = {"annotation": None, "snoozed_at": row["review_snoozed_at"], "link": None, "unpaired": []}
+        for row in conn.execute(f"SELECT * FROM annotations WHERE transaction_id IN ({marks})", chunk):
+            out[row["transaction_id"]]["annotation"] = dict(row)
+        for row in conn.execute(
+            f"SELECT * FROM transaction_links WHERE link_type = 'transfer' AND (txn_a IN ({marks}) OR txn_b IN ({marks}))",
+            (*chunk, *chunk),
+        ):
+            for side in (row["txn_a"], row["txn_b"]):
+                if side in out:
+                    out[side]["link"] = dict(row)
+        for row in conn.execute(
+            f"SELECT txn_a, txn_b FROM transfer_unpaired WHERE txn_a IN ({marks}) OR txn_b IN ({marks}) "
+            "ORDER BY txn_a, txn_b",
+            (*chunk, *chunk),
+        ):
+            for side, partner in ((row["txn_a"], row["txn_b"]), (row["txn_b"], row["txn_a"])):
+                if side in out:
+                    out[side]["unpaired"].append(partner)
+    return out
+
+
+def _write_annotation(conn: sqlite3.Connection, transaction_id: str, row: dict | None) -> None:
+    """Make a payment's annotation exactly `row` (None: no annotation). The
+    column names come from the row snapshot, which came from the table itself."""
+    if row is None:
+        conn.execute("DELETE FROM annotations WHERE transaction_id = ?", (transaction_id,))
+        return
+    columns = list(row)
+    names = ", ".join(f'"{c}"' for c in columns)
+    assignments = ", ".join(f'"{c}" = excluded."{c}"' for c in columns if c != "transaction_id")
+    conn.execute(
+        f"INSERT INTO annotations ({names}) VALUES ({', '.join('?' * len(columns))}) "
+        f"ON CONFLICT(transaction_id) DO UPDATE SET {assignments}",
+        [row[c] for c in columns],
+    )
 
 
 def _capture(conn: sqlite3.Connection, statement_id: str) -> dict:
@@ -198,8 +244,14 @@ def _pair_what_is_left(conn: sqlite3.Connection) -> list[dict]:
 
 
 def purge_expired(conn: sqlite3.Connection) -> int:
-    """Drop what has been in the bin too long. Caller commits."""
-    return conn.execute(f"DELETE FROM statement_bin WHERE NOT ({_KEPT})").rowcount
+    """Drop what has been in the bin too long, and what the change log says about it.
+    Caller commits."""
+    from finance_copilot.changes.store import forget_transactions
+
+    expired = conn.execute(f"SELECT contents FROM statement_bin WHERE NOT ({_KEPT})").fetchall()
+    purged = conn.execute(f"DELETE FROM statement_bin WHERE NOT ({_KEPT})").rowcount
+    forget_transactions(conn, [t["id"] for row in expired for t in json.loads(row[0])["transactions"]])
+    return purged
 
 
 def list_bin(conn: sqlite3.Connection) -> list[dict]:
@@ -218,6 +270,8 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
     """Return a statement from the bin to the ledger. Raises BinError or MonthConflict,
     and then nothing may be kept: the caller holds the write lock and rolls back on an
     error, commits otherwise."""
+    from finance_copilot.changes.store import link_later
+
     row = conn.execute(
         f"SELECT contents FROM statement_bin WHERE statement_id = ? AND {_KEPT}", (statement_id,)
     ).fetchone()
@@ -233,7 +287,9 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
     for transaction in contents["transactions"]:
         _insert(conn, "transactions", transaction)
     for annotation in contents["annotations"]:
-        _insert(conn, "annotations", _with_current_category(conn, annotation))
+        written = with_current_category(conn, annotation)
+        _insert(conn, "annotations", written)
+        link_later(conn, "annotations", {"transaction_id": annotation["transaction_id"]}, annotation, written)
     for pair in contents["unpaired"]:
         conn.execute(
             "INSERT OR IGNORE INTO transfer_unpaired (txn_a, txn_b, created_at) VALUES (?, ?, ?)",
@@ -242,8 +298,7 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
     groups_missing = _restore_members(conn, contents)
     _restore_embeddings(conn, contents["embeddings"])
     _take_back_pairs(conn, contents["pairs_made"])
-    for item in contents["links"]:
-        _restore_link(conn, item, statement_id)
+    unmade = [item["link"] for item in contents["links"] if not _restore_link(conn, item, statement_id)]
 
     twins = {duplicate for duplicate, _ in contents["twins"]}
     duplicates = [d for d in _duplicates(conn, statement_id, account_id) if d[0] not in twins]
@@ -261,12 +316,18 @@ def put_back(conn: sqlite3.Connection, statement_id: str) -> dict:
             (len(duplicates), statement_id),
         )
     pair_transfers_locked(conn)
+    # Pairing above may have made a pair again that could not be put back as it was.
+    not_paired = [
+        end for link in unmade for end in _ends(link)
+        if end in ids and _exists(conn, "transactions", end) and not _paired(conn, end, link)
+    ]
     conn.execute("DELETE FROM statement_bin WHERE statement_id = ?", (statement_id,))
     return {
         "payments": len(ids) - len(duplicates),
         "already_there": len(duplicates),
         "groups_missing": groups_missing,
         "was_waiting_to_sort": contents["was_waiting_to_sort"],
+        "not_paired": not_paired,
     }
 
 
@@ -315,31 +376,26 @@ def _account_for(conn: sqlite3.Connection, contents: dict) -> str | None:
     return account["id"]
 
 
-def _with_current_category(conn: sqlite3.Connection, annotation: dict) -> dict:
-    """The label with its subcategory's name as it is now. One merged away since keeps its
-    words without an id, which Settings > Categories offers to map."""
-    if annotation["subcategory_id"] is None:
-        return annotation
-    now = conn.execute("SELECT name FROM categories WHERE id = ?", (annotation["subcategory_id"],)).fetchone()
-    if now is None:
-        return {**annotation, "subcategory_id": None}
-    return {**annotation, "subcategory": now["name"]}
-
-
 def _restore_members(conn: sqlite3.Connection, contents: dict) -> int:
-    """Group memberships, for the groups that still exist. Returns how many had none.
-    A person deleted since is tagged by name, as deleting a person does."""
+    """Group memberships, for the groups that still exist. Returns how many had none; those
+    come back when the change that removed their group is undone. A person deleted since
+    is tagged by name, as deleting a person does."""
+    from finance_copilot.changes.store import Entry, give_to_removal
+
     missing = 0
     for member in contents["members"]:
-        if not _exists(conn, "transaction_groups", member["group_id"]):
-            missing += 1
-            continue
         tags = [
             contents["people"][tag] if tag in contents["people"] and not _exists(conn, "people", tag) else tag
             for tag in parse_string_list(member["people"])
         ]
         if tags != parse_string_list(member["people"]):
             member = {**member, "people": dump_string_list(list(dict.fromkeys(tags)))}
+        if not _exists(conn, "transaction_groups", member["group_id"]):
+            missing += 1
+            key = {"group_id": member["group_id"], "transaction_id": member["transaction_id"]}
+            give_to_removal(conn, "transaction_groups", member["group_id"],
+                            Entry("transaction_group_members", key, member, None))
+            continue
         _insert(conn, "transaction_group_members", member)
     return missing
 
@@ -360,6 +416,8 @@ def _restore_embeddings(conn: sqlite3.Connection, embeddings: Iterable[dict]) ->
 
 def _take_back_pairs(conn: sqlite3.Connection, pairs: list[dict]) -> None:
     """Undo the pairs the delete made possible, where they still stand as it left them."""
+    from finance_copilot.changes.store import link_later
+
     closed = closed_months(conn)
     for pair in pairs:
         ids = pair["ids"]
@@ -373,23 +431,34 @@ def _take_back_pairs(conn: sqlite3.Connection, pairs: list[dict]) -> None:
             continue
         unpair(conn, ids[0], remember=False)
         for transaction_id, before in zip(ids, pair["before"], strict=True):
-            _write_annotation(conn, transaction_id, before["annotation"])
+            label = before["annotation"]
+            written = None if label is None else with_current_category(conn, label)
+            _write_annotation(conn, transaction_id, written)
+            if label is not None:
+                link_later(conn, "annotations", {"transaction_id": transaction_id}, label, written)
             conn.execute(
                 "UPDATE transactions SET review_snoozed_at = ? WHERE id = ?", (before["snoozed_at"], transaction_id)
             )
 
 
-def _restore_link(conn: sqlite3.Connection, item: dict, statement_id: str) -> None:
+def _paired(conn: sqlite3.Connection, transaction_id: str, link: dict) -> bool:
+    now = transfer_link(conn, transaction_id)
+    return now is not None and set(_ends(now)) == set(_ends(link))
+
+
+def _restore_link(conn: sqlite3.Connection, item: dict, statement_id: str) -> bool:
     """Put a link back, with both labels when it is a transfer pair, if the payment on
-    the other side is there and free. If it is in the bin, the link waits with it."""
+    the other side is there and free. If it is in the bin, the link waits with it. False
+    for a transfer pair that is not coming back."""
+    from finance_copilot.changes.store import link_later
+
     link = item["link"]
     absent = [end for end in _ends(link) if not _exists(conn, "transactions", end)]
     if absent:
-        _hand_over(conn, item, absent[0], statement_id)
-        return
+        return _hand_over(conn, item, absent[0], statement_id) or link["link_type"] != LINK_TYPE
     if link["link_type"] == LINK_TYPE:
         if any(not _free_to_pair(conn, end) for end in _ends(link)) or _in_one_account(conn, _ends(link)):
-            return
+            return False
         for label in item["labels"]:
             own = conn.execute(
                 "SELECT source FROM annotations WHERE transaction_id = ?", (label["transaction_id"],)
@@ -397,9 +466,12 @@ def _restore_link(conn: sqlite3.Connection, item: dict, statement_id: str) -> No
             if own is not None and own["source"] in USER_LABEL_SOURCES:
                 continue  # sorted as Self Transfers by the user since: their word on it stays
             _write_annotation(conn, label["transaction_id"], None)
-            _insert(conn, "annotations", label)
+            written = with_current_category(conn, label)
+            _insert(conn, "annotations", written)
+            link_later(conn, "annotations", {"transaction_id": label["transaction_id"]}, label, written)
             conn.execute("UPDATE transactions SET review_snoozed_at = NULL WHERE id = ?", (label["transaction_id"],))
     _insert(conn, "transaction_links", link)
+    return True
 
 
 def _free_to_pair(conn: sqlite3.Connection, transaction_id: str) -> bool:
@@ -418,7 +490,8 @@ def _in_one_account(conn: sqlite3.Connection, ids: tuple[str, str]) -> bool:
     return len(accounts) == 1
 
 
-def _hand_over(conn: sqlite3.Connection, item: dict, absent: str, statement_id: str) -> None:
+def _hand_over(conn: sqlite3.Connection, item: dict, absent: str, statement_id: str) -> bool:
+    """Leave the link with the binned statement that holds its other side. False when none does."""
     for row in conn.execute(
         "SELECT statement_id, contents FROM statement_bin WHERE statement_id != ?", (statement_id,)
     ).fetchall():
@@ -429,4 +502,5 @@ def _hand_over(conn: sqlite3.Connection, item: dict, absent: str, statement_id: 
                 "UPDATE statement_bin SET contents = ? WHERE statement_id = ?",
                 (json.dumps(contents), row["statement_id"]),
             )
-            return
+            return True
+    return False

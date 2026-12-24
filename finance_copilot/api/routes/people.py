@@ -3,57 +3,16 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.api.deps import get_db
-from finance_copilot.db.connection import write_transaction
+from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.groups import people_with_standing
-from finance_copilot.db.queries.people import (
-    create_person,
-    delete_person,
-    find_duplicate_person,
-    get_person,
-    update_person,
-)
+from finance_copilot.db.queries.people import get_person
 
 router = APIRouter()
-
-
-def _validate_match_token(upi: str | None) -> None:
-    """A short match-token is a collision hazard: name tokens are word-prefix
-    matched against counterparty names, so 'ma' would fire on MAHESH, MANOJ,
-    MAX Fashion, … Require 3+ characters (VPA tokens with '@' are exact-match
-    and exempt)."""
-    if upi and "@" not in upi and len(upi.strip()) < 3:
-        raise HTTPException(
-            status_code=422,
-            detail="Match token must be at least 3 characters (it matches by name prefix).",
-        )
-
-
-def _clean_person(
-    conn: sqlite3.Connection,
-    name: str,
-    upi: str | None,
-    exclude_id: str | None = None,
-    check_token: bool = True,
-):
-    """Trim the name and token, and refuse a second copy of the same person."""
-    name = name.strip()
-    upi = (upi or "").strip() or None
-    if not name:
-        raise HTTPException(status_code=422, detail="Give the person a name.")
-    if check_token:
-        _validate_match_token(upi)
-    clash = find_duplicate_person(conn, name, upi, exclude_id)
-    if clash:
-        have = f"You already have {clash['name']}"
-        raise HTTPException(
-            status_code=409,
-            detail=f'{have} with the match "{clash["upi"]}".' if clash["upi"] else f"{have}.",
-        )
-    return name, upi
 
 
 class PersonCreate(BaseModel):
@@ -62,11 +21,15 @@ class PersonCreate(BaseModel):
     relationship: str | None = None
 
 
+def _answer(conn: sqlite3.Connection, person_id: str, change_id: str | None) -> dict:
+    person = still_there(get_person(conn, person_id), "Person")
+    return {**{key: person[key] for key in ("id", "name", "upi", "relationship")}, "change_id": change_id}
+
+
 @router.post("", status_code=201)
 def create(body: PersonCreate, conn: sqlite3.Connection = Depends(get_db)):
-    with write_transaction(conn):
-        name, upi = _clean_person(conn, body.name, body.upi)
-        return create_person(conn, name, upi, body.relationship or None)
+    out, change_id = apply_now(conn, "add_person", body.model_dump())
+    return _answer(conn, out.person_id, change_id)
 
 
 @router.get("")
@@ -87,25 +50,11 @@ class PersonUpdate(BaseModel):
 
 @router.patch("/{person_id}")
 def update(person_id: str, body: PersonUpdate, conn: sqlite3.Connection = Depends(get_db)):
-    sent = body.model_fields_set
-    with write_transaction(conn):
-        current = get_person(conn, person_id)
-        if not current:
-            raise HTTPException(status_code=404, detail="Person not found")
-        name, upi = _clean_person(
-            conn,
-            current["name"] if body.name is None else body.name,
-            body.upi if "upi" in sent else current["upi"],
-            exclude_id=person_id,
-            # A match saved before the 3-character rule stays editable on its own terms.
-            check_token="upi" in sent,
-        )
-        relationship = (body.relationship or None) if "relationship" in sent else current["relationship"]
-        return update_person(conn, person_id, name, upi, relationship)
+    _, change_id = apply_now(conn, "update_person", {"person_id": person_id, **body.model_dump(exclude_unset=True)})
+    return {**still_there(get_person(conn, person_id), "Person"), "change_id": change_id}
 
 
-@router.delete("/{person_id}", status_code=204)
+@router.delete("/{person_id}")
 def remove(person_id: str, conn: sqlite3.Connection = Depends(get_db)):
-    if not delete_person(conn, person_id):
-        raise HTTPException(status_code=404, detail="Person not found")
-    conn.commit()
+    _, change_id = apply_now(conn, "delete_person", {"person_id": person_id})
+    return {"change_id": change_id}

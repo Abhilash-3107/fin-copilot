@@ -1,7 +1,8 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "from": "0.3.0",
   "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
+  "binFrom": { "version": "0.6.0rc1", "commit": "4d01c6677b8fb2d90bfe7689a67c56fc2acad9a0" },
   "changes": [
     {
       "id": "stored-migration-046",
@@ -12,7 +13,7 @@
         "added"
       ],
       "to": "046_month_close",
-      "reason": "Migration 046 adds the month close: the tables that hold a closed month and what happened to it, and the triggers that lock a closed month. It is the only migration this release adds."
+      "reason": "Migration 046 adds the month close: the tables that hold a closed month and what happened to it, and the triggers that lock a closed month."
     },
     {
       "id": "stored-month-tables-empty",
@@ -214,6 +215,7 @@
     {
       "id": "stored-row-guess-false",
       "scope": "stored",
+      "ledger": ["statements", "sample", "closed"],
       "path": "transactions[*].guess",
       "kinds": [
         "added"
@@ -963,6 +965,7 @@
     {
       "id": "stored-migration-047",
       "scope": "stored",
+      "ledger": ["statements", "sample", "closed"],
       "path": "schema.appliedMigrations[047_statement_bin]",
       "kinds": [
         "added"
@@ -973,6 +976,7 @@
     {
       "id": "stored-statement-bin-empty",
       "scope": "stored",
+      "ledger": ["statements", "sample", "closed"],
       "path": "schema.tableRows.statement_bin",
       "kinds": [
         "changed"
@@ -980,6 +984,122 @@
       "from": null,
       "to": 0,
       "reason": "The bin is new and starts empty: a statement deleted before this release was not kept."
+    },
+    {
+      "id": "stored-migration-048",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[048_change_sets]",
+      "kinds": [
+        "added"
+      ],
+      "to": "048_change_sets",
+      "reason": "Migration 048 adds the list of changes: two tables, one with a row per change and one with a row per changed row, which is what undo reads."
+    },
+    {
+      "id": "stored-migration-049",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[049_drop_review_undo]",
+      "kinds": [
+        "added"
+      ],
+      "to": "049_drop_review_undo",
+      "reason": "Migration 049 drops the table Check kept its own undo records in. Undo of answers given before the upgrade is not carried over."
+    },
+    {
+      "id": "stored-change-log-empty",
+      "scope": "stored",
+      "path": "schema.tableRows.change_log",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The record of changed rows is new and starts empty: nothing edited before the upgrade is recorded."
+    },
+    {
+      "id": "stored-change-sets-empty",
+      "ledger": [
+        "statements",
+        "sample",
+        "closed"
+      ],
+      "scope": "stored",
+      "path": "schema.tableRows.change_sets",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The list of changes is new and starts empty: these ledgers have no deleted statement waiting in the bin."
+    },
+    {
+      "id": "stored-review-undo-dropped-statements",
+      "ledger": [
+        "statements",
+        "closed"
+      ],
+      "scope": "stored",
+      "path": "schema.tableRows.review_undo",
+      "kinds": [
+        "changed"
+      ],
+      "from": 2,
+      "to": null,
+      "reason": "The table is dropped with the two records of Check answers it held."
+    },
+    {
+      "id": "stored-change-sets-bin",
+      "ledger": [
+        "bin"
+      ],
+      "scope": "stored",
+      "path": "schema.tableRows.change_sets",
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 1,
+      "reason": "The list starts with one change: the statement deleted before the upgrade, so it can be put back from the list."
+    },
+    {
+      "id": "stored-change-bin",
+      "ledger": [
+        "bin"
+      ],
+      "scope": "stored",
+      "path": "changeSets[bin_{binned}]",
+      "kinds": [
+        "added"
+      ],
+      "reason": "The change for the deleted statement. The journey checks every column against the bin's row, then undoes it in the app and compares the whole ledger with the one read before the delete."
+    },
+    {
+      "id": "stored-review-undo-dropped-bin",
+      "ledger": [
+        "bin"
+      ],
+      "scope": "stored",
+      "path": "schema.tableRows.review_undo",
+      "kinds": [
+        "changed"
+      ],
+      "from": 2,
+      "to": null,
+      "reason": "The table is dropped with the two records of Check answers it held."
+    },
+    {
+      "id": "stored-review-undo-dropped-sample",
+      "ledger": [
+        "sample"
+      ],
+      "scope": "stored",
+      "path": "schema.tableRows.review_undo",
+      "kinds": [
+        "changed"
+      ],
+      "from": 1,
+      "to": null,
+      "reason": "The table is dropped with the one record of a Check answer it held."
     }
   ]
 }

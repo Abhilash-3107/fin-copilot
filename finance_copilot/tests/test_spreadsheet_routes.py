@@ -39,7 +39,7 @@ def api(tmp_path, monkeypatch):
             c.close()
 
     app.dependency_overrides[api_get_db] = override
-    with patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
+    with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
             patch("finance_copilot.api.routes.annotations._embed_in_background"):
         yield TestClient(app), conn
     app.dependency_overrides.pop(api_get_db, None)

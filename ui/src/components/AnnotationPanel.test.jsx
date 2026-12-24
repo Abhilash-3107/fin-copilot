@@ -147,7 +147,7 @@ describe('AnnotationPanel naming', () => {
   it('renames every payment to the payee', async () => {
     const user = userEvent.setup()
     const onRenamed = vi.fn()
-    mockApi.put = vi.fn().mockResolvedValue(RENAMED)
+    mockApi.put = vi.fn().mockResolvedValue({ ...RENAMED, change_id: 'c1' })
     renderPanel({ annotation: null, onRenamed })
 
     await user.click(screen.getByRole('button', { name: 'Rename' }))
@@ -159,7 +159,8 @@ describe('AnnotationPanel naming', () => {
     await user.click(screen.getByRole('button', { name: 'Save name' }))
 
     expect(mockApi.put).toHaveBeenCalledWith('/transactions/100/payee-name', { name: 'Rent' })
-    expect(onRenamed).toHaveBeenCalledWith(RENAMED, 'payee')
+    expect(onRenamed).toHaveBeenCalledWith(expect.objectContaining(RENAMED), 'payee')
+    expect(toastSpy.mock.calls.at(-1)[0]).toBe('Renamed Swiggy to Rent')
     expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument()
   })
 
@@ -739,5 +740,30 @@ describe('AnnotationPanel for a best guess', () => {
     expect(screen.queryByText(/Best guess/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument()
     await act(async () => {})
+  })
+})
+
+describe('the form, when the label is read again', () => {
+  const annotation = { id: 7, category: 'Food', subcategory: null, tags: [] }
+  const panel = read => (
+    <PrivacyProvider>
+      <ToastProvider>
+        <AnnotationPanel txn={TXN} annotation={read} onClose={() => {}} onSaved={() => {}} />
+      </ToastProvider>
+    </PrivacyProvider>
+  )
+
+  it('keeps what is not saved yet when the label itself is as it was, and follows it when it changed', async () => {
+    const { rerender } = render(panel(annotation))
+    const tags = await screen.findByLabelText('Tags')
+    fireEvent.change(tags, { target: { value: 'trip' } })
+    fireEvent.keyDown(tags, { key: 'Enter' })
+    expect(screen.getByText('trip')).toBeInTheDocument()
+    // Undoing a note reads the transaction and its label again.
+    rerender(panel({ ...annotation }))
+    expect(screen.getByText('trip')).toBeInTheDocument()
+    rerender(panel({ ...annotation, tags: ['home'] }))
+    expect(screen.getByText('home')).toBeInTheDocument()
+    expect(screen.queryByText('trip')).toBeNull()
   })
 })

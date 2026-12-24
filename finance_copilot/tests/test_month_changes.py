@@ -1336,6 +1336,24 @@ def test_the_close_keeps_the_changes_as_they_were(conn, client):
     assert close_month(conn, "2026-10")["summary"]["changes"]["commitments"][0]["name"] == "Films"
 
 
+def test_undoing_a_reopen_brings_back_the_changes_kept_at_the_close(conn, client):
+    october(conn)
+    conn.commit()
+    assert client.post("/api/months/2026-10/close").status_code == 200
+    kept = conn.execute("SELECT summary FROM month_closes").fetchone()[0]
+    assert json.loads(kept)["changes"]["commitments"]
+
+    reopened = client.post("/api/months/2026-10/reopen").json()
+    set_payee_name(conn, "NETFLIX", "Films")
+    conn.commit()
+    assert client.get("/api/months/2026-10/changes").json()["commitments"][0]["name"] == "Films"
+
+    undone = client.post(f"/api/changes/{reopened['change_id']}/undo")
+    assert undone.status_code == 200, undone.text
+    assert conn.execute("SELECT summary FROM month_closes").fetchone()[0] == kept
+    assert client.get("/api/months/2026-10/changes").json() == json.loads(kept)["changes"]
+
+
 def test_a_month_closed_before_this_release_has_no_changes(conn, client):
     october(conn)
     close_month(conn, "2026-10")
@@ -1345,3 +1363,19 @@ def test_a_month_closed_before_this_release_has_no_changes(conn, client):
     assert client.get("/api/months/2026-10/changes").json() == {
         "available": False, "since": None, "commitments": [], "paid_twice": [], "fees": EMPTY_FEES,
     }
+
+
+def test_undoing_a_reopen_of_a_month_closed_before_this_release(conn, client):
+    october(conn)
+    conn.commit()
+    assert client.post("/api/months/2026-10/close").status_code == 200
+    summary = json.loads(conn.execute("SELECT summary FROM month_closes").fetchone()[0])
+    del summary["changes"]
+    conn.execute("UPDATE month_closes SET summary = ?", (json.dumps(summary),))
+    conn.commit()
+
+    reopened = client.post("/api/months/2026-10/reopen").json()
+    assert client.get("/api/months/2026-10/changes").json()["available"] is True
+    undone = client.post(f"/api/changes/{reopened['change_id']}/undo")
+    assert undone.status_code == 200, undone.text
+    assert client.get("/api/months/2026-10/changes").json()["available"] is False

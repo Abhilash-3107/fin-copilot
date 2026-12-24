@@ -4,10 +4,11 @@
 //
 //   uv build && cd e2e && npm run upgrade
 //
-// Three ledgers are made and upgraded one after the other: "statements" (no sample data; the
+// Four ledgers are made and upgraded one after the other: "statements" (no sample data; the
 // statements a user adds, sorted, corrected and named by hand), "sample" (the demo ledger
-// and what a user does to it) and "closed" (the statements, with a month closed).
-// FC_UPGRADE_LEDGER=statements, =sample or =closed runs one of them.
+// and what a user does to it), "closed" (the statements, with a month closed) and "bin" (the
+// statements, with one of them deleted, so it can still be put back after the upgrade).
+// FC_UPGRADE_LEDGER=statements, =sample, =closed or =bin runs one of them.
 //
 // Needs network access to PyPI for the previous release. The wheel to test is
 // FC_E2E_WHEEL (the .whl, or a folder holding exactly one) and defaults to ../dist.
@@ -24,7 +25,7 @@ import {
 } from '../lib/statement.js'
 import { compareSnapshots } from './compare.js'
 import { closedMonthsInTheApp, closeTheMonth } from './closed-month.js'
-import { storedColumns } from './db.js'
+import { learned, storedColumns } from './db.js'
 import { installedLaunch, previousRelease } from './previous.js'
 import { baseVersion } from './version.js'
 
@@ -171,7 +172,37 @@ async function buildClosedLedger(api) {
   return made
 }
 
-const LEDGERS = { statements: buildStatementsLedger, sample: buildSampleLedger, closed: buildClosedLedger }
+/**
+ * The ledger of statements, then one statement deleted: the one whose payments are one side of the
+ * transfers, so deleting it also takes a pair apart. The whole ledger is read first; after the
+ * upgrade, undoing the delete from the list of changes has to bring exactly that back.
+ */
+async function buildBinLedger(api, { version, dataDir }) {
+  const made = await buildStatementsLedger(api)
+  const rows = await api.get('/transactions?include=annotation&limit=1000')
+  const paired = rows.find((t) => t.transfer && t.debit_credit === 'credit')
+  if (!paired) throw new Error('Expected a transfer between the two accounts, found none')
+  await api.put(`/transactions/${paired.id}/note`, { note: NOTE })
+  const beforeDelete = { ...await storedFacts(api, { version }), ...learned(dataDir) }
+  await api.delete(`/statements/${paired.statement_id}`)
+  made.planted.ids.binned = paired.statement_id
+  return { ...made, beforeDelete }
+}
+
+/**
+ * The list of changes as the upgraded app shows it, the delete undone from it, and the ledger that
+ * leaves. It changes the ledger, so call it after every other reading.
+ */
+async function undoTheDelete(api, statementId) {
+  const listed = await api.get('/changes')
+  const change = listed.find((c) => c.id === `bin_${statementId}`)
+  const answer = change?.can_undo ? await api.post(`/changes/${change.id}/undo`) : null
+  return { listed, answer, ledger: await storedFacts(api) }
+}
+
+const LEDGERS = { statements: buildStatementsLedger, sample: buildSampleLedger, closed: buildClosedLedger, bin: buildBinLedger }
+/** Where expected-changes.json names the release a ledger is made on, when it is not `from`. */
+const LEDGER_FROM = { closed: 'closedFrom', bin: 'binFrom' }
 
 async function snapshot(api, version, ledger) {
   const [facts, figures, accounts] = await Promise.all([storedFacts(api, { version }), derivedFigures(api, { version }), paymentAccounts(api)])
@@ -183,8 +214,9 @@ async function snapshot(api, version, ledger) {
 
 /** One ledger, made on the previous release and opened in the wheel. @returns the problems found */
 async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, today }) {
-  // While the previous stable release cannot close a month, closedFrom names the first one that can.
-  const { version: from, commit } = (ledger === 'closed' && expected.closedFrom) || { version: expected.from }
+  // While the previous stable release cannot close a month or delete a statement into the bin,
+  // closedFrom and binFrom name one that can.
+  const { version: from, commit } = expected[LEDGER_FROM[ledger]] ?? { version: expected.from }
   const previous = await previousRelease({ version: from, commit })
   const root = mkdtempSync(path.join(os.tmpdir(), `${TEMP_PREFIX}upgrade-${ledger}-`))
   const dataDir = path.join(root, 'data')
@@ -199,8 +231,9 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     server = await startServer(dataDir, null, { launch: previous.launch, timeoutMs: 300_000, today: DEMO_DAY })
     const running = (await makeApi(server.url).get('/health')).version
     if (running !== from) throw new Error(`Asked for ${from} but the server reports ${running}`)
-    const { planted } = await LEDGERS[ledger](makeApi(server.url))
+    const { planted, beforeDelete } = await LEDGERS[ledger](makeApi(server.url), { version: from, dataDir })
     const before = await snapshot(makeApi(server.url), from, ledger)
+    before.copies.beforeDelete = beforeDelete
     await killTree(server.child)
     server = null
     Object.assign(before.facts, storedColumns(dataDir))
@@ -212,10 +245,21 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     const now = (await api.get('/health')).version
     if (now !== wheelVersion) throw new Error(`Expected ${wheelVersion} but the server reports ${now}`)
     const after = await snapshot(api, undefined, ledger)
-    const startupLog = server.log.all()
+    let startupLog = server.log.all()
     await killTree(server.child)
     server = null
     Object.assign(after.facts, storedColumns(dataDir))
+
+    // A delete made on the old release, undone in the new one. It changes the ledger, so it comes
+    // after everything above was read, the file included.
+    if (planted.ids.binned) {
+      server = await startServer(dataDir, null, { launch: currentLaunch, today })
+      after.copies.binUndo = await undoTheDelete(makeApi(server.url), planted.ids.binned)
+      startupLog += server.log.all()
+      await killTree(server.child)
+      server = null
+      Object.assign(after.copies.binUndo.ledger, learned(dataDir))
+    }
 
     // 3. Compare.
     const where = path.join(reportDir, ledger)

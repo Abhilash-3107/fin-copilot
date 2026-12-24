@@ -160,7 +160,7 @@ class PaymentDetail(PaymentRow):
 
 # The words of ui/src/lib/sources.js, where they stand alone after "sorted by".
 _SORTED_BY = {
-    "manual": "you", "imported": "your imported file", "user_rule": "your rule", "policy": "your policy",
+    "manual": "you", "imported": "your imported file", "user_rule": "your rule", "policy": "your rule for small payments",
     "learned_rule": "remembered payee", "rule": "rule", "pair": "paired",
     "rag_direct": "history", "rag_prompted": "history",
 }

@@ -13,12 +13,20 @@ import sqlite3
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.queries.months import CLOSED_PAYMENT_MESSAGE, MonthConflict
 from finance_copilot.db.queries.statement_bin import BinError
 from finance_copilot.db.restore_points import RestorePointError
 
+_ACTION_STATUS = {"not_found": 404, "unknown_action": 404, "invalid_input": 422, "conflict": 409, "month_closed": 409}
+
 
 def install(app: FastAPI) -> None:
+    @app.exception_handler(ActionError)
+    async def action_error(request: Request, exc: ActionError):
+        return JSONResponse(
+            status_code=_ACTION_STATUS[exc.code], content={"detail": exc.message, "code": exc.code, **exc.extra})
+
     @app.exception_handler(MonthConflict)
     async def month_conflict(request: Request, exc: MonthConflict):
         return JSONResponse(status_code=409, content={"detail": exc.detail, "code": exc.code, **exc.extra})

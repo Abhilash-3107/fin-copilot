@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
+import { useOnUndone } from '../lib/undone.js'
 
 // What kind of data this ledger holds, for the banner, Settings > Data and the
 // upload page. `hosted` is the shared demo instance (nothing there is yours or
@@ -25,6 +26,7 @@ export function DemoDataProvider({ children }) {
   }, [])
 
   useEffect(() => { refresh() }, [refresh])
+  useOnUndone(refresh)
 
   const value = useMemo(
     () => ({ ...state, removable: state.sample && !state.hosted, refresh }),

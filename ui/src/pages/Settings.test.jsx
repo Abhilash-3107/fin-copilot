@@ -53,16 +53,17 @@ describe('Settings', () => {
     mockApi.put.mockResolvedValue({ dev_mode: false, confidence_threshold: 0.7 })
   })
 
-  it('lists the four views as links, not tabs, with the current one marked', async () => {
+  it('lists the five views as links, not tabs, with the current one marked', async () => {
     renderSettings('/settings/rules')
     const links = within(settingsNav()).getAllByRole('link')
     expect(links.map(l => [l.textContent, l.getAttribute('href')])).toEqual([
       ['Categorising', '/settings/categorising'],
       ['Categories', '/settings/categories'],
       ['Payees and rules', '/settings/rules'],
+      ['Changes', '/settings/changes'],
       ['Your data', '/settings/data'],
     ])
-    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null])
+    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null, null])
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     await screen.findByRole('heading', { name: 'Remembered payees' })
   })
@@ -210,6 +211,7 @@ describe('Settings', () => {
     fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Your data' }))
     expect(screen.getByTestId('where').textContent).toBe('/settings/data')
     expect(within(settingsNav()).getByRole('link', { name: 'Your data' })).toHaveAttribute('aria-current', 'page')
+    await screen.findByText('No restore points yet')
   })
 })
 
@@ -253,10 +255,10 @@ describe('Settings when the API fails', () => {
     await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(3))
     const text = screen.getAllByRole('alert').map(a => a.textContent).join(' ')
     expect(text).toContain("Couldn't load your rules.")
-    expect(text).toContain("Couldn't load your policies.")
+    expect(text).toContain("Couldn't load your rules for small payments.")
     expect(text).toContain("Couldn't load your remembered payees.")
     expect(screen.queryByText(/No remembered payees yet/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/No policies yet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No rule for small payments yet/)).not.toBeInTheDocument()
     failing = false
     for (const retry of screen.getAllByRole('button', { name: 'Retry' })) fireEvent.click(retry)
     expect(await screen.findByText(/No remembered payees yet/)).toBeInTheDocument()

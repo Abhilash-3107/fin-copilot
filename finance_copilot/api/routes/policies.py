@@ -9,19 +9,18 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.api.deps import get_db
+from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.categories import CategoryError, require_category_ids
 from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL
 from finance_copilot.db.queries.review_policies import (
     SMALL_PERSONAL_PAYMENT,
-    create_policy,
-    delete_policy,
+    get_policy,
     list_policies,
     match_policy,
-    update_policy,
 )
-from finance_copilot.pipeline.annotate import reevaluate_after_policy_change
 
 router = APIRouter()
 
@@ -40,8 +39,11 @@ class PolicyPatch(BaseModel):
     enabled: bool | None = None
 
 
-def _resolved(changed: list[dict]) -> int:
-    return sum(c["resolved"] for c in changed)
+def _answer(conn: sqlite3.Connection, policy_id: str, out, change_id: str | None) -> dict:
+    return {
+        **still_there(get_policy(conn, policy_id), "Policy"),
+        "resolved": out.resolved, "reevaluation_failed": out.reevaluation_failed, "change_id": change_id,
+    }
 
 
 @router.get("")
@@ -68,34 +70,24 @@ def preview(body: PolicyBody, conn: sqlite3.Connection = Depends(get_db)):
 
 @router.post("", status_code=201)
 def create(body: PolicyBody, conn: sqlite3.Connection = Depends(get_db)):
-    try:
-        policy = create_policy(conn, body.kind, body.max_amount, body.category, body.subcategory)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    conn.commit()
-    return {**policy, "resolved": _resolved(reevaluate_after_policy_change(conn))}
+    out, change_id = apply_now(conn, "create_policy", body.model_dump())
+    return _answer(conn, out.policy_id, out, change_id)
 
 
 @router.patch("/{policy_id}")
 def patch(policy_id: str, body: PolicyPatch, conn: sqlite3.Connection = Depends(get_db)):
-    changes = body.model_dump(exclude_unset=True)
-    if "subcategory" in changes and "category" not in changes:
-        raise HTTPException(status_code=422, detail="Send the category with its subcategory")
-    try:
-        policy = update_policy(conn, policy_id, changes)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    if policy is None:
-        raise HTTPException(status_code=404, detail="Policy not found")
-    conn.commit()
-    return {**policy, "resolved": _resolved(reevaluate_after_policy_change(conn))}
+    out, change_id = apply_now(
+        conn, "update_policy", {"policy_id": policy_id, **body.model_dump(exclude_unset=True)})
+    return _answer(conn, policy_id, out, change_id)
 
 
 @router.delete("/{policy_id}")
 def remove(policy_id: str, conn: sqlite3.Connection = Depends(get_db)):
     """Delete a policy; the labels it made are re-decided (back to review when
     nothing else settles them)."""
-    if not delete_policy(conn, policy_id):
-        raise HTTPException(status_code=404, detail="Policy not found")
-    conn.commit()
-    return {"returned_to_review": sum(not c["resolved"] for c in reevaluate_after_policy_change(conn))}
+    out, change_id = apply_now(conn, "delete_policy", {"policy_id": policy_id})
+    return {
+        "returned_to_review": out.returned_to_review,
+        "reevaluation_failed": out.reevaluation_failed,
+        "change_id": change_id,
+    }

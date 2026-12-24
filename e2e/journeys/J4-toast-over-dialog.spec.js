@@ -39,7 +39,7 @@ test.describe('J4 toast over a dialog', () => {
 
   test('Undo on a toast under a dialog can be clicked, and the dialog stays open', async ({ page, app }) => {
     const undone = []
-    page.on('request', (r) => { if (r.method() === 'POST' && /review-queue\/undo$/.test(r.url())) undone.push(r.url()) })
+    page.on('request', (r) => { if (r.method() === 'POST' && /changes\/[^/]+\/undo$/.test(r.url())) undone.push(r.url()) })
     const { undo, dialog } = await undoToastUnderDialog(page, app)
     // The toast moved into the dialog and is what answers a click on it.
     await expect(dialog.locator('[data-toast-stack]')).toHaveCount(1)

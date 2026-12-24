@@ -76,8 +76,8 @@ cd e2e && npm run upgrade
 It needs network access to PyPI.
 `FC_E2E_WHEEL` picks the wheel and defaults to `../dist`.
 
-1. It makes three ledgers, one after the other, each on the previous release as a user runs it (`uvx --from finance-copilot==<from> finance-copilot --data-dir <tmp> ...`, on 2026-11-15, the day the journeys pin).
-   `FC_UPGRADE_LEDGER=statements`, `=sample` or `=closed` runs one of them.
+1. It makes four ledgers, one after the other, each on the previous release as a user runs it (`uvx --from finance-copilot==<from> finance-copilot --data-dir <tmp> ...`, on 2026-11-15, the day the journeys pin).
+   `FC_UPGRADE_LEDGER=statements`, `=sample`, `=closed` or `=bin` runs one of them.
    - **statements** (the first, and the one that matters most): no sample data, because the release refuses to mix it with a statement.
      The journey adds five PDFs through the upload route, in three accounts: October and November of one, then the file that overlaps both and brings only the three payments they lack, then a pair of transfers between two more accounts.
      It waits for the server to sort each file, then does what a person does by hand through the routes the screens use: confirms one answer, relabels another, types a merchant on a third, labels a payment that had none, sets one aside, names one payment, writes a note on another, names a payee, names an account, adds a person, a rule and a group member.
@@ -87,8 +87,11 @@ It needs network access to PyPI.
      It is made on the release `closedFrom` names in `expected-changes.json`, while the previous stable release cannot close a month.
      That release comes from PyPI when it is there, and is otherwise built from its commit (`upgrade/previous.js`), with a placeholder for the interface because only its API is used.
      Remove `closedFrom` once `from` is a release that can close a month.
+   - **bin**: the statements ledger, then the statement on one side of the transfers deleted, on the release `binFrom` names (the last one before the list of changes, which has the statement bin).
+     After the upgrade has been compared, the delete is undone from the list of changes, and the whole ledger must be the one read before the delete.
+     Remove `binFrom` once `from` is a release that has the statement bin.
    The journey stops if the demo has no payment dated the seeding day, or if the statements ledger has too few payments of the kind it needs.
-2. It records stored facts (`lib/snapshot.js` `storedFacts`, plus what `upgrade/db.js` reads from the SQLite file: the annotation category ids and snooze times that migrations 035 and 036 rewrite, and the schema itself, meaning which migrations ran, the tables and columns they add and the start count of each sorting job) and derived figures (`derivedFigures`: In, Out, Invested, Kept, the breakdown, the recurring totals, the people panel, per month).
+2. It records stored facts (`lib/snapshot.js` `storedFacts`, plus what `upgrade/db.js` reads from the SQLite file: the annotation category ids and snooze times that migrations 035 and 036 rewrite, the statement bin and the list of changes, and the schema itself, meaning which migrations ran, the tables and columns they add and the start count of each sorting job) and derived figures (`derivedFigures`: In, Out, Invested, Kept, the breakdown, the recurring totals, the people panel, per month).
    Both take the release as an argument, because the old and new API differ; each release's payload is mapped to one neutral shape in `lib/snapshot.js`.
 3. It stops that release, starts the wheel on the same folder, and records both again.
    The wheel is installed once and opens every ledger.
@@ -110,13 +113,13 @@ The verdict and the report are the same on the 15th, the 30th, the 1st, a 31-day
 Run it on another day to check that: `FC_UPGRADE_TODAY=2027-02-28 npm run upgrade`.
 
 For a new release, set `version` and `from` at the top of `expected-changes.json` and review every entry: the file describes one release.
-A ledger that already has accounts (made by 0.3.0 or later) is held to the checks that read the upgraded ledger by itself (`checkFigureInvariants` and `checkLedgerInvariants`: an account's balance is its latest statement's, a group member shows its payment, a category id names its label, the upgrade closes nothing and every lock trigger exists, a person's balance is the sum of their groups, the spending pace ends at Went out and has a previous line only with a comparison, the kept trend row of a month equals its Kept), because a fact that comes through unchanged can still be wrong in itself.
+A ledger that already has accounts (made by 0.3.0 or later) is held to the checks that read the upgraded ledger by itself (`checkFigureInvariants` and `checkLedgerInvariants`: an account's balance is its latest statement's, a group member shows its payment, a category id names its label, the upgrade closes nothing and every lock trigger exists, the bin is left alone and the list of changes starts with exactly the statements in it, a person's balance is the sum of their groups, the spending pace ends at Went out and has a previous line only with a comparison, the kept trend row of a month equals its Kept), because a fact that comes through unchanged can still be wrong in itself.
 A month the user closed is held to more, whatever the file declares: it is still closed, with the same date, saved summary and history; it says changed what that summary kept, or nothing when it was closed before that was kept; it has the figures it was closed with; and it is still locked.
 The lock is tried, not read off the trigger names: the app is asked to relabel, unpair, ungroup and delete, and `upgrade/db.js` tries each kind of write on a copy of the database.
 The checks about what migrations 027 to 045 did (`checkInvariants`) run only when the old ledger has not had them.
 Every ledger is built on the old release's API, so nothing is planted for a migration to repair: a release that adds a migration declares what it adds (a new table is pinned to its row count after the upgrade) and extends the invariants.
 An entry that describes one ledger only (a value pinned to a person of the sample data) says `"ledger": "sample"`, or a list such as `["statements", "sample"]`.
-An entry with no `ledger` has to happen on all three.
+An entry with no `ledger` has to happen on all four.
 `upgrade/expected-0.3.0.json` is the list of the 0.1.2 to 0.3.0 release, kept as a fixture for `compare.test.js`, so the comparison keeps being tested against a long list.
 A release candidate (`0.3.0rc1`) runs the file of the release it leads to (`0.3.0`): the journey compares base versions, and still checks that the server reports the wheel's exact version.
 `npm run test:lib` unit-tests the comparison and the damage it must catch, and the helper that keeps a Mac awake during a run.

@@ -40,6 +40,15 @@ KEEP_AT_LEAST = 3
 _ID_FORMAT = "%Y%m%d-%H%M%S-%f"
 _ID_RE = re.compile(r"\d{8}-\d{6}-\d{6}")
 _PARTIAL = ".partial"
+# A backup being restored is held next to the ledger under this name. A restore that
+# is killed leaves it, with whatever SQLite put beside it: a full copy of a ledger.
+UPLOAD_PREFIX = "restore-upload-"
+# Present next to the ledger while a delete of everything still has traces to clear. Empty.
+CLEANUP_MARKER = "cleanup-pending"
+# Startup waits this long, not the usual five seconds, for a program that has the ledger open.
+_CLEANUP_WAIT_MS = 500
+# What versions before restore points saved next to the ledger, API key included.
+_OLD_COPY_RE = re.compile(r"pre-restore-\d{8}-\d{6}\.db(-wal|-shm|-journal)?")
 _lock = threading.Lock()
 
 
@@ -57,10 +66,10 @@ def folder() -> Path:
 
 
 def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
-    """Copy the ledger `conn` is on, as last committed, into the (empty) file at `path`,
-    without the API key.
+    """Copy the ledger `conn` is on into the (empty) file at `path`, without the API key:
+    as last committed for a ledger in a file, and as `conn` sees it for one in memory.
 
-    SQLite's online backup is consistent while other connections write. It cannot read
+    For a file, SQLite's online backup is consistent while other connections write. It cannot read
     through a connection that holds the write lock (it reports busy, and Python retries
     for ever), so it reads through one of its own. The key must not travel with a copy,
     and VACUUM keeps it from lingering on a free page. The copy is left in plain journal
@@ -70,17 +79,15 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
         with closing(sqlite3.connect(ledger)) as source, closing(sqlite3.connect(path)) as copy:
             source.backup(copy)
     else:
-        # A ledger in memory has no second way in, and no other connection to keep out:
-        # let go of the lock for the copy, then take it back. The commit keeps whatever the
-        # caller has written, which by the rule above is at most a dead job marked failed.
-        held = conn.in_transaction
-        conn.commit()
-        try:
+        # A ledger in memory (tests) has no second way in, so this one writes out its
+        # pages, vector tables and all. Nothing is committed: the caller may be in the
+        # middle of a change.
+        if hasattr(conn, "serialize"):
+            Path(path).write_bytes(conn.serialize())
+        else:  # Python 3.10: the same without the vector tables, which cannot be read out as SQL
+            lines = (x for x in conn.iterdump() if "vec_items" not in x and "sqlite_sequence" not in x)
             with closing(sqlite3.connect(path)) as copy:
-                conn.backup(copy)
-        finally:
-            if held:
-                conn.execute("BEGIN IMMEDIATE")
+                copy.executescript("\n".join(lines))
     with closing(sqlite3.connect(path)) as copy:
         copy.execute("PRAGMA journal_mode=DELETE")
         copy.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")
@@ -89,13 +96,15 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
 
 
 def create_restore_point(
-    conn: sqlite3.Connection, *, reason: str, label: str, keep: Collection[str] = ()
+    conn: sqlite3.Connection, *, reason: str, label: str, keep: Collection[str] = (),
+    change_id: str | None = None,
 ) -> dict:
     """Save the ledger `conn` is on, as last committed, and return the point (see list_restore_points).
 
     `reason` is a short code for the action ("delete_statement"), `label` the words a
-    person reads ("Before deleting Kotak ··8074 - Oct 2026"). `keep` names points the
-    clean-up afterwards must not remove (the one about to be restored)."""
+    person reads ("Before deleting Kotak ··8074 - Oct 2026"). `change_id` is the change the point
+    is saved for, when it is one. `keep` names points the clean-up
+    afterwards must not remove (the one about to be restored)."""
     with _lock:
         partial = None
         try:
@@ -108,7 +117,7 @@ def create_restore_point(
             os.close(os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             write_copy(conn, partial)
             with closing(sqlite3.connect(partial)) as copy:
-                _write_marker(copy, when, reason, label)
+                _write_marker(copy, when, reason, label, change_id)
             # Only a finished copy gets the name that makes it a restore point.
             os.replace(partial, path)
             point = _read(path)
@@ -124,15 +133,17 @@ def create_restore_point(
     return point
 
 
-def _write_marker(copy: sqlite3.Connection, when: datetime, reason: str, label: str) -> None:
+def _write_marker(
+    copy: sqlite3.Connection, when: datetime, reason: str, label: str, change_id: str | None
+) -> None:
     copy.execute(
         "CREATE TABLE restore_point (created_at TEXT, reason TEXT, label TEXT, app_version TEXT, "
-        "statements INTEGER, payments INTEGER)"
+        "statements INTEGER, payments INTEGER, change_id TEXT)"
     )
     copy.execute(
         "INSERT INTO restore_point VALUES (?, ?, ?, ?, "
-        "(SELECT COUNT(*) FROM statements), (SELECT COUNT(*) FROM transactions))",
-        (when.strftime("%Y-%m-%d %H:%M:%S"), reason, label, app_version()),
+        "(SELECT COUNT(*) FROM statements), (SELECT COUNT(*) FROM transactions), ?)",
+        (when.strftime("%Y-%m-%d %H:%M:%S"), reason, label, app_version(), change_id),
     )
     copy.commit()
 
@@ -174,10 +185,93 @@ def restore_point_path(point_id: str) -> Path | None:
     return path if _ID_RE.fullmatch(point_id) and path.is_file() else None
 
 
+_MADE = "SELECT id, status FROM change_sets WHERE status IN ('applied', 'reverted')"
+
+
+def changes_lost(conn: sqlite3.Connection, path: Path) -> int | None:
+    """How many of the person's changes going back to the point at `path` would take away
+    from the ledger `conn` is on: those made since, and those undone since, which would be
+    made again. The change the point was saved for is not one of them. None when it cannot
+    be known: the copy is from before changes were kept, or the ledger's list was cleared
+    since. A cleared list shows by a change it should hold and does not, so with none to
+    look for there is no telling. The copy is only read."""
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as copy:
+        copy.row_factory = sqlite3.Row
+        if copy.execute("SELECT 1 FROM sqlite_master WHERE name = 'change_sets'").fetchone() is None:
+            return None
+        then = {r["id"]: r["status"] for r in copy.execute(_MADE)}
+        saved_for = dict(copy.execute("SELECT * FROM restore_point").fetchone()).get("change_id")
+    now = {r[0]: r[1] for r in conn.execute(_MADE)}
+    held = then.keys() | ({saved_for} if saved_for else set())
+    if not held or held - now.keys():
+        return None
+    return sum(
+        1 for change_id, status in now.items()
+        if change_id != saved_for and status != then.get(change_id)
+        and "applied" in (status, then.get(change_id))
+    )
+
+
 def prune_restore_points() -> None:
     """Drop the points past the limits and anything a crash left half written."""
     with _lock:
         _prune()
+
+
+def delete_saved_copies() -> list[str]:
+    """Remove every restore point, every pre-restore-<timestamp>.db an older version
+    left next to the ledger and every upload a killed restore left there, for good.
+    Files the app did not write stay. Returns the names of the copies that could not
+    be removed."""
+    with _lock:
+        copies = _paths()
+        if folder().is_dir():
+            copies += folder().glob(f"*{_PARTIAL}*")
+        copies += (p for p in folder().parent.iterdir() if _OLD_COPY_RE.fullmatch(p.name))
+        copies += folder().parent.glob(f"{UPLOAD_PREFIX}*")
+        for path in copies:
+            _remove(path)
+        return sorted(p.name for p in copies if p.exists())
+
+
+def clear_traces(conn: sqlite3.Connection) -> bool:
+    """Rebuild the ledger file and empty its write-ahead log, so that nothing deleted can
+    still be read from either. False when another connection is in the way."""
+    try:
+        conn.execute("VACUUM")
+        busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    except sqlite3.Error:
+        logger.warning("deleted data could not be cleared from the ledger file", exc_info=True)
+        return False
+    if busy:
+        logger.warning("the write-ahead log is in use and still holds deleted data")
+    return not busy
+
+
+def note_pending_cleanup(pending: bool) -> None:
+    """Leave, or take away, the note that makes the next start clear the traces."""
+    marker = folder().parent / CLEANUP_MARKER
+    try:
+        if pending:
+            marker.touch()
+        else:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("the note about clearing deleted data could not be updated", exc_info=True)
+
+
+def finish_pending_cleanup(conn: sqlite3.Connection) -> None:
+    """At startup, clear what a delete of everything could not. The note stays until
+    that works."""
+    if not (folder().parent / CLEANUP_MARKER).exists():
+        return
+    usual = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute(f"PRAGMA busy_timeout={_CLEANUP_WAIT_MS}")
+    try:
+        if clear_traces(conn):
+            note_pending_cleanup(False)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={usual}")
 
 
 def _prune(keep: Collection[str] = ()) -> None:

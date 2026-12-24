@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOnUndone } from './undone.js'
 
 // Fetch, loading, error and retry for one block of data.
 //
@@ -8,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react'
 // being decided) and reads as loading, so the page asks once, with the final scope.
 // A failed load keeps `error` and never an empty `data`, so the caller can show
 // an inline error with Retry instead of an empty state.
+// An undo changes the ledger from outside the screen, so every block is read again after one.
 export function useLoad(load, { enabled = true } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: true })
   const [attempt, setAttempt] = useState(0)
@@ -26,6 +28,7 @@ export function useLoad(load, { enabled = true } = {}) {
   }, [load, attempt, enabled])
 
   const reload = useCallback(() => setAttempt(n => n + 1), [])
+  useOnUndone(reload)
   const setData = useCallback(next => {
     setState(s => ({ ...s, data: typeof next === 'function' ? next(s.data) : next }))
   }, [])
