@@ -56,11 +56,11 @@ def _period(period) -> str:
     if month := period.get("month"):
         return _month(str(month))
     if year := period.get("financial_year"):
-        return f"{year}-{(int(year) + 1) % 100:02d}" if str(year).isdigit() else ""
+        return f"{year}-{(int(year) + 1) % 100:02d}" if re.fullmatch(r"[0-9]{4}", str(year)) else ""
     start, end = str(period.get("from") or ""), str(period.get("to") or "")
     if start and end:
-        last = calendar.monthrange(int(start[:4]), int(start[5:7]))[1] if re.fullmatch(r"\d{4}-\d\d-01", start) else 0
-        if end == f"{start[:8]}{last:02d}":
+        first = re.fullmatch(r"([0-9]{4})-(0[1-9]|1[0-2])-01", start)
+        if first and end == f"{start[:8]}{calendar.monthrange(int(first[1]), int(first[2]))[1]:02d}":
             return _month(start[:7])
         return f"{_day(start)} to {_day(end)}"
     if start:
