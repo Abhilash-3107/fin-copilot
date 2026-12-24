@@ -4,7 +4,7 @@ CREATE TABLE chat_conversations (
     id           TEXT PRIMARY KEY,
     title        TEXT NOT NULL DEFAULT '',
     mode         TEXT NOT NULL CHECK(mode IN ('ask', 'answer')),
-    -- JSON: the amounts a hosted model knows by name; the one at place n is AMOUNT_n+1.
+    -- JSON: what each name a hosted model was given stands for, {n: an amount or a text}.
     amount_names TEXT NOT NULL DEFAULT '{}',
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL

@@ -233,7 +233,8 @@ def _run(job: _Job, provider: ChatProvider) -> None:
             provider, progress, workers=HOSTED_AT_ONCE if hosted else 1, hide_amounts=hosted, stop=job.cancel)
         if not job.cancel.event.is_set():
             if result.errors:
-                first = next(r.error for r in result.runs if r.error)
+                errors = [r.error for r in result.runs if r.error]
+                first = next((e for e in errors if e.startswith("LLM")), errors[0])
                 failure = f"The check could not finish: {first.partition(': ')[2] or first}"
             else:
                 _keep(job.model, result, hosted)

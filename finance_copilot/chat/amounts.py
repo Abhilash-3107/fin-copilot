@@ -18,7 +18,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 
-from finance_copilot.chat.figures import _COUNTED, _DATES, NOT_MONEY
+from finance_copilot.chat.figures import _MONTH, NOT_MONEY
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.types import ChatProvider, Message, Reply, TextDelta, Tool, ToolCall
 
@@ -29,8 +29,6 @@ MONEY = frozenset({
     "money_in", "money_out", "monthly_total", "owed_to_you", "previous", "received", "sent", "spent", "total",
     "total_balance", "total_in", "total_out", "unsorted_out", "unsorted_total", "you_owe", "your_share",
 })
-# Words in a result that the app or a model wrote, not the person or a bank.
-_APP_WORDS = frozenset({"summary", "message", "reason", "no_comparison_because", "link_omits"})
 # The arguments that take words, where a name for a text becomes that text again.
 _TEXT_ARGUMENTS = frozenset({
     "payee", "text", "note", "name", "category", "categories", "subcategory", "subcategories", "tags",
@@ -49,25 +47,39 @@ _WORD = (r"(?:rupees?(?![A-Za-z])|rupaye?(?![A-Za-z])|(?:INR|Rs)(?![A-Za-z])\.?"
 # A number as a person writes one, with its currency and scale. \d is a digit of any script.
 _NUMBER = re.compile(
     rf"(?P<cur>{_CURRENCY}{_SPACE}?(?:[-+\u2212]{_SPACE}?)?)?"
-    rf"(?P<n>(?<!\d)\d{{1,3}}(?:{_SPACE}\d{{2,3}})*{_SPACE}\d{{3}}(?!\d)|\d+(?:[.,'\u2019\u066b\u066c]\d+)*)"
+    rf"(?P<n>(?<!\d)(?<!\d[-/.:])\d{{1,3}}(?:{_SPACE}\d{{2,3}})*{_SPACE}\d{{3}}(?!\d)|\d+(?:[.,'\u2019\u066b\u066c]\d+)*)"
     rf"(?P<scale>{_SPACE}?{_SCALE})?(?P<word>{_SPACE}?{_WORD})?", re.IGNORECASE)
 
-# What is no amount: dates and times as figures.py knows them, and ids.
-_KEPT = (*_DATES, re.compile(
+# What is no amount: real dates and times, and ids. A number stays only when it lies wholly
+# inside one, so none of them may end or start in the middle of a longer number. This list is
+# stricter than the figure reader's (figures.py).
+_Y, _M, _D = r"(?:19|20)\d\d", r"(?:0?[1-9]|1[0-2])", r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
+_JOIN = r"[.,:'\u2019/-]"
+_START = rf"(?<!\d)(?<!\d{_JOIN})"
+_AFTER_YEAR = rf"(?!\d|{_JOIN}\d)"
+_AFTER = rf"(?!\d|{_JOIN}\d|(?:{_SPACE}\d{{2,3}})*{_SPACE}\d{{3}}(?!\d))"  # "Mar 12 000" is no day
+_KEPT = re.compile("|".join((
+    rf"{_START}{_Y}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?{_AFTER_YEAR}",
+    rf"{_START}{_D}([./-]){_M}\1(?:{_Y}{_AFTER_YEAR}|\d\d{_AFTER})",
+    rf"{_START}{_D}[ -]{_MONTH}(?:,?[ -]?{_Y}{_AFTER_YEAR})?",
+    rf"(?<![A-Za-z]){_MONTH} {_D}{_AFTER}(?:,? {_Y}{_AFTER_YEAR})?",
+    rf"(?<![A-Za-z]){_MONTH}[ -]?{_Y}{_AFTER_YEAR}",
+    rf"{_START}{_Y}[ -]{_MONTH}(?![A-Za-z])",
+    rf"{_START}(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?{_AFTER}",
+    rf"{_START}(?:[01]?\d|2[0-3])\.[0-5]\d(?=\s?[ap]\.?m\b)",
+    rf"(?<![A-Za-z])FY ?(?:{_Y}|\d\d)(?:[-/\u2013](?:{_Y}|\d\d))?{_AFTER}",
     # A ULID, a UUID or a 32 digit hex id.
     r"(?<![0-9A-Za-z])(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})"
-    r"(?![0-9A-Za-z])"))
-_NO_MONTH = re.compile(r"\d{4}-(?!0[1-9]|1[0-2])\d\d")  # "2000-50" is no month of a year
-# Kept too in the app's and the model's own words: a share, and (below) a number followed by
-# what it counts.
-_SHARE = re.compile(r"(?<![\d.,\u20b9])\d+(?:\.\d+)?(?= ?(?:%|percent\b|per cent\b))", re.IGNORECASE)
+    r"(?![0-9A-Za-z])",
+)), re.IGNORECASE)
 
 # A name as it was written somewhere: what numbering has to start after.
-_WRITTEN = re.compile(r"(?<![A-Za-z])AMOUNT[_-](\d{1,6})", re.IGNORECASE)
+# Longer than four digits is no name of the app's, and is hidden like any other number.
+_WRITTEN = re.compile(r"(?<![A-Za-z])AMOUNT[_-](\d{1,4})(?!\d)", re.IGNORECASE)
 # A name as a model writes it, and what may stand around it.
 # Glued to letters only when written exactly: "AMTAMOUNT_1" is how "AMT1200" was sent.
 # Without its underscore only in capitals: "amount 5 times" is prose.
-_NAME = r"(?:AMOUNT\\?_|(?<![A-Za-z])(?-i:AMOUNT)[ \u00a0-]{0,2})(?P<n>\d{1,6})"
+_NAME = r"(?:AMOUNT\\?_|(?<![A-Za-z])(?-i:AMOUNT)[ \u00a0-]{0,2})(?P<n>\d+)"
 _MARKS = r"[*_`~]{0,3}"
 _BEFORE = rf"(?:{_CURRENCY}|(?<![A-Za-z])rupees?)"
 _FILL = re.compile(
@@ -116,25 +128,23 @@ class Names:
 
     # --- what is sent ------------------------------------------------------------------
 
-    def hide_text(self, text: str, *, own: bool = False, quoted: bool = False) -> str:
-        """`text` with each number in it written as a name. `own` is for words the app or
-        the model wrote, where counts and shares stay; `quoted` for what may repeat a name
-        the model wrote, which stays that name."""
+    def hide_text(self, text: str, *, quoted: bool = False) -> str:
+        """`text` with each number in it written as a name. `quoted` is for what may repeat
+        a name the model wrote, which stays that name."""
         self.reserve(text)
-        kept = [m.span() for pattern in (*_KEPT, *((_SHARE,) if own else ())) for m in pattern.finditer(text)
-                if not _NO_MONTH.fullmatch(m[0])]
+        names = [m.span() for m in _WRITTEN.finditer(text)]
+        kept = [m.span() for m in _KEPT.finditer(text)]
         # A name the person or a bank wrote is text like any other: it must come back as
         # written, not as what that name stands for here.
-        found = [] if own or quoted else [m.span() for m in _WRITTEN.finditer(text)]
-        kept += found or [m.span() for m in _WRITTEN.finditer(text)]
+        found = [] if quoted else list(names)
         for number in _NUMBER.finditer(text):
             start, end = number.span("n")
             marked = number["cur"] or number["scale"] or number["word"]
             if not marked and sum(c.isdigit() for c in number["n"]) < 2:
                 continue
-            if any(a < end and start < b for a, b in kept):
+            if any(a < end and start < b for a, b in names):
                 continue
-            if own and not marked and number["n"].isdigit() and _COUNTED.match(text, end):
+            if not number["cur"] and any(a <= start and end <= b for a, b in kept):
                 continue
             found.append(number.span())
         out, done = [], 0
@@ -156,7 +166,7 @@ class Names:
             if key in NOT_MONEY:
                 return value
             return ("-" if value < 0 else "") + self.name(value)
-        return self.hide_text(value, own=not argument and key in _APP_WORDS, quoted=argument or key == "error")
+        return self.hide_text(value, quoted=argument or key == "error")
 
     # --- what comes back ---------------------------------------------------------------
 
@@ -179,9 +189,11 @@ class Names:
             if cur and re.match(_BEFORE, entry, re.IGNORECASE):
                 before = found["sign"] + found["open"]
             return before + entry + (found["tail"] or "")
-        if found["scale"]:
+        # "Cr" after a name is a bank's credit, not a crore.
+        if found["scale"] and found["scale"].strip().lower() != "cr":
             return found["open"] + NOT_FOUND + found["close"]
-        return found["open"] + ("-" if sign else "") + money(entry) + (found["close"] or "")
+        tail = found["tail"] if found["scale"] else found["close"]
+        return found["open"] + ("-" if sign else "") + money(entry) + (tail or "")
 
     def _texts(self, value: str) -> str:
         """`value` with each name of a text written as that text."""
@@ -191,10 +203,25 @@ class Names:
 
         return re.sub(_NAME, one, value, flags=re.IGNORECASE)
 
+    def refusal(self, value, path: tuple[str, ...] = ()) -> str | None:
+        """Why a call cannot run: an amount's name stands among words, where it would be
+        searched for or kept as written. A note is let through, since the person approves
+        its text."""
+        if isinstance(value, dict):
+            return next(filter(None, (self.refusal(v, (*path, k)) for k, v in value.items())), None)
+        if isinstance(value, list):
+            return next(filter(None, (self.refusal(v, path) for v in value)), None)
+        if isinstance(value, str) and path and path[-1] in _TEXT_ARGUMENTS - {"note"}:
+            for found in re.finditer(_NAME, value, re.IGNORECASE):
+                if isinstance(self.entries.get(int(found["n"])), float):
+                    return (f"{found[0]} is an amount. Use filter.amount for it, or write the words the "
+                            "person gave.")
+        return None
+
     def unhide(self, value, path: tuple[str, ...] = ()):
         """A tool's arguments as the model wrote them, with what its names stand for where
-        that belongs: a value in an amount filter, a text where words go. Anywhere else a
-        name stays, and validation refuses it."""
+        that belongs: a value in an amount filter or a note, a text where words go.
+        Anywhere else a name stays, and validation refuses it."""
         if isinstance(value, dict):
             return {self._texts(k): self.unhide(v, (*path, k)) for k, v in value.items()}
         if isinstance(value, list):
@@ -208,7 +235,17 @@ class Names:
                 entry = -entry if found["sign"] or found["sign2"] else entry
                 return int(entry) if entry.is_integer() else entry
             return value
+        if path and path[-1] == "note":
+            return self.fill(value)
         return self._texts(value) if path and path[-1] in _TEXT_ARGUMENTS else value
+
+    def answered(self, call: ToolCall) -> ToolCall:
+        """A call the model made, ready to run or with why it will not."""
+        if not isinstance(call.arguments, dict):
+            return call
+        if why := self.refusal(call.arguments):
+            return replace(call, refused=why)  # the arguments stay as written
+        return replace(call, arguments=self.unhide(call.arguments))
 
 
 class Filler:
@@ -251,7 +288,7 @@ def hide_messages(messages: list[Message], names: Names) -> list[Message]:
         if m.role == "system":
             content = f"{content}\n\n{PROMPT}"
         elif m.role == "assistant":
-            content = names.hide_text(content, own=True)
+            content = names.hide_text(content, quoted=True)
         elif m.role == "tool":
             try:
                 content = compact_json(names.hide(json.loads(content)))
@@ -295,10 +332,7 @@ class Hidden:
                     continue
                 if text := filler.flush():
                     yield TextDelta(text)
-                calls = tuple(
-                    ToolCall(c.id, c.name, self.names.unhide(c.arguments) if isinstance(c.arguments, dict)
-                             else c.arguments)
-                    for c in event.tool_calls)
+                calls = tuple(map(self.names.answered, event.tool_calls))
                 yield replace(event, text=self.names.fill(event.text), tool_calls=calls)
         except Exception:
             # What was held back is part of what was said before it went wrong.

@@ -58,6 +58,8 @@ def _run_tool(call: ToolCall, offered: list[str], run: Run) -> tuple[dict, bool]
         return {"error": "That reply could not be read. Reply with one JSON object."}, True
     if call.name not in offered:
         return {"error": f"There is no tool called {call.name!r}. The tools are: {', '.join(offered)}."}, True
+    if call.refused:
+        return {"error": call.refused}, True
     if not isinstance(call.arguments, dict):
         return {"error": "The arguments were not a complete JSON object. Send them again, as short as you can."}, True
     try:

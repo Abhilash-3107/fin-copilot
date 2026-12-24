@@ -22,6 +22,7 @@ router = APIRouter()
 
 _KEEP_ALIVE_S = 4.0  # a line at least every 5 seconds
 _POLL_S = 0.02
+_BUSY = "Your data is busy. Try again in a moment."
 
 
 @router.get("/status")
@@ -85,10 +86,17 @@ def new_conversation(body: Mode, conn: sqlite3.Connection = Depends(get_db)):
     return _shown(conn, store.create(conn, body.mode, save=check.save(conn)))
 
 
+def _delete(conn: sqlite3.Connection, conversation_id: str | None = None) -> dict:
+    try:
+        return {"deleted": store.delete(conn, conversation_id)}
+    except sqlite3.OperationalError:
+        raise HTTPException(status_code=409, detail=_BUSY) from None
+
+
 @router.delete("/conversations")
 def delete_conversations(conn: sqlite3.Connection = Depends(get_db)):
     turn.stop()
-    return {"deleted": store.delete(conn)}
+    return _delete(conn)
 
 
 @router.get("/conversations/{conversation_id}")
@@ -107,7 +115,7 @@ def change_conversation(conversation_id: str, body: Mode, conn: sqlite3.Connecti
 def delete_conversation(conversation_id: str, conn: sqlite3.Connection = Depends(get_db)):
     _found(conn, conversation_id)
     turn.stop(conversation_id)
-    return {"deleted": store.delete(conn, conversation_id)}
+    return _delete(conn, conversation_id)
 
 
 class Question(BaseModel):
@@ -152,7 +160,7 @@ def ask(conversation_id: str, body: Question, request: Request, conn: sqlite3.Co
     except store.Replaced:
         raise HTTPException(status_code=409, detail=turn.STOPPED["replaced"]) from None
     except sqlite3.OperationalError:
-        raise HTTPException(status_code=409, detail="Your data is busy. Try again in a moment.") from None
+        raise HTTPException(status_code=409, detail=_BUSY) from None
     return StreamingResponse(
         _events(request, started), media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

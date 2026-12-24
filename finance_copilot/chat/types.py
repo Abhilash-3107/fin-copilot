@@ -26,6 +26,7 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any] | str
+    refused: str | None = None  # why it is not to be run, for the model
 
 
 @dataclass(frozen=True)

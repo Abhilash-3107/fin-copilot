@@ -1,6 +1,8 @@
 """What is sent fits the model's window, counted on the careful side, before every call."""
 from __future__ import annotations
 
+import json
+
 from finance_copilot.chat import fit
 from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, ToolCall
@@ -86,3 +88,22 @@ def test_more_than_eight_calls_in_a_reply_are_refused():
     results = [m for m in events[-1].messages if m.role == "tool"]
     assert len(ran) == 8 and len(results) == 20 and "Not run" in results[8].content
     assert events[-1].text == "done"
+
+
+def test_the_newest_result_loses_rows_from_its_end_before_it_loses_them_all():
+    """One read of 40 ordinary rows with every tool offered, in 16k."""
+    rows = [{"n": n, "payee": "Corner Chai Stall", "note": "x" * 150} for n in range(40)]
+    result = compact_json({"facts": {"count": 45}, "rows": rows, "more": 5})
+    history = [Message("system", "s"), Message("user", "q"),
+               Message("assistant", "", (ToolCall("a", "search_payments", {}),)),
+               Message("tool", result, tool_call_id="a", tool_name="search_payments")]
+    wide = [Tool("search_payments", "d" * 36_000, {"type": "object"})]
+    sent = fit.fit(history, wide, Model())
+    kept = json.loads(sent[-1].content)
+    assert 0 < len(kept["rows"]) < 40 and kept["rows"] == rows[:len(kept["rows"])]
+    assert kept["more"] == 5 + 40 - len(kept["rows"]) and kept["facts"] == {"count": 45}
+    assert fit.size(sent) + fit.tools_size(wide, Model()) + fit.ANSWER_ROOM <= 16_384
+
+
+def test_tools_count_three_characters_a_token():
+    assert 1_000 <= fit.tools_size([Tool("t", "d" * 3_000, {})], Model()) <= 1_020
