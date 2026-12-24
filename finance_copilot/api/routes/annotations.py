@@ -37,6 +37,7 @@ from finance_copilot.db.queries.categories import (
 from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy, record_feedback
+from finance_copilot.db.queries.feedback_stats import classify_feedback as _classify_feedback
 from finance_copilot.db.queries.months import (
     closed_months_among,
     ids_touching_closed,
@@ -1130,22 +1131,6 @@ def undo_review_answer(body: UndoRequest, conn: sqlite3.Connection = Depends(get
             conn, undone["taught"], undone["since"], undone["restored"]
         )),
     }
-
-
-def _classify_feedback(existing: dict, patch: dict) -> str:
-    """Detect whether a patch represents a confirmation, refinement, or correction.
-
-    - corrected: category field changed
-    - refined:   category unchanged but subcategory/merchant/tags changed
-    - confirmed: no meaningful fields changed (e.g. only confidence patched)
-    """
-    new_category = patch.get("category")
-    if new_category is not None and new_category != existing["category"]:
-        return "corrected"
-    for field in ("subcategory", "merchant", "tags"):
-        if field in patch and patch[field] != existing.get(field):
-            return "refined"
-    return "confirmed"
 
 
 def _annotation_response(annotation: Annotation) -> dict:

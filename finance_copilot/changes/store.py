@@ -18,7 +18,7 @@ PENDING_HOURS = 24
 _ENDED_HOURS = 24  # how long a proposal that came to nothing is kept
 _KEPT_SINCE = f"datetime('now', '-{KEEP_MONTHS} months')"
 # The tables whose rows are about two transactions.
-_PAIRED = ("transaction_links", "transfer_unpaired")
+PAIRED = ("transaction_links", "transfer_unpaired")
 
 
 @dataclass
@@ -76,7 +76,7 @@ class Entry:
         data = self.before if self.before is not None else self.after
         if self.table == "transactions":
             return [self.key["id"]]
-        if self.table in _PAIRED:
+        if self.table in PAIRED:
             return [data["txn_a"], data["txn_b"]]
         if self.table in ("annotations", "transaction_group_members"):
             return [data["transaction_id"]]
@@ -93,14 +93,20 @@ def _load(text: str | None) -> dict | None:
 
 def add_rows(conn: sqlite3.Connection, change_id: str, rows: Iterable[Row], *, followed: bool = False) -> None:
     for row in rows:
-        entry = Entry.of(row, followed=followed)
-        ids = entry.transaction_ids()
-        conn.execute(
-            "INSERT INTO change_log (change_set_id, table_name, row_id, transaction_id, before_json, after_json, "
-            "followed) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (change_id, entry.table, key_json(entry.key), ids[0] if ids else None,
-             _dump(entry.before), _dump(entry.after), int(entry.followed)),
-        )
+        add_entry(conn, change_id, Entry.of(row, followed=followed))
+
+
+def add_entry(conn: sqlite3.Connection, change_id: str, entry: Entry) -> Entry:
+    """Store one entry in a change; the entry as stored."""
+    ids = entry.transaction_ids()
+    entry.id = conn.execute(
+        "INSERT INTO change_log (change_set_id, table_name, row_id, transaction_id, before_json, after_json, "
+        "followed) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (change_id, entry.table, key_json(entry.key), ids[0] if ids else None,
+         _dump(entry.before), _dump(entry.after), int(entry.followed)),
+    ).lastrowid
+    entry.change_set_id = change_id
+    return entry
 
 
 def entries(conn: sqlite3.Connection, where: str, params: Iterable = ()) -> list[Entry]:
@@ -208,12 +214,12 @@ def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]
     }
     if not gone:
         return
-    paired = ", ".join(f"'{t}'" for t in _PAIRED)
+    paired = ", ".join(f"'{t}'" for t in PAIRED)
     found = [
         entry for entry in entries(conn, f"l.transaction_id IS NOT NULL OR l.table_name IN ({paired})")
         if gone.intersection(entry.transaction_ids())
     ]
-    partners = {(e.change_set_id, tid) for e in found if e.table in _PAIRED for tid in e.transaction_ids()}
+    partners = {(e.change_set_id, tid) for e in found if e.table in PAIRED for tid in e.transaction_ids()}
     for change_id in {change_id for change_id, _ in partners}:
         theirs = {tid for owner, tid in partners if owner == change_id}
         found += [e for e in entries_of(conn, change_id) if theirs.intersection(e.transaction_ids())]

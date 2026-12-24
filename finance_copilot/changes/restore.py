@@ -5,10 +5,12 @@ transactions are one, and any other row is its own. A unit goes back whole or is
 whole, in its own savepoint. Units are tried until none more goes back, so a row that others
 depend on follows them whatever the order. Counters are subtracted, never compared.
 
-A later edit always stays, even one that chose the same value again. A label a change left,
-which the machine then decided again, is handed on instead: that later change takes over
-this one's `before`, and the transfer records of the unit, so undoing it puts the first
-label back. A subcategory's name is never put back by itself: it follows its id.
+A later edit always stays, even one that chose the same value again. A decision the machine
+made as follow-up work (`followed`, and nothing else says so) is no edit. A label a change
+left, which was since decided again by a machine stage, is handed on instead: that later
+change takes over this one's `before`, and the transfer records of the unit, so undoing it
+puts the first label back. What is left passes on too (handover.py). A subcategory's name is
+never put back by itself: it follows its id.
 """
 from __future__ import annotations
 
@@ -19,12 +21,13 @@ from dataclasses import dataclass, field
 
 from finance_copilot.actions import ActionError, get_action
 from finance_copilot.actions.registry import Action
-from finance_copilot.changes import store
+from finance_copilot.changes import handover, store
 from finance_copilot.changes.recorder import held, key_json, read_row, same, shape
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
 from finance_copilot.changes.store import Entry
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.common import parse_string_list
+from finance_copilot.db.queries.feedback_stats import classify_feedback
 from finance_copilot.db.queries.groups import find_group_by_name
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.people import find_duplicate_person
@@ -72,8 +75,28 @@ class Record:
         return self.decided_at or self.created_at
 
 
+_EDITED = "edited since"
 _USED = "used since"
 _CONFLICT = "conflicts with a later change"
+_NOTHING = "so there is nothing to undo."
+# Why a unit is left (`left[].why`) -> what is said when that is the one reason for all of them.
+_REFUSALS = {
+    _EDITED: f"What this changed has been edited since, {_NOTHING}",
+    _USED: "What this added is used now, so it can't be undone.",
+    _CONFLICT: f"What this changed conflicts with a later change, {_NOTHING}",
+    "in another group now": f"What this changed is in another group now, {_NOTHING}",
+    "a person on it has been removed since": f"A person on it has been removed since, {_NOTHING}",
+    "paired with another transaction now": f"This is paired with another transaction now, {_NOTHING}",
+    "both sides are in one account now": f"Both sides are in one account now, {_NOTHING}",
+    "labelled as something else now": f"One side is labelled as something else now, {_NOTHING}",
+    "both sides of a transfer would be in one account":
+        f"Both sides of a transfer would be in one account, {_NOTHING}",
+    "another person has that name now": f"Another person has that name now, {_NOTHING}",
+    "another group has that name now": f"Another group has that name now, {_NOTHING}",
+    "another category has that name now": f"Another category has that name now, {_NOTHING}",
+    "in a transfer now": f"This is in a transfer now, {_NOTHING}",
+    "its transfer is gone": f"Its transfer is gone, {_NOTHING}",
+}
 
 
 class _Blocked(Exception):
@@ -199,17 +222,13 @@ def _restore(conn: sqlite3.Connection, record: Record, *, whole: bool) -> Undone
             "conflict", "Some of this has changed since, so it can't be undone.", left=done.left)
     if units and len(pending) == len(units):
         reasons = {blocked.why for blocked in why.values()}
-        if reasons == {_USED}:
-            message = "What this added is used now, so it can't be undone."
-        elif reasons == {_CONFLICT}:
-            message = "What this changed conflicts with a later change, so there is nothing to undo."
-        else:
-            message = "What this changed has been edited since, so there is nothing to undo."
+        message = _REFUSALS[reasons.pop()] if len(reasons) == 1 else "Nothing here can be put back any more."
         raise ActionError("conflict", message, left=done.left)
 
+    heirs = handover.hand_over(conn, record.id, pending.values())
     left = [e for members in pending.values() for e in members]
     for entry in counters:
-        _subtract(conn, entry, left)
+        _subtract(conn, entry, left, heirs)
     followed = _names_follow_ids(conn, restored, renamed)
     for entry in restored:
         if entry.table == "month_closes":
@@ -272,7 +291,7 @@ def _restore_unit(
             if entry.table == "annotations" and not entry.as_left(current):
                 heir = _hand_on(conn, record.id, entry, current)
             if heir is None:
-                raise _Blocked("edited since")
+                raise _Blocked(_EDITED)
             passed.append(entry)
             heirs.add(heir)
         if heirs:
@@ -302,8 +321,8 @@ def _restore_unit(
 
 def _edited_later(conn: sqlite3.Connection, change_id: str, entry: Entry) -> bool:
     """Did a later change, still applied, write the same columns of the row? Its value may
-    be the very one this change left; it is the later choice all the same. A machine's
-    decision made by follow-up work is not a choice."""
+    be the very one this change left; it is the later choice all the same. Only `followed`
+    says a write was the machine's decision: a label's source does not."""
     return any(
         other.watched & entry.watched and not other.name_only
         for other in store.entries(
@@ -319,7 +338,7 @@ def _pass_on_transfer(conn: sqlite3.Connection, plan: list[Entry], heirs: set[st
     if not paired:
         return
     if len(heirs) > 1:
-        raise _Blocked("edited since")
+        raise _Blocked(_EDITED)
     heir = heirs.pop()
     for entry in paired:
         plan.remove(entry)
@@ -389,8 +408,9 @@ def _refuse_if_used(conn: sqlite3.Connection, entry: Entry, references: list) ->
         value = row[to or shape(conn, parent)[1][0]]
         if conn.execute(f'SELECT 1 FROM "{child}" WHERE "{column}" = ? LIMIT 1', (value,)).fetchone():
             raise _Blocked(_USED)
-    # A statement in the bin still needs these to be put back.
-    if entry.table in ("categories", "accounts", "transaction_groups") and conn.execute(
+    # A statement in the bin still needs these to be put back. Not an account: put-back makes
+    # a missing one again, and the bin lists every account there was.
+    if entry.table in ("categories", "transaction_groups") and conn.execute(
         "SELECT 1 FROM statement_bin b, json_tree(b.contents) j WHERE j.atom = ? LIMIT 1", (row["id"],)
     ).fetchone():
         raise _Blocked(_USED)
@@ -480,9 +500,10 @@ def _refuse_state(conn: sqlite3.Connection, entry: Entry) -> None:
 
 
 def _hand_on(conn: sqlite3.Connection, change_id: str, entry: Entry, current: dict | None) -> str | None:
-    """When later changes' machine decisions lead from what this change left to what is
-    there now, give the first of them this change's `before` and say which it is. Only for a
-    label the machine decided, or removed: the person's own is never decided again."""
+    """When later changes' machine decisions (`followed`) lead from what this change left to
+    what is there now, give the first of them this change's `before` and say which it is. A
+    source only says which stage gave a label, so whether it can be decided again: only one a
+    machine stage gave, or one removed. The person's own is never decided again."""
     if entry.full_after is not None and entry.full_after["source"] not in MACHINE_SOURCES:
         return None
     others = store.entries(
@@ -491,7 +512,8 @@ def _hand_on(conn: sqlite3.Connection, change_id: str, entry: Entry, current: di
     first, state = None, entry
     while others:
         step = next(
-            (o for o in others if (o.full_after or {}).get("source") in MACHINE_SOURCES and state.as_left(o.before)),
+            (o for o in others if o.followed and (o.full_after or {}).get("source") in MACHINE_SOURCES
+             and state.as_left(o.before)),
             None,
         )
         if step is None:
@@ -543,20 +565,24 @@ def _names_follow_ids(conn: sqlite3.Connection, restored: list[Entry], renamed: 
     return changed
 
 
-def _subtract(conn: sqlite3.Connection, entry: Entry, left: list[Entry]) -> None:
+def _subtract(conn: sqlite3.Connection, entry: Entry, left: list[Entry], heirs: dict[int, str]) -> None:
     """Take a change's share back out of one counter row, leaving what others added and
-    what was counted for the labels that stay. The row goes when nothing is left on it."""
+    what was counted for the labels that stay. A label handed to a later change takes its
+    count along. The row goes when nothing is left on it."""
     columns = COUNTERS[entry.table]
     before, after = entry.before or {}, entry.full_after or {}
     added = {c: after.get(c, 0) - before.get(c, 0) for c in columns}
-    # An answer counts under the label it answered: one that stays keeps its count.
-    kept = sum(
-        1 for e in left if e.table == "annotations" and e.before
-        and (e.before["source"], e.before["category"]) == (entry.key["source"], entry.key["category"]))
-    for column in columns:
-        take = min(max(added[column], 0), kept)
-        added[column] -= take
-        kept -= take
+    # An answer counts under the label it answered. A label follow-up decided earned none.
+    for e in left:
+        if e.table != "annotations" or e.followed or not e.before \
+                or (e.before["source"], e.before["category"]) != (entry.key["source"], entry.key["category"]):
+            continue
+        kind = classify_feedback(e.before, e.full_after or {})
+        if added[kind] <= 0:
+            continue
+        added[kind] -= 1
+        if e.id in heirs:
+            _give_count(conn, heirs[e.id], entry, kind)
     if not any(added.values()):
         return
     current = read_row(conn, entry.table, entry.key)
@@ -575,6 +601,19 @@ def _subtract(conn: sqlite3.Connection, entry: Entry, left: list[Entry]) -> None
     conn.execute(
         f'UPDATE "{entry.table}" SET {assignments} WHERE {where}',
         list(remaining.values()) + list(entry.key.values()))
+
+
+def _give_count(conn: sqlite3.Connection, change_id: str, counter: Entry, kind: str) -> None:
+    """Add one count to what a change takes back when it is undone."""
+    held = store.entries(
+        conn, "l.change_set_id = ? AND l.table_name = ? AND l.row_id = ?",
+        (change_id, counter.table, key_json(counter.key)))
+    if held:
+        store.save_entry(conn, held[0], held[0].before, {**held[0].full_after, kind: held[0].full_after[kind] + 1})
+        return
+    row = read_row(conn, counter.table, counter.key)
+    counts = {c: int(c == kind) for c in COUNTERS[counter.table]}
+    store.add_entry(conn, change_id, Entry(counter.table, counter.key, None, {**row, **counts}))
 
 
 def _taught(entries: list[Entry]) -> list[tuple[str, str]]:
