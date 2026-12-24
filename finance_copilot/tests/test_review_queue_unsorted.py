@@ -34,8 +34,8 @@ def client(conn):
     from finance_copilot.main import app
 
     app.dependency_overrides[api_get_db] = lambda: conn
-    with patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
-            patch("finance_copilot.api.routes.annotations.embed_transactions"), \
+    with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
+            patch("finance_copilot.actions.write_labels.embed_transactions"), \
             patch("finance_copilot.api.routes.annotations._embed_in_background"):
         yield TestClient(app)
     app.dependency_overrides.pop(api_get_db, None)
@@ -190,7 +190,7 @@ class TestSkipSticks:
         for t in ("bare", "low"):
             client.post("/api/annotations/review-queue/skip", json={"transaction_id": t})
         assert _queue(client) == {}
-        assert client.post("/api/annotations/review-queue/unsnooze").json() == {"restored": 2}
+        assert client.post("/api/annotations/review-queue/unsnooze").json()["restored"] == 2
         assert set(_queue(client)) == {"bare", "low"}
         assert _counts(client)["set_aside"] == 0
 
@@ -200,7 +200,7 @@ class TestSkipSticks:
         client.post("/api/annotations/review-queue/skip", json={"transaction_id": "t"})
         client.patch("/api/annotations/a_t", json={"category": "Shopping"})
         assert _counts(client)["set_aside"] == 0
-        assert client.post("/api/annotations/review-queue/unsnooze").json() == {"restored": 0}
+        assert client.post("/api/annotations/review-queue/unsnooze").json()["restored"] == 0
 
     def test_answering_a_skipped_bare_row_leaves_nothing_set_aside(self, client, conn):
         _txn(conn, "t")
@@ -294,7 +294,7 @@ class TestAnsweringARaceWithASortingRun:
                 return None
             return real(c, transaction_id)
 
-        with patch("finance_copilot.api.routes.annotations.get_annotation_by_transaction", stale_first):
+        with patch("finance_copilot.actions.write_labels.get_annotation_by_transaction", stale_first):
             resp = client.post("/api/annotations/bulk-label", json={
                 "transaction_ids": ["t"], "label": {"category": "Shopping"},
             })

@@ -1,5 +1,5 @@
-"""Undo of a Teach Me answer (R2 part C): every answer returns a token, and the
-token restores exactly the state the answer changed."""
+"""Undo of a Teach Me answer: every answer returns a token (its change's id), and
+undoing it restores what is still as the answer left it."""
 from __future__ import annotations
 
 import json
@@ -26,8 +26,8 @@ def client(conn):
     from finance_copilot.main import app
 
     app.dependency_overrides[api_get_db] = lambda: conn
-    with patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
-            patch("finance_copilot.api.routes.annotations.embed_transactions"):
+    with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
+            patch("finance_copilot.actions.write_labels.embed_transactions"):
         yield TestClient(app)
     app.dependency_overrides.pop(api_get_db, None)
 
@@ -137,7 +137,7 @@ class TestUndoRefusals:
         assert _undo(client, token).status_code == 200
         again = _undo(client, token)
         assert again.status_code == 409
-        assert again.json()["detail"] == "That answer was already undone."
+        assert again.json()["detail"] == "That change was already undone."
 
     def test_an_unknown_token_is_refused(self, client):
         resp = _undo(client, "nope")
@@ -147,32 +147,49 @@ class TestUndoRefusals:
     def test_an_old_answer_expires(self, client, conn):
         _pay(conn, "t", label="Shopping")
         token = _label(client, ["t"], "Health").json()["undo_token"]
-        conn.execute("UPDATE review_undo SET created_at = datetime('now', '-2 days')")
+        conn.execute("UPDATE change_sets SET decided_at = datetime('now', '-13 months')")
         conn.commit()
+        resp = _undo(client, token)
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "That change can't be undone any more."
         _pay(conn, "u", label="Shopping", payee="OTHER")
-        _label(client, ["u"], "Health")  # a later answer prunes the expired record
+        _label(client, ["u"], "Health")  # a later answer prunes the expired change
         resp = _undo(client, token)
         assert resp.status_code == 409
         assert resp.json()["detail"] == "That answer can no longer be undone."
 
-    def test_only_the_most_recent_answers_are_kept(self, client, conn):
+    def test_answers_are_kept_however_many_follow(self, client, conn):
         for i in range(53):
             _pay(conn, f"t{i}", payee=f"PAYEE {i}", label="Shopping")
         tokens = [_label(client, [f"t{i}"], "Health").json()["undo_token"] for i in range(53)]
-        assert conn.execute("SELECT COUNT(*) FROM review_undo").fetchone()[0] == 50
-        assert _undo(client, tokens[0]).status_code == 409
+        assert _undo(client, tokens[0]).status_code == 200
         assert _undo(client, tokens[-1]).status_code == 200
 
-    def test_a_payment_changed_since_blocks_the_undo_and_changes_nothing(self, client, conn):
+    def test_a_payment_changed_since_is_left_and_the_rest_is_put_back(self, client, conn):
         _pay(conn, "a", label="Shopping", day=1)
         _pay(conn, "b", label="Shopping", payee="OTHER", day=2)
         token = _label(client, ["a", "b"], "Health").json()["undo_token"]
         conn.execute("UPDATE annotations SET category = 'Travel' WHERE transaction_id = 'b'")
         conn.commit()
+        resp = _undo(client, token)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["restored"] == ["a"]
+        assert [(i["transaction_id"], i["why"]) for i in resp.json()["left"]] == [("b", "edited since")]
+        got = dict(conn.execute("SELECT transaction_id, category FROM annotations").fetchall())
+        assert got == {"a": "Shopping", "b": "Travel"}
+        # the counter of the label that stayed is kept
+        assert conn.execute("SELECT corrected FROM feedback_stats WHERE category = 'Shopping'").fetchone()[0] == 1
+
+    def test_when_every_payment_changed_since_nothing_is_undone(self, client, conn):
+        _pay(conn, "a", label="Shopping")
+        token = _label(client, ["a"], "Health").json()["undo_token"]
+        conn.execute("UPDATE annotations SET category = 'Travel'")
+        conn.commit()
         after = _state(conn)
         resp = _undo(client, token)
         assert resp.status_code == 409
-        assert "changed since" in resp.json()["detail"]
+        assert (resp.json()["code"], resp.json()["changed"]) == ("undo_changed", ["a"])
+        assert "edited since" in resp.json()["detail"]
         assert _state(conn) == after
 
     def test_a_payment_that_is_gone_blocks_the_undo(self, client, conn):
@@ -201,7 +218,7 @@ class TestDeleteEverything:
         _pay(conn, "t", label="Shopping")
         token = _label(client, ["t"], "Health").json()["undo_token"]
         assert client.post("/api/data/delete-all").status_code == 200
-        assert conn.execute("SELECT COUNT(*) FROM review_undo").fetchone()[0] == 0
+        assert [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("change_sets", "change_log")] == [0, 0]
         assert _undo(client, token).status_code == 409
 
 
@@ -235,8 +252,8 @@ class TestNeighboursOfAnUnembeddedAnswer:
             c.commit()
             return True
 
-        with patch("finance_copilot.api.routes.annotations.embed_transactions", side_effect=embed), \
-                patch("finance_copilot.api.routes.annotations.embed_transaction", side_effect=embed):
+        with patch("finance_copilot.actions.write_labels.embed_transactions", side_effect=embed), \
+                patch("finance_copilot.actions.write_labels.embed_transaction", side_effect=embed):
             yield conn
 
     def test_a_hand_label_re_decides_the_neighbour_and_undo_puts_it_back(self, client, memory):
@@ -272,10 +289,11 @@ class TestCountersBelongToTheirAnswer:
             record_feedback(c, "llm", "Travel", "corrected")  # a concurrent answer's counter
             c.commit()
 
-        with patch("finance_copilot.api.routes.annotations.embed_transactions", side_effect=another_answer):
+        with patch("finance_copilot.actions.write_labels.embed_transactions", side_effect=another_answer):
             token = _label(client, ["a"], "Health").json()["undo_token"]
-        record = json.loads(conn.execute("SELECT changes FROM review_undo WHERE token = ?", (token,)).fetchone()[0])
-        assert [(f["source"], f["category"]) for f in record["feedback"]] == [("llm", "Shopping")]
+        counted = [json.loads(r[0]) for r in conn.execute(
+            "SELECT row_id FROM change_log WHERE change_set_id = ? AND table_name = 'feedback_stats'", (token,))]
+        assert counted == [{"source": "llm", "category": "Shopping"}]
         assert _undo(client, token).status_code == 200
         assert conn.execute("SELECT corrected FROM feedback_stats WHERE category = 'Travel'").fetchone()[0] == 1
 
@@ -307,28 +325,28 @@ class TestUndoIsOneTransaction:
 
         app.dependency_overrides[api_get_db] = lambda: c
         try:
-            with patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
-                    patch("finance_copilot.api.routes.annotations.embed_transactions"):
+            with patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
+                    patch("finance_copilot.actions.write_labels.embed_transactions"):
                 token = _label(TestClient(app), ["t"], "Health").json()["undo_token"]
             other = sqlite3.connect(path, timeout=0, check_same_thread=False)
             attempts = []
 
-            from finance_copilot.db.queries import review_undo
+            from finance_copilot.changes import restore
 
-            real = review_undo._write_annotation
+            real = restore._write
 
-            def probe(conn, tid, row):
+            def probe(conn, entry):
                 try:
                     other.execute("UPDATE annotations SET category = 'Travel' WHERE transaction_id = 't'")
                     other.commit()
                     attempts.append("slipped in")
                 except sqlite3.OperationalError:
                     attempts.append("blocked")
-                real(conn, tid, row)
+                real(conn, entry)
 
-            with patch.object(review_undo, "_write_annotation", probe):
+            with patch.object(restore, "_write", probe):
                 assert _undo(TestClient(app), token).status_code == 200
-            assert attempts == ["blocked"]
+            assert attempts and set(attempts) == {"blocked"}
         finally:
             app.dependency_overrides.pop(api_get_db, None)
 

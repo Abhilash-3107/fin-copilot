@@ -99,6 +99,15 @@ class TestRegistry:
         surface = {a.name: (a.effect, sorted(a.input_schema.get("properties", {}))) for a in actions()}
         assert surface == {
             "add_note": ("write", ["note", "transaction_id"]),
+            "apply_to_similar": ("write", ["annotation_id", "transaction_ids"]),
+            "confirm_guess": ("write", ["guesses_only", "items"]),
+            "forget_payee": ("write", ["counterparty_key", "direction"]),
+            "pair_movements": ("write", ["transaction_id", "with_transaction_id"]),
+            "set_category": ("write", ["how", "source", "transaction_ids", "values"]),
+            "set_tags": ("write", ["tags", "transaction_id"]),
+            "skip_item": ("write", ["transaction_id"]),
+            "unpair_movements": ("write", ["transaction_id"]),
+            "unsnooze": ("write", []),
             "rename_transaction": ("write", ["name", "transaction_id"]),
             "get_group": ("read", ["id", "limit"]),
             "get_month_status": ("read", ["month"]),

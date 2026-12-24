@@ -90,8 +90,8 @@ def api():
     conn = _make_conn()
     app.dependency_overrides[get_db] = lambda: conn
     with patch("finance_copilot.api.routes.annotations._run_annotation_job"), \
-            patch("finance_copilot.api.routes.annotations.embed_transaction", return_value=False), \
-            patch("finance_copilot.api.routes.annotations.embed_transactions"), \
+            patch("finance_copilot.actions.write_labels.embed_transaction", return_value=False), \
+            patch("finance_copilot.actions.write_labels.embed_transactions"), \
             patch("finance_copilot.api.routes.annotations._embed_in_background"):
         yield TestClient(app), conn
     app.dependency_overrides.pop(get_db, None)
