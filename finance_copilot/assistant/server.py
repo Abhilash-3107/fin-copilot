@@ -60,6 +60,12 @@ def _is_this_computer(client) -> bool:
     return (getattr(address, "ipv4_mapped", None) or address).is_loopback
 
 
+def passed_on(names) -> bool:
+    """Whether a request with these header names (lower case) came through something that
+    passes requests on, so it cannot be taken to be from this computer."""
+    return any(name in _PASSED_ON or name.startswith("x-forwarded-") for name in names)
+
+
 def _refusal(scope) -> tuple[int, str] | None:
     """(status, sentence) when the request must go no further."""
     if settings.demo_mode:
@@ -68,9 +74,7 @@ def _refusal(scope) -> tuple[int, str] | None:
     values: dict[str, list[str]] = {}
     for name, (_, value) in zip(names, scope["headers"], strict=True):
         values.setdefault(name, []).append(value.decode("latin-1"))
-    if not _is_this_computer(scope.get("client")) or any(
-        name in _PASSED_ON or name.startswith("x-forwarded-") for name in names
-    ):
+    if not _is_this_computer(scope.get("client")) or passed_on(names):
         return 403, "Only programs on this computer can connect."
     hosts = values.get("host", [])
     if len(hosts) != 1 or not _HOST.fullmatch(hosts[0]):

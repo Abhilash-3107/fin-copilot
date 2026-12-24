@@ -25,8 +25,6 @@ WRITES = [("PUT", "/api/assistant/mode", {"mode": "change"}), ("POST", "/api/ass
 @pytest.fixture
 def client(monkeypatch):
     quiet_models(monkeypatch)
-    # No test client listens on a port, and no test may go looking on this computer.
-    monkeypatch.setattr(routes, "_is_this_app", lambda address, port: False)
     seeded_ledger()
     return TestClient(app, base_url="http://localhost:8000")
 
@@ -138,22 +136,49 @@ def test_both_routers_under_api_assistant_answer(client):
 # --- The address offered has to work -----------------------------------------
 
 
+ELSEWHERE = "To connect an assistant, open Finance Copilot on this computer, at 127.0.0.1 or localhost."
+
+
 @pytest.mark.parametrize(
     ("reached_at", "given"),
-    [("127.0.0.1", "127.0.0.1"), ("::1", "[::1]"), ("::ffff:127.0.0.1", "127.0.0.1")],
+    [("127.0.0.1", "127.0.0.1"), ("localhost", "127.0.0.1"), ("::1", "[::1]"),
+     ("::ffff:127.0.0.1", "127.0.0.1"), ("192.168.1.5", None), ("fe80::1", None),
+     ("127.0.0.2", None), ("box.local", None), ("", None)],
 )
-def test_the_address_is_the_loopback_one_the_server_answers_on(client, reached_at, given):
-    assert routes._loopback_address((reached_at, 4321)) == given
+def test_the_address_comes_from_the_socket_the_request_came_in_on(reached_at, given):
+    assert routes._loopback_host(reached_at) == given
 
 
-@pytest.mark.parametrize("reached_at", ["192.168.1.5", "fe80::1", "127.0.0.2"])
-def test_a_server_that_is_not_on_loopback_offers_no_address(client, reached_at, monkeypatch):
-    monkeypatch.setattr(routes, "_listening", lambda request: (reached_at, 4321))
-    status = client.get("/api/assistant").json()
+def cannot_connect_from(page, headers):
+    """Access is on already. From here nothing is offered, turned on or replaced, and it
+    can still be turned off."""
+    before = stored()
+    status = page.get("/api/assistant", headers=headers).json()
     assert status["address"] is None and status["available"] is False
-    assert "127.0.0.1" in status["unavailable_reason"]
-    assert put_mode(client, "read").status_code == 409
-    assert stored() == {}
+    assert status["unavailable_reason"] == ELSEWHERE
+    for method, path, body in [*WRITES, ("PUT", "/api/assistant/mode", {"mode": "read"})]:
+        response = page.request(method, path, json=body, headers=headers)
+        assert response.status_code == 409 and response.json()["detail"] == ELSEWHERE, path
+        assert "token" not in response.json()
+    assert stored() == before
+    off = put_mode(page, "off", headers)
+    assert off.status_code == 200 and off.json()["mode"] == "off"
+
+
+def test_opened_from_the_network_nothing_is_offered_and_off_still_works(client):
+    put_mode(client, "change")
+    base = "http://192.168.1.4:8000"
+    cannot_connect_from(TestClient(app, base_url=base), {"Origin": base})
+
+
+@pytest.mark.parametrize(
+    "header",
+    [{"X-Forwarded-For": "127.0.0.1"}, {"X-Forwarded-Proto": "https"}, {"Forwarded": "for=10.0.0.2"},
+     {"X-Real-IP": "10.0.0.2"}, {"Via": "1.1 proxy"}],
+)
+def test_passed_on_by_a_proxy_counts_as_from_elsewhere(client, header):
+    put_mode(client, "change")
+    cannot_connect_from(client, OWN | header)
 
 
 def test_bound_to_ipv6_loopback_it_gives_the_address_that_answers(monkeypatch):
@@ -166,38 +191,6 @@ def test_bound_to_ipv6_loopback_it_gives_the_address_that_answers(monkeypatch):
         body = json.loads(text)
         assert status == 200 and body["address"] == f"http://[::1]:{port}/mcp", text
         assert raw(port, headers=bearer(body["token"]), body=LIST_TOOLS, host=name, to="::1")[0] == 200
-
-
-def test_reached_over_the_network_it_looks_for_itself_on_loopback(monkeypatch):
-    """Bound to every address and opened by the LAN one: the request cannot say whether
-    loopback answers, so the app asks there."""
-    quiet_models(monkeypatch)
-    seeded_ledger()
-    with serve() as port:
-        assert routes._loopback_address(("192.168.1.5", port)) == "127.0.0.1"
-
-
-def test_another_program_on_the_port_is_not_taken_for_the_app():
-    """The address goes into an assistant's settings with the token beside it."""
-    import threading
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-
-    class Other(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b'{"instance": "somebody else"}')
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Other)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        assert routes._loopback_address(("192.168.1.5", server.server_port)) is None
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_the_demo_cannot_turn_it_on(client, monkeypatch):
