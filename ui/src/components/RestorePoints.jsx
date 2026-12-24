@@ -3,26 +3,33 @@ import { api } from '../lib/api.js'
 import { reloadWithToast, useToast } from '../contexts/ToastContext.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import { Button, Card, EmptyState, InlineError, Skeleton } from './ui'
-import { formatStoredTime } from '../lib/dates.js'
+import { formatStoredTime, parseStoredTime } from '../lib/dates.js'
 import { useLoad } from '../lib/useLoad.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
 const PAGE = 200
 
-// How many changes made since `when` (a stored time, as both are) are in force now.
-async function changesSince(when) {
-  let found = 0
+// These save their point in the same go as the change they are, which going back takes
+// away as asked: it is not counted as something else the person loses.
+const SAVED_FOR_A_CHANGE = ['delete_statement', 'move_statement']
+const AT_ONCE_MS = 60_000
+
+// How many changes made since the point (its time is stored as theirs are) are in force now.
+async function changesSince(point) {
+  const since = []
   let before = ''
   for (;;) {
     const page = await api.get(`/changes?limit=${PAGE}${before}`)
-    for (const change of page) {
-      if (change.created_at < when) return found
-      if (change.status === 'applied') found += 1
-    }
-    if (page.length < PAGE) return found
+    const older = page.findIndex(change => change.created_at < point.created_at)
+    since.push(...(older < 0 ? page : page.slice(0, older)))
+    if (older >= 0 || page.length < PAGE) break
     before = `&before=${page.at(-1).id}`
   }
+  const first = since.at(-1)
+  if (first && SAVED_FOR_A_CHANGE.includes(point.reason)
+    && parseStoredTime(first.created_at) - parseStoredTime(point.created_at) < AT_ONCE_MS) since.pop()
+  return since.filter(change => change.status === 'applied').length
 }
 
 function lost(changes) {
@@ -42,7 +49,7 @@ export default function RestorePoints() {
   async function ask(point) {
     setBusy(point.id)
     // Unknown is said as "changes": the question is still worth asking.
-    const changes = await changesSince(point.created_at).catch(() => null)
+    const changes = await changesSince(point).catch(() => null)
     setBusy(null)
     setAsked({ point, changes })
   }

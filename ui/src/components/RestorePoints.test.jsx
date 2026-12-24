@@ -44,6 +44,14 @@ describe('restore points', () => {
     expect(mockApi.post).not.toHaveBeenCalled()
   })
 
+  it('does not count the deletion the point was saved for', async () => {
+    points = [{ ...POINT, reason: 'delete_statement' }]
+    changes = [change('b', '2026-12-24 10:30:00'), change('del', '2026-12-24 10:00:01'), change('a', '2026-12-24 09:00:00')]
+    render(<RestorePoints />)
+    await ask()
+    expect(await screen.findByRole('dialog')).toHaveTextContent('1 change you made since then')
+  })
+
   it('counts across pages', async () => {
     const page = Array.from({ length: 200 }, (_, i) => change(`p${i}`, '2026-12-24 12:00:00'))
     mockApi.get.mockImplementation(path => Promise.resolve(

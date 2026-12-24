@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { PrivacyProvider } from './PrivacyContext.jsx'
 import { ToastProvider, reloadWithToast, useToast } from './ToastContext.jsx'
+import { announceUndone } from '../lib/undone.js'
 
 function Caller({ message }) {
   const toast = useToast()
@@ -319,5 +320,24 @@ describe('a message that has to be read', () => {
     act(() => undo.focus())
     fireEvent.click(undo)
     expect(document.activeElement).toBe(save)
+  })
+})
+
+describe('a change that has been undone', () => {
+  function Two() {
+    const toast = useToast()
+    return (
+      <button onClick={() => {
+        toast('Saved one', 'success', { action: { label: 'Undo', onClick: () => {}, changes: ['a'] } })
+        toast('Saved two', 'success', { action: { label: 'Undo', onClick: () => {}, changes: ['b'] } })
+      }}>save</button>
+    )
+  }
+  it('takes away the message that offered to undo it, and no other', () => {
+    render(<PrivacyProvider><ToastProvider><Two /></ToastProvider></PrivacyProvider>)
+    fireEvent.click(screen.getByText('save'))
+    act(() => announceUndone({ ids: ['a'], transactions: [] }))
+    expect(screen.queryByText('Saved one')).toBeNull()
+    expect(screen.getByText('Saved two')).toBeInTheDocument()
   })
 })

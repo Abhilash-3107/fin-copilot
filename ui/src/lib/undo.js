@@ -107,7 +107,7 @@ export function useChangeMessage() {
   return useCallback((message, changes, { type = 'success', key, done, onUndo, onlyIfChanged = false } = {}) => {
     const ids = [changes].flat().filter(Boolean)
     if (!ids.length && onlyIfChanged) return
-    const action = ids.length ? { label: 'Undo', onClick: onUndo ?? (() => undo(ids, { done })) } : undefined
+    const action = ids.length ? { label: 'Undo', onClick: onUndo ?? (() => undo(ids, { done })), changes: ids } : undefined
     if (action || key) toast(message, type, { key, action })
     else toast(message, type)
   }, [toast, undo])
