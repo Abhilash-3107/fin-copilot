@@ -6,7 +6,8 @@
 // sorting job (migration 040). They are read straight from the SQLite file, with
 // the server stopped, through Python's own sqlite3. With them come the months the user
 // closed, as stored, what the database does with a write into each (migration 046), the
-// statements in the bin and the list of changes (migration 048).
+// statements in the bin, the list of changes (migration 048) and who may reach the ledger from
+// outside (migration 050).
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -19,7 +20,7 @@ def columns(table):
 # fills the category ids), in the order the table has them, as the file stores them.
 LABEL_COLUMNS = (
     "id", "transaction_id", "merchant", "category", "subcategory", "tags", "confidence", "source",
-    "original_source", "category_id", "subcategory_id", "reasoning", "annotated_at",
+    "original_source", "category_id", "subcategory_id", "reasoning", "annotated_at", "no_teach",
 )
 wanted = [c for c in LABEL_COLUMNS if c in columns("annotations")]
 ids = [
@@ -37,7 +38,7 @@ snoozed = [{"transaction_id": row[0], "review_snoozed_at": row[1]} for row in co
 # (a column the release does not have yet is simply not listed), and how many times
 # each sorting job has been started (migration 040; None before it exists), and the triggers that lock a closed month.
 tables = {}
-for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin", "change_sets", "change_log"):
+for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin", "change_sets", "change_log", "assistant_permissions"):
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
     tables[name] = conn.execute("SELECT COUNT(*) FROM " + name).fetchone()[0] if exists else None
 added = [
@@ -54,6 +55,12 @@ added = [
         ("statements", "rows_added"),
         ("statements", "balance_checked"),
         ("statements", "balance_consistent"),
+        ("annotations", "no_teach"),
+        ("change_sets", "conversation_id"),
+        ("change_sets", "decided_by"),
+        ("change_sets", "consequence"),
+        ("change_sets", "result_json"),
+        ("change_sets", "error"),
     )
     if column in columns(table)
 ]
@@ -163,8 +170,17 @@ def attempts(month):
     copy.close()
     return out
 
+# Who may reach the ledger from outside (migration 050 and the settings beside it): the stored
+# access mode and token hash, and every "always allow". The token hash is never printed.
+access = {"mode": None, "hasToken": False, "permissions": []}
+if table("app_settings"):
+    settings = dict(conn.execute("SELECT key, value FROM app_settings WHERE key IN ('assistant_mode', 'assistant_token_hash')"))
+    access["mode"], access["hasToken"] = settings.get("assistant_mode"), "assistant_token_hash" in settings
+if table("assistant_permissions"):
+    access["permissions"] = [list(row) for row in conn.execute("SELECT action, origin FROM assistant_permissions ORDER BY id")]
+
 lock = {row["id"]: attempts(row["id"]) for row in closed}
-print(json.dumps({"changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema, "feedbackStats": feedback, "matchingVectors": vectors}, sort_keys=True))
+print(json.dumps({"assistant": access, "changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema, "feedbackStats": feedback, "matchingVectors": vectors}, sort_keys=True))
 `
 
 /** @param {string} dataDir the folder that holds finance.db; the server using it must be stopped */
