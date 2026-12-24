@@ -14,10 +14,47 @@ effect calls for, registered with @action:
 A caller needs three things: `actions()` to list them, `get_action(name)` for one (its
 `input_schema` is the tool definition a model reads), and `run(conn, name, input)`.
 
-A read has `run` and writes nothing. The effect "write" is reserved for the change sets
-built on top of this: such a class has `preview`, `apply` and `inverse` in place of `run`,
-the registry already refuses one that lacks any of them, and `run` never executes one, so
-nothing can change the ledger by being called as if it were a read.
+A read has `run` and writes nothing; `run(conn, name, input)` refuses a write, so nothing
+can change the ledger by being called as if it were a read.
+
+A write is applied through `finance_copilot.changes`, which records every row it touches,
+so it has no preview or inverse of its own to keep in step:
+
+    @action(name="add_note", effect="write", summary="Write a note on one transaction")
+    class AddNote:
+        class Input(ActionInput):          # plain JSON values: it is stored and run again
+            transaction_id: str
+            note: str | None = None
+        class Output(BaseModel): ...
+
+        @staticmethod
+        def apply(conn, inp, change) -> Output:
+            ...                            # the checks, then the writes
+            change.summary = "Added a note on Blue Tokai"
+
+    out, change_id = changes.apply_now(conn, "add_note", {...})   # change_id None: no change
+
+`apply` runs inside one write transaction with the recorder on. It must not commit
+(`write_transaction` inside it joins that transaction), and it raises ActionError to
+refuse. Put in it every check that protects the data, so an agent meets it as the
+interface does. It also runs for a proposal that is rolled back: with `change.proposing`
+set, do nothing outside the database. See actions/write_transactions.py.
+
+Optional, on the same class (all static methods or class attributes):
+
+  follow_up(conn, inp, out, change)  work after the commit (embedding, deciding others
+                                     again). Writes that belong to the change go inside
+                                     `with write_transaction(conn), change.extend(conn):`.
+                                     A failure is logged; the change stays.
+  after_undo(conn, undone)           work after an undo has committed (changes.Undone).
+                                     Machine decisions it writes go inside
+                                     `with write_transaction(conn), changes.carrying(conn):`.
+  whole = True                       undo everything or nothing.
+  check_undo(conn, record)           raise ActionError to refuse an undo. `record.remember`
+                                     is what apply or follow_up put in `change.remember`.
+  recorded = False                   no rows are logged; then `undo` is required.
+  undo(conn, record) -> Undone       instead of the generic undo, inside its transaction.
+  undo_until(conn, record)           until when (UTC text), None when it cannot be undone.
 """
 from __future__ import annotations
 
@@ -34,7 +71,7 @@ Effect = Literal["read", "write"]
 
 _METHODS: dict[str, tuple[str, ...]] = {
     "read": ("run",),
-    "write": ("preview", "apply", "inverse"),
+    "write": ("apply",),
 }
 
 
@@ -96,6 +133,8 @@ def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]
         for method in _METHODS[effect]:
             if not callable(getattr(handler, method, None)):
                 raise TypeError(f"action {name!r} ({effect}) needs {method}()")
+        if not getattr(handler, "recorded", True) and not callable(getattr(handler, "undo", None)):
+            raise TypeError(f"action {name!r} records nothing, so it needs its own undo()")
         _registry[name] = Action(name=name, summary=summary, effect=effect, handler=handler)
         return handler
 

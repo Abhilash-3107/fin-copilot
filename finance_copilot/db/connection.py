@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -41,6 +41,10 @@ def _register_functions(conn: sqlite3.Connection) -> None:
     """The SQL functions the queries use. Every connection gets them, from
     get_connection or, for one opened elsewhere, from init_db."""
     conn.create_function("fold", 1, fold, deterministic=True)
+    # What the change recorder's triggers call. Registered once, here, because SQLite
+    # refuses to register a function while the connection has a query still open.
+    key = id(conn)
+    conn.create_function("fc_record", -1, lambda *values: RECORDING[key](*values))
 
 
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
@@ -69,6 +73,13 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+# Where each connection's recorded rows go while a change is being recorded, by id().
+RECORDING: dict[int, Callable[..., None]] = {}
+
+# Connections making a change (finance_copilot/changes/recorder.py), by id().
+IN_CHANGE: set[int] = set()
+
+
 @contextmanager
 def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     """Hold the write lock from before a check until the write is committed.
@@ -78,7 +89,19 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     BEGIN IMMEDIATE takes the lock first, so the second request waits
     (busy_timeout) and then sees the first one's row. Commits on success and
     rolls back if the block raises (a refused duplicate, say).
+
+    Inside a change, which holds the lock and commits, the block is a savepoint of it.
     """
+    if id(conn) in IN_CHANGE:
+        conn.execute("SAVEPOINT fc_nested")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO fc_nested")
+            conn.execute("RELEASE fc_nested")
+            raise
+        conn.execute("RELEASE fc_nested")
+        return
     if conn.in_transaction:
         conn.commit()  # BEGIN IMMEDIATE has to be the first statement of its transaction
     conn.execute("BEGIN IMMEDIATE")

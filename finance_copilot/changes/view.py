@@ -1,0 +1,231 @@
+"""The changes in words: the list, and what one of them did to each row.
+
+Never internals (which stage labelled a transaction, how sure it was, ids of categories)
+and never an account number.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from finance_copilot.actions import ActionError
+from finance_copilot.changes import restore, store
+from finance_copilot.changes.recorder import read_row
+from finance_copilot.changes.store import Entry
+from finance_copilot.db.queries.accounts import account_label, account_labels
+from finance_copilot.db.queries.common import parse_string_list
+from finance_copilot.db.queries.months import month_label
+from finance_copilot.db.queries.payee import with_payee
+from finance_copilot.pipeline.sources import MACHINE_SOURCES
+
+DETAIL_ROWS = 100
+_LISTED = "('applied', 'reverted')"
+_AT = "COALESCE(decided_at, created_at)"
+
+# table -> {column: the word for it}. A column that is not here is not shown.
+_FACTS = {
+    "transactions": {"display_name": "Name", "user_note": "Note", "review_snoozed_at": "Set aside",
+                     "txn_date": "Date", "amount": "Amount"},
+    "annotations": {"category": "Category", "subcategory": "Subcategory", "merchant": "Merchant", "tags": "Tags"},
+    "transaction_group_members": {"group_id": "Group", "role": "Role", "people": "People", "txn_type": "Type",
+                                  "labels": "Labels"},
+    "people": {"name": "Name", "upi": "Match", "relationship": "Relationship"},
+    "transaction_groups": {"name": "Name", "note": "Note", "labels": "Labels"},
+    "payee_names": {"name": "Name"},
+    "user_rules": {"pattern": "Pattern", "category_id": "Category", "subcategory_id": "Subcategory",
+                   "merchant": "Merchant", "enabled": "On"},
+    "review_policies": {"max_amount": "Up to", "category_id": "Category", "subcategory_id": "Subcategory",
+                        "enabled": "On"},
+    "categories": {"name": "Name"},
+    "accounts": {"name": "Name"},
+    "statements": {"account_id": "Account"},
+}
+# Rows whose presence is the fact.
+# What a fact holds, so the page knows what Hide amounts covers; "text" for the rest.
+_KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"}
+_PRESENCE = {
+    "transaction_links": "Linked", "transfer_unpaired": "Kept apart", "month_closes": "Closed",
+    "learned_rule_suppressions": "Remembered payee forgotten", "taxonomy_dismissals": "Lookalike dismissed",
+}
+
+
+def _item(conn: sqlite3.Connection, record: restore.Record) -> dict:
+    return {
+        "id": record.id,
+        "summary": record.summary,
+        "created_at": record.at,
+        "status": record.status,
+        "transactions": record.transactions,
+        "can_undo": restore.can_undo(conn, record),
+        "undo_until": restore.undo_until(conn, record),
+    }
+
+
+def list_changes(conn: sqlite3.Connection, before: str | None = None, limit: int = 50) -> list[dict]:
+    """Applied and undone changes, newest first; `before` is the id the page ends at."""
+    where, params = f"status IN {_LISTED}", []
+    if before is not None:
+        where += f" AND ({_AT}, rowid) < (SELECT {_AT}, rowid FROM change_sets WHERE id = ?)"
+        params.append(before)
+    rows = conn.execute(
+        f"SELECT * FROM change_sets WHERE {where} ORDER BY {_AT} DESC, rowid DESC LIMIT ?", [*params, limit])
+    return [_item(conn, restore.record_of(r)) for r in rows.fetchall()]
+
+
+def get_change(conn: sqlite3.Connection, change_id: str) -> dict:
+    """One change with what it did to up to DETAIL_ROWS rows. Raises ActionError."""
+    row = conn.execute("SELECT * FROM change_sets WHERE id = ?", (change_id,)).fetchone()
+    if row is None:
+        raise ActionError("not_found", "There is no such change.")
+    rows = _rows(conn, store.entries_of(conn, change_id))
+    return {**_item(conn, restore.record_of(row)), "rows": rows[:DETAIL_ROWS],
+            "more": max(len(rows) - DETAIL_ROWS, 0)}
+
+
+# --- rows in words ---------------------------------------------------------------------
+
+
+def _transactions(conn: sqlite3.Connection, entries: list[Entry]) -> dict[str, dict]:
+    """{id: date, payee, amount} of the transactions the entries are about; one that is gone
+    is described as the log last had it."""
+    ids = sorted({tid for e in entries for tid in e.transaction_ids()})
+    found = []
+    for tid in ids:
+        row = read_row(conn, "transactions", {"id": tid})
+        if row is None:
+            row = next((e.before or e.after for e in entries if e.table == "transactions" and e.key["id"] == tid),
+                       None)
+        if row is not None:
+            found.append(dict(row))
+    return {
+        r["id"]: {"transaction_id": r["id"], "date": r.get("txn_date"), "name": r["payee"],
+                  "amount": r.get("amount"), "direction": r.get("debit_credit")}
+        for r in with_payee(conn, found)
+    }
+
+
+def _missing(tid: str) -> dict:
+    return {"transaction_id": tid, "date": None, "name": "A deleted transaction", "amount": None, "direction": None}
+
+
+def _row_name(conn: sqlite3.Connection, entry: Entry) -> str:
+    """What a row that is not about a transaction is called."""
+    row = read_row(conn, entry.table, entry.key) or entry.before or entry.full_after or {}
+    if entry.table == "month_closes":
+        return month_label(entry.key["month"])
+    if entry.table == "statements":
+        return f"Statement of {row.get('statement_month')}"
+    if entry.table == "accounts":
+        return account_labels(conn).get(entry.key["id"]) or row.get("name") or "An account"
+    if entry.table in ("learned_rule_suppressions", "payee_names"):
+        printed = read_row(conn, "payee_names", {"counterparty_key": entry.key["counterparty_key"]})
+        return (printed or row).get("name") or entry.key["counterparty_key"].title()
+    if entry.table == "user_rules":
+        return f"Rule for {row.get('pattern')}"
+    if entry.table == "review_policies":
+        return "The rule for small payments to people"
+    if entry.table == "taxonomy_dismissals":
+        return "Categories"
+    if entry.table == "import_layouts":
+        return "CSV layout"
+    return row.get("name") or "A row"
+
+
+def names_of(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
+    """{transaction_id, name} of what the entries are about, each once."""
+    about = _transactions(conn, entries)
+    found: dict = {}
+    for entry in entries:
+        ids = entry.transaction_ids()
+        for tid in ids:
+            found[tid] = {"transaction_id": tid, "name": about.get(tid, _missing(tid))["name"]}
+        if not ids:
+            found[(entry.table, json.dumps(entry.key))] = {"transaction_id": None, "name": _row_name(conn, entry)}
+    return list(found.values())
+
+
+def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
+    """One row per transaction, then one per other thing, in the order first changed."""
+    entries = [e for e in entries if e.table not in ("feedback_stats", "import_layouts")]
+    about = _transactions(conn, entries)
+    words = _Words(conn, entries, about)
+    rows: dict = {}
+    for entry in entries:
+        ids = entry.transaction_ids()
+        keys = ids or [(entry.table, json.dumps(entry.key))]
+        for key in keys:
+            row = rows.get(key)
+            if row is None:
+                head = about.get(key, _missing(key)) if ids else {
+                    "transaction_id": None, "date": None, "name": _row_name(conn, entry), "amount": None,
+                    "direction": None}
+                row = rows[key] = {**head, "again": True, "facts": []}
+            row["again"] = row["again"] and entry.followed
+            row["facts"] += words.facts(entry, key)
+    return list(rows.values())
+
+
+class _Words:
+    def __init__(self, conn: sqlite3.Connection, entries: list[Entry], about: dict):
+        self.about = about
+        # Ids to names, from the ledger now and from what the change removed.
+        self.names = {
+            "category_id": dict(conn.execute("SELECT id, name FROM categories").fetchall()),
+            "group_id": dict(conn.execute("SELECT id, name FROM transaction_groups").fetchall()),
+            "account_id": account_labels(conn),
+            "people": dict(conn.execute("SELECT id, name FROM people").fetchall()),
+        }
+        removed = {"categories": "category_id", "transaction_groups": "group_id", "people": "people",
+                   "accounts": "account_id"}
+        for entry in entries:
+            if entry.table in removed:
+                row = entry.before or entry.full_after
+                name = account_label(row["name"], row["bank_name"], row["account_ref"]) \
+                    if entry.table == "accounts" else row["name"]
+                self.names[removed[entry.table]].setdefault(row["id"], name)
+        self.names["subcategory_id"] = self.names["category_id"]
+
+    def value(self, column: str, value):
+        if value is None:
+            return "No" if column == "review_snoozed_at" else None
+        if column == "review_snoozed_at":
+            return "Yes"
+        if column == "enabled":
+            return "Yes" if value else "No"
+        if column in ("tags", "labels"):
+            return ", ".join(parse_string_list(value)) or None
+        if column == "people":
+            return ", ".join(self.names["people"].get(p, p) for p in parse_string_list(value)) or None
+        if column in self.names:
+            return self.names[column].get(value)
+        return value
+
+    def facts(self, entry: Entry, key) -> list[dict]:
+        before, after = entry.before, entry.full_after
+        if entry.table in _PRESENCE:
+            return self._presence(entry, key, before, after)
+        found = []
+        for column, word in _FACTS.get(entry.table, {}).items():
+            if before is not None and after is not None and column not in entry.after:
+                continue
+            was, now = self.value(column, (before or {}).get(column)), self.value(column, (after or {}).get(column))
+            if was != now:
+                found.append({"fact": word, "kind": _KINDS.get(column, "text"), "before": was, "after": now})
+        # Confirming a guess changes nothing that is shown, only whose word it is.
+        if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
+                and after["source"] not in MACHINE_SOURCES:
+            found.append({"fact": "Checked", "kind": "text", "before": "No", "after": "Yes"})
+        return found
+
+    def _presence(self, entry: Entry, key, before, after) -> list[dict]:
+        word, value = _PRESENCE[entry.table], "Yes"
+        row = before or after
+        if entry.table in ("transaction_links", "transfer_unpaired"):
+            other = next((t for t in (row["txn_a"], row["txn_b"]) if t != key), None)
+            value = self.about.get(other, _missing(other))["name"]
+            if entry.table == "transaction_links":
+                word = "Transfer" if row["link_type"] == "transfer" else "Linked"
+        if before is not None and after is not None:
+            return []
+        return [{"fact": word, "kind": "text", "before": value if before else None,
+                 "after": value if after else None}]

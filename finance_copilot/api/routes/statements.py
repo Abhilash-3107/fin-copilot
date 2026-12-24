@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import sqlite3
@@ -590,17 +591,17 @@ def reset_statement_data(
         refuse_closed_payments(conn, txn_ids, action="start this statement over", with_partners=True)
         annotations_deleted = 0
         if txn_ids:
-            placeholders = ",".join("?" * len(txn_ids))
+            ids = json.dumps(txn_ids)  # one variable however many there are
             # A pair with a payment in another statement is taken apart on both
             # sides (the other statement's payment goes back to To sort), and
             # pairing runs again once the labels are cleared: what two statements
             # agree on is a fact, so a signed, unambiguous pair comes back, and
             # one the user took apart stays apart.
             annotations_deleted = conn.execute(
-                f"SELECT COUNT(*) FROM annotations WHERE transaction_id IN ({placeholders})", txn_ids
+                "SELECT COUNT(*) FROM annotations WHERE transaction_id IN (SELECT value FROM json_each(?))", (ids,)
             ).fetchone()[0]
             release_transfers(conn, txn_ids, drop_decisions=False)
-            conn.execute(f"DELETE FROM annotations WHERE transaction_id IN ({placeholders})", txn_ids)
+            conn.execute("DELETE FROM annotations WHERE transaction_id IN (SELECT value FROM json_each(?))", (ids,))
             delete_embeddings(conn, txn_ids)
             pair_transfers_locked(conn)
 
