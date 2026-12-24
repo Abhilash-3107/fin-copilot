@@ -18,7 +18,7 @@ from finance_copilot.db.queries.months import (
     reopen_month,
 )
 
-Month = Annotated[str, Field(pattern=MONTH_PATTERN, description="YYYY-MM")]
+Month = Annotated[str, Field(pattern=MONTH_PATTERN, description="The month, as YYYY-MM")]
 
 # A month's own figures. The rest of a snapshot compares it with other months.
 _OWN_FIGURES = ("verdict", "categories", "breakdown")

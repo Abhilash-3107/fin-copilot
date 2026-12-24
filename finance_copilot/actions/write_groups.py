@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action, in_summary
@@ -57,9 +57,9 @@ class _Member(BaseModel):
         tier="change", destructive=False, idempotent=True, always=True)
 class CreateGroup:
     class Input(ActionInput):
-        name: str
-        note: str | None = None
-        labels: list[str] = []
+        name: str = Field(description="The group's name")
+        note: str | None = Field(None, description="A note on the group")
+        labels: list[str] = Field([], description="Words to label the group with")
 
     Output = _Group
 
@@ -75,10 +75,10 @@ class CreateGroup:
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroup:
     class Input(PatchInput):
-        group_id: str
-        name: str | None = None
-        note: str | None = None
-        labels: list[str] | None = None
+        group_id: str = Field(description="A group's id, from list_groups")
+        name: str | None = Field(None, description="The new name")
+        note: str | None = Field(None, description="The new note. null clears it")
+        labels: list[str] | None = Field(None, description="The new labels. An empty list clears them")
 
     Output = _Group
 
@@ -106,7 +106,7 @@ class UpdateGroup:
         tier="change", destructive=True, idempotent=True, always=True)
 class DeleteGroup:
     class Input(ActionInput):
-        group_id: str
+        group_id: str = Field(description="A group's id, from list_groups")
 
     Output = _Group
 
@@ -122,11 +122,11 @@ class DeleteGroup:
         tier="change", destructive=False, idempotent=True, always=True)
 class AddToGroup:
     class Input(ActionInput):
-        group_id: str
-        transaction_id: str
-        role: Role | None = None
-        people: list[str] = []
-        txn_type: GroupType | None = None
+        group_id: str = Field(description="A group's id, from list_groups")
+        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        role: Role | None = Field(None, description="Whether this side paid, received or covers part")
+        people: list[str] = Field([], description="The people it concerns: ids from list_people, or names")
+        txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
 
     Output = _Member
 
@@ -148,12 +148,14 @@ class AddToGroup:
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdateGroupMember:
     class Input(ActionInput):
-        group_id: str
-        transaction_id: str
-        people: list[str] | None = None  # null leaves it, an empty list clears it
-        labels: list[str] | None = None
-        txn_type: GroupType | None = None
-        role: Role | None = None
+        group_id: str = Field(description="A group's id, from list_groups")
+        transaction_id: str = Field(description="A transaction in the group, from get_group")
+        people: list[str] | None = Field(
+            None, description="The people it concerns. null leaves them, an empty list clears them")
+        labels: list[str] | None = Field(
+            None, description="Words on this member. null leaves them, an empty list clears them")
+        txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
+        role: Role | None = Field(None, description="Whether this side paid, received or covers part")
 
     Output = _Member
 
@@ -173,8 +175,8 @@ class UpdateGroupMember:
         tier="change", destructive=True, idempotent=True, always=True)
 class RemoveFromGroup:
     class Input(ActionInput):
-        group_id: str
-        transaction_id: str
+        group_id: str = Field(description="A group's id, from list_groups")
+        transaction_id: str = Field(description="A transaction in the group, from get_group")
 
     Output = _Member
 

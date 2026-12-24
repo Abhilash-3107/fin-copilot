@@ -1,7 +1,7 @@
 """The category list and what is filed under it."""
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action, in_summary
@@ -30,7 +30,7 @@ class _Category(BaseModel):
         tier="change", destructive=False, idempotent=True, always=True)
 class CreateCategory:
     class Input(ActionInput):
-        name: str
+        name: str = Field(description="The new category's name")
 
     Output = _Category
 
@@ -46,8 +46,8 @@ class CreateCategory:
         tier="change", destructive=False, idempotent=True, always=True)
 class CreateSubcategory:
     class Input(ActionInput):
-        parent_id: str
-        name: str
+        parent_id: str = Field(description="A category's id, from list_categories")
+        name: str = Field(description="The new subcategory's name")
 
     Output = _Category
 
@@ -63,8 +63,8 @@ class CreateSubcategory:
         tier="change", destructive=False, idempotent=True, always=True)
 class RenameSubcategory:
     class Input(ActionInput):
-        category_id: str
-        name: str
+        category_id: str = Field(description="A subcategory's id, from list_categories")
+        name: str = Field(description="The new name")
 
     Output = _Category
 
@@ -81,8 +81,8 @@ class RenameSubcategory:
         tier="change", destructive=True, idempotent=True)
 class MergeSubcategories:
     class Input(ActionInput):
-        source_id: str
-        target_id: str
+        source_id: str = Field(description="The subcategory that goes away, by its id from list_categories")
+        target_id: str = Field(description="The subcategory that takes its transactions, by id")
 
     class Output(BaseModel):
         merged_into: str
@@ -101,8 +101,8 @@ class MergeSubcategories:
         tier="change", destructive=False, idempotent=True)
 class DismissLookalike:
     class Input(ActionInput):
-        keep_id: str
-        merge_id: str
+        keep_id: str = Field(description="One subcategory's id, from list_categories")
+        merge_id: str = Field(description="The other's id")
 
     class Output(BaseModel):
         pass
@@ -121,9 +121,9 @@ class DismissLookalike:
         tier="change", destructive=True, idempotent=True)
 class MapOrphan:
     class Input(ActionInput):
-        category_id: str
-        name: str
-        target_id: str
+        category_id: str = Field(description="The category's id, from list_categories")
+        name: str = Field(description="The missing subcategory's name, from list_categories (missing_subcategories)")
+        target_id: str = Field(description="The subcategory to file them under, by id")
 
     class Output(BaseModel):
         moved: int

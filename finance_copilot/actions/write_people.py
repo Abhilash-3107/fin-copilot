@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action, in_summary
@@ -51,9 +51,9 @@ class _Person(BaseModel):
         tier="change", destructive=False, idempotent=True, always=True)
 class AddPerson:
     class Input(ActionInput):
-        name: str
-        upi: str | None = None
-        relationship: str | None = None
+        name: str = Field(description="The person's name")
+        upi: str | None = Field(None, description="Words or a UPI address their transactions are recognised by")
+        relationship: str | None = Field(None, description="Who they are to the user, such as friend or family")
 
     Output = _Person
 
@@ -69,10 +69,11 @@ class AddPerson:
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdatePerson:
     class Input(PatchInput):
-        person_id: str
-        name: str | None = None
-        upi: str | None = None
-        relationship: str | None = None
+        person_id: str = Field(description="A person's id, from list_people")
+        name: str | None = Field(None, description="The new name")
+        upi: str | None = Field(
+            None, description="Words or a UPI address their transactions are recognised by. null clears it")
+        relationship: str | None = Field(None, description="Who they are to the user. null clears it")
 
     Output = _Person
 
@@ -99,7 +100,7 @@ class UpdatePerson:
         tier="change", destructive=True, idempotent=True, always=True)
 class DeletePerson:
     class Input(ActionInput):
-        person_id: str
+        person_id: str = Field(description="A person's id, from list_people")
 
     Output = _Person
 

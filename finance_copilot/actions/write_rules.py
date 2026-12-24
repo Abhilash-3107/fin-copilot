@@ -72,10 +72,10 @@ class _Rule(BaseModel):
         tier="change", destructive=False, idempotent=False, always=True)
 class CreateRule:
     class Input(ActionInput):
-        pattern: str
-        category: str
-        subcategory: str | None = None
-        merchant: str | None = None
+        pattern: str = Field(description="The word or phrase a transaction's bank line has to hold")
+        category: str = Field(description="The category name, from list_categories")
+        subcategory: str | None = Field(None, description="A subcategory name under that category")
+        merchant: str | None = Field(None, description="The merchant name to give them")
 
     Output = _Rule
 
@@ -91,12 +91,12 @@ class CreateRule:
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdateRule:
     class Input(PatchInput):
-        rule_id: str
-        pattern: str | None = None
-        category: str | None = None
-        subcategory: str | None = None
-        merchant: str | None = None
-        enabled: bool | None = None
+        rule_id: str = Field(description="A rule's id, from list_rules")
+        pattern: str | None = Field(None, description="The new word or phrase")
+        category: str | None = Field(None, description="The new category name")
+        subcategory: str | None = Field(None, description="The new subcategory name")
+        merchant: str | None = Field(None, description="The new merchant name")
+        enabled: bool | None = Field(None, description="false switches the rule off")
 
     Output = _Rule
 
@@ -122,7 +122,7 @@ class UpdateRule:
         tier="change", destructive=True, idempotent=True, always=True)
 class DeleteRule:
     class Input(ActionInput):
-        rule_id: str
+        rule_id: str = Field(description="A rule's id, from list_rules")
 
     Output = _Rule
 
@@ -148,6 +148,13 @@ class ApplyRule:
         unchanged: int
         transaction_ids: list[str]
         reevaluation_failed: bool = False
+
+    class AgentInput(ActionInput):
+        rule_id: str = Field(description="A rule's id, from list_rules")
+
+    @staticmethod
+    def from_agent(conn, inp) -> ApplyRule.Input:
+        return ApplyRule.Input(rule_id=inp.rule_id)
 
     @staticmethod
     def leave_out(inp: ApplyRule.Input, ids: set[str]) -> ApplyRule.Input:
@@ -267,10 +274,11 @@ class _Decided(BaseModel):
         tier="change", destructive=False, idempotent=True)
 class CreatePolicy:
     class Input(ActionInput):
-        kind: Literal["small_personal_payment"] = SMALL_PERSONAL_PAYMENT
-        max_amount: float = Field(gt=0)
-        category: str
-        subcategory: str | None = None
+        kind: Literal["small_personal_payment"] = Field(
+            SMALL_PERSONAL_PAYMENT, description="The only kind there is: small payments to people")
+        max_amount: float = Field(gt=0, description="The largest payment in rupees it sorts")
+        category: str = Field(description="The category name, from list_categories")
+        subcategory: str | None = Field(None, description="A subcategory name under that category")
 
     Output = _Decided
     after_undo = staticmethod(_after_policy_undo)
@@ -294,11 +302,11 @@ class CreatePolicy:
         tier="change", destructive=False, idempotent=True)
 class UpdatePolicy:
     class Input(PatchInput):
-        policy_id: str
-        max_amount: float | None = Field(default=None, gt=0)
-        category: str | None = None
-        subcategory: str | None = None
-        enabled: bool | None = None
+        policy_id: str = Field(description="Its id: the small_payments row of list_rules")
+        max_amount: float | None = Field(default=None, gt=0, description="The largest payment in rupees it sorts")
+        category: str | None = Field(None, description="The new category name, sent with its subcategory")
+        subcategory: str | None = Field(None, description="The new subcategory name")
+        enabled: bool | None = Field(None, description="false switches it off")
 
     Output = _Decided
     after_undo = staticmethod(_after_policy_undo)
@@ -333,7 +341,7 @@ class _Returned(BaseModel):
         tier="change", destructive=True, idempotent=True)
 class DeletePolicy:
     class Input(ActionInput):
-        policy_id: str
+        policy_id: str = Field(description="Its id: the small_payments row of list_rules")
 
     Output = _Returned
     after_undo = staticmethod(_after_policy_undo)
