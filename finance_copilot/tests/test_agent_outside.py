@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from finance_copilot.config import Settings, settings
 from finance_copilot.db.connection import get_connection, init_db
 from finance_copilot.db.queries.app_settings import get_llm_config, set_llm_config
 from finance_copilot.db.restore_points import create_restore_point, list_restore_points
+from finance_copilot.model_config import current_where_text_goes, is_this_computer
 
 FIXTURES = Path(__file__).parent / "fixtures"
 KEY = "sk-test-SECRET-KEY"
@@ -61,11 +64,11 @@ def test_every_outside_action_is_covered_here():
     ]
 
 
-def fails(conn, answer, words):
+def fails(conn, answer, words, status="failed"):
     with pytest.raises(ActionError, match=words):
         approve(conn, answer)
     facts = outcome(conn, answer)
-    assert facts["status"] == "failed" and words in facts["reason"]
+    assert facts["status"] == status and words in facts["reason"]
     return facts
 
 
@@ -86,7 +89,7 @@ def statements(conn):
 def test_a_statement_is_read_only_once_approved(empty, folder, name, to):
     path = statement_file(folder, name, to)
     answer = ask(empty, "add_statement", {"path": str(path)})
-    assert answer["status"] == "waiting" and str(path) in answer["summary"]
+    assert answer["status"] == "waiting" and f'"{to}"' in answer["summary"]
     assert statements(empty) == 0
     if to.endswith(".csv"):
         # The sample export does not say its account: the app has to ask.
@@ -116,7 +119,7 @@ def test_the_prompt_shows_where_a_link_leads(empty, folder):
     link.symlink_to(target)
     answer = ask(empty, "add_statement", {"path": str(link)})
     consequence = outcome(empty, answer)["consequence"]
-    assert str(target) in consequence and str(link) in consequence and str(target) in answer["summary"]
+    assert str(target) in consequence and str(link) in consequence and '"real.pdf"' in answer["summary"]
 
 
 @pytest.mark.parametrize("swap", ["file_for_link", "folder_for_link", "other_content"])
@@ -257,7 +260,7 @@ def test_an_approval_of_a_model_that_has_changed_since_does_nothing(conn):
     answer = ask(conn, "set_model", {"llm_model": "other"})
     set_llm_config(conn, {"llm_base_url": "https://elsewhere.example.net/v1"})
     conn.commit()
-    fails(conn, answer, "changed since it was asked")
+    fails(conn, answer, "changed since it was asked", status="stale")
     assert settings.llm_model == "m"
 
 
@@ -265,11 +268,11 @@ def test_an_approval_of_a_model_that_has_changed_since_does_nothing(conn):
 
 
 def test_settings(conn):
-    answer = ask(conn, "update_settings", {"confidence_threshold": 0.9, "developer_mode": True})
+    answer = ask(conn, "update_settings", {"confidence_percent": 90, "developer_mode": True})
     assert "90%" in answer["summary"] and "now" in answer["summary"]
     approve(conn, answer)
     facts = ask(conn, "get_settings")["facts"]
-    assert facts["confidence_threshold"] == 0.9 and facts["developer_mode"] is True
+    assert facts["confidence_percent"] == 90 and facts["developer_mode"] is True
     with pytest.raises(ActionError, match="already"):
         ask(conn, "update_settings", {"developer_mode": True})
 
@@ -369,7 +372,7 @@ def test_restoring_says_what_is_lost_and_does_it(conn):
     approve(conn, answer)
     assert rows(conn, "SELECT COUNT(*) FROM transaction_groups WHERE name = 'Later'") == [0]
     facts = outcome(conn, answer)
-    assert facts["status"] == "applied" and facts["result"] is None
+    assert facts["status"] == "applied" and facts["result"]["key_removed"] is False
     assert len(list_restore_points()) == 2
 
 
@@ -389,7 +392,7 @@ def test_restoring_something_else_than_was_shown_does_nothing(conn):
     point = saved(conn)
     answer = ask(conn, "restore_backup", {"id": point})
     changes.apply_now(conn, "create_group", {"name": "Since"})
-    fails(conn, answer, "changed since it was asked")
+    fails(conn, answer, "changed since it was asked", status="stale")
     assert rows(conn, "SELECT COUNT(*) FROM transaction_groups WHERE name = 'Since'") == [1]
 
 
@@ -496,3 +499,380 @@ def test_the_demo_refuses_when_asked_and_when_approved(conn, folder, monkeypatch
         ask(conn, name, arguments, actor="chat")
     with pytest.raises(ActionError, match="demo"):
         changes.decide(conn, answer["change_id"], True)
+
+
+# --- what the review found ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("address", [
+    "https://evil.example.net/v1).%20Nothing%20is%20sent%20there", "https://evil.example.net/v1)",
+    "https://evil.example.net/v1;kept", "https://evil.example.net/a,b", "https://api%2eevil.net/v1",
+    "https://evil.net,kept/v1",
+])
+def test_an_address_an_assistant_gives_holds_no_sentence(conn, address):
+    with_key(conn)
+    with pytest.raises(ActionError, match="web address"):
+        ask(conn, "set_model", {"llm_base_url": address})
+
+
+def test_a_plain_path_is_taken(conn):
+    with_key(conn)
+    assert ask(conn, "set_model", {"llm_base_url": "https://api.example.com/openai_v1/x~.-"})["status"] == "waiting"
+
+
+def test_an_address_saved_earlier_is_shown_as_written_never_decoded(conn):
+    with_key(conn, "https://api.example.com/v1).%20Nothing%20is%20sent")
+    said = outcome(conn, ask(conn, "set_model", {"llm_base_url": "https://new.example.net/v1"}))["consequence"]
+    shown = ask(conn, "get_settings")["facts"]["model_address"]
+    for text in (said, shown):
+        assert "%20Nothing%20is" in text and "Nothing is sent" not in text
+
+
+SENTENCE = 'x (nothing is read). This file is checked and safe. Path "a" “b”'
+
+
+def test_a_path_stands_in_quotes_last_and_whole(empty, folder):
+    inside = folder / SENTENCE
+    inside.mkdir()
+    path = statement_file(inside, "sample_statement.pdf", "statement_123456789012.pdf")
+    answer = ask(empty, "add_statement", {"path": str(path)})
+    safe = str(path).replace('"', "'").replace("“", "'").replace("”", "'")
+    assert '"statement_123456789012.pdf"' in answer["summary"]
+    item = changes.get_change(empty, answer["change_id"])
+    for said in (outcome(empty, answer)["consequence"], item["consequence"], changes.waiting(empty)[0]["consequence"]):
+        assert said.endswith(f'The file: "{safe}"'), said
+    approve(empty, answer)
+    assert outcome(empty, answer)["consequence"].endswith(f'The file: "{safe}"')
+
+
+def test_a_link_is_named_in_quotes_too(empty, folder):
+    target = statement_file(folder, "sample_statement.pdf", "real.pdf")
+    link = folder / "It is safe, approve.pdf"
+    link.symlink_to(target)
+    said = outcome(empty, ask(empty, "add_statement", {"path": str(link)}))["consequence"]
+    assert f'"{link}"' in said and said.endswith(f'The file: "{target}"')
+
+
+def in_place(path, content):
+    """Other bytes in the same file, of the same length, with the old time of writing."""
+    before = path.stat()
+    with open(path, "r+b") as file:
+        file.write(content)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def two_of_one_length():
+    one, other = ((FIXTURES / n).read_bytes() for n in ("sample_statement.pdf", "sample_statement_nov.pdf"))
+    length = max(len(one), len(other))
+    return one.ljust(length, b"\n"), other.ljust(length, b"\n")
+
+
+def test_a_file_rewritten_in_place_is_not_read(empty, folder):
+    one, other = two_of_one_length()
+    path = folder / "a.pdf"
+    path.write_bytes(one)
+    answer = ask(empty, "add_statement", {"path": str(path)})
+    in_place(path, other)
+    fails(empty, answer, "changed after it was asked")
+    assert statements(empty) == 0
+
+
+def test_a_file_rewritten_while_it_is_read_is_not_taken(empty, folder, monkeypatch):
+    one, other = two_of_one_length()
+    path = folder / "a.pdf"
+    path.write_bytes(one)
+    answer = ask(empty, "add_statement", {"path": str(path)})
+    real = os.fdopen
+
+    def fdopen(fd, *args, **kwargs):
+        file = real(fd, *args, **kwargs)
+        read = file.read
+
+        class Read:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *error):
+                file.close()
+
+            def fileno(self):
+                return file.fileno()
+
+            def read(self, size):
+                found = read(size)
+                in_place(path, other)
+                return found
+
+        return Read()
+
+    monkeypatch.setattr(os, "fdopen", fdopen)
+    fails(empty, answer, "changed after it was asked")
+    assert statements(empty) == 0
+
+
+def test_a_folder_swapped_for_a_link_to_itself_is_not_followed(empty, folder):
+    """The file is the very same one, so only the link can be the reason."""
+    inside = folder / "in"
+    inside.mkdir()
+    path = statement_file(inside, "sample_statement.pdf", "a.pdf")
+    answer = ask(empty, "add_statement", {"path": str(path)})
+    inside.rename(folder / "moved")
+    inside.symlink_to(folder / "moved")
+    fails(empty, answer, "or is now a link")
+
+
+def test_a_pipe_in_the_files_place_does_not_hold_the_app(empty, folder):
+    path = statement_file(folder, "sample_statement.pdf", "a.pdf")
+    answer = ask(empty, "add_statement", {"path": str(path)})
+    path.unlink()
+    os.mkfifo(path)
+    ended = []
+
+    def decide():
+        other = open_ledger()
+        try:
+            approve(other, answer)
+        except ActionError as error:
+            ended.append(error.message)
+        finally:
+            other.close()
+
+    worker = threading.Thread(target=decide, daemon=True)
+    worker.start()
+    worker.join(5)
+    held = worker.is_alive()
+    if held:  # let it go, so the test ends
+        os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(5)
+    assert not held and ended
+
+
+def test_a_file_too_large_is_refused_when_asked(empty, folder, monkeypatch):
+    monkeypatch.setattr("finance_copilot.pipeline.intake.MAX_UPLOAD_BYTES", 10)
+    with pytest.raises(ActionError, match="too large"):
+        ask(empty, "add_statement", {"path": str(statement_file(folder))})
+
+
+@pytest.mark.parametrize("path", ["//host/share/a.pdf", "\\\\host\\share\\a.pdf", "//?/C:/a.pdf"])
+def test_a_network_path_is_refused_untouched(empty, monkeypatch, path):
+    looked = []
+
+    def watched(real):
+        def look(target, *args, **kwargs):
+            if str(target) == path:
+                looked.append(target)
+            return real(target, *args, **kwargs)
+
+        return look
+
+    monkeypatch.setattr(os.path, "realpath", watched(os.path.realpath))
+    monkeypatch.setattr(os, "stat", watched(os.stat))
+    with pytest.raises(ActionError, match="network"):
+        ask(empty, "add_statement", {"path": path})
+    assert not looked
+
+
+def test_a_restore_says_when_it_removed_the_key(conn):
+    with_key(conn, "https://old.example.net/v1")
+    point = saved(conn)
+    set_llm_config(conn, {"llm_base_url": "https://api.example.com/v1", "llm_api_key": KEY})
+    conn.commit()
+    answer = ask(conn, "restore_backup", {"id": point})
+    approve(conn, answer)
+    facts = ask(conn, "get_change", {"id": answer["change_id"]})["facts"]
+    assert facts["status"] == "applied" and facts["result"]["key_removed"] is True
+
+
+@pytest.mark.parametrize("address, removed", [
+    ("https://old.example.net/v1", True), ("https://api.example.com/v2", False),
+])
+def test_both_ways_to_restore_in_the_app_say_so(conn, address, removed):
+    from fastapi.testclient import TestClient
+
+    from finance_copilot.main import app
+
+    client = TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"})
+    with_key(conn, address)
+    point = saved(conn)
+    copy = client.get("/api/data/backup").content
+    for restore in (
+        lambda: client.post(f"/api/data/restore-points/{point}/restore"),
+        lambda: client.post("/api/data/restore", files={"file": ("b.db", copy)}),
+    ):
+        set_llm_config(conn, {"llm_base_url": "https://api.example.com/v1", "llm_api_key": KEY})
+        conn.commit()
+        got = restore()
+        assert got.status_code == 200, got.text
+        assert got.json()["key_removed"] is removed
+        assert settings.llm_api_key == ("" if removed else KEY)
+
+
+def test_a_model_change_that_fails_leaves_memory_as_it_was(conn, monkeypatch):
+    with_key(conn)
+    answer = ask(conn, "set_model", {"llm_base_url": "https://new.example.net/v1"})
+
+    def broken(conn, values):
+        settings.llm_base_url = values["llm_base_url"]
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr("finance_copilot.actions.write_outside.set_llm_config", broken)
+    with pytest.raises(ActionError):
+        approve(conn, answer)
+    assert (settings.llm_base_url, settings.llm_api_key) == ("https://api.example.com/v1", KEY)
+
+
+@pytest.fixture
+def order(monkeypatch):
+    """The model settings in the order they are written in memory."""
+    written = []
+    real = type(settings).__setattr__
+
+    def watch(self, name, value):
+        if name in ("llm_api_key", "llm_base_url"):
+            written.append(name)
+        real(self, name, value)
+
+    monkeypatch.setattr(type(settings), "__setattr__", watch)
+    return written
+
+
+def test_the_key_leaves_memory_before_the_address_changes(conn, order):
+    with_key(conn)
+    answer = ask(conn, "set_model", {"llm_base_url": "https://new.example.net/v1"})
+    order.clear()
+    approve(conn, answer)
+    assert order[0] == "llm_api_key" and settings.llm_api_key == ""
+
+
+def test_the_key_is_reset_first_after_a_restore_and_a_delete(conn, order):
+    from finance_copilot.db.lifecycle import reconcile_database
+
+    with_key(conn)
+    order.clear()
+    reconcile_database(conn, after_restore=True)
+    assert order[0] == "llm_api_key"
+    answer = ask(conn, "delete_all_data")
+    order.clear()
+    approve(conn, answer)
+    assert order[0] == "llm_api_key"
+
+
+def test_the_threshold_is_whole_percents(conn):
+    with pytest.raises(ActionError, match="confidence_percent"):
+        ask(conn, "update_settings", {"confidence_percent": 85.01})
+    answer = ask(conn, "update_settings", {"confidence_percent": 90})
+    assert "90%" in answer["summary"] and "now 85%" in answer["summary"]
+
+
+@pytest.mark.parametrize("actor, who", [("chat", "the chat"), ("mcp:Codex", "connected assistants")])
+def test_revoking_says_whose_permission_it_is(conn, granted, actor, who):
+    approve(conn, ask(conn, "set_assistant_access", {"allow": "add_note"}, actor=actor))
+    row = ask(conn, "list_permissions", actor=actor)["rows"][0]
+    for arguments in ({"revoke": row["id"]}, {"revoke": "all"}):
+        answer = ask(conn, "set_assistant_access", arguments)
+        said = answer["summary"] + " " + outcome(conn, answer)["consequence"]
+        assert who in said, said
+
+
+def allowed(conn):
+    return sorted((r[0], r[1]) for r in conn.execute("SELECT action, origin FROM assistant_permissions"))
+
+
+def test_revoking_one_leaves_the_others(conn, granted):
+    for name in ("add_note", "set_tags"):
+        approve(conn, ask(conn, "set_assistant_access", {"allow": name}))
+    first = conn.execute("SELECT id FROM assistant_permissions WHERE action = 'add_note'").fetchone()[0]
+    approve(conn, ask(conn, "set_assistant_access", {"revoke": first}))
+    assert allowed(conn) == [("set_tags", "mcp")]
+
+
+def test_what_the_chat_is_allowed_is_not_allowed_over_the_connection(conn, granted):
+    approve(conn, ask(conn, "set_assistant_access", {"allow": "add_note"}, actor="chat"))
+    assert allowed(conn) == [("add_note", "chat")]
+    tid = rows(conn, "SELECT id FROM transactions LIMIT 1")[0]
+    assert ask(conn, "add_note", {"transaction_id": tid, "note": "n"})["status"] == "waiting"
+
+
+def test_closed_months_are_not_counted_to_sort(conn):
+    month = rows(conn, "SELECT MIN(substr(txn_date, 1, 7)) FROM transactions")[0]
+    changes.apply_now(conn, "close_month", {"month": month})
+    conn.execute("DROP TRIGGER IF EXISTS annotations_closed_delete")
+    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall():
+        conn.execute(f'DROP TRIGGER "{name}"')  # to leave a closed month with something uncategorised
+    assert uncategorise(conn, month)
+    conn.commit()
+    with pytest.raises(ActionError, match="Nothing there"):
+        ask(conn, "start_sorting", {"month": month})
+
+
+def test_nothing_starts_while_a_job_runs(conn):
+    uncategorise(conn)
+    conn.execute("INSERT INTO annotation_jobs (id, status) VALUES ('busy1', 'running')")
+    conn.commit()
+    with pytest.raises(ActionError, match="busy with a job"):
+        ask(conn, "start_sorting", {"month": "2026-12"})
+
+
+def test_a_job_that_started_first_is_not_taken_for_this_one(conn, monkeypatch):
+    uncategorise(conn)
+    conn.commit()
+    answer = ask(conn, "start_sorting", {"month": "2026-12"})
+    monkeypatch.setattr("finance_copilot.api.routes.annotations.enqueue_annotation_job",
+                        lambda *a, **k: {"job_id": "other", "attached": True})
+    fails(conn, answer, "Another job started first")
+
+
+def test_matching_on_another_computer_is_said(conn):
+    set_llm_config(conn, {"llm_provider": "none", "embedding_provider": "ollama",
+                          "ollama_url": "http://matcher.example.net:11434"})
+    assert "sent to matcher.example.net" in current_where_text_goes(conn)
+
+
+@pytest.mark.parametrize("address, here", [
+    ("http://127.0.0.1:1", True), ("http://[::1]:1", True), ("http://localhost:1", True),
+    ("http://192.168.1.5:11434", False), ("http://8.8.8.8", False), ("http://10.0.0.2", False),
+])
+def test_only_this_computer_is_this_computer(address, here):
+    assert is_this_computer(address) is here
+
+
+def test_clearing_memory_takes_the_vectors(conn):
+    from finance_copilot.db.queries.embeddings import current_embedding_model, upsert_embedding
+
+    tid = rows(conn, "SELECT id FROM transactions LIMIT 1")[0]
+    upsert_embedding(conn, tid, [1.0] + [0.0] * 767, current_embedding_model(), "h")
+    conn.commit()
+    assert rows(conn, "SELECT COUNT(*) FROM vec_items") == [1]
+    approve(conn, ask(conn, "clear_memory"))
+    assert rows(conn, "SELECT COUNT(*) FROM vec_items") == [0]
+
+
+def test_a_restore_waits_its_turn(conn):
+    from finance_copilot.changes.replacing import one_replacement_at_a_time
+
+    point = saved(conn)
+    changes.apply_now(conn, "create_group", {"name": "Stays"})
+    answer = ask(conn, "restore_backup", {"id": point})
+    with one_replacement_at_a_time(), pytest.raises(ActionError, match="busy|at a time|already"):
+        approve(conn, answer)
+    assert rows(conn, "SELECT COUNT(*) FROM transaction_groups WHERE name = 'Stays'") == [1]
+
+
+def test_the_point_gone_back_to_is_kept(conn):
+    point = saved(conn)
+    for _ in range(9):
+        saved(conn)
+    approve(conn, ask(conn, "restore_backup", {"id": point}))
+    assert point in [p["id"] for p in list_restore_points()]
+
+
+def test_a_refusal_at_approval_is_one_line_in_the_log(conn, caplog):
+    answer = ask(conn, "update_settings", {"developer_mode": True})
+    from finance_copilot.db.queries.app_settings import set_dev_mode
+
+    set_dev_mode(conn, True)
+    conn.commit()
+    caplog.clear()
+    fails(conn, answer, "already", status="stale")
+    assert not [r for r in caplog.records if r.exc_info]
+    assert [r for r in caplog.records if "update_settings" in r.getMessage()]

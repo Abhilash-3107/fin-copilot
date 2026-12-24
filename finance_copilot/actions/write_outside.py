@@ -27,6 +27,7 @@ from finance_copilot.actions.registry import (
     get_action,
     in_summary,
     mask_numbers,
+    quoted,
 )
 from finance_copilot.actions.write_common import count
 from finance_copilot.actions.write_statements import refuse_in_demo
@@ -37,6 +38,7 @@ from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import account_labels, label_for_statement
 from finance_copilot.db.queries.app_settings import (
     _LLM_KEYS,
+    KEY_FIRST,
     _set,
     get_confidence_threshold,
     get_dev_mode,
@@ -64,7 +66,7 @@ from finance_copilot.model_config import (
     choice_problem,
     current_where_text_goes,
     origin,
-    parse_address,
+    plain_for_an_assistant,
     shown_address,
     where_text_goes,
 )
@@ -82,9 +84,20 @@ def _as_approved(conn: sqlite3.Connection, handler: type, inp, change) -> None:
     said = conn.execute(
         "SELECT summary, consequence FROM change_sets WHERE id = ?", (change.record_id,)).fetchone()
     now = Change(change.actor)
-    handler.describe(conn, inp, now)
+    try:
+        handler.describe(conn, inp, now)
+    except _Busy:
+        raise
+    except ActionError as error:
+        if settings.demo_mode:
+            raise
+        raise ActionError("stale", error.message) from None
     if said is None or (now.summary, now.consequence or None) != (said["summary"], said["consequence"]):
-        raise ActionError("conflict", _CHANGED)
+        raise ActionError("stale", _CHANGED)
+
+
+class _Busy(ActionError):
+    """A job is running: nothing has moved, it is only too early."""
 
 
 def _refuse_busy(conn: sqlite3.Connection) -> None:
@@ -93,7 +106,7 @@ def _refuse_busy(conn: sqlite3.Connection) -> None:
         "SELECT id FROM annotation_jobs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 1"
     ).fetchone()
     if found:
-        raise ActionError(
+        raise _Busy(
             "conflict",
             f"Finance Copilot is busy with a job (id {found[0]}). get_job says how far it is; ask again after.")
 
@@ -188,6 +201,11 @@ def _size_words(size: int) -> str:
     return f"{size} bytes" if size < 1024 else f"{size / 1024:,.0f} KB"
 
 
+def _stamp(found: os.stat_result) -> tuple:
+    """What tells one state of a file from another. The change time cannot be set back."""
+    return found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino, found.st_dev
+
+
 def _readable_bytes(inp) -> bytes:
     from finance_copilot.pipeline.intake import MAX_UPLOAD_BYTES
 
@@ -197,10 +215,14 @@ def _readable_bytes(inp) -> bytes:
         raise ActionError("conflict", "That file is not there any more, or is now a link. Ask again.") from None
     with os.fdopen(fd, "rb") as file:
         found = os.fstat(file.fileno())
-        if not stat.S_ISREG(found.st_mode) or (found.st_size, found.st_mtime_ns, found.st_ino) != (
-                inp.size, inp.modified_ns, inp.inode):
-            raise ActionError("conflict", "The file changed after it was asked for, so it was not read. Ask again.")
+        asked = (inp.size, inp.modified_ns, inp.changed_ns, inp.inode, inp.device)
+        changed = ActionError(
+            "conflict", "The file changed after it was asked for, so nothing was added. Ask again.")
+        if not stat.S_ISREG(found.st_mode) or _stamp(found) != asked:
+            raise changed
         contents = file.read(MAX_UPLOAD_BYTES + 1)
+        if _stamp(os.fstat(file.fileno())) != asked:  # written while it was read
+            raise changed
     if len(contents) > MAX_UPLOAD_BYTES:
         raise ActionError("invalid_input", "That file is too large to be a statement.")
     return contents
@@ -227,7 +249,9 @@ class AddStatement:
         asked_as: str
         size: int
         modified_ns: int
+        changed_ns: int
         inode: int
+        device: int
 
     class AgentInput(ActionInput):
         path: str = Field(max_length=1000, description="The file's full path: a .pdf, .csv, .xlsx or .xls statement")
@@ -250,11 +274,19 @@ class AddStatement:
                     "invalid_input",
                     "That path holds hidden characters or unusual spaces. The person can add the file in the app.")
 
+        def refuse_network(path: str) -> None:
+            # Looking at such a path already talks to the machine it names.
+            if path.replace("\\", "/").startswith("//"):
+                raise ActionError(
+                    "invalid_input", "A file on a network path cannot be added this way. The person can add it in the app.")
+
+        refuse_network(inp.path)
         if not os.path.isabs(inp.path):
             raise ActionError("invalid_input", "Give the file's full path.")
         shown_as_it_is(inp.path)
         try:
             real = os.path.realpath(inp.path)
+            refuse_network(real)
             shown_as_it_is(real)
             if not real.lower().endswith(_SUFFIXES):
                 raise ActionError("invalid_input", "Only a .pdf, .csv, .xlsx or .xls file can be added.")
@@ -266,20 +298,26 @@ class AddStatement:
         if found.st_size > MAX_UPLOAD_BYTES:
             raise ActionError("invalid_input", "That file is too large to be a statement.")
         return AddStatement.Input(
-            path=real, asked_as=inp.path, size=found.st_size, modified_ns=found.st_mtime_ns, inode=found.st_ino)
+            path=real, asked_as=inp.path, size=found.st_size, modified_ns=found.st_mtime_ns,
+            changed_ns=found.st_ctime_ns, inode=found.st_ino, device=found.st_dev)
 
     @staticmethod
     def describe(conn, inp, change) -> None:
         refuse_in_demo(change)
         _refuse_sample_data(conn)
-        # The end of a long path says which file; the whole of it is in the consequence.
-        short = inp.path if len(inp.path) <= 200 else "\u2026" + inp.path[-200:]
-        change.summary = f"Add the statement file {short}"
+        # Paths are the assistant's words: they stand in quotes, and the file read comes
+        # last, so that nothing follows that could be taken for part of it.
+        name = os.path.basename(inp.path)
+        name = name if len(name) <= 120 else "\u2026" + name[-120:]
+        change.verbatim = True
+        change.summary = f"Add the statement file {quoted(name)}"
         when = datetime.fromtimestamp(inp.modified_ns / 1e9, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        link = "" if inp.asked_as == inp.path else f" It was asked for as {inp.asked_as}, which leads there."
+        link = "" if inp.asked_as == inp.path else (
+            f" It was asked for through a link, {quoted(inp.asked_as)}, which leads to the file named last.")
         change.consequence = (
-            f"Finance Copilot opens and reads this file: {inp.path} ({_size_words(inp.size)}, changed {when}).{link} "
-            f"Its transactions are added to your records and categorised. {current_where_text_goes(conn)}")
+            f"Finance Copilot opens and reads one file ({_size_words(inp.size)}, changed {when}). Its "
+            f"transactions are added to your records and categorised. {current_where_text_goes(conn)}{link} "
+            f"The file: {quoted(inp.path)}")
 
     @staticmethod
     def perform(conn, inp, change) -> AddStatement.Output:
@@ -315,6 +353,7 @@ class AddStatement:
             raise ActionError(
                 "conflict", f"That file could not be read as a statement. {in_app} It says why.") from e
         told = landed(conn, statement)
+        change.verbatim = False
         change.summary = (
             f"Added {count(told['rows_added'], 'transaction')} to {in_summary(told['account_label'])} from a file")
         return AddStatement.Output(
@@ -395,6 +434,7 @@ class RestoreBackup:
         statements: int
         transactions: int
         safety_restore_point_id: str
+        key_removed: bool = Field(description="The API key was removed: the copy uses another address")
 
     @staticmethod
     def describe(conn, inp, change) -> None:
@@ -431,7 +471,7 @@ class RestoreBackup:
             done = _replace_ledger(path, label="Before going back to a restore point", keep={inp.id})
         return RestoreBackup.Output(
             statements=done["statements"], transactions=done["transactions"],
-            safety_restore_point_id=done["restore_point"]["id"])
+            safety_restore_point_id=done["restore_point"]["id"], key_removed=done["key_removed"])
 
 
 # --- delete everything -------------------------------------------------------------------
@@ -562,21 +602,21 @@ class UpdateSettings:
     outside = True
 
     class Input(ActionInput):
-        confidence_threshold: float | None = Field(
-            None, ge=0, le=1, description="Guesses less sure than this wait to be checked, 0 to 1")
+        confidence_percent: int | None = Field(
+            None, ge=0, le=100, description="Guesses less sure than this wait to be checked, in whole percents")
         developer_mode: bool | None = Field(None, description="Show how each guess was made")
 
     class Output(BaseModel):
-        confidence_threshold: float
+        confidence_percent: int
         developer_mode: bool
 
     @staticmethod
     def describe(conn, inp, change) -> None:
         said, means = [], []
-        now = get_confidence_threshold(conn)
-        if inp.confidence_threshold is not None and inp.confidence_threshold != now:
-            said.append(f"check guesses less sure than {inp.confidence_threshold:.0%} (now {now:.0%})")
-            means.append("More guesses wait for you to check." if inp.confidence_threshold > now
+        now = round(get_confidence_threshold(conn) * 100)
+        if inp.confidence_percent is not None and inp.confidence_percent != now:
+            said.append(f"check guesses less sure than {inp.confidence_percent}% (now {now}%)")
+            means.append("More guesses wait for you to check." if inp.confidence_percent > now
                          else "Fewer guesses wait for you: less sure ones count as categorised.")
         dev = get_dev_mode(conn)
         if inp.developer_mode is not None and inp.developer_mode != dev:
@@ -592,12 +632,12 @@ class UpdateSettings:
     def perform(conn, inp, change) -> UpdateSettings.Output:
         _as_approved(conn, UpdateSettings, inp, change)
         with replacing.ledger_write(), write_transaction(conn):
-            if inp.confidence_threshold is not None:
-                set_confidence_threshold(conn, inp.confidence_threshold)
+            if inp.confidence_percent is not None:
+                set_confidence_threshold(conn, inp.confidence_percent / 100)
             if inp.developer_mode is not None:
                 set_dev_mode(conn, inp.developer_mode)
         return UpdateSettings.Output(
-            confidence_threshold=get_confidence_threshold(conn), developer_mode=get_dev_mode(conn))
+            confidence_percent=round(get_confidence_threshold(conn) * 100), developer_mode=get_dev_mode(conn))
 
 
 # --- the model ---------------------------------------------------------------------------
@@ -612,7 +652,7 @@ def _model_changes(conn, inp) -> tuple[dict, dict]:
 
     given = {k: v for k, v in inp.model_dump().items() if v is not None}
     for key in ("ollama_url", "llm_base_url"):
-        if key in given and parse_address(given[key]) is None:
+        if key in given and not plain_for_an_assistant(given[key]):
             raise ActionError("invalid_input", NOT_AN_ADDRESS)
     if "local_llm_model" in given and given["local_llm_model"] not in MODEL_MANIFEST:
         raise ActionError("invalid_input", f"The built-in models are: {', '.join(sorted(MODEL_MANIFEST))}.")
@@ -695,16 +735,23 @@ class SetModel:
     def perform(conn, inp, change) -> SetModel.Output:
         with replacing.one_replacement_at_a_time():
             _as_approved(conn, SetModel, inp, change)
-            with write_transaction(conn):
-                _refuse_busy(conn)
-                cfg, values = _model_changes(conn, inp)
-                if drops := _drops_key(cfg, values):
-                    # Gone from memory before the new address is live, so no request
-                    # under way can pair the old key with it. Stored empty, which also
-                    # overrides a key from the environment at every start.
-                    settings.llm_api_key = ""
-                    _set(conn, "llm_api_key", "")
-                set_llm_config(conn, values)
+            before = {key: getattr(settings, key) for key in KEY_FIRST}
+            try:
+                with write_transaction(conn):
+                    _refuse_busy(conn)
+                    cfg, values = _model_changes(conn, inp)
+                    if drops := _drops_key(cfg, values):
+                        # Gone from memory before the new address is live, so no request
+                        # under way can pair the old key with it. Stored empty, which also
+                        # overrides a key from the environment at every start.
+                        settings.llm_api_key = ""
+                        _set(conn, "llm_api_key", "")
+                    set_llm_config(conn, values)
+            except BaseException:
+                # Nothing was saved, so memory is as it was too: the key last.
+                for key in reversed(KEY_FIRST):
+                    setattr(settings, key, before[key])
+                raise
         new = {**cfg, **values}
         return SetModel.Output(
             provider=new["llm_provider"], matching_provider=new["embedding_provider"],
@@ -716,8 +763,12 @@ class SetModel:
 _MODE_WORDS = {"off": "off", "read": "read only", "change": "read and change"}
 
 
+def _who_of(origin_: str) -> str:
+    return "the chat" if origin_ == "chat" else "connected assistants"
+
+
 def _who(change) -> str:
-    return "the chat" if change.actor == "chat" else "connected assistants"
+    return _who_of("chat" if change.actor == "chat" else "mcp")
 
 
 @action(name="set_assistant_access", effect="write",
@@ -792,12 +843,13 @@ class SetAssistantAccess:
         if which == "all":
             if not there:
                 raise ActionError("conflict", "Nothing is always allowed.")
-            change.summary = f"Remove all {count(len(there), 'permission')} to change without asking"
+            whose = " and ".join(sorted({_who_of(p["origin"]) for p in there}))
+            change.summary = f"Remove all {count(len(there), 'permission')} of {whose} to change without asking"
         else:
             found = next((p for p in there if p["id"] == which), None)
             if found is None:
                 raise ActionError("not_found", "There is no permission with that id. list_permissions has them.")
-            change.summary = f"Stop always allowing: {found['summary']}"
+            change.summary = f"Stop always allowing {_who_of(found['origin'])}: {found['summary']}"
         change.consequence = "Those changes wait for your approval again."
 
     @staticmethod

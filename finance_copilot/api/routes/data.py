@@ -22,7 +22,7 @@ from finance_copilot.api.deps import get_db
 from finance_copilot.changes.replacing import one_replacement_at_a_time
 from finance_copilot.config import Settings, settings
 from finance_copilot.db.connection import get_connection, write_transaction
-from finance_copilot.db.queries.app_settings import _LLM_KEYS, get_llm_config
+from finance_copilot.db.queries.app_settings import KEY_FIRST, get_llm_config
 from finance_copilot.db.restore_points import (
     ACCESS_KEYS,
     FOLDER,
@@ -163,11 +163,12 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
     the current one (`keep` names points that must outlive it).
 
     The swap uses SQLite's backup API into the live file rather than a file rename,
-    which is safe with WAL and with other connections open. The API key, who may connect
-    and what they may do without asking stay as they are now. Access and permissions are
-    taken out of the source first (a hand-made copy can hold them), so an old one is never
-    live, not even for a moment. Everything else (model config, review threshold) comes
-    from the copy.
+    which is safe with WAL and with other connections open. Who may connect and what they
+    may do without asking stay as they are now. Access and permissions are taken out of the
+    source first (a hand-made copy can hold them), so an old one is never live, not even for
+    a moment. The API key stays too, unless the copy brings back another service address
+    (scheme, host or port): then it is removed, and `key_removed` says so. Everything else
+    (model config, review threshold) comes from the copy.
     """
     from finance_copilot.db.lifecycle import reconcile_database
 
@@ -184,7 +185,10 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
             # The key goes only to the address it was saved for. A copy that brings back
             # another address leaves no key: stored empty, so one from the environment
             # is not sent there either.
-            if origin(get_llm_config(live)["llm_base_url"]) != origin(_address_in(stripped)):
+            now = get_llm_config(live, include_secret=True)
+            moved = origin(now["llm_base_url"]) != origin(_address_in(stripped))
+            key_removed = moved and bool(now["llm_api_key"])
+            if moved:
                 kept = [row for row in kept if row["key"] != "llm_api_key"]
                 kept.append({"key": "llm_api_key", "value": ""})
             point = create_restore_point(live, reason="restore", label=label, keep=keep)
@@ -213,7 +217,10 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
             for table in ("statements", "transactions", "annotations")
         }
     # safety_copy: where the replaced ledger went, for the message the page shows.
-    return {**counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point}
+    return {
+        **counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point,
+        "key_removed": key_removed,
+    }
 
 
 def _address_in(ledger: str) -> str:
@@ -395,7 +402,7 @@ def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
     # The wipe is committed: nothing from here may turn the answer into a failure.
     # The model settings are gone from the ledger, so from memory too: the key with them.
     defaults = Settings()
-    for key in _LLM_KEYS:
+    for key in KEY_FIRST:
         setattr(settings, key, getattr(defaults, key))
     cleared = clear_traces(conn)
     copies_left = delete_saved_copies() if forget_copies else []

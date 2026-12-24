@@ -144,14 +144,16 @@ def ensure_llm_provider_default(conn: sqlite3.Connection, probe_timeout: float =
         _set(conn, "embedding_provider", fallback)
 
 
+# The order for taking model settings away: the key before the address it belongs to.
+KEY_FIRST = ("llm_api_key", *(key for key in _LLM_KEYS if key != "llm_api_key"))
+
+
 def apply_llm_config(conn: sqlite3.Connection) -> None:
     """Copy stored LLM overrides onto the process-static `settings` so the pipeline
     (which reads the singleton) uses the user's runtime choices. Called on write and
     at app startup."""
-    keys = _LLM_KEYS
-    if _get(conn, "llm_api_key") == "":
-        # A key that was removed goes before the address changes under a request.
-        keys = ("llm_api_key", *(k for k in _LLM_KEYS if k != "llm_api_key"))
+    # A key that was removed goes before the address changes under a request.
+    keys = KEY_FIRST if _get(conn, "llm_api_key") == "" else _LLM_KEYS
     for key in keys:
         stored = _get(conn, key)
         if stored is not None:

@@ -8,7 +8,7 @@ from assistant_helpers import quiet_models, seeded_ledger
 from changes_helpers import dump
 
 from finance_copilot import changes
-from finance_copilot.actions import ActionError, actions
+from finance_copilot.actions import ActionError, actions, get_action
 from finance_copilot.changes.engine import apply_now
 
 
@@ -294,3 +294,48 @@ def test_the_demo_refuses_what_the_app_refuses(conn, monkeypatch, name):
     with pytest.raises(ActionError, match="demo"):
         changes.decide(conn, answer["change_id"], True)
 
+
+
+def test_an_unknown_id_is_not_quietly_left_out(conn):
+    with pytest.raises(ActionError):
+        ask(conn, "set_category", {"transaction_ids": [payment(conn), "nope"], "category": "Shopping"})
+
+
+def test_forgetting_a_payee_takes_only_one_that_is_remembered(conn):
+    with pytest.raises(ActionError) as told:
+        ask(conn, "forget_payee", {"payee_key": "NOBODY", "direction": "out"})
+    assert told.value.code == "not_found"
+
+
+@pytest.mark.parametrize("direction, stored", [("out", "debit"), ("in", "credit")])
+def test_forgetting_takes_the_direction_asked(conn, monkeypatch, direction, stored):
+    from types import SimpleNamespace
+
+    remembered = SimpleNamespace(counterparty_key="SHOP", direction=stored, payee="Shop")
+    monkeypatch.setattr("finance_copilot.actions.write_labels.list_learned_rules", lambda c: [remembered])
+    action = get_action("forget_payee")
+    kept = action.handler.from_agent(conn, action.agent_input_model(payee_key="SHOP", direction=direction))
+    assert kept.direction == stored
+    with pytest.raises(ActionError):
+        other = "in" if direction == "out" else "out"
+        action.handler.from_agent(conn, action.agent_input_model(payee_key="SHOP", direction=other))
+
+
+def test_the_same_policy_is_not_made_twice(conn):
+    arguments = {"max_amount": 100, "category": "Shopping"}
+    approve(conn, ask(conn, "create_policy", arguments))
+    with pytest.raises(ActionError, match="already a rule for small payments"):
+        ask(conn, "create_policy", arguments)
+    assert rows(conn, "SELECT COUNT(*) FROM review_policies") == [1]
+
+
+def test_nor_in_the_app(conn):
+    from fastapi.testclient import TestClient
+
+    from finance_copilot.main import app
+
+    client = TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"})
+    body = {"kind": "small_personal_payment", "max_amount": 100, "category": "Shopping"}
+    assert client.post("/api/policies", json=body).status_code == 201
+    again = client.post("/api/policies", json=body)
+    assert again.status_code == 409 and "already a rule for small payments" in again.json()["detail"]

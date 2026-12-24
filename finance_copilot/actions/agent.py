@@ -13,6 +13,7 @@ words as a name that does not exist.
 """
 from __future__ import annotations
 
+import errno
 import logging
 import sqlite3
 from collections.abc import Collection
@@ -139,7 +140,7 @@ def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: 
     ):
         message += " If it is approved, access is turned off and you will not be able to read the outcome."
     return WriteAnswer(
-        status=submitted.status, change_id=submitted.change_id, summary=submitted.summary, message=message,
+        status=submitted.status, change_id=submitted.change_id, summary=submitted.request or submitted.summary, message=message,
     ).model_dump(mode="json")
 
 
@@ -159,6 +160,7 @@ _NO_POINT = (
     "on their disk. A change that was waiting still waits: do not ask for it again."
 )
 _BUSY = "Finance Copilot is busy. Try again in a moment."
+_DISK_FULL = "The disk is full, so nothing was changed."
 _FAILED = "That did not work. Finance Copilot's log has the detail."
 
 
@@ -177,5 +179,8 @@ def _told(error: Exception, name: str) -> ActionError:
         logger.error("no restore point | tool=%r", name, exc_info=error)
         return ActionError("conflict", _NO_POINT)
     logger.error("an assistant's call failed | tool=%r", name, exc_info=error)
+    if getattr(error, "errno", None) == errno.ENOSPC or (
+            isinstance(error, sqlite3.OperationalError) and "disk is full" in str(error)):
+        return ActionError("conflict", _DISK_FULL)
     busy = isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error))
     return ActionError("conflict", _BUSY if busy else _FAILED)

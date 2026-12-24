@@ -11,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import sqlite3
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -46,6 +47,16 @@ def parse_address(text: str) -> httpx.URL | None:
     return url
 
 
+def plain_for_an_assistant(text: str) -> bool:
+    """A narrower rule for an address an assistant writes, which the person reads inside a
+    sentence: nothing encoded, and no character that could end it and start another."""
+    if parse_address(text) is None or "%" in text:
+        return False
+    parts = urlsplit(text)
+    return bool(
+        re.fullmatch(r"[A-Za-z0-9._:\[\]-]+", parts.netloc) and re.fullmatch(r"[A-Za-z0-9._~/-]*", parts.path))
+
+
 def origin(text: str) -> tuple:
     """(scheme, host, port) of an address. Two that differ in any are two places to send a
     key to. Text that is no address is only ever the same as itself."""
@@ -57,20 +68,24 @@ def origin(text: str) -> tuple:
 
 
 def shown_address(text: str, secret: str = "") -> str:
-    """An address as it may be read back: without what can carry a password or a key."""
+    """An address as it may be read back: without what can carry a password or a key, and
+    with its path as it is sent, never decoded."""
     if not text:
         return ""
     try:
         url = httpx.URL(text)
         host = url.raw_host.decode("ascii")
         port = url.port
+        path = url.raw_path.split(b"?")[0].decode("ascii")
     except (httpx.InvalidURL, ValueError, UnicodeDecodeError):
         return "(not a web address)"
     if not url.scheme or not host:
         return "(not a web address)"
     where = f"[{host}]" if ":" in host else host
-    shown = f"{url.scheme}://{where}{f':{port}' if port else ''}{url.path.rstrip('/')}"
-    return shown.replace(secret, "...") if secret else shown
+    shown = f"{url.scheme}://{where}{f':{port}' if port else ''}{path.rstrip('/')}"
+    if secret:
+        shown = shown.replace(secret, "...").replace(quote(secret, safe=""), "...")
+    return shown
 
 
 def is_this_computer(text: str) -> bool:

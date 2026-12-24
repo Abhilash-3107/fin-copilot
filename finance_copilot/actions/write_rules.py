@@ -287,6 +287,13 @@ class CreatePolicy:
     def apply(conn, inp, change) -> _Decided:
         with category_refusals():
             policy = create_policy(conn, inp.kind, inp.max_amount, inp.category, inp.subcategory)
+        if conn.execute(
+            "SELECT 1 FROM review_policies p JOIN review_policies n ON n.id = ? WHERE p.id != n.id AND "
+            "p.kind = n.kind AND p.max_amount = n.max_amount AND p.category_id IS n.category_id AND "
+            "p.subcategory_id IS n.subcategory_id", (policy["id"],),
+        ).fetchone():
+            raise ActionError(
+                "conflict", "There is already a rule for small payments up to that amount with that category.")
         change.summary = f"Added the rule for small payments to people, filed under {in_summary(policy['category'])}"
         return _Decided(policy_id=policy["id"])
 
