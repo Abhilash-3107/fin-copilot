@@ -28,6 +28,7 @@ from finance_copilot.api import errors
 from finance_copilot.api.routes import (
     accounts,
     annotations,
+    assistant,
     categories,
     changes,
     config,
@@ -38,6 +39,7 @@ from finance_copilot.api.routes import (
     local_llm,
     months,
     people,
+    permissions,
     policies,
     rules,
     statements,
@@ -45,6 +47,7 @@ from finance_copilot.api.routes import (
     transfers,
     years,
 )
+from finance_copilot.assistant import server as assistant_server
 from finance_copilot.db.connection import get_connection
 
 # The built SPA rides inside the wheel as finance_copilot/ui_dist (force-included
@@ -81,7 +84,8 @@ async def lifespan(app: FastAPI):
 
         runner.start()
         try:
-            yield
+            async with assistant_server.running(app):
+                yield
         finally:
             runner.stop()
     finally:
@@ -127,21 +131,32 @@ _DEMO_BLOCKED = (
 )
 
 
+def _demo_blocks_assistants(method: str, path: str) -> bool:
+    """The demo has no /mcp at all, and nothing about assistants can be written. Read
+    from the path's segments, so no spelling of it (slashes, capitals) gets through."""
+    parts = [part for part in path.lower().split("/") if part]
+    if parts[:1] == ["mcp"]:
+        return True
+    return parts[:2] == ["api", "assistant"] and method not in ("GET", "HEAD")
+
+
 @app.middleware("http")
 async def demo_mode_guard(request, call_next):
     from fastapi.responses import JSONResponse
 
     if settings.demo_mode:
         path = request.url.path
-        for method, prefix in _DEMO_BLOCKED:
-            if request.method == method and path.startswith(prefix):
-                return JSONResponse(
-                    status_code=403,
-                    content={
-                        "detail": "This is the shared demo - it never accepts real data. "
-                        "Run Finance Copilot locally (uvx finance-copilot) to use your own statements."
-                    },
-                )
+        blocked = _demo_blocks_assistants(request.method, request.scope["path"]) or any(
+            request.method == method and path.startswith(prefix) for method, prefix in _DEMO_BLOCKED
+        )
+        if blocked:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "This is the shared demo - it never accepts real data. "
+                    "Run Finance Copilot locally (uvx finance-copilot) to use your own statements."
+                },
+            )
     return await call_next(request)
 
 
@@ -165,6 +180,7 @@ app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"])
 app.include_router(statements.router, prefix="/api/statements", tags=["statements"])
 app.include_router(transactions.router, prefix="/api/transactions", tags=["transactions"])
 app.include_router(annotations.router, prefix="/api/annotations", tags=["annotations"])
+app.include_router(assistant.router, prefix="/api/assistant", tags=["assistant"])
 app.include_router(transfers.router, prefix="/api/transfers", tags=["transfers"])
 app.include_router(groups.router, prefix="/api/groups", tags=["groups"])
 app.include_router(people.router, prefix="/api/people", tags=["people"])
@@ -174,6 +190,7 @@ app.include_router(embeddings.router, prefix="/api/embeddings", tags=["embedding
 app.include_router(categories.router, prefix="/api/categories", tags=["categories"])
 app.include_router(changes.router, prefix="/api/changes", tags=["changes"])
 app.include_router(config.router, prefix="/api/config", tags=["config"])
+app.include_router(permissions.router, prefix="/api/assistant/permissions", tags=["assistant"])
 app.include_router(insights.router, prefix="/api/insights", tags=["insights"])
 app.include_router(months.router, prefix="/api/months", tags=["months"])
 app.include_router(years.router, prefix="/api/years", tags=["years"])
@@ -262,25 +279,38 @@ def health():
     }
 
 
-DIST_DIR = _BUNDLED_DIST if _BUNDLED_DIST.exists() else _CHECKOUT_DIST
+# Before the page route, which would otherwise answer /mcp.
+assistant_server.mount(app)
 
-if DIST_DIR.exists():
+# Paths that are never a page: an assistant's client asks for these and must hear "not
+# found", not be handed the app.
+_NOT_PAGES = ("mcp", ".well-known")
+
+
+def add_page_routes(target: FastAPI, dist_dir: Path) -> None:
+    """Serve the built interface in `dist_dir`."""
     from fastapi.exceptions import HTTPException
     from fastapi.responses import FileResponse
 
-    app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
+    target.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="assets")
 
     # Catch-all SPA fallback (registered last): client routes like /review or
     # /insights resolve to index.html on refresh/deep link; unknown /api paths
     # still 404 as JSON.
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @target.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str):
-        if full_path.startswith("api/"):
+        if full_path.startswith("api/") or full_path.lstrip("/").split("/")[0].lower() in _NOT_PAGES:
             raise HTTPException(status_code=404, detail="Not found")
-        candidate = (DIST_DIR / full_path).resolve()
-        if full_path and candidate.is_relative_to(DIST_DIR.resolve()) and candidate.is_file():
+        candidate = (dist_dir / full_path).resolve()
+        if full_path and candidate.is_relative_to(dist_dir.resolve()) and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(str(DIST_DIR / "index.html"))
+        return FileResponse(str(dist_dir / "index.html"))
+
+
+DIST_DIR = _BUNDLED_DIST if _BUNDLED_DIST.exists() else _CHECKOUT_DIST
+
+if DIST_DIR.exists():
+    add_page_routes(app, DIST_DIR)
 
 else:
     @app.get("/", include_in_schema=False)

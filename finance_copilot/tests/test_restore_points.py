@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from test_data_routes import CANARY, _restore, _seed_txn, _txn_ids, file_db  # noqa: F401
 
+from finance_copilot.api import replacing
 from finance_copilot.db import restore_points
 from finance_copilot.db.connection import get_connection
 from finance_copilot.db.lifecycle import reconcile_database
@@ -571,7 +572,7 @@ class TestARestoreAndADeleteTogether:
         assert done.status_code == 200, done.text
         assert _txn_ids(conn) == {"t1"}
         status, detail, path = seen[0]
-        assert (status, detail) == (409, data.BUSY_REPLACING)
+        assert (status, detail) == (409, replacing.BUSY_REPLACING)
         if source == "backup":
             assert path.rsplit("/", 1)[1].startswith("restore-upload-")
         # And the lock is given back.
@@ -580,7 +581,6 @@ class TestARestoreAndADeleteTogether:
 
     @pytest.mark.parametrize("route", ["delete-all", "restore", "restore point"])
     def test_each_is_refused_while_another_runs(self, file_db, route):  # noqa: F811
-        from finance_copilot.api.routes import data
 
         client, conn, _ = file_db
         _seed_txn(conn, "t1")
@@ -592,8 +592,8 @@ class TestARestoreAndADeleteTogether:
             "restore": lambda: _restore(client, backup),
             "restore point": lambda: _go_back(client, point["id"]),
         }[route]
-        with data._one_replacement_at_a_time():
+        with replacing.one_replacement_at_a_time():
             refused = send()
-        assert (refused.status_code, refused.json()["detail"]) == (409, data.BUSY_REPLACING)
+        assert (refused.status_code, refused.json()["detail"]) == (409, replacing.BUSY_REPLACING)
         assert _txn_ids(conn) == {"now"} and len(_points(client)) == 1
         assert send().status_code == 200

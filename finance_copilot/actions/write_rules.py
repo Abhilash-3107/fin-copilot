@@ -15,6 +15,7 @@ from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action
 from finance_copilot.actions.write_common import (
     PatchInput,
+    bulk_guard,
     category_refusals,
     count,
     deferring,
@@ -35,6 +36,7 @@ from finance_copilot.db.queries.user_rules import (
     create_user_rule,
     delete_user_rule,
     get_user_rule,
+    matching_ids,
     update_user_rule,
 )
 
@@ -66,7 +68,8 @@ class _Rule(BaseModel):
     rule_id: str
 
 
-@action(name="create_rule", effect="write", summary="Add a rule that sorts transactions by a word or phrase")
+@action(name="create_rule", effect="write", summary="Add a rule that sorts transactions by a word or phrase",
+        tier="change", destructive=False, idempotent=False, always=True)
 class CreateRule:
     class Input(ActionInput):
         pattern: str
@@ -84,7 +87,8 @@ class CreateRule:
         return _Rule(rule_id=rule["id"])
 
 
-@action(name="update_rule", effect="write", summary="Change a rule, or switch it on or off")
+@action(name="update_rule", effect="write", summary="Change a rule, or switch it on or off",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdateRule:
     class Input(PatchInput):
         rule_id: str
@@ -114,7 +118,8 @@ class UpdateRule:
         return _Rule(rule_id=inp.rule_id)
 
 
-@action(name="delete_rule", effect="write", summary="Delete a rule; what it already labelled keeps its label")
+@action(name="delete_rule", effect="write", summary="Delete a rule; what it already labelled keeps its label",
+        tier="change", destructive=True, idempotent=True, always=True)
 class DeleteRule:
     class Input(ActionInput):
         rule_id: str
@@ -129,10 +134,12 @@ class DeleteRule:
         return _Rule(rule_id=inp.rule_id)
 
 
-@action(name="apply_rule", effect="write", summary="Label the transactions a rule matches today")
+@action(name="apply_rule", effect="write", summary="Label the transactions a rule matches today",
+        tier="change", destructive=False, idempotent=True)
 class ApplyRule:
     class Input(ActionInput):
         rule_id: str
+        skip_transaction_ids: list[str] = []  # matches to leave as they are
 
     class Output(BaseModel):
         relabeled: int
@@ -143,9 +150,16 @@ class ApplyRule:
         reevaluation_failed: bool = False
 
     @staticmethod
+    def leave_out(inp: ApplyRule.Input, ids: set[str]) -> ApplyRule.Input:
+        return inp.model_copy(update={"skip_transaction_ids": sorted({*inp.skip_transaction_ids, *ids})})
+
+    @staticmethod
     def apply(conn, inp, change) -> ApplyRule.Output:
         rule = _rule(conn, inp.rule_id)
-        result = apply_rule_to_existing(conn, rule)
+        skip = set(inp.skip_transaction_ids)
+        matched = [t for t in matching_ids(conn, rule["pattern"]) if t not in skip]
+        with bulk_guard(conn, change, matched):
+            result = apply_rule_to_existing(conn, rule, skip=skip)
         touched = result["transaction_ids"]
         change.summary = f"Applied the rule for {rule['pattern']} to {count(len(touched), 'transaction')}"
         return ApplyRule.Output(**result)
@@ -167,7 +181,10 @@ class ApplyRule:
                 reevaluation_candidates,
             )
 
-            candidates = reevaluation_candidates(own, out.transaction_ids)
+            if change.quiet:
+                return
+            left_out = change.left_out | set(inp.skip_transaction_ids)
+            candidates = [c for c in reevaluation_candidates(own, out.transaction_ids) if c not in left_out]
             reevaluate_after_teaching(own, out.transaction_ids, candidates, change.extend)
 
         def embed(own) -> None:
@@ -246,7 +263,8 @@ class _Decided(BaseModel):
     reevaluation_failed: bool = False
 
 
-@action(name="create_policy", effect="write", summary="Sort every small payment to a person the same way")
+@action(name="create_policy", effect="write", summary="Sort every small payment to a person the same way",
+        tier="change", destructive=False, idempotent=True)
 class CreatePolicy:
     class Input(ActionInput):
         kind: Literal["small_personal_payment"] = SMALL_PERSONAL_PAYMENT
@@ -272,7 +290,8 @@ class CreatePolicy:
         out.reevaluation_failed = not _twice(conn, change, decide)
 
 
-@action(name="update_policy", effect="write", summary="Change the rule for small payments to people")
+@action(name="update_policy", effect="write", summary="Change the rule for small payments to people",
+        tier="change", destructive=False, idempotent=True)
 class UpdatePolicy:
     class Input(PatchInput):
         policy_id: str
@@ -310,7 +329,8 @@ class _Returned(BaseModel):
     reevaluation_failed: bool = False
 
 
-@action(name="delete_policy", effect="write", summary="Delete the rule for small payments to people")
+@action(name="delete_policy", effect="write", summary="Delete the rule for small payments to people",
+        tier="change", destructive=True, idempotent=True)
 class DeletePolicy:
     class Input(ActionInput):
         policy_id: str

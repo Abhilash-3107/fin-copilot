@@ -8,9 +8,9 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from finance_copilot.actions import ActionError
-from finance_copilot.actions.registry import mask_numbers
-from finance_copilot.changes import restore, store
+from finance_copilot.actions import ActionError, get_action
+from finance_copilot.actions.registry import Action, mask_numbers
+from finance_copilot.changes import engine, permissions, restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
 from finance_copilot.db.queries.accounts import account_label, account_labels
@@ -50,8 +50,17 @@ _PRESENCE = {
 }
 
 
-def _item(conn: sqlite3.Connection, record: restore.Record) -> dict:
+def _who(actor: str) -> str:
+    if actor.startswith("mcp:"):
+        return actor[len("mcp:"):]
+    return {"chat": "Assistant", "ui": "You"}.get(actor, actor)
+
+
+def _item(conn: sqlite3.Connection, record: restore.Record, decided_by: str | None) -> dict:
     return {
+        # Who asked, when it was not the person in the interface, and what approved it.
+        "asked_by": None if record.actor == "ui" else _who(record.actor),
+        "decided_by": decided_by,
         "id": record.id,
         "summary": record.summary,
         "created_at": record.at,
@@ -86,17 +95,91 @@ def list_changes(conn: sqlite3.Connection, before: str | None = None, limit: int
         params.append(before)
     rows = conn.execute(
         f"SELECT * FROM change_sets WHERE {where} ORDER BY {_AT} DESC, rowid DESC LIMIT ?", [*params, limit])
-    return [_item(conn, restore.record_of(r)) for r in rows.fetchall()]
+    return [_item(conn, restore.record_of(r), r["decided_by"]) for r in rows.fetchall()]
 
 
 def get_change(conn: sqlite3.Connection, change_id: str) -> dict:
-    """One change with what it did to up to DETAIL_ROWS rows. Raises ActionError."""
+    """One change with what it did, or would do, to up to DETAIL_ROWS rows. A waiting one
+    whose transactions can be unticked shows them all. Raises ActionError."""
     row = conn.execute("SELECT * FROM change_sets WHERE id = ? AND NOT forgotten", (change_id,)).fetchone()
     if row is None:
         raise ActionError("not_found", "There is no such change.")
-    rows = _rows(conn, store.entries_of(conn, change_id))
-    return {**_item(conn, restore.record_of(row)), "rows": rows[:DETAIL_ROWS],
-            "more": max(len(rows) - DETAIL_ROWS, 0)}
+    entries = store.entries_of(conn, change_id)
+    rows = _rows(conn, entries)
+    item = _item(conn, restore.record_of(row), row["decided_by"])
+    limit = DETAIL_ROWS
+    if row["status"] == "pending":
+        item.update(_request(conn, row, entries), undo_until=None)
+        if item["can_leave_out"]:
+            limit = len(rows)
+    return {**item, "rows": rows[:limit], "more": max(len(rows) - limit, 0)}
+
+
+def _action(name: str) -> Action | None:
+    try:
+        return get_action(name)
+    except ActionError:
+        return None
+
+
+def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -> dict:
+    """What a waiting change says about itself, beside what it would write."""
+    found = _action(row["action"])
+    ids = {tid for e in entries for tid in e.transaction_ids()}
+    return {
+        "actor": _who(row["actor"]),
+        "origin": permissions.origin_of(row["actor"]),
+        "conversation_id": row["conversation_id"],
+        "expires_at": row["expires_at"],
+        "tier": found.tier if found else None,
+        "consequence": row["consequence"],
+        "can_always": permissions.origin_of(row["actor"]) != "ui"
+        and permissions.fits(conn, row["action"], entries),
+        "can_leave_out": bool(found and found.can_leave_out and len(ids) > 1),
+    }
+
+
+def waiting(
+    conn: sqlite3.Connection, origin: str | None = None, conversation_id: str | None = None
+) -> list[dict]:
+    """The changes waiting for the person, oldest first. Reads only."""
+    found = []
+    for row in conn.execute(
+        "SELECT * FROM change_sets WHERE status = 'pending' AND NOT forgotten AND expires_at > datetime('now') "
+        "ORDER BY created_at, rowid"
+    ).fetchall():
+        if origin is not None and permissions.origin_of(row["actor"]) != origin:
+            continue
+        if conversation_id is not None and row["conversation_id"] != conversation_id:
+            continue
+        found.append({
+            "id": row["id"], "summary": row["summary"], "created_at": row["created_at"],
+            "count": row["transactions"], **_request(conn, row, store.entries_of(conn, row["id"])),
+        })
+    return found
+
+
+def outcome(conn: sqlite3.Connection, change_id: str, origin: str) -> dict:
+    """How a change that `origin` asked for stands: {change_id, status, summary, consequence,
+    reason, result}. Status is waiting, applied, undone, declined, lapsed, stale or failed.
+    Raises ActionError `not_found`, also for another origin's change."""
+    row = conn.execute(
+        "SELECT *, expires_at <= datetime('now') AS past FROM change_sets WHERE id = ?", (change_id,)).fetchone()
+    if row is None or permissions.origin_of(row["actor"]) != origin:
+        raise ActionError("not_found", "There is no such change.")
+    status, reason = row["status"], row["error"]
+    if engine.running(change_id):
+        status, reason = "waiting", None
+    elif status == "pending":
+        status = "lapsed" if row["past"] else "waiting"
+    elif status == "cancelled":
+        status = "failed" if reason else "declined"
+    else:
+        status = {"reverted": "undone", "expired": "lapsed"}.get(status, status)
+    return {
+        "change_id": change_id, "status": status, "summary": row["summary"], "consequence": row["consequence"],
+        "reason": reason, "result": json.loads(row["result_json"]) if row["result_json"] else None,
+    }
 
 
 # --- rows in words ---------------------------------------------------------------------
