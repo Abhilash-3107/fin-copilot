@@ -31,6 +31,7 @@ from finance_copilot.api.routes import (
     assistant,
     categories,
     changes,
+    chat,
     config,
     data,
     embeddings,
@@ -197,6 +198,7 @@ app.include_router(policies.router, prefix="/api/policies", tags=["policies"])
 app.include_router(embeddings.router, prefix="/api/embeddings", tags=["embeddings"])
 app.include_router(categories.router, prefix="/api/categories", tags=["categories"])
 app.include_router(changes.router, prefix="/api/changes", tags=["changes"])
+app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(config.router, prefix="/api/config", tags=["config"])
 app.include_router(permissions.router, prefix="/api/assistant/permissions", tags=["assistant"])
 app.include_router(insights.router, prefix="/api/insights", tags=["insights"])
