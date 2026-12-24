@@ -180,7 +180,12 @@ class Turn:
             self.events.put(None)
 
     def _answer(self, conn: sqlite3.Connection) -> None:
-        conversation, messages = store.get(conn, self.conversation_id)
+        found = store.get(conn, self.conversation_id)
+        if found is None:  # deleted, or the memory it was in forgotten, before this began
+            why = self.cancel.reason if self.cancel.reason == "replaced" else "failed"
+            self._emit("error", {"message": STOPPED[why], "can_retry": False})
+            return
+        conversation, messages = found
         turns = past_turns(messages[:-1])  # the last is this question
         names = Names(json.loads(conversation["amount_names"]))
         earlier = [json.loads(m.content) for turn in turns for m in turn if m.role == "tool"]
