@@ -51,7 +51,7 @@ def main() -> None:
     port = int(os.getenv("PORT", "8000"))
     reload = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
     warn_if_exposed(host)
-    uvicorn.run("finance_copilot.main:app", host=host, port=port, reload=reload)
+    uvicorn.run("finance_copilot.main:app", host=host, port=port, reload=reload, timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

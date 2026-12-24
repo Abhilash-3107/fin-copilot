@@ -84,12 +84,17 @@ async def lifespan(app: FastAPI):
         # Sorting jobs wait in the database; this one thread runs them in turn,
         # starting with any a previous run left queued.
         from finance_copilot.api.routes.annotations import runner
+        from finance_copilot.chat import check as chat_check
+        from finance_copilot.chat import turn as chat_turn
 
         runner.start()
         try:
             async with assistant_server.running(app):
                 yield
         finally:
+            # A check asks a provider on threads Python waits for at exit.
+            chat_check.stop()
+            chat_turn.stop()
             runner.stop()
     finally:
         if took_lock:
@@ -133,7 +138,7 @@ def _demo_blocks_assistants(method: str, path: str) -> bool:
     parts = [part for part in path.lower().split("/") if part]
     if parts[:1] == ["mcp"]:
         return True
-    return parts[:2] == ["api", "assistant"] and method not in ("GET", "HEAD")
+    return parts[:2] in (["api", "assistant"], ["api", "chat"]) and method not in ("GET", "HEAD")
 
 
 @app.middleware("http")

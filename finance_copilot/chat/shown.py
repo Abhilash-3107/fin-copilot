@@ -7,6 +7,7 @@ import logging
 import re
 
 from finance_copilot.chat.figures import figures, unsupported
+from finance_copilot.db.queries.insights import NON_SPEND_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +23,9 @@ def money_figures(text: str, results: list) -> list[dict]:
     missing = {f.start for f in unsupported(text, results)}
     out = []
     for figure in figures(text):
-        if figure.kind == "percent" or (figure.kind == "maybe" and not re.search("[,\u20b9]", figure.text)):
-            continue  # a bare number that may as well be a count
+        if figure.kind == "percent" or (
+                figure.kind == "maybe" and not re.search("[,\u20b9]", figure.text) and figure.start not in missing):
+            continue  # a bare number that may as well be a count, and a result holds it
         start = len(text[:figure.start].encode("utf-16-le")) // 2
         out.append({"start": start, "end": start + len(figure.text.encode("utf-16-le")) // 2,
                     "found": figure.start not in missing})
@@ -133,6 +135,15 @@ def _link(result: dict) -> str | None:
     return link.removeprefix("#") if link else None
 
 
+def _is_refund(row: dict) -> bool:
+    """A credit that takes something off what was spent, as the overview counts it."""
+    if row.get("type") == "refund":
+        return True
+    category = row.get("category")
+    return row["direction"] == "in" and category is not None and (
+        row.get("subcategory") == "Refund" or category not in (*NON_SPEND_CATEGORIES, "Uncategorized"))
+
+
 def _payments(name: str, arguments, result: dict) -> dict:
     facts, rows = result["facts"], result["rows"]
     if name == "get_payment":
@@ -146,7 +157,10 @@ def _payments(name: str, arguments, result: dict) -> dict:
     shown = [{"id": r.get("id") or r.get("payment_id"), "date": r["date"], "name": r["payee"],
               "category": r.get("category"), "amount": r["amount"], "direction": r["direction"]}
              for r in rows[:BLOCK_ROWS]]
-    return {"kind": "payments", "title": title, "count": count, "total": total, "rows": shown,
+    # The total is of what went out, refunds not taken off.
+    gross = (name == "search_payments" and facts["total_out"]) or name == "get_group"
+    return {"kind": "payments", "title": title, "count": count, "total": total,
+            "total_note": "before refunds" if gross and any(map(_is_refund, rows)) else None, "rows": shown,
             "more": max(0, count - len(shown)), "link": _link(result)}
 
 

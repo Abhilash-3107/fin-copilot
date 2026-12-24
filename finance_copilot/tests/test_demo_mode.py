@@ -37,6 +37,10 @@ class TestDemoModeBlocks:
             ("DELETE", "/api/data/demo"),
             ("PUT", "/api/config/llm"),
             ("POST", "/api/config/llm/test"),
+            ("POST", "/api/chat/conversations"),
+            ("PUT", "/api/chat/settings"),
+            ("POST", "/api/chat/check"),
+            ("DELETE", "/api/chat/conversations"),
         ],
     )
     def test_blocked_with_friendly_403(self, demo_client, method, path):

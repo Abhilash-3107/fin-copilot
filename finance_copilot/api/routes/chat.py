@@ -12,7 +12,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.chat import check, store, turn
@@ -111,14 +111,23 @@ def delete_conversation(conversation_id: str, conn: sqlite3.Connection = Depends
 
 
 class Question(BaseModel):
-    text: str = Field(min_length=1, max_length=4000)
+    """A question, or `retry`: the last one asked again."""
+
+    text: str | None = Field(None, min_length=1, max_length=4000)
+    retry: bool = False
 
     @field_validator("text")
     @classmethod
-    def _says_something(cls, text: str) -> str:
-        if not text.strip():
+    def _says_something(cls, text: str | None) -> str | None:
+        if text is not None and not text.strip():
             raise ValueError("Type a question.")
         return text
+
+    @model_validator(mode="after")
+    def _one_of_the_two(self) -> Question:
+        if (self.text is None) == (not self.retry):
+            raise ValueError("Send a question, or ask for the last one again.")
+        return self
 
 
 @router.post("/conversations/{conversation_id}/messages")
@@ -130,11 +139,11 @@ def ask(conversation_id: str, body: Question, request: Request, conn: sqlite3.Co
     provider = current_provider()
     # Asked of the provider itself: a local Ollama can run a model elsewhere.
     hosted = provider.hosted
-    if hosted and (now["consent_needed"] or not now["hosted"]):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Agree to send your questions to {now['host'] or 'the model provider'} first.")
     try:
+        if hosted and not now["hosted"]:
+            raise HTTPException(status_code=409, detail=check.out_of_date(conn))
+        if hosted and (host := check.host_of(provider)) not in check.agreed(conn):
+            raise HTTPException(status_code=409, detail=f"Agree to send your questions to {host} first.")
         started = turn.begin(
             conn, conversation_id, body.text, provider, save=check.save(conn),
             hide=hosted and check.hide_amounts(conn))
@@ -142,6 +151,8 @@ def ask(conversation_id: str, body: Question, request: Request, conn: sqlite3.Co
         raise HTTPException(status_code=409, detail=str(e)) from None
     except store.Replaced:
         raise HTTPException(status_code=409, detail=turn.STOPPED["replaced"]) from None
+    except sqlite3.OperationalError:
+        raise HTTPException(status_code=409, detail="Your data is busy. Try again in a moment.") from None
     return StreamingResponse(
         _events(request, started), media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

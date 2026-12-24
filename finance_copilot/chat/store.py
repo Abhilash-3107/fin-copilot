@@ -22,8 +22,10 @@ import ulid
 from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.chat.cancel import Cancel
 from finance_copilot.db.connection import MIGRATIONS_DIR, write_transaction
+from finance_copilot.db.queries.app_settings import _get
 
 TITLE_LENGTH = 60
+SAVE_KEY = "chat_save"
 
 
 class Replaced(Exception):
@@ -73,6 +75,11 @@ def ledger_replaced() -> None:
         running = list(_running)
     for cancel in running:
         cancel.set("replaced")
+
+
+def saving(conn: sqlite3.Connection) -> bool:
+    """Whether the person has conversations saved."""
+    return _get(conn, SAVE_KEY) != "false"
 
 
 def in_memory(conversation_id: str) -> bool:
@@ -145,10 +152,12 @@ def delete(conn: sqlite3.Connection, conversation_id: str | None = None) -> int:
     """One conversation, or with no id all of them, wherever they are. How many went."""
     where, args = ("", ()) if conversation_id is None else (" WHERE id = ?", (conversation_id,))
     gone: set[str] = set()
+    conn.execute("PRAGMA secure_delete = ON")  # the words are written over, not only let go
     for memory in (True, False):
         with _writing(conn, memory) as db:
             gone.update(r[0] for r in db.execute(f"SELECT id FROM chat_conversations{where}", args))
             db.execute(f"DELETE FROM chat_conversations{where}", args)
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # nor kept in the write-ahead log
     return len(gone)
 
 
@@ -177,7 +186,7 @@ def add_question(conn: sqlite3.Connection, conversation_id: str, text: str, *, m
 
 def add_answer(
     conn: sqlite3.Connection, conversation_id: str, *, text: str, turn: list, shown: dict, stopped: str | None,
-    names: dict | None, memory: bool, since: int,
+    names: dict | None, memory: bool, since: int, replaces: list[str] = (),
 ) -> tuple[dict, str] | None:
     """The answer in one write: (the stored message, the title). None when the
     conversation was deleted meanwhile."""
@@ -191,6 +200,7 @@ def add_answer(
         found = db.execute("SELECT title FROM chat_conversations WHERE id = ?", (conversation_id,)).fetchone()
         if found is None:
             return None
+        db.executemany("DELETE FROM chat_messages WHERE id = ?", [(i,) for i in replaces])
         db.execute(f"INSERT INTO chat_messages ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                    list(row.values()))
         db.execute("UPDATE chat_conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))
