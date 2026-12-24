@@ -6,6 +6,7 @@ import Amount, { Percent } from '../components/Amount.jsx'
 import OtherInNote from '../components/OtherInNote.jsx'
 import { shownLeft } from '../lib/spend.js'
 import { accountWords, categoryLabel, commitments, commitmentStatus, KeptFigure } from '../components/month/parts.jsx'
+import { ChangeList, hasChanges, sinceTitle, useMonthChanges } from '../components/month/SinceLast.jsx'
 import { Button, InlineError, Page, PageHeader, Skeleton } from '../components/ui'
 import { comparisonLabel } from '../lib/period.js'
 import { learnedSentence, monthName, monthTitle, storedWhen, MONTH_PATTERN } from '../lib/months.js'
@@ -19,11 +20,12 @@ import { count } from '../lib/plural.js'
 // "Not closed yet". Amounts follow the Hide amounts setting, on screen and in print.
 
 // A panel on screen; on paper, a ruled block.
-function Part({ title, meta, children, className }) {
+// A part is kept whole on a page, unless it may be long enough to need `breaks`.
+function Part({ title, meta, children, className, breaks = false }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className={`break-inside-avoid rounded-panel bg-surface p-5 print:rounded-none print:border-t print:border-rule print:px-0 print:py-1.5 max-nav:p-4 ${className ?? ''}`}>
-      <div className="mb-2 flex items-baseline justify-between gap-3">
+    <section aria-labelledby={id} className={`${breaks ? '' : 'break-inside-avoid '}rounded-panel bg-surface p-5 print:rounded-none print:border-t print:border-rule print:px-0 print:py-1.5 max-nav:p-4 ${className ?? ''}`}>
+      <div className="mb-2 flex break-after-avoid items-baseline justify-between gap-3">
         <h2 id={id} className="font-medium text-ink">{title}</h2>
         {meta && <span className="text-sm text-muted">{meta}</span>}
       </div>
@@ -57,6 +59,8 @@ export default function MonthSummary() {
   const month = MONTH_PATTERN.test(param ?? '') ? param : null
   const { insights, state, figures, reload } = useMonthData(month, Boolean(month))
 
+  const changes = useMonthChanges(insights.data?.month === month ? month : null, insights.data)
+
   useEffect(() => { if (month) setMonth(month) }, [month, setMonth])
 
   const closed = state.data?.state === 'closed'
@@ -65,6 +69,8 @@ export default function MonthSummary() {
   const error = insights.error ?? state.error
   const noPayments = !loading && !error && insights.data && insights.data.month !== month
 
+  // A page printed before the changes have answered would silently lack them.
+  const printWaits = Boolean(month) && !error && !noPayments && !changes.answered
   const verdict = figures?.verdict
   const vs = comparisonLabel(figures?.comparison)
   const learned = state.data?.summary?.learned
@@ -81,7 +87,7 @@ export default function MonthSummary() {
       <PageHeader
         title={month ? `${monthTitle(month)} summary` : 'Month summary'}
         subtitle={state.data && (closed ? `Closed ${storedWhen(state.data.closed_at)}` : 'Not closed yet. These are live figures.')}
-        actions={<Button icon={Printer} onClick={() => window.print()} className="print:hidden">Print or save as PDF</Button>}
+        actions={<Button icon={Printer} onClick={() => window.print()} disabled={printWaits} className="print:hidden">Print or save as PDF</Button>}
       />
 
       {!month ? (
@@ -165,15 +171,25 @@ export default function MonthSummary() {
 
           </div>
 
+          {changes.error ? (
+            // Printed too, so the paper says what it lacks; only Retry stays on screen.
+            <InlineError what="what changed" error={changes.error} onRetry={changes.reload} retrying={changes.retrying} compact className="print:[&_button]:hidden" />
+          ) : hasChanges(changes.data) && (
+            <Part title={sinceTitle(changes.data, month)} breaks>
+              <ChangeList changes={changes.data} month={month} paper />
+            </Part>
+          )}
+
+          {/* On paper the checklist stands beside the rest, so the month still fits one page. */}
+          <div className="space-y-4 print:grid print:grid-cols-2 print:items-start print:gap-x-6 print:space-y-0">
           {closed && learned && (
             <Part title="Payees remembered this month">
               <p className="text-sm" data-learned>{learnedSentence(learned)}</p>
               {learned.names.length > 0 && <p className="text-sm text-muted">{learned.names.join(', ')}{learned.count > learned.names.length ? ` and ${learned.count - learned.names.length} more` : ''}.</p>}
             </Part>
           )}
-
           {state.data && (
-            <Part title={closed ? 'The checklist as it closed' : 'The checklist so far'}>
+            <Part title={closed ? 'The checklist as it closed' : 'The checklist so far'} className="print:col-start-2 print:row-span-2 print:row-start-1">
               <ul className="print:text-sm">
                 {state.data.checklist.statements.accounts.map(a => (
                   <li key={a.account_id ?? a.name} className="py-0.5">{a.name}: {accountWords(a, month)}</li>
@@ -206,6 +222,7 @@ export default function MonthSummary() {
               </p>
             )}
           </Part>
+          </div>
         </div>
       )}
     </Page>

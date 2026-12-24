@@ -43,6 +43,7 @@ from finance_copilot.api.routes import (
     statements,
     transactions,
     transfers,
+    years,
 )
 from finance_copilot.db.connection import get_connection
 
@@ -175,6 +176,7 @@ app.include_router(changes.router, prefix="/api/changes", tags=["changes"])
 app.include_router(config.router, prefix="/api/config", tags=["config"])
 app.include_router(insights.router, prefix="/api/insights", tags=["insights"])
 app.include_router(months.router, prefix="/api/months", tags=["months"])
+app.include_router(years.router, prefix="/api/years", tags=["years"])
 app.include_router(data.router, prefix="/api/data", tags=["data"])
 app.include_router(local_llm.router, prefix="/api/local-llm", tags=["local-llm"])
 

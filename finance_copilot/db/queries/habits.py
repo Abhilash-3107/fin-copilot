@@ -85,13 +85,26 @@ def _calendar_months(last: str, count: int) -> list[str]:
     return [f"{i // 12}-{i % 12 + 1:02d}" for i in range(index - count + 1, index + 1)]
 
 
-def _month(
-    conn: sqlite3.Connection, month: str, account_id: str | None, offsets: dict, paid: set, spans: dict, today: date
-) -> dict:
+def month_status(month: str, paid: set, spans: dict, today: date) -> tuple[str, dict]:
+    """(status, short) of a month: `missing`, `complete` or `partial` (module docstring), and
+    what each account covers that does not cover the whole of a month that is over."""
     first, last = month_bounds(month)
     # What each account's statements cover of the month.
     covered = {a: ranges for a, items in spans.items() if (ranges := covered_ranges(items, first, last))}
     if month not in paid and not covered:
+        return "missing", {}
+    short = {a: ranges for a, ranges in covered.items() if ranges != [(first, last)]}
+    over = date.fromisoformat(last) < today
+    # A month still running is partial for that reason alone.
+    return "complete" if over and covered and not short else "partial", short if over else {}
+
+
+def _month(
+    conn: sqlite3.Connection, month: str, account_id: str | None, offsets: dict, paid: set, spans: dict, today: date
+) -> dict:
+    first, last = month_bounds(month)
+    status, short = month_status(month, paid, spans, today)
+    if status == "missing":
         return {
             "month": month, "status": "missing", "money_in": 0.0, "money_out": 0.0, "invested": 0.0, "rows": [],
             "short": [],
@@ -109,15 +122,10 @@ def _month(
         key=lambda r: (-r["total"], r["key"]),
     )
     rows += [{"key": e["key"], "label": e["label"], "kind": "extra", "total": e["total"]} for e in breakdown["extras"]]
-    short = {a: ranges for a, ranges in covered.items() if ranges != [(first, last)]}
-    over = date.fromisoformat(last) < today
     return {
         "month": month,
-        "status": "complete" if over and covered and not short else "partial",
-        # A month still running is partial for that reason alone.
-        "short": [
-            {"account": a, "from": ranges[0][0], "through": ranges[-1][1]} for a, ranges in short.items()
-        ] if over else [],
+        "status": status,
+        "short": [{"account": a, "from": ranges[0][0], "through": ranges[-1][1]} for a, ranges in short.items()],
         "money_in": verdict["money_in"],
         "money_out": verdict["money_out"],
         "invested": verdict["invested"],
