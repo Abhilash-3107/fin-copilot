@@ -142,16 +142,17 @@ export function ChatProvider({ children }) {
     try {
       if (isDraft(key)) {
         const made = await api.post('/chat/conversations', { mode: MODE })
-        if (signal.aborted) return
         id = made.id
         write(all => {
           const { [key]: thread, ...rest } = all
           return thread ? { ...rest, [id]: thread } : all
         })
         controllers.current.delete(key)
-        controllers.current.set(id, controller)
         setCurrentKey(now => (now === key ? id : now))
         listed(id, question)
+        // Stopped meanwhile: the conversation is made all the same, and the next question goes to it.
+        if (signal.aborted) return
+        controllers.current.set(id, controller)
       }
       const response = await apiStream(`/chat/conversations/${encodeURIComponent(id)}/messages`, { text: question }, signal)
       for await (const { event, data } of readEvents(response.body)) {

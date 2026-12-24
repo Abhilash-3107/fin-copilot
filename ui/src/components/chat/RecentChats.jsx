@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams, useMatch } from 'react-router-dom'
+import { Link, useMatch, useNavigate } from 'react-router-dom'
 import { Trash2 } from 'lucide-react'
 import { IconButton, InlineError } from '../ui'
 import ConfirmDialog from '../ConfirmDialog.jsx'
@@ -18,7 +18,6 @@ export default function RecentChats({ className, onChoose }) {
   const { hidden } = usePrivacy()
   const navigate = useNavigate()
   const onAsk = useMatch('/ask/:id?')
-  const { id: shown } = useParams()
   const [asking, setAsking] = useState(null)
   const [removing, setRemoving] = useState(false)
   const [refused, setRefused] = useState(null)
@@ -33,7 +32,7 @@ export default function RecentChats({ className, onChoose }) {
     try {
       await remove(asking.id)
       // The one on screen is gone: its address goes with it.
-      if (onAsk && (shown ?? currentKey) === asking.id) navigate('/ask', { replace: true })
+      if (onAsk && (onAsk.params.id ?? currentKey) === asking.id) navigate('/ask', { replace: true })
       setAsking(null)
     } catch (e) {
       setRefused(couldnt('delete it', e))

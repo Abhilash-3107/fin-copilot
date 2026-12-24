@@ -256,6 +256,24 @@ describe('an answer', () => {
     expect(server.turns[0].signal.aborted).toBe(false)
   })
 
+  it('keeps the conversation when stopped before it was made', async () => {
+    const server = chatServer()
+    app()
+    const answer = window.fetch.getMockImplementation()
+    let make
+    window.fetch.mockImplementation((url, options) => (url === '/api/chat/conversations' && options?.method === 'POST'
+      ? new Promise(resolve => { make = () => resolve(answer(url, options)) })
+      : answer(url, options)))
+    await ask('Hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await act(async () => make())
+    await waitFor(() => expect(where()).toBe('/ask/c1'))
+    expect(server.turns).toHaveLength(0)
+    await ask('Again')
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+    expect(server.sent('POST /chat/conversations')).toHaveLength(1)
+  })
+
   it('keeps the view where the person scrolled to', async () => {
     const server = chatServer()
     app()
