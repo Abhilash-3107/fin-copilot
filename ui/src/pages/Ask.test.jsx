@@ -274,6 +274,23 @@ describe('an answer', () => {
     expect(server.sent('POST /chat/conversations')).toHaveLength(1)
   })
 
+  it('stays at the end when the room for the thread changes', async () => {
+    let resized
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback) { resized = callback }
+      observe() {}
+      disconnect() {}
+    })
+    chatServer()
+    app()
+    await ask('Hi')
+    const el = log()
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 1000 })
+    el.scrollTop = 0
+    act(() => resized())
+    expect(el.scrollTop).toBe(1000)
+  })
+
   it('keeps the view where the person scrolled to', async () => {
     const server = chatServer()
     app()

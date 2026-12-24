@@ -54,12 +54,13 @@ export default function RecentChats({ className, onChoose }) {
           <h2 className="px-3 pb-1 pt-3 text-sm font-medium text-muted">Recent</h2>
           <ul className="flex flex-col gap-0.5">
             {conversations.map(c => (
-              <li key={c.id} className="group flex items-center rounded-control has-[[aria-current]]:bg-active">
+              <li key={c.id} className="group relative flex items-center rounded-control has-[[aria-current]]:bg-active">
                 <Link
                   to={`/ask/${c.id}`}
                   onClick={onChoose}
                   aria-current={c.id === currentKey ? 'true' : undefined}
-                  className={`${ROW} min-w-0 flex-1 aria-[current]:text-ink`}
+                  // The title has the whole row until its delete button shows.
+                  className={`${ROW} min-w-0 flex-1 group-focus-within:pr-10 group-hover:pr-10 aria-[current]:text-ink pointer-coarse:pr-10`}
                 >
                   <bdi className="truncate">{title(c)}</bdi>
                 </Link>
@@ -69,7 +70,7 @@ export default function RecentChats({ className, onChoose }) {
                   icon={Trash2}
                   label={`Delete ${title(c)}`}
                   onClick={event => { event.currentTarget.focus(); setRefused(null); setAsking(c) }}
-                  className="mr-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+                  className="absolute! right-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
                 />
               </li>
             ))}

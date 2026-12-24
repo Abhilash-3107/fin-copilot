@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { Button, InlineError, Skeleton } from '../ui'
 import { maskRupees } from '../Amount.jsx'
@@ -94,6 +94,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
   const box = useRef(null)
   const scroll = useRef(null)
   const atEnd = useRef(true)
+  const observers = useRef(null)
   const announcement = useAnnouncement(thread)
   const { messages, turn } = thread
   const started = messages.length > 0 || Boolean(turn)
@@ -109,6 +110,18 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
     const el = scroll.current
     if (el && atEnd.current) el.scrollTop = el.scrollHeight
   }, [messages, turn, thread.uid])
+
+  // The room changes under it too: a banner arriving, the box growing, a font loading.
+  const stayAtEnd = useCallback(el => {
+    scroll.current = el
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight })
+    observer.observe(el)
+    observer.observe(el.firstElementChild)
+    observers.current?.disconnect()
+    observers.current = observer
+  }, [])
+  useEffect(() => () => observers.current?.disconnect(), [])
 
   function onScroll(event) {
     const el = event.currentTarget
@@ -149,7 +162,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
     body = (
       <>
         <div
-          ref={scroll}
+          ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
           className={cx('min-h-0 flex-1 overflow-y-auto pb-6 pt-2', gutter)}
