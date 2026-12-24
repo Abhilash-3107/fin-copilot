@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The browser tab has a new icon, a letter F in the app's green, for light and dark.
+  The colour some browsers give the bar around the page now matches the app's background.
+
 ## 0.8.0rc1 - 2026-12-24
 
 A release candidate: an assistant app can use your ledger, and you approve what it changes.
