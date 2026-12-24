@@ -171,6 +171,9 @@ def _plain(schema: Any, defs: dict) -> Any:
         return _plain({**defs[schema["$ref"].rsplit("/", 1)[-1]], **own}, defs)
     out = {k: v for k, v in schema.items() if k not in ("$defs", "title")
            or (k == "title" and not isinstance(v, str))}
+    if isinstance(out.get("pattern"), str):
+        # llama.cpp cannot parse \d, and drops the whole grammar that holds it.
+        out["pattern"] = out["pattern"].replace("\\d", "[0-9]")
     if isinstance(out.get("description"), str):
         out["description"] = " ".join(out["description"].split())  # docstrings wrap
     if "properties" in out:

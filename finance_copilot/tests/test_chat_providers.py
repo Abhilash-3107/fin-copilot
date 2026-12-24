@@ -284,6 +284,15 @@ def test_a_call_is_never_streamed():
     assert text == "" and calls[0].name == "list_accounts" and calls[0].arguments == {"answer": "no"}
 
 
+def test_an_answer_the_grammar_did_not_hold_is_still_read():
+    decoder = constrained.Decoder()
+    assert decoder.feed('```json\n{"answer":"fenced"}\n```') == ""
+    assert decoder.finish() == ("fenced", ())
+    decoder = constrained.Decoder()
+    decoder.feed('```json\n{"tool":"list_accounts","arguments":{}}\n```')
+    assert decoder.finish()[1][0].name == "list_accounts"
+
+
 def test_cut_off_output():
     decoder = constrained.Decoder()
     assert decoder.feed('{"answer":"half an ans') == "half an ans"
@@ -374,6 +383,29 @@ def test_the_chat_model_is_freed_when_the_file_changes_or_goes(fake_llama):
     assert first.closed and second is not first
     local_llm.remove_model()
     assert second.closed and local_chat._llama is None
+
+
+def test_a_grammar_llama_cannot_parse_is_not_quietly_dropped(fake_llama, monkeypatch):
+    """llama-cpp-python adds a null sampler for it and generates anything at all."""
+    import sys
+    import types
+
+    from finance_copilot.chat import local_chat
+
+    lib = types.SimpleNamespace(llama_sampler_init_grammar=lambda *a: None, llama_sampler_free=lambda s: None)
+    grammar = types.ModuleType("llama_cpp.llama_grammar")
+    grammar.LlamaGrammar = types.SimpleNamespace(
+        from_json_schema=lambda *a, **k: types.SimpleNamespace(_grammar="bad", _root="root"))
+    monkeypatch.setattr(sys.modules["llama_cpp"], "llama_cpp", lib, raising=False)
+    monkeypatch.setitem(sys.modules, "llama_cpp.llama_grammar", grammar)
+
+    def generate(**kwargs):
+        raise AssertionError("it generated without a grammar")
+
+    monkeypatch.setattr(FakeLlama, "create_chat_completion", lambda self, **k: generate(), raising=False)
+    monkeypatch.setattr(FakeLlama, "_model", types.SimpleNamespace(vocab=None), raising=False)
+    with pytest.raises(llm.LLMRequestRejected, match="cannot use the grammar"):
+        list(local_chat.stream([], {}, max_tokens=1, deadline=time.monotonic() + 5, usage={}))
 
 
 def test_local_without_a_model_file(fake_llama):

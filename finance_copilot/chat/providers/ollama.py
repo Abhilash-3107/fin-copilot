@@ -32,7 +32,11 @@ def _wire(message: Message) -> dict:
 
 class OllamaProvider:
     """`constrained`: True forces the constrained path, False Ollama's own tool calls, and
-    None asks Ollama which the model can do."""
+    None asks Ollama which the model can do.
+
+    Ollama 0.23.3 ignores `format` on /api/chat when `think` is false and the model can
+    think (qwen3.5): the constrained path then rests on the system message alone. Models
+    that cannot think are held to the schema."""
 
     provider = "ollama"
 
@@ -53,7 +57,7 @@ class OllamaProvider:
                 capabilities = response.json().get("capabilities") or []
             except httpx.ReadTimeout as e:
                 raise llm.LLMTimeout("Ollama did not answer in time") from e
-            except (httpx.HTTPError, ValueError, AttributeError) as e:
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError, AttributeError) as e:
                 raise llm.LLMUnavailableError(f"can't ask Ollama about {self.model}: {e}") from e
             self.constrained = "tools" not in capabilities
         return self.constrained
