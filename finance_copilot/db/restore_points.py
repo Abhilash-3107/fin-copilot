@@ -66,10 +66,10 @@ def folder() -> Path:
 
 
 def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
-    """Copy the ledger `conn` is on, as last committed, into the (empty) file at `path`,
-    without the API key.
+    """Copy the ledger `conn` is on into the (empty) file at `path`, without the API key:
+    as last committed for a ledger in a file, and as `conn` sees it for one in memory.
 
-    SQLite's online backup is consistent while other connections write. It cannot read
+    For a file, SQLite's online backup is consistent while other connections write. It cannot read
     through a connection that holds the write lock (it reports busy, and Python retries
     for ever), so it reads through one of its own. The key must not travel with a copy,
     and VACUUM keeps it from lingering on a free page. The copy is left in plain journal
@@ -79,10 +79,10 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
         with closing(sqlite3.connect(ledger)) as source, closing(sqlite3.connect(path)) as copy:
             source.backup(copy)
     else:
-        # A ledger in memory (tests) has no second way in, so it is read out through this
-        # one. Nothing is committed: the caller may be in the middle of a change.
-        with closing(sqlite3.connect(path)) as copy:
-            copy.executescript("\n".join(conn.iterdump()))
+        # A ledger in memory (tests) has no second way in, so this one writes out its
+        # pages, vector tables and all. Nothing is committed: the caller may be in the
+        # middle of a change.
+        Path(path).write_bytes(conn.serialize())
     with closing(sqlite3.connect(path)) as copy:
         copy.execute("PRAGMA journal_mode=DELETE")
         copy.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")

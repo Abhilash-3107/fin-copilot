@@ -23,7 +23,7 @@ from finance_copilot.db.queries.accounts import (
     label_for_statement,
 )
 from finance_copilot.db.queries.embeddings import delete_embeddings
-from finance_copilot.db.queries.months import refuse_closed_payments
+from finance_copilot.db.queries.months import refuse_closed, refuse_closed_payments
 from finance_copilot.db.queries.statement_bin import BinError, list_bin, move_to_bin, put_back
 from finance_copilot.db.queries.transactions import delete_payments, merge_duplicate_payments
 from finance_copilot.db.queries.transfers import release_transfers, unpair_same_account
@@ -101,49 +101,27 @@ def _payments_left_in_old_account(conn: sqlite3.Connection, statement: sqlite3.R
     return min(skipped, still_there)
 
 
-def _holdings(conn: sqlite3.Connection, account_ids: list[str]) -> dict[str, list]:
-    """{account id: [[statement id, how many transactions], ...]}."""
-    return {
-        account_id: [list(r) for r in conn.execute(
-            "SELECT s.id, COUNT(t.id) FROM statements s LEFT JOIN transactions t ON t.statement_id = s.id "
-            "WHERE s.account_id = ? GROUP BY s.id ORDER BY s.id", (account_id,))]
-        for account_id in account_ids
-    }
+def _all_statements(conn: sqlite3.Connection) -> list[list]:
+    """[statement id, account id, how many transactions] for every statement in the ledger."""
+    return [list(r) for r in conn.execute(
+        "SELECT s.id, s.account_id, COUNT(t.id) FROM statements s "
+        "LEFT JOIN transactions t ON t.statement_id = s.id GROUP BY s.id ORDER BY s.id")]
 
 
-def _account_of_deleted(conn: sqlite3.Connection, statement_id: str) -> str | None:
-    found = conn.execute(
-        "SELECT account_id FROM statements WHERE id = ? UNION ALL "
-        "SELECT json_extract(contents, '$.statement.account_id') FROM statement_bin WHERE statement_id = ?",
-        (statement_id, statement_id),
-    ).fetchone()
-    return found[0] if found else None
+def _refuse_into_closed_months(conn: sqlite3.Connection, record) -> None:
+    """A month closed since the move freezes what undoing it would touch: the statement's
+    transactions, the duplicates it removed, and the pairs it made or took apart."""
+    from finance_copilot.changes import store
 
-
-def _changed_since(conn: sqlite3.Connection, record) -> bool:
-    """Has a statement been added to, moved to or from, deleted from or put back into an
-    account of this move since? The check that kept transactions from doubling was made
-    for the two accounts as they were."""
-    left_as = record.input.get("left_as")
-    if left_as is None or _holdings(conn, list(left_as)) != left_as:
-        return True
-    # What happened and was taken back again leaves the same statements behind.
-    later_changes = conn.execute(
-        "SELECT action, status, input_json FROM change_sets WHERE action IN ('move_statement', 'delete_statement') "
-        "AND (rowid > (SELECT rowid FROM change_sets WHERE id = ?) OR decided_at > ?) "
-        "AND id != ? AND status IN ('applied', 'reverted')",
-        (record.id, record.at, record.id),
-    ).fetchall()
-    for change in later_changes:
-        data = json.loads(change["input_json"])
-        if change["action"] == "move_statement":
-            if change["status"] == "applied" and set(data.get("left_as") or left_as) & set(left_as):
-                return True
-        else:
-            account = _account_of_deleted(conn, data["statement_id"])
-            if account is None or account in left_as:
-                return True
-    return False
+    ids = _ids(conn, record.input["statement_id"])
+    months = set()
+    for entry in store.entries_of(conn, record.id):
+        if entry.table == "transaction_links":
+            ids += entry.transaction_ids()
+        elif entry.table == "transactions" and entry.after is None:
+            months.add(entry.before["txn_date"][:7])
+    refuse_closed(conn, months, action="undo this move")
+    refuse_closed_payments(conn, ids, action="undo this move", with_partners=True)
 
 
 @action(name="move_statement", effect="write", summary="Move a statement to another account")
@@ -226,7 +204,7 @@ class MoveStatement:
                     "UPDATE statements SET rows_added = MAX(COALESCE(rows_added, 0) - ?, 0) WHERE id = ?",
                     (already_there, statement_id),
                 )
-            deleted = not _ids(conn, statement_id)
+            deleted = bool(duplicates) and not _ids(conn, statement_id)
             if deleted:
                 conn.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
                 conn.execute(
@@ -243,8 +221,7 @@ class MoveStatement:
             pair_transfers_locked(conn)
         labels = account_labels(conn)
         if old_account != target:
-            change.summary = f"Moved {account_label}, {span} to {labels[target]}"
-        change.accounts = [a for a in {old_account, target} if a]
+            change.summary = f"Moved {account_label} ({span}) to {labels[target]}"
         return MoveStatement.Output(
             id=statement_id,
             account_id=target,
@@ -266,20 +243,23 @@ class MoveStatement:
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
-        """Keep, on the change, what the two accounts hold now: undo compares with it."""
+        """Keep, on the change, the statements as this move left them: undo compares with it."""
         with write_transaction(conn):
             conn.execute(
                 "UPDATE change_sets SET input_json = json_set(input_json, '$.left_as', json(?)) WHERE id = ?",
-                (json.dumps(_holdings(conn, change.accounts)), change.id),
+                (json.dumps(_all_statements(conn)), change.id),
             )
 
     @staticmethod
     def check_undo(conn, record) -> None:
         _refuse_while_sorting(conn, record.input["statement_id"], "Undo this")
-        if _changed_since(conn, record):
+        _refuse_into_closed_months(conn, record)
+        # The check that kept transactions from doubling was made for these statements,
+        # in these accounts. With any other set, the move is undone by moving again.
+        if record.input.get("left_as") != _all_statements(conn):
             raise ActionError(
                 "conflict",
-                "The statements in these accounts have changed since this move, so it can't be undone. "
+                "Statements have been added, moved or deleted since this move, so it can't be undone. "
                 "Move the statement instead.",
             )
 
@@ -325,7 +305,7 @@ class ClearStatementLabels:
             delete_embeddings(conn, txn_ids)
             pair_transfers_locked(conn)
         account_label, span = _named(conn, statement)
-        change.summary = f"Started over with {account_label}, {span}"
+        change.summary = f"Started over with {account_label} ({span})"
         return ClearStatementLabels.Output(reset=inp.statement_id, annotations_deleted=deleted)
 
     @staticmethod
@@ -398,7 +378,7 @@ class DeleteStatement:
             point = create_restore_point(
                 conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}")
         move_to_bin(conn, inp.statement_id, account_label=account_label, span=span)
-        change.summary = f"Deleted {account_label}, {span} ({count(len(txn_ids), 'transaction')})"
+        change.summary = f"Deleted {account_label} ({span}), {count(len(txn_ids), 'transaction')}"
         change.transactions = len(txn_ids)
         return DeleteStatement.Output(deleted=inp.statement_id, restore_point=point)
 

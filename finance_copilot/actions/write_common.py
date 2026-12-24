@@ -44,6 +44,13 @@ def payee_of(conn, transaction_id: str) -> str:
     return with_payee(conn, [dict(row)])[0]["payee"]
 
 
+def still_there(found: dict | None, what: str) -> dict:
+    """What a route reads back after its change: it may have been deleted meanwhile."""
+    if found is None:
+        raise ActionError("not_found", f"{what} not found")
+    return found
+
+
 def count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
@@ -62,6 +69,11 @@ def after_response(add_task: Callable) -> Iterator[None]:
         yield
     finally:
         _queue.reset(token)
+
+
+def deferring() -> bool:
+    """Is the caller waiting to answer, so that `later` work runs after it?"""
+    return _queue.get() is not None
 
 
 def later(conn, job: Callable) -> None:

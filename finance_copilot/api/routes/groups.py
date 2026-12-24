@@ -6,6 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.actions.write_groups import GroupType, Role
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.engine import apply_now
@@ -45,7 +46,7 @@ class MemberPatch(BaseModel):
 @router.post("", status_code=201)
 def create(body: GroupCreate, conn: sqlite3.Connection = Depends(get_db)):
     out, change_id = apply_now(conn, "create_group", body.model_dump())
-    group = get_group(conn, out.group_id)
+    group = still_there(get_group(conn, out.group_id), "Group")
     return {**{key: group[key] for key in ("id", "name", "note", "labels")}, "change_id": change_id}
 
 
@@ -82,7 +83,7 @@ class GroupPatch(BaseModel):
 @router.patch("/{group_id}")
 def patch(group_id: str, body: GroupPatch, conn: sqlite3.Connection = Depends(get_db)):
     _, change_id = apply_now(conn, "update_group", {"group_id": group_id, **body.model_dump(exclude_unset=True)})
-    return {**get_group(conn, group_id), "change_id": change_id}
+    return {**still_there(get_group(conn, group_id), "Group"), "change_id": change_id}
 
 
 @router.delete("/{group_id}")

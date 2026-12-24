@@ -6,6 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.groups import people_with_standing
@@ -21,7 +22,7 @@ class PersonCreate(BaseModel):
 
 
 def _answer(conn: sqlite3.Connection, person_id: str, change_id: str | None) -> dict:
-    person = get_person(conn, person_id)
+    person = still_there(get_person(conn, person_id), "Person")
     return {**{key: person[key] for key in ("id", "name", "upi", "relationship")}, "change_id": change_id}
 
 
@@ -50,7 +51,7 @@ class PersonUpdate(BaseModel):
 @router.patch("/{person_id}")
 def update(person_id: str, body: PersonUpdate, conn: sqlite3.Connection = Depends(get_db)):
     _, change_id = apply_now(conn, "update_person", {"person_id": person_id, **body.model_dump(exclude_unset=True)})
-    return {**get_person(conn, person_id), "change_id": change_id}
+    return {**still_there(get_person(conn, person_id), "Person"), "change_id": change_id}
 
 
 @router.delete("/{person_id}")

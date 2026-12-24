@@ -6,13 +6,21 @@ those labels back. After an undo the labels are decided once more by what is lef
 from __future__ import annotations
 
 import json
+import logging
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action
-from finance_copilot.actions.write_common import PatchInput, category_refusals, count, later, sent
+from finance_copilot.actions.write_common import (
+    PatchInput,
+    category_refusals,
+    count,
+    deferring,
+    later,
+    sent,
+)
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.review_policies import (
@@ -29,6 +37,22 @@ from finance_copilot.db.queries.user_rules import (
     get_user_rule,
     update_user_rule,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _twice(conn, change, decide) -> bool:
+    """Run `decide`, and once more if it fails. False when both tries failed."""
+    for _ in range(2):
+        try:
+            decide()
+            return True
+        except ActionError:
+            return True  # undone meanwhile: there is nothing left to decide
+        except Exception:
+            logger.exception("deciding again after change %s failed", change.id)
+            conn.rollback()
+    return False
 
 
 def _rule(conn, rule_id: str) -> dict:
@@ -116,6 +140,7 @@ class ApplyRule:
         protected: int
         unchanged: int
         transaction_ids: list[str]
+        reevaluation_failed: bool = False
 
     @staticmethod
     def apply(conn, inp, change) -> ApplyRule.Output:
@@ -128,27 +153,40 @@ class ApplyRule:
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
         """Embed the new labels so they serve as evidence, then let them decide again the
-        machine labels they could change. The latter is part of this change."""
+        machine labels they could change. The latter is part of this change.
+
+        A caller that will not wait for the embedding model still has to be told when
+        deciding again fails, so it is done once now, and again once the labels are
+        embedded, which finds what only their neighbours can."""
         if not out.transaction_ids:
             return
 
-        def teach(own) -> None:
+        def decide(own) -> None:
             from finance_copilot.pipeline.annotate import (
                 reevaluate_after_teaching,
                 reevaluation_candidates,
             )
+
+            # Searched before the write lock is taken.
+            candidates = reevaluation_candidates(own, out.transaction_ids)
+            with write_transaction(own), change.extend(own):
+                reevaluate_after_teaching(own, out.transaction_ids, candidates)
+
+        def embed(own) -> None:
             from finance_copilot.pipeline.embed import embed_transactions
 
             embed_transactions(own, out.transaction_ids)
-            # Searched before the write lock is taken.
-            candidates = reevaluation_candidates(own, out.transaction_ids)
-            try:
-                with write_transaction(own), change.extend(own):
-                    reevaluate_after_teaching(own, out.transaction_ids, candidates)
-            except ActionError:
-                pass  # undone meanwhile: there is nothing left to learn from
 
-        later(conn, teach)
+        def learn(own) -> None:
+            embed(own)
+            _twice(own, change, lambda: decide(own))
+
+        if deferring():
+            out.reevaluation_failed = not _twice(conn, change, lambda: decide(conn))
+            later(conn, learn)
+        else:
+            embed(conn)
+            out.reevaluation_failed = not _twice(conn, change, lambda: decide(conn))
 
     @staticmethod
     def after_undo(conn, undone) -> None:
@@ -191,6 +229,7 @@ def _decide_after_undo(conn, undone) -> None:
 class _Decided(BaseModel):
     policy_id: str
     resolved: int = 0  # transactions waiting for review that are sorted now
+    reevaluation_failed: bool = False
 
 
 @action(name="create_policy", effect="write", summary="Sort every small payment to a person the same way")
@@ -208,15 +247,18 @@ class CreatePolicy:
     def apply(conn, inp, change) -> _Decided:
         with category_refusals():
             policy = create_policy(conn, inp.kind, inp.max_amount, inp.category, inp.subcategory)
-        change.summary = f"Added the rule for small transactions, filed under {policy['category']}"
+        change.summary = f"Added the rule for small payments to people, filed under {policy['category']}"
         return _Decided(policy_id=policy["id"])
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
-        out.resolved = sum(c["resolved"] for c in _decide_again(conn, change))
+        def decide() -> None:
+            out.resolved = sum(c["resolved"] for c in _decide_again(conn, change))
+
+        out.reevaluation_failed = not _twice(conn, change, decide)
 
 
-@action(name="update_policy", effect="write", summary="Change the rule for small transactions")
+@action(name="update_policy", effect="write", summary="Change the rule for small payments to people")
 class UpdatePolicy:
     class Input(PatchInput):
         policy_id: str
@@ -240,9 +282,9 @@ class UpdatePolicy:
         with category_refusals():
             policy = update_policy(conn, inp.policy_id, edits)
         if set(edits) == {"enabled"}:
-            change.summary = f"Switched {'on' if policy['enabled'] else 'off'} the rule for small transactions"
+            change.summary = f"Switched {'on' if policy['enabled'] else 'off'} the rule for small payments to people"
         else:
-            change.summary = "Changed the rule for small transactions"
+            change.summary = "Changed the rule for small payments to people"
         return _Decided(policy_id=inp.policy_id)
 
     follow_up = CreatePolicy.follow_up
@@ -251,9 +293,10 @@ class UpdatePolicy:
 class _Returned(BaseModel):
     policy_id: str
     returned_to_review: int = 0
+    reevaluation_failed: bool = False
 
 
-@action(name="delete_policy", effect="write", summary="Delete the rule for small transactions")
+@action(name="delete_policy", effect="write", summary="Delete the rule for small payments to people")
 class DeletePolicy:
     class Input(ActionInput):
         policy_id: str
@@ -265,9 +308,12 @@ class DeletePolicy:
     def apply(conn, inp, change) -> _Returned:
         _policy(conn, inp.policy_id)
         delete_policy(conn, inp.policy_id)
-        change.summary = "Deleted the rule for small transactions"
+        change.summary = "Deleted the rule for small payments to people"
         return _Returned(policy_id=inp.policy_id)
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
-        out.returned_to_review = sum(not c["resolved"] for c in _decide_again(conn, change))
+        def decide() -> None:
+            out.returned_to_review = sum(not c["resolved"] for c in _decide_again(conn, change))
+
+        out.reevaluation_failed = not _twice(conn, change, decide)

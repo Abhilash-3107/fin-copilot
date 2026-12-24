@@ -217,8 +217,12 @@ class TestRoutes:
         with patch("finance_copilot.actions.write_rules.later") as deferred:
             r = client.post(f"/api/rules/{rule['id']}/apply").json()
         assert r.pop("change_id")
-        assert r == {"relabeled": 0, "labeled": 2, "protected": 0, "unchanged": 0}
+        assert r == {
+            "relabeled": 0, "labeled": 2, "protected": 0, "unchanged": 0, "reevaluation_failed": False}
         deferred.assert_called_once()
+        with patch("finance_copilot.pipeline.embed.embed_transactions") as embed:
+            deferred.call_args.args[1](conn)
+        assert sorted(embed.call_args.args[1]) == ["t1", "t2"]
 
     def test_delete_everything_wipes_rules(self, client_conn):
         client, conn, _ = client_conn

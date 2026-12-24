@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
-from finance_copilot.actions.write_common import after_response
+from finance_copilot.actions.write_common import after_response, still_there
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.categories import CategoryError
@@ -47,13 +47,13 @@ def preview(body: RuleBody, conn: sqlite3.Connection = Depends(get_db)):
 @router.post("", status_code=201)
 def create(body: RuleBody, conn: sqlite3.Connection = Depends(get_db)):
     out, change_id = apply_now(conn, "create_rule", body.model_dump())
-    return {**get_user_rule(conn, out.rule_id), "change_id": change_id}
+    return {**still_there(get_user_rule(conn, out.rule_id), "Rule"), "change_id": change_id}
 
 
 @router.patch("/{rule_id}")
 def patch(rule_id: str, body: RulePatch, conn: sqlite3.Connection = Depends(get_db)):
     _, change_id = apply_now(conn, "update_rule", {"rule_id": rule_id, **body.model_dump(exclude_unset=True)})
-    return {**get_user_rule(conn, rule_id), "change_id": change_id}
+    return {**still_there(get_user_rule(conn, rule_id), "Rule"), "change_id": change_id}
 
 
 @router.delete("/{rule_id}")

@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
@@ -38,6 +39,13 @@ class PolicyPatch(BaseModel):
     enabled: bool | None = None
 
 
+def _answer(conn: sqlite3.Connection, policy_id: str, out, change_id: str | None) -> dict:
+    return {
+        **still_there(get_policy(conn, policy_id), "Policy"),
+        "resolved": out.resolved, "reevaluation_failed": out.reevaluation_failed, "change_id": change_id,
+    }
+
+
 @router.get("")
 def list_all(conn: sqlite3.Connection = Depends(get_db)):
     return list_policies(conn)
@@ -63,14 +71,14 @@ def preview(body: PolicyBody, conn: sqlite3.Connection = Depends(get_db)):
 @router.post("", status_code=201)
 def create(body: PolicyBody, conn: sqlite3.Connection = Depends(get_db)):
     out, change_id = apply_now(conn, "create_policy", body.model_dump())
-    return {**get_policy(conn, out.policy_id), "resolved": out.resolved, "change_id": change_id}
+    return _answer(conn, out.policy_id, out, change_id)
 
 
 @router.patch("/{policy_id}")
 def patch(policy_id: str, body: PolicyPatch, conn: sqlite3.Connection = Depends(get_db)):
     out, change_id = apply_now(
         conn, "update_policy", {"policy_id": policy_id, **body.model_dump(exclude_unset=True)})
-    return {**get_policy(conn, policy_id), "resolved": out.resolved, "change_id": change_id}
+    return _answer(conn, policy_id, out, change_id)
 
 
 @router.delete("/{policy_id}")
@@ -78,4 +86,8 @@ def remove(policy_id: str, conn: sqlite3.Connection = Depends(get_db)):
     """Delete a policy; the labels it made are re-decided (back to review when
     nothing else settles them)."""
     out, change_id = apply_now(conn, "delete_policy", {"policy_id": policy_id})
-    return {"returned_to_review": out.returned_to_review, "change_id": change_id}
+    return {
+        "returned_to_review": out.returned_to_review,
+        "reevaluation_failed": out.reevaluation_failed,
+        "change_id": change_id,
+    }

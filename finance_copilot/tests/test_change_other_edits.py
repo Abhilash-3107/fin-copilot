@@ -5,12 +5,16 @@ with something edited in between it puts back only what is still as it left it.
 """
 from __future__ import annotations
 
+import json
+import sqlite3
+import struct
 from dataclasses import dataclass, field
 
 import pytest
 from changes_helpers import category_id, dump, label, ledger, one
 from fastapi.testclient import TestClient
 
+from finance_copilot import changes
 from finance_copilot.actions import actions
 from finance_copilot.config import settings
 from finance_copilot.pipeline.pairing import pair_transfers_locked
@@ -84,6 +88,10 @@ def _label_everything(conn) -> None:
     for tid in ("t4",):
         conn.execute(*label(tid, "Shopping", "manual", 1.0, category_id=category_id(conn, "Shopping")))
     conn.commit()
+
+
+MOVED_SINCE = ("Statements have been added, moved or deleted since this move, so it can't be undone. "
+               "Move the statement instead.")
 
 
 @dataclass
@@ -250,7 +258,7 @@ CASES = {
         lambda c, conn: _call(c, "PATCH", "/api/statements/s2", account_id="a1"),
         lambda c, conn: _sql(conn, "INSERT INTO statements (id, bank_name, parser_version, statement_month, "
                              "account_id) VALUES ('s3', 'kotak', '1', '2026-12', 'a1')"),
-        refused="have changed since this move"),
+        refused=MOVED_SINCE),
     "clear_statement_labels": Case(
         lambda c, conn: _call(c, "DELETE", "/api/statements/s1/data"),
         lambda c, conn: _sql(conn, *("INSERT INTO annotations (id, transaction_id, category, category_id, source) "
@@ -427,24 +435,42 @@ def _delete_and_put_back(client, conn):
 
 
 def _move_another_and_back(client, conn):
-    _call(client, "PATCH", "/api/statements/s1", new_account=True, name="Card")
-    _call(client, "PATCH", "/api/statements/s1", account_id="a1")
+    """A statement with nothing to pair: moving it leaves the others' transactions alone."""
+    _call(client, "PATCH", "/api/statements/s9", new_account=True, name="Card")
+    _call(client, "PATCH", "/api/statements/s9", account_id="a9")
 
 
 @pytest.mark.parametrize("since", [
     _add_statement,
     lambda c, conn: _call(c, "DELETE", "/api/statements/s2"),
-    _delete_and_put_back,
-    _move_another_and_back,
-], ids=["added", "deleted", "put back", "moved in and out"])
-def test_a_move_is_not_undone_once_either_account_has_changed(app, since):
+    lambda c, conn: _sql(conn, "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, "
+                         "raw_description) VALUES ('new', 's1', '2026-10-30', 5, 'debit', 'CHAI')"),
+    lambda c, conn: _call(c, "PATCH", "/api/statements/s1", new_account=True, name="Card"),
+], ids=["added", "deleted", "a payment added", "moved"])
+def test_a_move_is_not_undone_once_the_statements_are_not_as_it_left_them(app, since):
     client, conn = app
     _overlap(conn)
     moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
     since(client, conn)
     there = dump(conn)
-    _refused(client, moved["change_id"], "have changed since this move")
+    _refused(client, moved["change_id"], MOVED_SINCE)
     assert dump(conn) == there and _copies(conn) <= 1
+
+
+@pytest.mark.parametrize("since", [_delete_and_put_back, _move_another_and_back], ids=["put back", "moved and back"])
+def test_what_was_done_and_taken_back_again_does_not_stand_in_the_way(app, since):
+    client, conn = app
+    _overlap(conn)
+    if since is _move_another_and_back:  # its statements are there before the first move
+        _sql(conn, "INSERT INTO accounts (id, bank_name) VALUES ('a9', 'sbi')")
+        _sql(conn, "INSERT INTO statements (id, bank_name, parser_version, statement_month, account_id) "
+             "VALUES ('s9', 'sbi', '1', '2026-12', 'a9'), ('s8', 'sbi', '1', '2026-11', 'a9')")
+        _sql(conn, "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+             "VALUES ('z', 's9', '2026-12-01', 3, 'debit', 'CHAI')")
+    moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
+    since(client, conn)
+    assert _undo(client, moved["change_id"]).status_code == 200
+    assert _copies(conn) == 2
 
 
 def test_a_later_move_that_was_undone_does_not_stand_in_the_way(app):
@@ -587,3 +613,283 @@ def test_an_edit_that_changes_nothing_has_no_change(app):
     client, conn = app
     assert _call(client, "PATCH", "/api/accounts/a1", name="")["change_id"] is None
     assert _call(client, "POST", "/api/groups/g1/members", transaction_id="t1")["change_id"] is None
+
+
+# --- the review of this part -------------------------------------------------------------
+
+
+def _close_october(conn):
+    """The month is closed, however it got there."""
+    _sql(conn, "INSERT INTO month_closes (month, summary) VALUES ('2026-10', '{}')")
+
+
+def _month_closed(client, conn, change_id):
+    there = dump(conn)
+    response = _undo(client, change_id)
+    assert response.status_code == 409, response.text
+    assert "October 2026 is closed" in response.json()["detail"]
+    assert dump(conn) == there
+
+
+def test_a_move_is_not_undone_into_a_month_closed_since(app):
+    client, conn = app
+    moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
+    _close_october(conn)
+    _month_closed(client, conn, moved["change_id"])
+
+
+def test_a_move_does_not_bring_a_duplicate_back_into_a_closed_month(app):
+    client, conn = app
+    conn.execute("DELETE FROM transaction_links")
+    conn.execute("DELETE FROM annotations WHERE transaction_id IN ('t2', 'u1', 'u2')")
+    conn.execute("DELETE FROM transactions WHERE statement_id = 's2'")
+    _overlap(conn)
+    _sql(conn, "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+         "VALUES ('n1', 's2', '2026-11-20', 9, 'debit', 'LATER')")
+    moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
+    assert moved["rows_already_there"] == 1 and not moved["statement_deleted"]
+    _close_october(conn)
+    _month_closed(client, conn, moved["change_id"])
+
+
+@pytest.mark.xfail(strict=True, reason="waits for the engine fix to undo of rows written again")
+def test_start_over_undone_after_a_sort_gives_the_users_labels_back(app):
+    client, conn = app
+    conn.execute("UPDATE annotations SET source = 'manual', confidence = 1 WHERE transaction_id = 't1'")
+    conn.commit()
+    cleared = _call(client, "DELETE", "/api/statements/s1/data")
+    conn.execute(*label("t1", "Health", "llm", 0.5, category_id=category_id(conn, "Health")))
+    conn.execute(*label("t3", "Health", "manual", 1.0, category_id=category_id(conn, "Health")))
+    conn.commit()
+    assert _undo(client, cleared["change_id"]).status_code == 200
+    assert _values(conn, "SELECT transaction_id, category, source FROM annotations "
+                   "WHERE transaction_id IN ('t1', 't3') ORDER BY 1") == [
+        ("t1", "Shopping", "manual"), ("t3", "Health", "manual")]
+
+
+def test_a_move_whose_work_was_edited_since_is_not_half_undone(app):
+    client, conn = app
+    _overlap(conn)
+    moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
+    assert one(conn, "SELECT user_note FROM transactions WHERE id = 't1'") == "mine"
+    _call(client, "PUT", "/api/transactions/t1/note", note="edited")
+    there = dump(conn)
+    assert _undo(client, moved["change_id"]).status_code == 409
+    assert dump(conn) == there
+
+
+def test_moving_to_an_account_that_is_not_there_is_a_404(app):
+    client, _ = app
+    response = client.patch("/api/statements/s2", json={"account_id": "nope"})
+    assert (response.status_code, response.json()["detail"]) == (404, "Account not found")
+
+
+@pytest.mark.parametrize("action, data", [
+    ("delete_statement", {"statement_id": "s1"}),
+    ("move_statement", {"statement_id": "s2", "account_id": "a1"}),
+])
+def test_proposing_saves_no_restore_point(app, monkeypatch, action, data):
+    client, conn = app
+    conn.execute("DELETE FROM transaction_links")
+    conn.execute("DELETE FROM annotations WHERE transaction_id IN ('t2', 'u1', 'u2')")
+    conn.execute("DELETE FROM transactions WHERE statement_id = 's2'")
+    _overlap(conn)  # moving s2 would leave nothing of it
+    saved = []
+    monkeypatch.setattr(
+        "finance_copilot.actions.write_statements.create_restore_point", lambda *a, **kw: saved.append(1))
+    assert changes.propose(conn, action, data)[1]
+    assert saved == []
+
+
+def test_a_reopen_is_not_undone_while_the_month_is_not_ready(app, monkeypatch):
+    client, conn = app
+    _closed(client, conn)
+    reopened = _call(client, "POST", "/api/months/2026-10/reopen")
+    monkeypatch.setenv("FC_TODAY", "2026-10-15")  # the figures stay, the month is not over
+    assert client.get("/api/months/2026-10").json()["state"] == "open"
+    _refused(client, reopened["change_id"], "Close October 2026 again")
+
+
+def test_a_snapshot_with_other_keys_than_todays_can_still_be_put_back(app):
+    client, conn = app
+    _closed(client, conn)
+    stored = json.loads(one(conn, "SELECT summary FROM month_closes"))
+    stored["figures"]["verdict"]["from_another_version"] = 1
+    stored["figures"]["breakdown"].pop("total")
+    _sql(conn, "UPDATE month_closes SET summary = ?", json.dumps(stored))
+    reopened = _call(client, "POST", "/api/months/2026-10/reopen")
+    response = _undo(client, reopened["change_id"])
+    assert response.status_code == 200, response.text
+
+
+def test_undoing_a_policy_keeps_older_changes_up_to_date(app):
+    client, conn = app
+    first = _policy(client, conn)
+    second = _call(client, "POST", "/api/policies", max_amount=1, category="Shopping")
+    _sql(conn, "INSERT INTO user_rules (id, pattern, category_id) VALUES ('rv', 'ravi', ?)",
+         category_id(conn, "Health"))
+    assert _undo(client, second["change_id"]).status_code == 200
+    assert one(conn, "SELECT source FROM annotations WHERE transaction_id = 't4'") == "user_rule"
+    assert _undo(client, first["change_id"]).json()["left"] == []
+    assert one(conn, "SELECT COUNT(*) FROM annotations WHERE transaction_id = 't4'") == 0
+
+
+def test_undoing_an_applied_rule_looks_again_at_what_rested_on_it(app, monkeypatch):
+    client, conn = app
+    seen = []
+    monkeypatch.setattr("finance_copilot.pipeline.annotate.reevaluate_after_undo",
+                        lambda conn, taught, since, restored: seen.append(restored))
+    _sql(conn, "UPDATE user_rules SET category_id = ? WHERE id = 'r1'", category_id(conn, "Health"))
+    applied = _call(client, "POST", "/api/rules/r1/apply")
+    assert _undo(client, applied["change_id"]).status_code == 200
+    assert seen == [["t1"]]
+
+
+@pytest.mark.parametrize("path", ["apply", "undo"])
+def test_embedding_after_an_answer_uses_a_connection_of_its_own(app, monkeypatch, path):
+    client, conn = app
+    used = []
+    monkeypatch.setattr("finance_copilot.pipeline.embed.embed_transactions", lambda c, ids: used.append(c))
+    if path == "apply":
+        _sql(conn, "UPDATE user_rules SET category_id = ? WHERE id = 'r1'", category_id(conn, "Health"))
+        _call(client, "POST", "/api/rules/r1/apply")
+    else:
+        cleared = _call(client, "DELETE", "/api/statements/s1/data")
+        assert _undo(client, cleared["change_id"]).status_code == 200
+    assert len(used) == 1 and used[0] is not conn
+    with pytest.raises(sqlite3.ProgrammingError):
+        used[0].execute("SELECT 1")  # and it is closed afterwards
+
+
+def test_dismissing_a_suggestion_about_a_missing_category_is_a_404(app):
+    client, _ = app
+    response = client.post(
+        "/api/categories/tidy-up/dismiss", json={"keep_id": "u_cafes", "merge_id": "nope"})
+    assert response.status_code == 404, response.text
+
+
+def _fails(monkeypatch, name, times):
+    """Make pipeline.annotate.`name` fail `times` times, then work. The calls made."""
+    from finance_copilot.pipeline import annotate
+
+    real, calls = getattr(annotate, name), []
+
+    def failing(*args, **kwargs):
+        calls.append(1)
+        if len(calls) <= times:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(annotate, name, failing)
+    return calls
+
+
+@pytest.mark.parametrize("times, failed", [(0, False), (1, False), (2, True)])
+@pytest.mark.parametrize("edit", ["create", "update", "delete"])
+def test_a_policy_says_when_deciding_again_failed(app, monkeypatch, edit, times, failed):
+    client, conn = app
+    policy = None if edit == "create" else _policy(client, conn)["id"]
+    calls = _fails(monkeypatch, "reevaluate_after_policy_change", times)
+    if edit == "create":
+        answer = _policy(client, conn)
+    elif edit == "update":
+        answer = _call(client, "PATCH", f"/api/policies/{policy}", category="Shopping")
+    else:
+        answer = _call(client, "DELETE", f"/api/policies/{policy}")
+    assert answer["reevaluation_failed"] is failed and answer["change_id"]
+    assert len(calls) == min(times + 1, 2)
+
+
+@pytest.mark.parametrize("times, failed", [(0, False), (1, False), (99, True)])
+def test_an_applied_rule_says_when_deciding_again_failed(app, monkeypatch, times, failed):
+    client, conn = app
+    _sql(conn, "UPDATE user_rules SET category_id = ? WHERE id = 'r1'", category_id(conn, "Health"))
+    _fails(monkeypatch, "reevaluate_after_teaching", times)
+    assert _call(client, "POST", "/api/rules/r1/apply")["reevaluation_failed"] is failed
+
+
+@pytest.mark.parametrize("route, method, path, body", [
+    ("groups", "POST", "/api/groups", {"name": "Trip"}),
+    ("groups", "PATCH", "/api/groups/g2", {"name": "Q"}),
+    ("people", "POST", "/api/people", {"name": "Ravi"}),
+    ("people", "PATCH", "/api/people/pe1", {"name": "Q"}),
+    ("rules", "POST", "/api/rules", {"pattern": "chai", "category": "Shopping"}),
+    ("rules", "PATCH", "/api/rules/r2", {"enabled": False}),
+    ("policies", "POST", "/api/policies", {"max_amount": 100, "category": "Transport"}),
+    ("policies", "PATCH", "/api/policies/{policy}", {"max_amount": 90}),
+    ("accounts", "PATCH", "/api/accounts/a1", {"name": "Q"}),
+])
+def test_what_is_gone_when_the_answer_is_read_back_is_a_404(app, monkeypatch, route, method, path, body):
+    client, conn = app
+    if "{policy}" in path:
+        path = path.format(policy=_policy(client, conn)["id"])
+    reader = {"groups": "get_group", "people": "get_person", "rules": "get_user_rule",
+              "policies": "get_policy", "accounts": "get_account"}[route]
+    monkeypatch.setattr(f"finance_copilot.api.routes.{route}.{reader}", lambda conn, found: None)
+    response = TestClient(client.app, raise_server_exceptions=False).request(method, path, json=body)
+    assert response.status_code == 404, response.text
+
+
+def _summary(client) -> str:
+    return client.get("/api/changes").json()[0]["summary"]
+
+
+def test_no_summary_holds_a_long_number(app):
+    client, conn = app
+    _sql(conn, "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+         "VALUES ('q', 's1', '2026-10-12', 30, 'debit', 'NEFT-501000123456789-RENT')")
+    _call(client, "POST", "/api/groups/g2/members", transaction_id="q")
+    assert "501000123456789" not in _summary(client) and "··6789" in _summary(client)
+    _call(client, "POST", "/api/groups", name="Loan 123456789")
+    assert _summary(client) == "Made the group Loan ··6789"
+    _call(client, "POST", "/api/groups", name="Year 12345678")
+    assert _summary(client) == "Made the group Year 12345678"
+
+
+def test_a_statement_is_named_with_its_days_in_brackets(app):
+    client, _ = app
+    for method, path, body, words in (
+        ("PATCH", "/api/statements/s2", {"account_id": "a1"},
+         "Moved HDFC ··8877 (1 Oct to 30 Nov) to Kotak ··2233"),
+        ("DELETE", "/api/statements/s1/data", {}, "Started over with Kotak ··2233 (1 Oct to 30 Nov)"),
+        ("DELETE", "/api/statements/s1", {}, "Deleted Kotak ··2233 (1 Oct to 30 Nov), 4 transactions"),
+    ):
+        _call(client, method, path, **body)
+        assert _summary(client) == words
+
+
+def test_the_policy_is_called_the_rule_for_small_payments_to_people(app):
+    client, conn = app
+    policy = _policy(client, conn)["id"]
+    assert _summary(client) == "Added the rule for small payments to people, filed under Transport"
+    _call(client, "PATCH", f"/api/policies/{policy}", enabled=False)
+    assert _summary(client) == "Switched off the rule for small payments to people"
+    _call(client, "PATCH", f"/api/policies/{policy}", max_amount=90)
+    assert _summary(client) == "Changed the rule for small payments to people"
+    _call(client, "DELETE", f"/api/policies/{policy}")
+    assert _summary(client) == "Deleted the rule for small payments to people"
+
+
+def test_a_ledger_in_memory_with_vectors_is_copied(tmp_path):
+    from finance_copilot.db.connection import get_connection
+    from finance_copilot.db.restore_points import write_copy
+
+    conn = ledger(":memory:")
+    conn.execute("INSERT INTO vec_items (transaction_id, embedding) VALUES ('t1', ?)",
+                 (struct.pack("768f", *[0.5] * 768),))
+    conn.commit()
+    write_copy(conn, tmp_path / "copy.db")
+    copy = get_connection(str(tmp_path / "copy.db"))
+    assert [tuple(r) for r in copy.execute("SELECT transaction_id, length(embedding) FROM vec_items")] == [
+        ("t1", 768 * 4)]
+    assert dump(copy) == dump(conn)
+    copy.close()
+    conn.close()
+
+
+def test_a_statement_with_no_transactions_moves_and_is_kept(app):
+    client, conn = app
+    _sql(conn, "INSERT INTO statements (id, bank_name, parser_version, statement_month, account_id) "
+         "VALUES ('empty', 'kotak', '1', '2026-12', 'a1')")
+    moved = _call(client, "PATCH", "/api/statements/empty", new_account=True, name="Card")
+    assert not moved["statement_deleted"] and moved["account_label"] == "Card"
