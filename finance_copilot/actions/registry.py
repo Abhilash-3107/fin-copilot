@@ -228,6 +228,11 @@ def _emoji_base(c: str) -> bool:
     return not c.isascii() and unicodedata.category(c)[0] in "SP"
 
 
+def readable(text: str) -> str:
+    """`text` whole, with what cannot be seen taken out. Lines and tabs stay."""
+    return "".join(part if part in ("\n", "\t") else _visible(part) for part in re.split("([\n\t])", text))
+
+
 def spelled(text: str) -> str:
     """`text` with what cannot be told apart by eye written out: for showing two values
     that would otherwise read the same."""
