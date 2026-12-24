@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel, field_validator
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.db.queries.payee import (
     MAX_NAME_LENGTH,
     MAX_NOTE_LENGTH,
@@ -56,9 +56,9 @@ class RenameTransaction:
         set_payment_name(conn, inp.transaction_id, inp.name)
         now = _transaction(conn, inp.transaction_id)
         if now["display_name"]:
-            change.summary = f"Named {was} as {now['payee']}"
+            change.summary = f"Named {in_summary(was)} as {in_summary(now['payee'])}"
         else:
-            change.summary = f"Removed the name {was}"
+            change.summary = f"Removed the name {in_summary(was)}"
         return _Changed(transaction_id=inp.transaction_id)
 
 
@@ -81,8 +81,8 @@ class AddNote:
         set_payment_note(conn, inp.transaction_id, inp.note)
         now = _transaction(conn, inp.transaction_id)
         if not now["note_is_yours"]:
-            change.summary = f"Removed the note on {now['payee']}"
+            change.summary = f"Removed the note on {in_summary(now['payee'])}"
         else:
             verb = "Changed" if was["note_is_yours"] else "Added"
-            change.summary = f"{verb} a note on {now['payee']}"
+            change.summary = f"{verb} a note on {in_summary(now['payee'])}"
         return _Changed(transaction_id=inp.transaction_id)

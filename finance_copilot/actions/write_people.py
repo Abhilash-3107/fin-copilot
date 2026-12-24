@@ -6,7 +6,7 @@ import sqlite3
 from pydantic import BaseModel
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import PatchInput
 from finance_copilot.db.queries.people import (
     create_person,
@@ -61,7 +61,7 @@ class AddPerson:
     def apply(conn, inp, change) -> _Person:
         name, upi = _clean(conn, inp.name, inp.upi)
         person = create_person(conn, name, upi, inp.relationship or None)
-        change.summary = f"Added {name} to People"
+        change.summary = f"Added {in_summary(name)} to People"
         return _Person(person_id=person["id"])
 
 
@@ -91,7 +91,7 @@ class UpdatePerson:
         relationship = (inp.relationship or None) if "relationship" in sent else current["relationship"]
         update_person(conn, inp.person_id, name, upi, relationship)
         was = current["name"]
-        change.summary = f"Renamed {was} to {name}" if name != was else f"Changed {was} in People"
+        change.summary = f"Renamed {in_summary(was)} to {in_summary(name)}" if name != was else f"Changed {in_summary(was)} in People"
         return _Person(person_id=inp.person_id)
 
 
@@ -107,5 +107,5 @@ class DeletePerson:
     def apply(conn, inp, change) -> _Person:
         name = _person(conn, inp.person_id)["name"]
         delete_person(conn, inp.person_id)
-        change.summary = f"Removed {name} from People"
+        change.summary = f"Removed {in_summary(name)} from People"
         return _Person(person_id=inp.person_id)

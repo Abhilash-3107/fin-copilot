@@ -12,7 +12,7 @@ import sqlite3
 from pydantic import BaseModel
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import count, later
 from finance_copilot.db.queries.accounts import (
     NAME_MAX_LENGTH,
@@ -224,7 +224,7 @@ class MoveStatement:
         change.remember = {"statements": _all_statements(conn)}
         labels = account_labels(conn)
         if old_account != target:
-            change.summary = f"Moved {account_label} ({span}) to {labels[target]}"
+            change.summary = f"Moved {in_summary(account_label)} ({span}) to {in_summary(labels[target])}"
         return MoveStatement.Output(
             id=statement_id,
             account_id=target,
@@ -300,7 +300,7 @@ class ClearStatementLabels:
             delete_embeddings(conn, txn_ids)
             pair_transfers_locked(conn)
         account_label, span = _named(conn, statement)
-        change.summary = f"Started over with {account_label} ({span})"
+        change.summary = f"Started over with {in_summary(account_label)} ({span})"
         return ClearStatementLabels.Output(reset=inp.statement_id, annotations_deleted=deleted)
 
     @staticmethod
@@ -379,7 +379,7 @@ class DeleteStatement:
                 conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}",
                 change_id=change.record_id)
         move_to_bin(conn, inp.statement_id, account_label=account_label, span=span)
-        change.summary = f"Deleted {account_label} ({span}), {count(len(txn_ids), 'transaction')}"
+        change.summary = f"Deleted {in_summary(account_label)} ({span}), {count(len(txn_ids), 'transaction')}"
         change.transactions = len(txn_ids)
         return DeleteStatement.Output(deleted=inp.statement_id, restore_point=point)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.db.queries.accounts import (
     NAME_MAX_LENGTH,
     account_labels,
@@ -33,5 +33,5 @@ class RenameAccount:
         was = account_labels(conn)[inp.account_id]
         set_account_name(conn, inp.account_id, name)
         now = account_labels(conn)[inp.account_id]
-        change.summary = f"Named {was} as {now}" if name else f"Removed the account name {was}"
+        change.summary = f"Named {in_summary(was)} as {in_summary(now)}" if name else f"Removed the account name {in_summary(was)}"
         return RenameAccount.Output(account_id=inp.account_id)
