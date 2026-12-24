@@ -1256,7 +1256,7 @@ export default function ReviewQueue() {
         {!listView && mode === 'batch' && (
           <Button variant="ghost" icon={ArrowLeft} className="-ml-4 mb-2" onClick={() => setViewId(null)}>Back to the list</Button>
         )}
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+        <div className="grid items-start gap-4 @min-[56rem]:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
           {listView ? (
             <>
               <BatchList groups={groups} reveal={revealed} saving={batchKey} onConfirm={confirmMany} onOpen={g => { noteRow(g.key); setViewId(g.items[0].transaction_id) }} />
