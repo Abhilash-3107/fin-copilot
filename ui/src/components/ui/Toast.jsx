@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTopDialog } from '../../lib/useDialog.js'
 import { AlertCircle, CheckCircle2, X } from 'lucide-react'
@@ -16,7 +16,7 @@ import IconButton from './IconButton.jsx'
  * role="alert" holds errors. They are never added or removed with a toast, because a
  * screen reader announces text put into a region that is already there, not a region
  * that appears with its text. A toast waits while the pointer is on it or focus is in
- * it. While a modal dialog is open the stack is drawn inside the topmost one, because the
+ * it. Its action gives the keyboard back to where it was before it came to the toast. While a modal dialog is open the stack is drawn inside the topmost one, because the
  * browser makes everything outside a modal inert: an Undo raised under a dialog is still
  * reachable by mouse and by Tab, and a click on it is not a click on the backdrop. It is a dark pill on a light page and a light one on a dark page (ink and
  * ground swapped), so it reads above anything.
@@ -30,6 +30,24 @@ function Toast({ toast, onDismiss, onAction }) {
   const dismiss = useRef(onDismiss)
   dismiss.current = onDismiss
   const paused = hover || focus
+  const messageId = useId()
+  // Where the keyboard was before it came here: the toast goes with its action, and focus
+  // must not go with it to the top of the page.
+  const cameFrom = useRef(null)
+
+  function focused(event) {
+    setFocus(true)
+    if (!event.currentTarget.contains(event.relatedTarget)) cameFrom.current = event.relatedTarget
+  }
+
+  function act(event) {
+    const held = event.currentTarget.closest('[data-toast]').contains(document.activeElement)
+    onAction(toast)
+    if (!held) return
+    const back = cameFrom.current?.isConnected ? cameFrom.current : document.querySelector('h1')
+    if (back?.tagName === 'H1') back.setAttribute('tabindex', '-1')
+    back?.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
     if (paused || !duration) return undefined
@@ -44,16 +62,17 @@ function Toast({ toast, onDismiss, onAction }) {
       data-tone={type}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      onFocus={() => setFocus(true)}
+      onFocus={focused}
       onBlur={() => setFocus(false)}
       className="pointer-events-auto flex max-w-[min(32rem,calc(100vw-2rem))] items-center gap-3 rounded-panel bg-ink py-2 pl-4 pr-2 text-sm text-ground shadow-toast animate-fade"
     >
       {Icon && <Icon size={16} aria-hidden="true" className="shrink-0" />}
-      <span className="min-w-0 break-words">{message}</span>
+      <span id={messageId} className="min-w-0 break-words">{message}</span>
       {action && (
         <button
           type="button"
-          onClick={() => onAction(toast)}
+          onClick={act}
+          aria-describedby={messageId}
           className="shrink-0 rounded-control px-1 font-medium underline underline-offset-4 focus-visible:outline-ground"
         >
           {action.label}

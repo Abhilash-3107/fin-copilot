@@ -274,3 +274,50 @@ describe('toasts that are done with', () => {
     }
   })
 })
+
+describe('a message that has to be read', () => {
+  function Raiser() {
+    const toast = useToast()
+    let n = 0
+    return (
+      <>
+        <button onClick={() => toast('Left as it is: Swiggy.', 'info', { duration: 0 })}>stay</button>
+        <button onClick={() => toast(`Saved ${++n}`, 'success', { action: { label: 'Undo', onClick() {} } })}>save</button>
+        <button onClick={() => toast.clear()}>clear</button>
+      </>
+    )
+  }
+  const press = name => fireEvent.click(screen.getByRole('button', { name }))
+  const show = () => render(<PrivacyProvider><ToastProvider><Raiser /></ToastProvider></PrivacyProvider>)
+
+  it('is not pushed out by later messages, nor taken away by a clear', () => {
+    show()
+    press('stay')
+    press('save')
+    press('save')
+    press('save')
+    expect(screen.getByText('Left as it is: Swiggy.')).toBeInTheDocument()
+    press('clear')
+    expect(screen.getByText('Left as it is: Swiggy.')).toBeInTheDocument()
+  })
+
+  it('says what each Undo belongs to', () => {
+    show()
+    press('save')
+    press('save')
+    const [first, second] = screen.getAllByRole('button', { name: 'Undo' })
+    expect(first).toHaveAccessibleDescription('Saved 1')
+    expect(second).toHaveAccessibleDescription('Saved 2')
+  })
+
+  it('gives the keyboard back to where it was once its Undo is pressed', () => {
+    show()
+    const save = screen.getByRole('button', { name: 'save' })
+    press('save')
+    save.focus()
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    act(() => undo.focus())
+    fireEvent.click(undo)
+    expect(document.activeElement).toBe(save)
+  })
+})
