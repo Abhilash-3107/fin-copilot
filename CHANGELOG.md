@@ -14,6 +14,7 @@ Run it on a copy of your ledger for a few days before 0.7.0.
 - The message after a change has Undo, and the list keeps it for 12 months.
   A deleted statement can be put back for 30 days.
 - An undo keeps what you have edited since, leaves it as it is and names it.
+  If it makes the app categorise other transactions again, it says how many.
   In Check too, where undo used to reach back one day and 50 answers.
 - An undo that would change a closed month is refused, and names the month to reopen first.
 - "Start over" with a statement can be undone, and so can moving a statement to another account.
