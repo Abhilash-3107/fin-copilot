@@ -408,3 +408,17 @@ def test_the_built_in_model_answers_one_question_at_a_time():
             turn._claim(second)
     finally:
         turn._release(first)
+
+
+def test_a_conversation_begun_here_and_continued_elsewhere_sends_no_amount(model, client, monkeypatch):
+    passed()
+    conversation = new(client)
+    model.responses += [tool_call("search_payments", MARCH), answer("You spent \u20b98,404.")]
+    ask(client, conversation)
+    monkeypatch.setattr(settings, "llm_model", "m-cloud")
+    passed()
+    client.put("/api/chat/settings", json={"agree": True})
+    model.responses.append(answer("As before."))
+    ask(client, conversation, "And now?")
+    sent = json.dumps(model.requests[-1][1]["messages"])
+    assert "8404" not in sent and "8,404" not in sent and "AMOUNT_" in sent
