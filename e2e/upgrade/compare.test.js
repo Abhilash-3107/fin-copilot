@@ -1145,6 +1145,9 @@ for (const [name, damage, message] of [
 const OCT = '2026-10'
 const REFUSED = 'month_closed'
 
+/** What the app says changed in a month that was closed before a close kept that: nothing. */
+const NO_CHANGES = { available: false, since: null, commitments: [], paid_twice: [], fees: { total: 0, items: [] } }
+
 function ledgerWithAClosedMonth() {
   const ledger = ledgerOfStatements()
   const october = ledger.figures.months[OCT]
@@ -1161,7 +1164,7 @@ function ledgerWithAClosedMonth() {
     monthEvents: ['close', 'reopen', 'close'].map((event, i) => ({ id: String(i + 1), month: OCT, event, at: '2026-11-15 10:00:00' })),
     lock: { [OCT]: { 'payment amount': REFUSED, 'label category': REFUSED, 'transaction_links delete': REFUSED, 'group member kind': REFUSED, 'allowed: payment name': 'written', 'allowed: open month': 'written' } },
   })
-  ledger.copies.closedMonths = { [OCT]: { state: 'closed', summary: structuredClone(summary), answers: { relabel: REFUSED, 'delete statement': REFUSED } } }
+  ledger.copies.closedMonths = { [OCT]: { state: 'closed', summary: structuredClone(summary), changes: structuredClone(NO_CHANGES), answers: { relabel: REFUSED, 'delete statement': REFUSED } } }
   return ledger
 }
 
@@ -1202,6 +1205,11 @@ for (const [name, damage, message] of [
   ['the month has no figures any more', (a) => { delete a.figures.months[OCT] }, /2026-10 is closed and has no figures after the upgrade/],
   ['the saved summary is rewritten', (a) => { a.facts.closedMonths[0].summary.figures.verdict.kept = 400 }, /2026-10: the summary saved when it was closed changed in the upgrade/],
   ['the app shows another summary', (a) => { a.copies.closedMonths[OCT].summary.figures.verdict.kept = 400 }, /2026-10: the app shows another summary than the one saved/],
+  // What changed in a month is kept at its close (summary.changes): the upgrade never writes it
+  // into an older summary, and never works it out for a month that closed without it.
+  ['the upgrade adds the changes to a saved summary', (a) => { a.facts.closedMonths[0].summary.changes = { ...NO_CHANGES, available: true } }, /2026-10: the summary saved when it was closed changed in the upgrade/],
+  ['the app works out changes for a month closed without them', (a) => { a.copies.closedMonths[OCT].changes = { ...NO_CHANGES, available: true } }, /2026-10: the app says something else changed than its saved summary does/],
+  ['the changes of a closed month cannot be asked for', (a) => { a.copies.closedMonths[OCT].changes = null }, /2026-10: the app says something else changed than its saved summary does/],
 ]) {
   test(`with a closed month, ${name}: the comparison fails, whatever the release declares`, () => {
     const before = ledgerWithAClosedMonth()
@@ -1211,6 +1219,18 @@ for (const [name, damage, message] of [
     assert.ok(problems.some((p) => message.test(p)), `no problem matches ${message}:\n${problems.join('\n')}`)
   })
 }
+
+test('a closed month that kept its changes shows exactly those after an upgrade', () => {
+  const before = ledgerWithAClosedMonth()
+  const changes = { ...NO_CHANGES, available: true, fees: { total: 5, items: [{ id: 'T1', date: '2026-10-02', amount: 5, description: 'SMS CHARGES' }] } }
+  before.facts.closedMonths[0].summary.changes = changes
+  before.copies.closedMonths[OCT].summary.changes = changes
+  before.copies.closedMonths[OCT].changes = structuredClone(changes)
+  assert.deepEqual(compareStatements(before, structuredClone(before)), [])
+  const after = structuredClone(before)
+  after.copies.closedMonths[OCT].changes = structuredClone(NO_CHANGES)
+  assert.ok(compareStatements(before, after).some((p) => /something else changed than its saved summary/.test(p)))
+})
 
 test('live figures that disagree with the saved summary before and after the upgrade fail the comparison', () => {
   const before = ledgerWithAClosedMonth()

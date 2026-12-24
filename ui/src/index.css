@@ -321,4 +321,20 @@ html, body {
     --accent-faded: gray; --positive: black; --negative: black; --warning: black;
     max-width: none; padding: 0; color: black; background: white; font-size: 11pt;
   }
+  /* A hidden amount (Amount.jsx) prints as dots: the blur of the screen prints as a picture
+     in which the digits can be made out. */
+  /* A masked value with no wrapper (a typed amount, a cell of a file being added) has no
+     dots to stand in for it, so it prints as nothing. */
+  [data-privacy-mask] { visibility: hidden; }
+  [data-masked] > [data-privacy-mask] { display: none; }
+  [data-masked]::after { content: "\2022\2022\2022\2022"; }
+  /* The year page prints its chart and bars. */
+  .year-sheet {
+    --grid: lightgray; --axis: dimgray;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  /* Rows close up: a row on paper is not a button. */
+  .year-sheet td, .year-sheet th { padding-block: 0.15rem; }
+  .year-sheet tr, .year-sheet [data-row], .year-sheet li > a { break-inside: avoid; }
+  .year-sheet [data-row] > div, .year-sheet li > a { min-height: 0; padding-block: 0.2rem; }
 }

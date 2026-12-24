@@ -45,7 +45,7 @@ small summary payload instead of the whole transaction table. Definitions:
 - A best guess (annotations.guess_condition, the Check queue's own condition) counts
   under its guessed category like any label, and is marked: `guesses` says how many of
   the month wait to be checked and the money out they make up, and each breakdown row
-  says which part of it that is (`guess`, see _mark_guesses).
+  says which part of it that is (`guess`, see mark_guesses).
 - Everything is computed over date windows, not a month string, so a month
   still in progress is compared like for like: each account is compared over the same
   days of the previous month as it is covered to this month. A comparison is shown only
@@ -117,6 +117,13 @@ OFFSET_TYPES = ("split", "reimbursement", "refund")
 # A recurring charge whose last occurrence is older than this (relative to the
 # newest transaction in the ledger) is reported as stopped, not active.
 STOPPED_AFTER_DAYS = 45
+
+# An amount paid to one payee more often than this, per month it is paid in, is a habit at a
+# fixed price (a canteen, a metro fare): no commitment, and nothing odd when it repeats.
+HABIT_PER_MONTH = 1.5
+
+# Commitments by definition: two months of one are enough, three of any other.
+COMMITMENT_CATEGORIES = ("Subscriptions", "Investments")
 
 
 def _prev_month(month: str) -> str:
@@ -766,9 +773,40 @@ def _alike_amounts(charges: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
     return list(units.values())
 
 
+def payee_charges(
+    conn: sqlite3.Connection, groups: PayeeGroups, account_id: str | None = None, through: str | None = None
+) -> dict[str, list[sqlite3.Row]]:
+    """The payments a commitment can be made of, by payee, oldest first: debits that are not
+    transfers, up to the day `through` when one is given."""
+    scope, scope_params = account_scope_sql(account_id)
+    if through:
+        scope, scope_params = f"{scope} AND date(t.txn_date) <= ?", (*scope_params, through)
+    rows = conn.execute(
+        f"""
+        SELECT id, charged, txn_date, month, category, statement_id
+        FROM (
+          SELECT t.id, t.amount AS charged, t.txn_date, strftime('%Y-%m', t.txn_date) AS month,
+                 t.statement_id,
+                 CASE WHEN {waiting_on_pair_sql("a")} THEN '{UNCATEGORIZED}' ELSE a.category END AS category
+          FROM transactions t
+          LEFT JOIN annotations a ON a.transaction_id = t.id
+          WHERE t.debit_credit = 'debit'{scope}
+        )
+        WHERE COALESCE(category, '') NOT IN ('Transfers', 'Self Transfers')
+        ORDER BY txn_date
+        """,
+        scope_params,
+    ).fetchall()
+    payees: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for row in rows:
+        if key := groups.keys.get(row["id"]):
+            payees[key].append(row)
+    return payees
+
+
 def recurring_charges(
     conn: sqlite3.Connection, latest_date: str, account_id: str | None = None, month: str | None = None,
-    groups: PayeeGroups | None = None,
+    groups: PayeeGroups | None = None, through: str | None = None,
 ) -> list[dict]:
     """Detect committed money: charges of about the same amount to the same payee
     (payee.payee_groups, by any way of paying) across months (SIPs, subscriptions, rent).
@@ -786,29 +824,23 @@ def recurring_charges(
 
     `month` adds what the month page marks: `paid_on`, the day this unit was paid in that
     month (None while it is still to come), and `usual_day`, the day of the month it
-    usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th".
+    usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th". It also
+    adds `charged_instead`, {amount, date}: when the unit was not paid in that month and the
+    payee's charges of the month that are in no other row are all one other amount, what that
+    was and the first day it was charged. It claims no reason and moves no figure.
+
+    `through` asks as of an earlier day: only charges up to it are read, and `latest_date`
+    is then the newest payment up to it.
     """
-    scope, scope_params = account_scope_sql(account_id)
-    rows = conn.execute(
-        f"""
-        SELECT id, charged, txn_date, month, category
-        FROM (
-          SELECT t.id, t.amount AS charged, t.txn_date, strftime('%Y-%m', t.txn_date) AS month,
-                 CASE WHEN {waiting_on_pair_sql("a")} THEN '{UNCATEGORIZED}' ELSE a.category END AS category
-          FROM transactions t
-          LEFT JOIN annotations a ON a.transaction_id = t.id
-          WHERE t.debit_credit = 'debit'{scope}
-        )
-        WHERE COALESCE(category, '') NOT IN ('Transfers', 'Self Transfers')
-        ORDER BY txn_date
-        """,
-        scope_params,
-    ).fetchall()
     groups = groups or payee_groups(conn)
-    payees: dict[str, list[sqlite3.Row]] = defaultdict(list)
-    for row in rows:
-        if key := groups.keys.get(row["id"]):
-            payees[key].append(row)
+    payees = payee_charges(conn, groups, account_id, through)
+    return [item for item, _charges in recurring_units(payees, groups, latest_date, month)]
+
+
+def recurring_units(
+    payees: dict[str, list[sqlite3.Row]], groups: PayeeGroups, latest_date: str, month: str | None = None
+) -> list[tuple[dict, list[sqlite3.Row]]]:
+    """recurring_charges' rows, each with the charges (of payee_charges) it is made of."""
     units = [(key, charges) for key, mine in payees.items() for charges in _alike_amounts(mine)]
 
     def month_index(month: str) -> int:
@@ -823,8 +855,8 @@ def recurring_charges(
         coverage = len(months_seen) / span
         per_month = len(charges) / len(months_seen)
         category = charges[-1]["category"]
-        is_commitment_category = category in ("Subscriptions", "Investments")
-        qualifies = per_month <= 1.5 and (
+        is_commitment_category = category in COMMITMENT_CATEGORIES
+        qualifies = per_month <= HABIT_PER_MONTH and (
             (len(months_seen) >= 3 and coverage >= 0.6)
             or (len(months_seen) >= 2 and is_commitment_category)
         )
@@ -836,7 +868,7 @@ def recurring_charges(
             for i in range(1, len(dates))
         ]
         last_date = dates[-1]
-        items.append({
+        items.append(({
             "name": groups.labels[key],
             # The grouping key, for the drill to the payments this row adds up.
             "keys": [key],
@@ -849,8 +881,17 @@ def recurring_charges(
             "paid_on": next((d for d in dates if month and d[:7] == month), None),
             "usual_day": int(median(int(d[8:10]) for d in dates)),
             "active": _days_between(last_date, latest_date) <= STOPPED_AFTER_DAYS,
-        })
-    items.sort(key=lambda i: -i["amount"])
+        }, charges))
+    if month:
+        for item, _charges in items:
+            key = item["keys"][0]
+            listed = {c["id"] for i, mine in items if i["keys"] == [key] for c in mine}
+            left = [c for c in payees[key] if c["month"] == month and c["id"] not in listed]
+            item["charged_instead"] = None
+            if item["paid_on"] is None and len({round(c["charged"] * 100) for c in left}) == 1:
+                first = min(left, key=lambda c: c["txn_date"])
+                item["charged_instead"] = {"amount": first["charged"], "date": first["txn_date"][:10]}
+    items.sort(key=lambda i: -i[0]["amount"])
     return items
 
 
@@ -954,13 +995,14 @@ def top_merchants(
     return items[:limit]
 
 
-def _guesses(
-    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
+def guesses_in(
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None, *, closed_months: bool = False
 ) -> tuple[dict, dict[str, float]]:
     """The best guesses dated in [start, end]: {count, set_aside, money_out} and the
     guessed debits per category. `count` is every guess of either direction, `set_aside`
-    how many of those were skipped, `money_out` the debits among them that count in Out."""
-    condition, params = guess_condition(get_confidence_threshold(conn))
+    how many of those were skipped, `money_out` the debits among them that count in Out.
+    `closed_months` takes in the guesses of closed months too (guess_condition)."""
+    condition, params = guess_condition(get_confidence_threshold(conn), closed_months=closed_months)
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
@@ -983,7 +1025,7 @@ def _guesses(
     return summary, by_category
 
 
-def _mark_guesses(categories: list[dict], breakdown: dict, guessed: dict[str, float]) -> None:
+def mark_guesses(categories: list[dict], breakdown: dict, guessed: dict[str, float]) -> None:
     """Say which part of each breakdown row is a guess. A category row shows its net, so
     refunds and paybacks come off the confirmed spending first: the guessed part is the
     guessed payments in full, but never more than the row (and nothing of a row at or
@@ -1092,8 +1134,8 @@ def summarize_insights(
     groups = payee_groups(conn)
     recurring = recurring_charges(conn, latest_date, account_id, month, groups) if latest_date else []
     breakdown = out_breakdown(conn, start, end, current, verdict["money_out"], account_id)
-    guesses, guessed = _guesses(conn, start, end, account_id)
-    _mark_guesses(categories, breakdown, guessed)
+    guesses, guessed = guesses_in(conn, start, end, account_id)
+    mark_guesses(categories, breakdown, guessed)
 
     return {
         "month": month,

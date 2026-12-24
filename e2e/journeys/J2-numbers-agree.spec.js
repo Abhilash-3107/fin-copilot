@@ -5,7 +5,7 @@ import { test, expect } from '../fixtures.js'
 import { uploadNeftFixtures, uploadTransferFixtures } from '../lib/statement.js'
 import { loadLongLedger } from '../lib/longLedger.js'
 import {
-  PERIOD_WORDS, figureNear, firstRupees, open, rupeeFigures, sectionOf, skipToPayment, visibleSpend, waitForRows,
+  PERIOD_WORDS, figureNear, firstRupees, open, openEveryTotal, rupeeFigures, sectionOf, skipToPayment, visibleSpend, waitForRows,
 } from '../lib/ui.js'
 
 // A figure that stands alone on its line, as an amount does in a list row.
@@ -685,3 +685,107 @@ for (const [title, side] of WHICH) {
     })
   })
 }
+
+// The year page is made of the months and of the transactions: it says nothing of its own.
+// The demo's year is April 2026 to March 2027, so far up to the pinned day.
+test.describe('J2 numbers agree on the year', () => {
+  const YEAR = '2026-27'
+  const RANGE = 'date_from=2026-04-01&date_to=2027-03-31'
+
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
+  })
+
+  const cents = (value) => Math.round(value * 100)
+
+  test('the year is the sum of its months, and each month is what This month says', async ({ page, app }) => {
+    const year = await app.api.get(`/years/${YEAR}`)
+    for (const key of ['money_in', 'money_out', 'invested']) {
+      expect(cents(year.months.reduce((sum, m) => sum + m[key], 0)), `${key}, month by month`).toBe(cents(year.verdict[key]))
+    }
+    for (const month of year.months) {
+      const { verdict } = await app.api.get(`/insights?month=${month.month}`)
+      expect([month.money_in, month.money_out, month.invested], month.month)
+        .toEqual([verdict.money_in, verdict.money_out, verdict.invested])
+    }
+
+    await open(page, '/money-map/year')
+    const inAndOut = page.getByRole('region', { name: 'In and out' })
+    await expect(inAndOut).toBeVisible()
+    for (const [label, key] of [['Came in', 'money_in'], ['Spent', 'money_out'], ['Saved', 'invested']]) {
+      expect(await figureNear(page, label), label).toBe(Math.round(year.verdict[key]))
+    }
+
+    await page.getByText('Show the figures', { exact: true }).click()
+    const table = page.getByRole('table', { name: 'What came in and what was spent' })
+    const row = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'October' }) })
+    const inTable = rupeeFigures(await row.innerText())
+    await open(page, '/month/2026-10')
+    await expect(page.getByRole('region', { name: 'Spent' })).toBeVisible()
+    const onMonth = []
+    for (const label of ['Came in', 'Spent', 'Saved', 'Left']) onMonth.push(await figureNear(page, label))
+    expect(inTable).toEqual(onMonth)
+  })
+
+  test('each total for the tax papers is the sum of its rows and what Transactions totals', async ({ page, app }) => {
+    const { evidence } = await app.api.get(`/years/${YEAR}`)
+    // Investments is a whole category; the other totals are subcategories of one.
+    const filterOf = (group) => (item) => `category=${encodeURIComponent(item.category)}`
+      + (group.key === 'investments' ? '' : `&subcategory=${encodeURIComponent(item.subcategory)}`)
+    expect(evidence.map((g) => g.key)).toEqual(expect.arrayContaining(['rent', 'health_insurance', 'investments', 'donations', 'tax', 'salary']))
+
+    await open(page, `/money-map/year/${YEAR}`)
+    await openEveryTotal(page)
+    for (const group of evidence) {
+      // One request for each category and subcategory the group's rows carry.
+      let listed = 0
+      let rows = 0
+      for (const filter of new Set(group.items.map(filterOf(group)))) {
+        const summary = await app.api.get(`/transactions/summary?${RANGE}&${filter}&direction=${group.direction === 'debit' ? 'out' : 'in'}`)
+        listed += group.direction === 'debit' ? summary.money_out : summary.money_in
+        rows += summary.count
+      }
+      expect([cents(listed), rows], `${group.label} against Transactions`).toEqual([cents(group.total), group.count])
+
+      const table = page.getByRole('table', { name: group.label, exact: true })
+      const amounts = await table.locator('tbody').first().locator('tr td:last-child').allInnerTexts()
+      expect(amounts.length, `${group.label} rows`).toBe(group.count)
+      expect(amounts.reduce((sum, text) => sum + cents(firstRupees(text)), 0), `${group.label} on screen`).toBe(cents(group.total))
+      const heading = page.getByRole('button', { name: new RegExp(`^${group.label} `) })
+      expect(cents(firstRupees(await heading.innerText())), `${group.label} heading`).toBe(cents(group.total))
+    }
+  })
+
+  test('a new price is the amounts of the payments it opens', async ({ page }) => {
+    await open(page, '/month/2026-10')
+    const block = page.getByRole('region', { name: 'Since September' })
+    const line = block.getByRole('link', { name: /^Netflix charged/ })
+    const [after, before] = rupeeFigures(await line.innerText())
+    await line.click()
+    await expect(page).toHaveURL(/#\/transactions/)
+    await waitForRows(page)
+    // Newest first: this month, then the one it is compared with. November's is at the new price too.
+    const paid = (await page.getByRole('row').locator('td[data-label="Amount"]').allInnerTexts()).map((t) => Math.abs(firstRupees(t)))
+    expect(paid.slice(0, 3)).toEqual([after, after, before])
+    expect(new Set(paid.slice(2))).toEqual(new Set([before]))
+  })
+
+  test('Money Map opens the year, and Back returns from a year and from a month', async ({ page }) => {
+    await open(page, '/money-map')
+    await page.getByRole('link', { name: 'Year', exact: true }).click()
+    await expect(page).toHaveURL(/#\/money-map\/year$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'April 2026 to March 2027' })).toBeVisible()
+    await page.getByRole('combobox', { name: 'Year' }).selectOption('2026')
+    await expect(page).toHaveURL(/#\/money-map\/year\/2026$/)
+    await expect(page.getByRole('heading', { level: 1, name: '2026', exact: true })).toBeVisible()
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'April 2026 to March 2027' })).toBeVisible()
+    await page.getByRole('button', { name: /^October/ }).click()
+    await expect(page).toHaveURL(/#\/money-map\/2026-10$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Money Map', exact: true })).toBeVisible()
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'April 2026 to March 2027' })).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(/#\/money-map$/)
+  })
+})
