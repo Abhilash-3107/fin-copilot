@@ -2,9 +2,8 @@
 change, listed in words and undone by the one undo wherever it is asked for."""
 from __future__ import annotations
 
-import json
-import sqlite3
 import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -225,52 +224,258 @@ def test_answers_in_quick_succession_lose_no_write(on_disk):
     assert _state(conn) == before
 
 
-def test_answers_while_a_sort_writes_lose_no_write(on_disk):
-    """A sort holds the write lock in batches on its own connection while answers and an
-    undo arrive."""
+def test_answers_that_arrive_mid_batch_of_a_sort_wait_for_it_and_lose_no_write(on_disk):
+    """The sort holds the write lock with a batch uncommitted while four answers arrive."""
     path, conn = on_disk
     for n in range(4):
         _pay(conn, f"g{n}", f"PAYEE {n}", label="Shopping", day=n + 1)
-    for n in range(200):
+    for n in range(10):
         conn.execute(
             "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
             "VALUES (?, 's', '2026-06-20', 1, 'debit', 'Netflix subscription')", (f"n{n}",))
     conn.commit()
-    failures: list = []
-    done = threading.Event()
+    held, answered, seen = threading.Event(), [], []
 
     def sort():
         job = get_connection(path)
-        job.execute("PRAGMA busy_timeout=30000")
-        try:
-            for n in range(200):
-                job.execute(
-                    "INSERT INTO annotations (id, transaction_id, category, confidence, source) "
-                    "VALUES (?, ?, 'Entertainment', 0.9, 'rule')", (f"an{n}", f"n{n}"))
-                if n % 10 == 9:
-                    job.commit()
-        except sqlite3.Error as error:
-            failures.append(error)
-        finally:
-            job.close()
-            done.set()
-
-    thread = threading.Thread(target=sort)
+        for n in range(10):
+            job.execute(
+                "INSERT INTO annotations (id, transaction_id, category, confidence, source) "
+                "VALUES (?, ?, 'Entertainment', 0.9, 'rule')", (f"an{n}", f"n{n}"))
+        held.set()
+        time.sleep(0.5)  # the answers are now waiting for this write to end
+        seen.append(len(answered))
+        job.commit()
+        job.close()
 
     def answer(client, tid):
+        assert held.wait(10)
         response = client.post(f"/api/annotations/a_{tid}/confirm", json={"category": "Shopping"})
+        answered.append(tid)
         assert response.status_code == 200, response.text
         return response.json()["change_id"]
 
+    thread = threading.Thread(target=sort)
     thread.start()
     ids = _together(*[lambda client, t=f"g{n}": answer(client, t) for n in range(4)])
     thread.join(20)
-    assert done.is_set() and not failures
+    assert seen == [0], "an answer got through while the sort held the lock"
     assert all(isinstance(i, str) for i in ids), ids
-    assert conn.execute("SELECT COUNT(*) FROM annotations").fetchone()[0] == 204
+    assert conn.execute("SELECT COUNT(*) FROM annotations").fetchone()[0] == 14
     # What the sort wrote is in no change: the recorder sees only its own connection.
     logged = conn.execute("SELECT DISTINCT transaction_id FROM change_log WHERE transaction_id IS NOT NULL")
     assert {r[0] for r in logged} == {f"g{n}" for n in range(4)}
     changes.undo(conn, ids[0])
     assert conn.execute("SELECT source FROM annotations WHERE transaction_id = 'g0'").fetchone()[0] == "llm"
-    assert json.loads(conn.execute("SELECT input_json FROM change_sets LIMIT 1").fetchone()[0])
+
+
+# --- the protections ------------------------------------------------------------------------
+
+
+def _source(conn, txn):
+    return tuple(conn.execute(
+        "SELECT category, source FROM annotations WHERE transaction_id = ?", (txn,)).fetchone())
+
+
+def test_a_month_closed_while_others_are_decided_again_is_left_alone(client, conn, monkeypatch):
+    from contextlib import contextmanager
+
+    from finance_copilot.pipeline import annotate
+
+    _three_and_one(conn)
+    real = annotate.write_transaction
+
+    @contextmanager
+    def close_just_before(c):
+        c.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-06', '{}')")
+        c.commit()
+        with real(c):
+            yield
+
+    monkeypatch.setattr(annotate, "write_transaction", close_just_before)
+    body = _label(client, ["t0", "t1", "t2"], "Food & Dining").json()
+    assert (body["reevaluated"], body["reevaluation_failed"]) == ([], False)
+    assert _source(conn, "other") == ("Health", "llm")
+
+
+def test_a_change_undone_before_its_follow_up_takes_nothing_more(client, conn):
+    from finance_copilot.actions.write_labels import deferred
+
+    _three_and_one(conn)
+    with deferred() as later:
+        out, change = changes.apply_now(
+            conn, "set_category", {"transaction_ids": ["t0", "t1", "t2"], "values": {"category": "Food & Dining"}})
+    conn.execute("UPDATE change_sets SET status = 'reverted' WHERE id = ?", (change,))
+    conn.commit()
+    later[0](conn)
+    assert (out.reevaluated, out.reevaluation_failed) == ([], True)
+    assert _source(conn, "other") == ("Health", "llm")
+
+
+def test_undoing_apply_to_similar_decides_again_what_it_taught(client, conn):
+    from finance_copilot.pipeline.annotate import rescore_review_queue
+
+    _named(conn, "donor", "CHAI WALA", label="Food & Dining", source="manual", confidence=1.0)
+    for n in range(2):
+        _named(conn, f"t{n}", "CHAI WALA", label="Shopping", day=n + 2)
+    body = client.post("/api/annotations/a_donor/apply-to-similar", json={"transaction_ids": ["t0", "t1"]}).json()
+    _pay(conn, "new", "CHAI WALA", day=20)
+    rescore_review_queue(conn)
+    assert _source(conn, "new") == ("Food & Dining", "learned_rule")
+    undone = _undo(client, body["undo_token"]).json()
+    assert [r["transaction_id"] for r in undone["reevaluated"]] == ["new"]
+
+
+def test_an_undo_into_a_closed_month_says_so_by_its_code(client, conn, monkeypatch):
+    monkeypatch.setenv("FC_TODAY", "2026-07-05")
+    _pay(conn, "t", label="Shopping")
+    token = _label(client, ["t"], "Health").json()["undo_token"]
+    assert client.post("/api/months/2026-06/close").status_code == 200
+    resp = _undo(client, token)
+    assert (resp.status_code, resp.json()["code"]) == (409, "month_closed")
+
+
+@pytest.mark.parametrize("ids", [("gone", "t"), ("t", "gone")])
+def test_pairing_with_a_transaction_that_is_gone_is_not_found(client, conn, ids):
+    _pay(conn, "t")
+    resp = client.post("/api/transfers/pair", json={"transaction_id": ids[0], "with_transaction_id": ids[1]})
+    assert resp.status_code == 404
+
+
+def test_a_new_label_for_a_transaction_that_is_gone_is_not_found(client, conn):
+    resp = client.post("/api/annotations", json={"transaction_id": "gone", "category": "Health", "source": "manual"})
+    assert resp.status_code == 404
+
+
+def test_a_new_machine_label_is_embedded_and_teaches_nothing(client, conn):
+    _pay(conn, "t")
+    with patch(f"{LABELS}.embed_transaction") as embed, patch(f"{LABELS}.reevaluate_after_teaching") as teach:
+        resp = client.post("/api/annotations", json={"transaction_id": "t", "category": "Health", "source": "llm"})
+    assert resp.status_code == 201
+    embed.assert_called_once()
+    teach.assert_not_called()
+
+
+@pytest.mark.parametrize("field", ["category", "confidence"])
+def test_a_null_category_or_confidence_is_refused(client, conn, field):
+    _pay(conn, "t", label="Shopping")
+    resp = client.patch("/api/annotations/a_t", json={field: None})
+    assert (resp.status_code, resp.json()["detail"]) == (422, f"{field} cannot be null")
+
+
+def test_forgetting_a_payee_forgets_one_direction(client, conn):
+    for direction in ("debit", "credit"):
+        for n in range(3):
+            _pay(conn, f"{direction}{n}", "SWIGGY", label="Food & Dining", source="manual", confidence=1.0, day=n + 1)
+            conn.execute("UPDATE transactions SET debit_credit = ? WHERE id = ?", (direction, f"{direction}{n}"))
+    conn.commit()
+    client.delete("/api/annotations/learned-rules/SWIGGY?direction=credit")
+    assert [r["direction"] for r in client.get("/api/annotations/learned-rules").json()] == ["debit"]
+
+
+# --- a label gone during the follow-up ------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["create", "patch", "confirm"])
+def test_a_label_that_disappears_during_the_follow_up_is_not_found(client, conn, how):
+    from finance_copilot.actions.write_labels import CHANGED_ELSEWHERE
+
+    _pay(conn, "t", label=None if how == "create" else "Shopping")
+
+    def gone(c, _id):
+        c.execute("DELETE FROM annotations")
+        c.commit()
+
+    with patch(f"{LABELS}.embed_transaction", side_effect=gone):
+        if how == "create":
+            resp = client.post("/api/annotations", json={"transaction_id": "t", "category": "Health", "source": "manual"})
+        elif how == "patch":
+            resp = client.patch("/api/annotations/a_t", json={"category": "Health"})
+        else:
+            resp = client.post("/api/annotations/a_t/confirm", json={"category": "Shopping"})
+    assert (resp.status_code, resp.json()["detail"]) == (404, CHANGED_ELSEWHERE)
+
+
+# --- what an agent may send -----------------------------------------------------------------
+
+
+def test_apply_to_similar_finds_the_ids_of_a_donor_that_has_only_names(client, conn):
+    _pay(conn, "donor", "DONOR", label="Food & Dining", source="manual", confidence=1.0)
+    conn.execute("UPDATE annotations SET subcategory = 'Restaurants' WHERE transaction_id = 'donor'")
+    _pay(conn, "near", "NEAR", label="Shopping", day=2)
+    client.post("/api/annotations/a_donor/apply-to-similar", json={"transaction_ids": ["near"]})
+    got = conn.execute(
+        "SELECT c.name, s.name FROM annotations a JOIN categories c ON c.id = a.category_id "
+        "JOIN categories s ON s.id = a.subcategory_id WHERE a.transaction_id = 'near'").fetchone()
+    assert tuple(got) == ("Food & Dining", "Restaurants")
+
+
+def test_a_manual_label_is_certain_unless_said_otherwise(conn):
+    _pay(conn, "t")
+    with patch(f"{LABELS}.embed_transaction"):
+        changes.apply_now(conn, "set_category", {
+            "transaction_ids": ["t"], "values": {"category": "Health"}, "how": "new"})
+    assert conn.execute("SELECT confidence, source FROM annotations").fetchone()[:] == (1.0, "manual")
+
+
+@pytest.mark.parametrize("source", ["pair", "agent"])
+def test_a_source_no_route_sends_is_refused(conn, source):
+    from finance_copilot.actions import ActionError
+
+    _pay(conn, "t")
+    with pytest.raises(ActionError) as refused:
+        changes.apply_now(conn, "set_category", {
+            "transaction_ids": ["t"], "values": {"category": "Health"}, "how": "new", "source": source})
+    assert refused.value.code == "invalid_input"
+
+
+# --- summaries ------------------------------------------------------------------------------
+
+
+def _summary(client, response):
+    assert response.status_code in (200, 201), response.text
+    return _detail(client, response.json()["change_id"])["summary"]
+
+
+def test_money_in_is_from_money_out_is_to_and_a_mix_is_neither(client, conn):
+    for tid in ("in1", "in2", "out", "back"):
+        _named(conn, tid, "ACME", label="Shopping")
+    conn.execute("UPDATE transactions SET debit_credit = 'credit' WHERE id LIKE 'in%' OR id = 'back'")
+    conn.commit()
+    assert _summary(client, _label(client, ["in1", "in2"], "Health")) == "Put 2 transactions from ACME in Health"
+    assert _summary(client, _label(client, ["out"], "Health")) == "Put 1 transaction to ACME in Health"
+    assert _summary(client, _label(client, ["out", "back"], "Travel")) == "Put 2 transactions in Travel"
+
+
+def test_a_transaction_with_nothing_to_call_it_is_one_transaction(client, conn):
+    _named(conn, "t", "X", label="Shopping")
+    conn.execute("UPDATE transactions SET raw_description = '', counterparty_key = NULL")
+    conn.commit()
+    assert _summary(client, _label(client, ["t"], "Health")) == "Put 1 transaction in Health"
+    skipped = client.post("/api/annotations/review-queue/skip", json={"transaction_id": "t"})
+    assert _summary(client, skipped) == "Set aside 1 transaction"
+
+
+def test_a_changed_subcategory_is_named(client, conn):
+    _named(conn, "t", "CHAI", label="Health", source="manual", confidence=1.0)
+    _named(conn, "u", "CHAI", label="Shopping", day=2)
+    assert _summary(client, client.patch("/api/annotations/a_t", json={"subcategory": "Pharmacy"})) == \
+        "Put 1 transaction to CHAI in Health › Pharmacy"
+    assert _summary(client, _label(client, ["u"], "Health", subcategory="Pharmacy")) == \
+        "Put 1 transaction to CHAI in Health › Pharmacy"
+
+
+def test_an_edit_that_only_changes_tags_says_it_tagged(client, conn):
+    _named(conn, "t", "CHAI", label="Health", source="manual", confidence=1.0)
+    assert _summary(client, _label(client, ["t"], "Health", tags=["a", "b"])) == "Tagged 1 transaction to CHAI: a, b"
+    assert _summary(client, _label(client, ["t"], "Health", tags=[])) == "Removed the tags on 1 transaction to CHAI"
+    both = client.patch("/api/annotations/a_t", json={"category": "Health", "tags": ["c"]})
+    assert _summary(client, both) == "Tagged CHAI: c"
+
+
+def test_a_long_number_in_a_summary_keeps_its_last_four(client, conn):
+    _named(conn, "t", "X", label="Shopping")
+    conn.execute("UPDATE transactions SET display_name = 'Rent to 000123456789 ref 12345678'")
+    conn.commit()
+    assert _summary(client, _label(client, ["t"], "Health")) == \
+        "Put 1 transaction to Rent to ··6789 ref 12345678 in Health"

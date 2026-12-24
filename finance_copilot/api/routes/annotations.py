@@ -402,6 +402,8 @@ def create_annotation(
         "transaction_ids": [body.transaction_id], "values": values, "how": "new", "source": body.source,
     })
     stored = get_annotation_by_transaction(conn, body.transaction_id)
+    if stored is None:  # gone during the follow-up
+        raise HTTPException(status_code=404, detail=CHANGED_ELSEWHERE)
     response = _as_response({k: v for k, v in stored.items() if k in Annotation.model_fields})
     response["change_id"] = change_id
     if body.source == "manual":
@@ -436,7 +438,7 @@ def patch_annotation(
         out, change_id = apply_now(
             conn, "set_category", {"transaction_ids": [transaction_id], "values": values, "how": "edit"})
 
-    updated = _as_response(get_annotation(conn, annotation_id))
+    updated = _as_response(_annotation_or_404(conn, annotation_id))
     updated["reevaluated"] = out.reevaluated if out else []
     updated["change_id"] = change_id
     return updated
@@ -474,7 +476,7 @@ def confirm_annotation(
         "items": [{"transaction_id": existing["transaction_id"], "category": body.category}],
         "guesses_only": False,
     })
-    return {**_as_response(get_annotation(conn, annotation_id)), **_answered(out, change_id)}
+    return {**_as_response(_annotation_or_404(conn, annotation_id)), **_answered(out, change_id)}
 
 
 class GroupLabel(BaseModel):
