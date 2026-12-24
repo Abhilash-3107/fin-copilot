@@ -323,6 +323,9 @@ html, body {
   }
   /* A hidden amount (Amount.jsx) prints as dots: the blur of the screen prints as a picture
      in which the digits can be made out. */
+  /* A masked value with no wrapper (a typed amount, a cell of a file being added) has no
+     dots to stand in for it, so it prints as nothing. */
+  [data-privacy-mask] { visibility: hidden; }
   [data-masked] > [data-privacy-mask] { display: none; }
   [data-masked]::after { content: "\2022\2022\2022\2022"; }
   /* The year page prints its chart and bars. */
