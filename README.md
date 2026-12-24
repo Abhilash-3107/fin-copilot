@@ -55,7 +55,7 @@ The Cursor setup follows Cursor's documentation and has not been tried.
 With "Read and change", an assistant can ask for changes, and each waits for you in Finance Copilot.
 You see it before and after, and approve or decline it.
 Approving works in the app opened at `localhost` or an IP address, or with the API token.
-"Always allow" skips the question for one kind of small change, for one payee at a time.
+"Always allow" skips the question for one kind of small change, for the one payee, person, group or rule you approved.
 You can remove it in Settings > Assistant.
 The app may then categorise similar transactions of other payees again, as it does after your own changes.
 

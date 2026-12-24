@@ -218,12 +218,13 @@ class PermissionRow(BaseModel):
     id: str
     action: str
     summary: str
+    covers: str = Field(description="The one payee, person, group or other thing it is for")
     asked_by: Literal["assistants", "chat"]
     created_at: UtcTime
     last_used_at: UtcTime | None
 
 
-@action(name="list_permissions", effect="read", summary="The kinds of change that are made without asking")
+@action(name="list_permissions", effect="read", summary="What is always allowed: each is one kind of change to one payee or thing, made without asking")
 class ListPermissions:
     class Input(ActionInput):
         pass
@@ -236,7 +237,7 @@ class ListPermissions:
 
         rows = [
             PermissionRow(
-                id=p["id"], action=p["action"], summary=p["summary"],
+                id=p["id"], action=p["action"], summary=p["summary"], covers=p["covers"],
                 asked_by="chat" if p["origin"] == "chat" else "assistants",
                 created_at=p["created_at"], last_used_at=p["last_used_at"])
             for p in listed(conn)

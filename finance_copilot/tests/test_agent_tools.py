@@ -72,7 +72,7 @@ SURFACE = {
     "reopen_month": "month",
     "restore_backup": "id",
     "search_payments": "filter limit sort",
-    "set_assistant_access": "allow mode revoke",
+    "set_assistant_access": "mode revoke",
     "set_category": "category filter merchant subcategory tags transaction_ids",
     "set_model": "embedding_provider llm_base_url llm_model llm_provider local_llm_model ollama_model ollama_url",
     "set_tags": "tags transaction_id",
