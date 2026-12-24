@@ -9,7 +9,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from agent_helpers import ask, open_ledger, outcome
+from agent_helpers import approve, ask, open_ledger, outcome, rows
 from assistant_helpers import quiet_models, seeded_ledger
 from fastapi import HTTPException
 
@@ -559,3 +559,40 @@ def test_a_whole_amount_has_no_decimals(conn):
     found = ask(conn, "search_payments", {"limit": 50})
     assert found["rows"] and not [f for f in floats(found) if f.is_integer()]
     assert all(isinstance(row["amount"], (int, float)) for row in found["rows"])
+
+
+# --- what a real client was missing ------------------------------------------------------
+
+
+def test_what_the_person_left_out_is_told(conn):
+    from finance_copilot import changes
+
+    ids = rows(conn, "SELECT id FROM transactions WHERE debit_credit = 'debit' ORDER BY id LIMIT 3")
+    answer = ask(conn, "set_category", {"transaction_ids": ids, "category": "Travel"})
+    assert outcome(conn, answer)["left_out"] == []
+    approve(conn, answer, without=[ids[0]])
+    facts = outcome(conn, answer)
+    assert facts["status"] == "applied" and facts["left_out"] == [ids[0]]
+    assert "left_out" in facts["next"] and "Do not ask" in facts["next"]
+    changes.undo(conn, answer["change_id"])
+    assert outcome(conn, answer)["left_out"] == [ids[0]]
+
+
+def test_only_a_change_that_was_made_links_to_the_list_of_changes(conn):
+    from finance_copilot import changes
+
+    answer = ask(conn, "create_group", {"name": "Goa"})
+    get = {"id": answer["change_id"]}
+    assert ask(conn, "get_change", get)["link"] is None
+    changes.decide(conn, answer["change_id"], False)
+    assert ask(conn, "get_change", get)["link"] is None
+    made = ask(conn, "create_group", {"name": "Goa"})
+    approve(conn, made)
+    assert ask(conn, "get_change", {"id": made["change_id"]})["link"] == "#/settings/changes"
+
+
+def test_a_time_says_that_it_is_utc(conn):
+    # 16:44 with no zone was taken for the person's own clock.
+    tid = ask(conn, "search_payments", {"limit": 1})["rows"][0]["id"]
+    history = ask(conn, "get_payment", {"id": tid})["rows"][0]["history"]
+    assert history and all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", h["at"]) for h in history)
