@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action
 from finance_copilot.actions.write_common import count, later
-from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import (
     NAME_MAX_LENGTH,
     account_labels,
@@ -219,6 +218,8 @@ class MoveStatement:
             # and payments now in different accounts may be one.
             unpair_same_account(conn)
             pair_transfers_locked(conn)
+        # Undo compares with the statements as this move leaves them.
+        change.remember = {"statements": _all_statements(conn)}
         labels = account_labels(conn)
         if old_account != target:
             change.summary = f"Moved {account_label} ({span}) to {labels[target]}"
@@ -242,21 +243,12 @@ class MoveStatement:
         )
 
     @staticmethod
-    def follow_up(conn, inp, out, change) -> None:
-        """Keep, on the change, the statements as this move left them: undo compares with it."""
-        with write_transaction(conn):
-            conn.execute(
-                "UPDATE change_sets SET input_json = json_set(input_json, '$.left_as', json(?)) WHERE id = ?",
-                (json.dumps(_all_statements(conn)), change.id),
-            )
-
-    @staticmethod
     def check_undo(conn, record) -> None:
         _refuse_while_sorting(conn, record.input["statement_id"], "Undo this")
         _refuse_into_closed_months(conn, record)
         # The check that kept transactions from doubling was made for these statements,
         # in these accounts. With any other set, the move is undone by moving again.
-        if record.input.get("left_as") != _all_statements(conn):
+        if not record.remember or record.remember.get("statements") != _all_statements(conn):
             raise ActionError(
                 "conflict",
                 "Statements have been added, moved or deleted since this move, so it can't be undone. "

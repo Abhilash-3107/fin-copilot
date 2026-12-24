@@ -165,7 +165,7 @@ CASES = {
     "remove_from_group": Case(
         lambda c, conn: _call(c, "DELETE", "/api/groups/g1/members/t1"),
         lambda c, conn: _call(c, "POST", "/api/groups/g2/members", transaction_id="t1"),
-        refused="edited since"),
+        refused="in another group now"),
     "add_person": Case(
         lambda c, conn: _call(c, "POST", "/api/people", name="Kiran", upi="kiran@upi"),
         lambda c, conn: _call(c, "PATCH", "/api/groups/g1/members/t1", people=[
@@ -178,7 +178,7 @@ CASES = {
     "delete_person": Case(
         lambda c, conn: _call(c, "DELETE", "/api/people/pe1"),
         lambda c, conn: _call(c, "POST", "/api/people", name="Meera", upi="meera@upi"),
-        refused="edited since"),
+        refused="another person has that name now"),
     "create_rule": Case(
         lambda c, conn: _call(c, "POST", "/api/rules", pattern="uber", category="Transport"),
         lambda c, conn: _sql(conn, "UPDATE user_rules SET pattern = 'ola' WHERE pattern = 'uber'"),
@@ -663,7 +663,6 @@ def test_a_move_does_not_bring_a_duplicate_back_into_a_closed_month(app):
     _month_closed(client, conn, moved["change_id"])
 
 
-@pytest.mark.xfail(strict=True, reason="waits for the engine fix to undo of rows written again")
 def test_start_over_undone_after_a_sort_gives_the_users_labels_back(app):
     client, conn = app
     conn.execute("UPDATE annotations SET source = 'manual', confidence = 1 WHERE transaction_id = 't1'")
@@ -687,6 +686,14 @@ def test_a_move_whose_work_was_edited_since_is_not_half_undone(app):
     there = dump(conn)
     assert _undo(client, moved["change_id"]).status_code == 409
     assert dump(conn) == there
+
+
+def test_a_move_that_remembers_nothing_is_not_undone(app):
+    client, conn = app
+    moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
+    assert "left_as" not in one(conn, "SELECT input_json FROM change_sets WHERE id = ?", moved["change_id"])
+    _sql(conn, "UPDATE change_sets SET remember_json = NULL WHERE id = ?", moved["change_id"])
+    _refused(client, moved["change_id"], MOVED_SINCE)
 
 
 def test_moving_to_an_account_that_is_not_there_is_a_404(app):
