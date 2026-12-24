@@ -54,7 +54,7 @@ def test_the_list_the_detail_and_undo(app_client):
     detail = client.get(f"/api/changes/{first}").json()
     assert detail["rows"] == [{
         "transaction_id": "t1", "date": "2026-10-05", "name": "Lunch", "amount": 100.1, "direction": "debit",
-        "again": False, "together": [], "facts": [{"fact": "Name", "kind": "text", "before": None, "after": "Lunch"}],
+        "again": False, "together": [], "removed": False, "added": False, "facts": [{"fact": "Name", "kind": "text", "before": None, "after": "Lunch"}],
     }]
     assert detail["more"] == 0
 

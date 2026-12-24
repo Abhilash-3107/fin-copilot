@@ -350,6 +350,21 @@ def queue_the_waiting_sort(conn: sqlite3.Connection, statement_id: str, result: 
             logger.exception("could not queue sorting for statement %s", statement_id)
 
 
+def _what_deleting_takes(conn: sqlite3.Connection, statement_id: str, payments: int) -> str:
+    """What the person agrees to lose, and what putting it back does and does not do
+    (db/queries/statement_bin.py). Asked before the delete."""
+    from finance_copilot.api.routes.statements import _shared_with_others
+
+    shared = _shared_with_others(conn).get(statement_id, 0)
+    also = f" {count(shared, 'transaction')} another statement also covered go too." if shared else ""
+    return (
+        f"Deletes this statement's {count(payments, 'transaction')} with their categories, notes, names and "
+        f"groups, and takes apart any transfer with another statement.{also} "
+        "You can put it back from Settings > Changes for 30 days, unless the same file has been added again "
+        "or one of its months is closed. What you change in the meantime stays as you left it. "
+        "A restore point is saved first.")
+
+
 @action(name="delete_statement", effect="write", summary="Delete a statement with everything on it",
         tier="heavy", destructive=True, idempotent=True)
 class DeleteStatement:
@@ -378,6 +393,7 @@ class DeleteStatement:
             point = create_restore_point(
                 conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}",
                 change_id=change.record_id)
+        change.consequence = _what_deleting_takes(conn, inp.statement_id, len(txn_ids))
         move_to_bin(conn, inp.statement_id, account_label=account_label, span=span)
         change.summary = f"Deleted {in_summary(account_label)} ({span}), {count(len(txn_ids), 'transaction')}"
         change.transactions = len(txn_ids)

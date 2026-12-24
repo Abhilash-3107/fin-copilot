@@ -84,7 +84,8 @@ def test_the_waiting_list_the_detail_and_deciding(app):
         "id": change, "summary": "Put 2 transactions to SHOP ONE in Shopping", "actor": "Claude Code",
         "origin": "mcp", "conversation_id": None, "created_at": waiting["created_at"],
         "expires_at": waiting["expires_at"], "tier": "change", "count": 2, "can_always": True,
-        "can_leave_out": True, "consequence": None,
+        "can_leave_out": True, "consequence": None, "relabels": False,
+        "request": "Put 2 transactions to SHOP ONE in Shopping",
     }
     detail = client.get(f"/api/changes/{change}").json()
     assert (detail["status"], detail["tier"], detail["actor"], detail["more"]) == ("pending", "change", "Claude Code", 0)
