@@ -114,14 +114,15 @@ class Names:
 
     # --- what is sent ------------------------------------------------------------------
 
-    def hide_text(self, text: str, *, own: bool = False) -> str:
+    def hide_text(self, text: str, *, own: bool = False, quoted: bool = False) -> str:
         """`text` with each number in it written as a name. `own` is for words the app or
-        the model wrote, where counts and shares stay."""
+        the model wrote, where counts and shares stay; `quoted` for what may repeat a name
+        the model wrote, which stays that name."""
         self.reserve(text)
         kept = [m.span() for pattern in (*_KEPT, *((_SHARE,) if own else ())) for m in pattern.finditer(text)]
         # A name the person or a bank wrote is text like any other: it must come back as
         # written, not as what that name stands for here.
-        found = [] if own else [(m.start(), m.end()) for m in _WRITTEN.finditer(text)]
+        found = [] if own or quoted else [m.span() for m in _WRITTEN.finditer(text)]
         kept += found or [m.span() for m in _WRITTEN.finditer(text)]
         for number in _NUMBER.finditer(text):
             start, end = number.span("n")
@@ -152,7 +153,7 @@ class Names:
             if key in NOT_MONEY:
                 return value
             return ("-" if value < 0 else "") + self.name(value)
-        return self.hide_text(value, own=not argument and key in _APP_WORDS)
+        return self.hide_text(value, own=not argument and key in _APP_WORDS, quoted=argument or key == "error")
 
     # --- what comes back ---------------------------------------------------------------
 
@@ -241,7 +242,7 @@ def hide_messages(messages: list[Message], names: Names) -> list[Message]:
     for m in messages:
         calls = tuple(
             ToolCall(c.id, c.name, names.hide(c.arguments, argument=True) if isinstance(c.arguments, dict)
-                     else names.hide_text(c.arguments))
+                     else names.hide_text(c.arguments, quoted=True))
             for c in m.tool_calls)
         content = m.content
         if m.role == "system":

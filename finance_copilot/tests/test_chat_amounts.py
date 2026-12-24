@@ -276,3 +276,15 @@ def test_no_amount_of_the_ledger_is_in_any_request(monkeypatch):
     assert found & secret == set()
     assert "1.2k" not in bodies and "4321" not in bodies and "AMOUNT_" in bodies and amounts.PROMPT in bodies
     assert "April" in bodies and "2026-03" in bodies
+
+
+def test_a_name_the_model_wrote_stays_the_same_name():
+    """A refused argument goes back as the model wrote it, in the call and in the error."""
+    names = Names({1: 8404.0})
+    sent = hide_messages([
+        Message("assistant", "", (ToolCall("c", "search_payments", {"limit": "AMOUNT_1"}),)),
+        Message("tool", compact_json({"error": 'no payee matches "AMOUNT_1"'}), tool_call_id="c"),
+    ], names)
+    assert sent[0].tool_calls[0].arguments == {"limit": "AMOUNT_1"}
+    assert json.loads(sent[1].content) == {"error": 'no payee matches "AMOUNT_1"'}
+    assert names.entries == {1: 8404.0}
