@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import time
 
-import chat_stand_ins
 import pytest
 from chat_answers import ANSWERS
 from chat_blind_answers import ACCEPTED, BLIND, CASE_OF, ROUTES, SPECIAL
@@ -17,11 +16,6 @@ from finance_copilot.pipeline.llm import LLMRequestRejected, LLMTimeout, LLMUnav
 
 MARCH, APRIL, FEB = {"month": "2026-03"}, {"month": "2026-04"}, {"month": "2026-02"}
 FOOD = "Food & Dining"
-
-
-@pytest.fixture(autouse=True)
-def _chat(monkeypatch):
-    chat_stand_ins.install(monkeypatch)
 
 
 class Scripted:

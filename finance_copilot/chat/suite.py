@@ -782,6 +782,8 @@ def _judge(run: RunResult, case: _Case, turn: _Turn, history: list[Message]) -> 
 
     if run.hard_fail:
         run.reason = run.hard_fail
+    elif run.stopped == "bad_tool_calls" and not (run.calls and run.calls[-1].error):
+        run.reason = "gave no answer"  # the loop asked again and got nothing again
     elif run.stopped != "answered":
         run.reason = {"too_many_steps": "used every step without answering",
                       "bad_tool_calls": "sent a call that could not run twice in a row"}.get(run.stopped, run.stopped)
