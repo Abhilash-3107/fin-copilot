@@ -748,6 +748,10 @@ def test_undoing_a_policy_keeps_older_changes_up_to_date(app):
          category_id(conn, "Health"))
     assert _undo(client, second["change_id"]).status_code == 200
     assert one(conn, "SELECT source FROM annotations WHERE transaction_id = 't4'") == "user_rule"
+    # What the older change says it left is what is there now.
+    assert one(conn, "SELECT json_extract(after_json, '$.source') FROM change_log "
+               "WHERE change_set_id = ? AND table_name = 'annotations' AND transaction_id = 't4'",
+               first["change_id"]) == "user_rule"
     assert _undo(client, first["change_id"]).json()["left"] == []
     assert one(conn, "SELECT COUNT(*) FROM annotations WHERE transaction_id = 't4'") == 0
 
