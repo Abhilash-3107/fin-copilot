@@ -226,3 +226,14 @@ describe('closing while an answer is on its way', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('the link to Settings', () => {
+  it('closes the dialog, which would be left over the screen it opens', async () => {
+    waiting = [item('a')]
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    await screen.findByRole('dialog')
+    await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
