@@ -21,7 +21,7 @@ from fastapi import HTTPException, Request
 
 from finance_copilot.config import settings
 
-REFUSED = "Do this in Finance Copilot itself."
+REFUSED = "Do this in Finance Copilot itself, opened at localhost or an IP address, or with the API token."
 OTHER_PAGE = "Another web page sent this, so it was refused. Do it in Finance Copilot itself."
 PUBLIC_NAME = "Open Finance Copilot at 127.0.0.1 or localhost, or set an API token."
 
@@ -30,11 +30,14 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def refusal(request: Request) -> str | None:
-    """Why this request to the API is refused, or None."""
+    """Why this request to the API is refused, or None. Whoever gives the API token is no
+    other page, whatever a proxy in front has done to `Host`."""
+    if _gave_token(request):
+        return None
     host = request.headers.get("host")
     # A browser always sends Host; without one there is no name to rebind.
     address = None if host is None else _host(host)
-    if host is not None and (address is None or _could_be_public(address[0])) and not _gave_token(request):
+    if host is not None and (address is None or _could_be_public(address[0])):
         # The page asks this one first, without the token, to learn that it must ask for it.
         if not (address and settings.api_token and request.scope["path"] == "/api/health"):
             return PUBLIC_NAME

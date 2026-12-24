@@ -99,8 +99,9 @@ def test_a_public_name_with_the_token(client, monkeypatch):
     assert client.get("/api/changes", headers={**named, "X-API-Token": "s3cret"}).status_code == 200
     assert client.get("/api/changes", headers=named).status_code == 403
     assert client.get("/api/changes", headers={**named, "Authorization": "Bearer no"}).status_code == 403
-    # The token does not let another page write.
-    assert client.post("/api/data/delete-all", headers={**named, **token, **EVIL}).status_code == 403
+    # Whoever has the token is no other page: a proxy that drops the port must not stop writes.
+    for more in (EVIL, {"Origin": "https://money.example.com:8443"}, {"Sec-Fetch-Site": "cross-site"}):
+        assert client.post("/api/nothing", headers={**named, **token, **more}).status_code != 403
 
 
 def test_the_page_can_learn_that_a_token_is_wanted(client, monkeypatch):
@@ -119,3 +120,16 @@ def test_a_host_cannot_talk_the_token_gate_round(client, monkeypatch):
 def test_the_demo_is_served_under_a_domain(client, monkeypatch):
     monkeypatch.setattr(settings, "demo_mode", True)
     assert client.get("/api/changes", headers={"Host": "demo.example.com"}).status_code == 200
+
+
+def test_the_demo_guard_reads_the_path_the_request_is_for(client, monkeypatch):
+    """url.path is put together with the Host header, which anybody writes."""
+    monkeypatch.setattr(settings, "demo_mode", True)
+    answer = client.post("/api/data/delete-all", headers={"Host": "demo.example.com/x?"}, json={})
+    assert answer.status_code == 403 and "shared demo" in answer.json()["detail"]
+
+
+def test_the_refusal_to_approve_says_what_would_work():
+    from finance_copilot.api.own_page import REFUSED
+
+    assert all(words in REFUSED for words in ("localhost", "IP address", "API token"))

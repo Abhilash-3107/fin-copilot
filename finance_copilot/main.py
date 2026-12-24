@@ -140,8 +140,8 @@ async def demo_mode_guard(request, call_next):
     from fastapi.responses import JSONResponse
 
     if settings.demo_mode:
-        path = request.url.path
-        blocked = _demo_blocks_assistants(request.method, request.scope["path"]) or any(
+        path = request.scope["path"]  # url.path is put together with the Host header
+        blocked = _demo_blocks_assistants(request.method, path) or any(
             request.method == method and path.startswith(prefix) for method, prefix in _DEMO_BLOCKED
         )
         if blocked:

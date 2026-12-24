@@ -117,3 +117,26 @@ def test_triggers_and_views_of_a_file_are_left_behind(live, tmp_path, monkeypatc
     assert rows("SELECT key, value FROM app_settings WHERE key LIKE 'assistant%' ORDER BY key") == kept
     assert rows("SELECT * FROM assistant_permissions") == []
     assert_locked()
+
+
+@pytest.mark.parametrize("damage", [
+    "DROP TABLE people;",
+    "DROP TABLE assistant_permissions; CREATE VIEW assistant_permissions AS SELECT 'x' AS id;",
+])
+def test_a_file_with_a_table_missing_is_refused_before_anything_changes(live, tmp_path, monkeypatch, damage):
+    before = rows("SELECT id FROM transactions ORDER BY id")
+    answer = restore(live, backup(tmp_path, monkeypatch, script=damage))
+    assert answer.status_code == 422 and "missing" in answer.json()["detail"]
+    assert rows("SELECT id FROM transactions ORDER BY id") == before
+    assert restore(live, backup_again(tmp_path, monkeypatch)).status_code == 200
+
+
+def backup_again(tmp_path, monkeypatch):
+    (tmp_path / "copy.db").unlink()
+    return backup(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("up_to", [None, V030, V040])
+def test_an_extra_table_stays_allowed(live, tmp_path, monkeypatch, up_to):
+    path = backup(tmp_path, monkeypatch, up_to=up_to, script="CREATE TABLE mine (x); CREATE TABLE vec_items_old (x);")
+    assert restore(live, path).status_code == 200
