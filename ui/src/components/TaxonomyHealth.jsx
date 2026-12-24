@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { GitMerge, ArrowRight, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
 import { Button, Card, CardHeader, Select } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
@@ -12,6 +13,7 @@ import { count } from '../lib/plural.js'
 // takes a second click, and "Keep both" remembers a deliberate distinction.
 export default function TaxonomyHealth({ health, categories, onChanged }) {
   const toast = useToast()
+  const say = useChangeMessage()
   const [busy, setBusy] = useState(null)
   const [targets, setTargets] = useState({})
   const [confirming, setConfirming] = useState(null)
@@ -28,8 +30,8 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
     setConfirming(null)
     setBusy(pairKey(d))
     try {
-      const { moved } = await api.post(`/categories/subcategories/${d.merge.id}/merge`, { target_id: d.keep.id })
-      toast(`Merged "${d.merge.name}" into "${d.keep.name}" - ${count(moved, 'transaction')} moved`, 'info')
+      const { moved, change_id: change } = await api.post(`/categories/subcategories/${d.merge.id}/merge`, { target_id: d.keep.id })
+      say(`Merged "${d.merge.name}" into "${d.keep.name}" - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
       await onChanged()
     } catch (e) {
       toast(couldnt('merge', e), 'error')
@@ -41,8 +43,8 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
   async function keepBoth(d) {
     setBusy(pairKey(d))
     try {
-      await api.post('/categories/tidy-up/dismiss', { keep_id: d.keep.id, merge_id: d.merge.id })
-      toast(`Keeping "${d.merge.name}" and "${d.keep.name}" separate`, 'info')
+      const kept = await api.post('/categories/tidy-up/dismiss', { keep_id: d.keep.id, merge_id: d.merge.id })
+      say(`Keeping "${d.merge.name}" and "${d.keep.name}" separate`, kept?.change_id, { type: 'info' })
       await onChanged()
     } catch (e) {
       toast(couldnt('save', e), 'error')
@@ -57,10 +59,10 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
     if (!target) return
     setBusy(key)
     try {
-      const { moved } = await api.post('/categories/tidy-up/orphans', {
+      const { moved, change_id: change } = await api.post('/categories/tidy-up/orphans', {
         category_id: o.category_id, name: o.subcategory, target_id: target,
       })
-      toast(`Moved ${count(moved, 'transaction')}`, 'info')
+      say(`Moved ${count(moved, 'transaction')}`, change, { type: 'info' })
       await onChanged()
     } catch (e) {
       toast(couldnt('move', e), 'error')

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Plus, Pencil, GitMerge, Check, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import TaxonomyHealth from './TaxonomyHealth.jsx'
 import { Button, Card, IconButton, InlineError, Input, Select, Skeleton } from './ui'
 import { couldnt } from '../lib/errors.js'
@@ -12,6 +14,7 @@ import { count } from '../lib/plural.js'
 // grain users actually refine.
 export default function CategorySettings() {
   const toast = useToast()
+  const say = useChangeMessage()
   const [cats, setCats] = useState([])
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(null)      // parent_id currently adding under
@@ -35,6 +38,7 @@ export default function CategorySettings() {
     }
   }
   useEffect(() => { load() }, [])
+  useOnUndone(() => load())
 
   const parents = cats.filter(c => c.parent_id === null)
   const subsOf = pid => cats.filter(c => c.parent_id === pid)
@@ -43,10 +47,10 @@ export default function CategorySettings() {
     const name = addName.trim()
     if (!name) return
     try {
-      await api.post('/categories/subcategories', { parent_id: parentId, name })
+      const made = await api.post('/categories/subcategories', { parent_id: parentId, name })
       setAdding(null); setAddName('')
       await load()
-      toast(`Added "${name}"`, 'success')
+      say(`Added "${name}"`, made?.change_id)
     } catch (e) {
       toast(couldnt('add', e), 'error')
     }
@@ -56,10 +60,10 @@ export default function CategorySettings() {
     const name = editName.trim()
     if (!name) return
     try {
-      await api.patch(`/categories/subcategories/${id}`, { name })
+      const renamed = await api.patch(`/categories/subcategories/${id}`, { name })
       setEditing(null); setEditName('')
       await load()
-      toast('Renamed', 'success')
+      say('Renamed', renamed?.change_id)
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     }
@@ -67,10 +71,10 @@ export default function CategorySettings() {
 
   async function mergeSub(sourceId, targetId) {
     try {
-      const { moved } = await api.post(`/categories/subcategories/${sourceId}/merge`, { target_id: targetId })
+      const { moved, change_id: change } = await api.post(`/categories/subcategories/${sourceId}/merge`, { target_id: targetId })
       setMerging(null)
       await load()
-      toast(`Merged - ${count(moved, 'transaction')} moved`, 'info')
+      say(`Merged - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
     } catch (e) {
       toast(couldnt('merge', e), 'error')
     }

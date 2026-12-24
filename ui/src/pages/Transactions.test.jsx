@@ -872,7 +872,7 @@ describe('Transactions unpairing a transfer', () => {
 
   beforeEach(() => {
     paired = true
-    unpairBody = { unpaired: ['p1', 'p2'], to_sort: ['p1', 'p2'], account_labels: { p1: 'Kotak savings', p2: 'SBI savings' }, undo_token: 'tok' }
+    unpairBody = { unpaired: ['p1', 'p2'], to_sort: ['p1', 'p2'], account_labels: { p1: 'Kotak savings', p2: 'SBI savings' }, change_id: 'tok' }
     const base = mockApi.get.getMockImplementation()
     mockApi.get.mockImplementation(path => {
       if (path === '/transactions/p1') return Promise.resolve(out(paired))
@@ -882,7 +882,7 @@ describe('Transactions unpairing a transfer', () => {
     })
     mockApi.post.mockImplementation(async path => {
       if (path === '/transfers/unpair') { paired = false; return unpairBody }
-      if (path === '/annotations/review-queue/undo') { paired = true; return { restored: ['p1', 'p2'] } }
+      if (path === '/changes/tok/undo') { paired = true; return { restored: 2, transactions: ['p1', 'p2'], left: [] } }
       return {}
     })
   })
@@ -935,7 +935,7 @@ describe('Transactions unpairing a transfer', () => {
     await screen.findByText('Categorise this transaction')
     const { action } = toastSpy.mock.calls.at(-1)[2]
     await act(async () => action.onClick())
-    expect(mockApi.post).toHaveBeenLastCalledWith('/annotations/review-queue/undo', { token: 'tok' })
+    expect(mockApi.post).toHaveBeenLastCalledWith('/changes/tok/undo')
     expect(await screen.findByText(/Paired with the transaction on 3 Nov in SBI savings/)).toBeInTheDocument()
     expect(toastSpy.mock.calls.at(-1)[0]).toBe('Paired again')
   })
@@ -1208,7 +1208,8 @@ describe('Transactions best guesses', () => {
     ))
     mockApi.post.mockImplementation(path => {
       confirmed = path.endsWith('/confirm')
-      return Promise.resolve({ undo_token: 'u1', reevaluated: [] })
+      if (path === '/changes/u1/undo') return Promise.resolve({ restored: 1, transactions: ['t1'], left: [] })
+      return Promise.resolve({ change_id: 'u1', reevaluated: [] })
     })
     const user = userEvent.setup()
     renderPage()
@@ -1221,7 +1222,7 @@ describe('Transactions best guesses', () => {
     const [message, , options] = toastSpy.mock.calls.at(-1)
     expect(message).toBe('Confirmed as Health')
     await act(async () => { await options.action.onClick() })
-    expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/undo', { token: 'u1' })
+    expect(mockApi.post).toHaveBeenCalledWith('/changes/u1/undo')
     expect(await screen.findByText(', best guess')).toBeInTheDocument()
   })
 })

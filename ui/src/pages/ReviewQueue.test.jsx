@@ -56,7 +56,7 @@ const CATEGORIES = [
   { id: 4, name: 'Uncategorized', parent_id: null },
 ]
 
-const UNDO = '/annotations/review-queue/undo'
+const undoOf = id => [`/changes/${id}/undo`]
 
 function makeCard(overrides = {}) {
   return {
@@ -112,7 +112,6 @@ function stubGet(queue) {
     if (path === '/annotations/review-queue/counts') {
       return Promise.resolve({
         unsorted: waiting ?? 0, guesses: 0, set_aside: snoozed, set_aside_unsorted: snoozedUnsorted ?? snoozed,
-        undo_retain_days: 1, undo_retain_answers: 50,
       })
     }
     if (path === '/transactions?limit=1') return Promise.resolve(anyTransactions ? [{ id: 't' }] : [])
@@ -200,7 +199,7 @@ describe('the sort card', () => {
   })
 
   it('offers yes, change and later, and Undo only once there is something to take back', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok' })
     stubGet(() => [makeCard(), uber()])
     await renderQueue()
     expect(screen.getByRole('button', { name: 'Yes, Food' })).toBeInTheDocument()
@@ -372,7 +371,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
     const member = (id, extra = {}) => makeCard({
       annotation_id: id, transaction_id: 100 + id, group_key: 'OBEROI|debit', group_size: 2, payee: 'OBEROI', ...extra,
     })
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     stubGet([member(10), member(11), uber()])
     await renderQueue('OBEROI')
     key('S', { shiftKey: true })
@@ -519,7 +518,7 @@ describe('ReviewQueue keyboard shortcuts', () => {
 
 describe('answering and undoing', () => {
   it('says what was sorted, in plain words, with an Undo that takes it back', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     stubGet(n => (n === 0 ? [makeCard()] : n === 1 ? [] : [makeCard()]))
     await renderQueue()
 
@@ -532,13 +531,13 @@ describe('answering and undoing', () => {
 
     mockApi.post.mockResolvedValue({ restored: [100] })
     await act(async () => options.action.onClick())
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1'))
     expect(await heading('SWIGGY')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Check progress' })).toHaveAttribute('aria-valuenow', '0')
   })
 
   it('Z undoes the last answer and the card comes back', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     // The first load, then the reload after the undo.
     stubGet(() => [makeCard(), uber()])
     await renderQueue()
@@ -549,7 +548,7 @@ describe('answering and undoing', () => {
     key('z')
 
     expect(await heading('SWIGGY')).toBeInTheDocument()
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1'))
     // The progress forgets the undone answer.
     expectProgress(0, 2)
   })
@@ -558,7 +557,7 @@ describe('answering and undoing', () => {
     const member = (id, extra = {}) => makeCard({
       annotation_id: id, transaction_id: 100 + id, group_key: 'OBEROI|debit', group_size: 2, payee: 'OBEROI', ...extra,
     })
-    mockApi.post.mockResolvedValue({ updated: 2, reevaluated: [], undo_token: 'tok-g' })
+    mockApi.post.mockResolvedValue({ updated: 2, reevaluated: [], change_id: 'tok-g' })
     stubGet(n => (n === 0 ? [member(10), member(11)] : n === 1 ? [] : [member(10), member(11)]))
     await renderQueue('OBEROI')
 
@@ -572,7 +571,7 @@ describe('answering and undoing', () => {
   })
 
   it('undoes a skip, and the card returns to the front', async () => {
-    mockApi.post.mockResolvedValue({ snoozed: true, undo_token: 'tok-s' })
+    mockApi.post.mockResolvedValue({ snoozed: true, change_id: 'tok-s' })
     stubGet(n => (n === 0 ? [makeCard(), uber()] : [makeCard(), uber()]))
     await renderQueue()
 
@@ -585,14 +584,14 @@ describe('answering and undoing', () => {
     mockApi.post.mockResolvedValue({ restored: [100] })
     key('z')
     expect(await heading('SWIGGY')).toBeInTheDocument()
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-s' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-s'))
   })
 
   it('Z straight after a skip waits for the skip to be written, then undoes it', async () => {
     let finishSkip
     mockApi.post.mockImplementation(path => (
       path === '/annotations/review-queue/skip'
-        ? new Promise(resolve => { finishSkip = () => resolve({ snoozed: true, undo_token: 'tok-s' }) })
+        ? new Promise(resolve => { finishSkip = () => resolve({ snoozed: true, change_id: 'tok-s' }) })
         : Promise.resolve({ restored: [100] })
     ))
     stubGet(() => [makeCard(), uber()])
@@ -602,14 +601,14 @@ describe('answering and undoing', () => {
     await heading('UBER')
     key('z')
     await act(async () => {})
-    expect(mockApi.post).not.toHaveBeenCalledWith(UNDO, expect.anything()) // the skip is not written yet
+    expect(mockApi.post).not.toHaveBeenCalledWith(...undoOf('tok-s')) // the skip is not written yet
     await act(async () => finishSkip())
-    expect(mockApi.post).toHaveBeenCalledWith(UNDO, { token: 'tok-s' })
+    expect(mockApi.post).toHaveBeenCalledWith(...undoOf('tok-s'))
   })
 
   it('says so and does not bring the card back when the server refuses the undo', async () => {
     const { ApiError } = await import('../lib/api.js')
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     stubGet(n => (n === 0 ? [makeCard(), uber()] : [uber()]))
     await renderQueue()
     key('Enter')
@@ -632,8 +631,8 @@ describe('answering and undoing', () => {
     let finishSkip
     mockApi.post.mockImplementation(path => (
       path === '/annotations/review-queue/skip'
-        ? new Promise(resolve => { finishSkip = () => resolve({ snoozed: true, undo_token: 'tok-s' }) })
-        : Promise.resolve({ reevaluated: [], undo_token: 'tok-a' })
+        ? new Promise(resolve => { finishSkip = () => resolve({ snoozed: true, change_id: 'tok-s' }) })
+        : Promise.resolve({ reevaluated: [], change_id: 'tok-a' })
     ))
     stubGet(() => [makeCard(), uber(), makeCard({ transaction_id: 102, annotation_id: 12, payee: 'LAST' })])
     await renderQueue()
@@ -648,7 +647,7 @@ describe('answering and undoing', () => {
   })
 
   it('does not say Undone when the list could not be reloaded afterwards', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     let loads = 0
     stubGet(() => { loads += 1; return [makeCard(), uber()] })
     await renderQueue()
@@ -661,7 +660,7 @@ describe('answering and undoing', () => {
       path === '/annotations/review-queue' ? Promise.reject(new Error('offline')) : base(path)
     ))
     key('z')
-    await waitFor(() => expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' }))
+    await waitFor(() => expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1')))
     await act(async () => {})
     expect(loads).toBeGreaterThan(0)
     expect(toastSpy).not.toHaveBeenCalledWith('Undone', expect.anything())
@@ -678,7 +677,7 @@ describe('answering and undoing', () => {
   })
 
   it('hands This month what was answered and how to take the last of it back', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     stubGet(n => (n === 0 ? [makeCard()] : []))
     await renderQueue()
     key('Enter')
@@ -686,7 +685,7 @@ describe('answering and undoing', () => {
   })
 
   it('adds how many other payments the server sorted as a result', async () => {
-    mockApi.post.mockResolvedValue({ undo_token: 'tok-1', reevaluated: [
+    mockApi.post.mockResolvedValue({ change_id: 'tok-1', reevaluated: [
       { transaction_id: 101, category: 'Food', subcategory: null, merchant: null, confidence: 0.95, source: 'learned_rule', resolved: true },
       { transaction_id: 102, category: 'Food', subcategory: null, merchant: null, confidence: 0.95, source: 'learned_rule', resolved: true },
     ] })
@@ -712,8 +711,8 @@ describe('undoing a correction and the similar payments it fixed', () => {
         : base(path)
     ))
     mockApi.post.mockImplementation(path => Promise.resolve(
-      path.endsWith('/apply-to-similar') ? { applied: 1, skipped: 0, undo_token: 'tok-sim' }
-        : path === '/annotations/bulk-label' ? { updated: 1, reevaluated: [], undo_token: 'tok-ans' }
+      path.endsWith('/apply-to-similar') ? { applied: 1, skipped: 0, change_id: 'tok-sim' }
+        : path === '/annotations/bulk-label' ? { updated: 1, reevaluated: [], change_id: 'tok-ans' }
           : { restored: [] }
     ))
     await renderQueue()
@@ -738,7 +737,7 @@ describe('undoing a correction and the similar payments it fixed', () => {
         }])
         : base(path)
     ))
-    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [], undo_token: 'tok-ans' })
+    mockApi.post.mockResolvedValue({ updated: 1, reevaluated: [], change_id: 'tok-ans' })
     await renderQueue()
     key('1')
     await user.keyboard('/trans')
@@ -756,7 +755,7 @@ describe('undoing a correction and the similar payments it fixed', () => {
     mockApi.post.mockClear()
     key('z')
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2))
-    expect(mockApi.post.mock.calls).toEqual([[UNDO, { token: 'tok-sim' }], [UNDO, { token: 'tok-ans' }]])
+    expect(mockApi.post.mock.calls).toEqual([undoOf('tok-sim'), undoOf('tok-ans')])
     await waitFor(() => expect(lastToast().slice(0, 2)).toEqual(['Undone', 'info']))
     // One step: a second Z has nothing left.
     mockApi.post.mockClear()
@@ -769,8 +768,8 @@ describe('undoing a correction and the similar payments it fixed', () => {
     const { ApiError } = await import('../lib/api.js')
     await correctAndApply()
     mockApi.post.mockClear()
-    mockApi.post.mockImplementation((path, body) => (
-      body?.token === 'tok-ans'
+    mockApi.post.mockImplementation(path => (
+      path === '/changes/tok-ans/undo'
         ? Promise.reject(Object.assign(new ApiError("Those payments have changed since, so this answer can't be undone."), { status: 409 }))
         : Promise.resolve({ restored: [100] })
     ))
@@ -1183,8 +1182,8 @@ describe('ReviewQueue unsorted payments', () => {
   it('leaves no phantom set-aside item after skip, undo, confirm', async () => {
     // AUDIT B2: the count comes from the server, which forgets the snooze once the card is answered.
     mockApi.post.mockImplementation(path => {
-      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ undo_token: 't1' }) }
-      if (path === UNDO) { snoozed = 0; return Promise.resolve({ restored: [100] }) }
+      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ change_id: 't1' }) }
+      if (path.endsWith('/undo')) { snoozed = 0; return Promise.resolve({ restored: [100] }) }
       snoozed = 0
       return Promise.resolve({ reevaluated: [] })
     })
@@ -1243,8 +1242,8 @@ describe('ReviewQueue finish', () => {
 
   it('stays when something was set aside, says so, and keeps Undo', async () => {
     mockApi.post.mockImplementation(path => {
-      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ undo_token: 's' }) }
-      return Promise.resolve({ reevaluated: [], undo_token: 't' })
+      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ change_id: 's' }) }
+      return Promise.resolve({ reevaluated: [], change_id: 't' })
     })
     stubGet(n => (n === 0 ? [makeCard(), uber()] : []))
     await renderQueue()
@@ -1322,8 +1321,8 @@ describe('ReviewQueue side loads and dialogs', () => {
         : base(path)
     ))
     mockApi.post.mockImplementation(path => Promise.resolve(
-      path.endsWith('/apply-to-similar') ? { applied: 1, skipped: 0, undo_token: 'tok-sim' }
-        : path === '/annotations/bulk-label' ? { updated: 1, reevaluated: [], undo_token: 'tok-ans' }
+      path.endsWith('/apply-to-similar') ? { applied: 1, skipped: 0, change_id: 'tok-sim' }
+        : path === '/annotations/bulk-label' ? { updated: 1, reevaluated: [], change_id: 'tok-ans' }
           : { restored: [] }
     ))
     await renderQueue()
@@ -1545,14 +1544,14 @@ describe('the keys Check lists', () => {
     key(TEACH_ME_KEYS.confirm)
     await heading('UBER')
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/10/confirm', { category: 'Food' })
-    mockApi.post.mockResolvedValue({ snoozed: true, undo_token: 'tok-s' })
+    mockApi.post.mockResolvedValue({ snoozed: true, change_id: 'tok-s' })
     key(TEACH_ME_KEYS.skip)
     await heading('OLA')
     expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/skip', { transaction_id: 101 })
     mockApi.post.mockResolvedValue({ restored: [101] })
     key(TEACH_ME_KEYS.undo)
     await heading('UBER')
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-s' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-s'))
   })
 })
 
@@ -1599,7 +1598,7 @@ describe('Check offers a transfer between your own accounts', () => {
 
   it('1 chooses it without answering, and Enter pairs the two payments', async () => {
     mockApi.post.mockResolvedValue({
-      transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, undo_token: 'tok-pair',
+      transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, change_id: 'tok-pair',
     })
     stubGet([rameshOut()])
     await renderQueue('RAMESH')
@@ -1622,7 +1621,7 @@ describe('Check offers a transfer between your own accounts', () => {
 
   it('the session tally counts a pair as paired, not corrected', async () => {
     mockApi.post.mockResolvedValue({
-      transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, undo_token: 'tok-pair',
+      transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, change_id: 'tok-pair',
     })
     stubGet([rameshOut()])
     await renderQueue('RAMESH')
@@ -1632,7 +1631,7 @@ describe('Check offers a transfer between your own accounts', () => {
   })
 
   it('the partner leaves the list too when it was waiting in it', async () => {
-    mockApi.post.mockResolvedValue({ transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, undo_token: 't' })
+    mockApi.post.mockResolvedValue({ transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, change_id: 't' })
     const partner = makeCard({
       annotation_id: null, transaction_id: 300, raw_description: 'NEFT IN', payee: 'SBI IN', category: null,
       subcategory: null, confidence: 0, source: null, suggestions: [],
@@ -1646,7 +1645,7 @@ describe('Check offers a transfer between your own accounts', () => {
   })
 
   it('Z takes the pair back and both payments return', async () => {
-    mockApi.post.mockResolvedValue({ transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, undo_token: 'tok-pair' })
+    mockApi.post.mockResolvedValue({ transaction_ids: [200, 300], transfer: { text: 'Moved to SBI savings' }, change_id: 'tok-pair' })
     stubGet(() => [rameshOut()])
     await renderQueue('RAMESH')
     key('1')
@@ -1655,7 +1654,7 @@ describe('Check offers a transfer between your own accounts', () => {
     mockApi.post.mockResolvedValue({ restored: [200, 300] })
     key('z')
     expect(await heading('RAMESH')).toBeInTheDocument()
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-pair' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-pair'))
   })
 
   it('a pair answers for this payment alone: the group box is gone while it is chosen', async () => {
@@ -1801,7 +1800,7 @@ describe('going back and forward', () => {
   })
 
   it('an answered payment shows its answer, and Change answer takes it back through undo', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     stubGet(() => three())
     await renderQueue()
 
@@ -1819,14 +1818,14 @@ describe('going back and forward', () => {
 
     mockApi.post.mockResolvedValue({ restored: [100] })
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1'))
     // The payment is open again to answer, and the counts and tally forgot the old answer.
     expect(await screen.findByRole('button', { name: /^Yes, / })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'SWIGGY' })).toBeInTheDocument()
     expectProgress(0, 3)
 
     // And it can be answered differently.
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-2' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-2' })
     openChoices()
     await userEvent.type(screen.getByRole('combobox', { name: 'Another category' }), 'Transport{Enter}')
     key('Enter')
@@ -1841,8 +1840,8 @@ describe('going back and forward', () => {
   it('changing an older answer undoes that answer alone, and the later one stays', async () => {
     let n = 0
     mockApi.post.mockImplementation(path => {
-      if (path === UNDO) return Promise.resolve({ restored: [] })
-      return Promise.resolve({ reevaluated: [], undo_token: `tok-${++n}` })
+      if (path.endsWith('/undo')) return Promise.resolve({ restored: [] })
+      return Promise.resolve({ reevaluated: [], change_id: `tok-${++n}` })
     })
     // The server lists what is waiting: all three, then without UBER once SWIGGY is taken back.
     stubGet(n => (n === 0 ? three() : [three()[0], three()[2]]))
@@ -1857,8 +1856,8 @@ describe('going back and forward', () => {
     key('p')
     expect(await heading('SWIGGY')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-1' })
-    expect(mockApi.post).not.toHaveBeenCalledWith(UNDO, { token: 'tok-2' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1'))
+    expect(mockApi.post).not.toHaveBeenCalledWith(...undoOf('tok-2'))
     expect(await screen.findByRole('button', { name: /^Yes, / })).toBeInTheDocument()
     expectProgress(1, 3) // UBER is still answered
     // UBER is still listed as answered when the user goes back to it.
@@ -1868,7 +1867,7 @@ describe('going back and forward', () => {
   })
 
   it('shows a payment set aside as such, and its Change answer brings it back', async () => {
-    mockApi.post.mockResolvedValue({ snoozed: true, undo_token: 'tok-s' })
+    mockApi.post.mockResolvedValue({ snoozed: true, change_id: 'tok-s' })
     stubGet(() => three())
     await renderQueue()
     key('s')
@@ -1878,14 +1877,14 @@ describe('going back and forward', () => {
     expect(screen.getByText('You set this aside for later.')).toBeInTheDocument()
     mockApi.post.mockResolvedValue({ restored: [100] })
     await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
-    expect(mockApi.post).toHaveBeenLastCalledWith(UNDO, { token: 'tok-s' })
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-s'))
     expect(await screen.findByRole('button', { name: /^Yes, / })).toBeInTheDocument()
   })
 
   it('a skip whose undo token has not arrived shows Change answer disabled, then enabled', async () => {
     let release
     mockApi.post.mockImplementation(path => (path === '/annotations/review-queue/skip'
-      ? new Promise(resolve => { release = () => resolve({ snoozed: true, undo_token: 'tok-s' }) })
+      ? new Promise(resolve => { release = () => resolve({ snoozed: true, change_id: 'tok-s' }) })
       : Promise.resolve({ restored: [100] })))
     stubGet(() => three())
     await renderQueue()
@@ -1899,26 +1898,23 @@ describe('going back and forward', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Change answer' })).toBeEnabled())
   })
 
-  it('an answer older than the server keeps it has no Change answer, and says it cannot be changed here', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+  it('an answer whose undo was refused has no Change answer, and says it cannot be changed here', async () => {
+    mockApi.post.mockImplementation(path => (path.endsWith('/undo')
+      ? Promise.reject(Object.assign(new Error('What this changed has been edited since, so there is nothing to undo.'), { status: 409 }))
+      : Promise.resolve({ reevaluated: [], change_id: 'tok-1' })))
     stubGet(() => three())
     await renderQueue()
     key('Enter')
     await heading('UBER')
-    const real = Date.now
-    Date.now = () => real() + 2 * 24 * 60 * 60 * 1000
-    try {
-      key('p')
-      await heading('SWIGGY')
-      expect(screen.queryByRole('button', { name: 'Change answer' })).not.toBeInTheDocument()
-      expect(screen.getByText(/can no longer be changed from here/)).toBeInTheDocument()
-    } finally {
-      Date.now = real
-    }
+    key('p')
+    await heading('SWIGGY')
+    await userEvent.click(screen.getByRole('button', { name: 'Change answer' }))
+    expect(await screen.findByText(/can no longer be changed from here/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change answer' })).not.toBeInTheDocument()
   })
 
   it('says so when the server refuses to take the answer back, and keeps showing the answer', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], undo_token: 'tok-1' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
     stubGet(() => three())
     await renderQueue()
     key('Enter')
@@ -1934,8 +1930,8 @@ describe('going back and forward', () => {
 
   it('an answer can be looked back at from a finish with something set aside', async () => {
     mockApi.post.mockImplementation(path => {
-      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ undo_token: 's' }) }
-      return Promise.resolve({ reevaluated: [], undo_token: 't' })
+      if (path === '/annotations/review-queue/skip') { snoozed = 1; return Promise.resolve({ change_id: 's' }) }
+      return Promise.resolve({ reevaluated: [], change_id: 't' })
     })
     stubGet(n => (n === 0 ? [makeCard(), uber()] : []))
     await renderQueue()
@@ -1981,7 +1977,7 @@ describe('the queue panel', () => {
   })
 
   it('marks an answered payment and a set-aside one, and shows no source or confidence', async () => {
-    mockApi.post.mockResolvedValue({ reevaluated: [], snoozed: true, undo_token: 'tok' })
+    mockApi.post.mockResolvedValue({ reevaluated: [], snoozed: true, change_id: 'tok' })
     stubGet(() => listOf())
     await renderQueue()
     key('Enter')
@@ -2048,7 +2044,7 @@ describe('the list of payees from the keyboard', () => {
 
   it('sets the focused payee aside with S, and moves on', async () => {
     const user = userEvent.setup()
-    mockApi.post.mockResolvedValue({ undo_token: 'k' })
+    mockApi.post.mockResolvedValue({ change_id: 'k' })
     await openList()
     await user.keyboard('s')
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith('/annotations/review-queue/skip', { transaction_id: 100 }))
