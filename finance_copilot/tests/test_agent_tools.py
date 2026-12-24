@@ -518,3 +518,44 @@ def test_an_ordinary_name_is_said_as_before(name):
     from finance_copilot.actions.registry import in_summary
 
     assert in_summary(name) == name
+
+
+# --- what small models get wrong ---------------------------------------------------------
+
+
+def test_a_field_put_beside_the_filter_is_told_where_it_belongs(conn):
+    with pytest.raises(ActionError) as told:
+        ask(conn, "search_payments", {"payee": "Swiggy", "tags": ["a"], "nonsense": 1})
+    assert '"payee" belongs inside "filter": {"filter": {"payee": ...}}' in told.value.message
+    assert '"tags" belongs inside "filter"' in told.value.message
+    assert '"nonsense" belongs' not in told.value.message
+
+
+def test_an_object_or_list_sent_as_json_text_is_read_as_what_it_is(conn):
+    plain = {"filter": {"period": {"month": "2026-04"}, "categories": ["Shopping"]}, "limit": 3}
+    as_text = {"filter": '{"period": "{\\"month\\": \\"2026-04\\"}", "categories": "[\\"Shopping\\"]"}', "limit": 3}
+    read, meant = ask(conn, "search_payments", as_text), ask(conn, "search_payments", plain)
+    assert {**read, "ref": None} == {**meant, "ref": None}  # each answer has a ref of its own
+
+
+def test_text_that_looks_like_json_stays_text(conn):
+    [person] = [ask(conn, "add_person", {"name": '["Asha"]'})]
+    assert "['Asha']" in person["summary"]
+    for broken in ("{not json", "[" * 5000, "3"):
+        with pytest.raises(ActionError) as told:
+            ask(conn, "search_payments", {"filter": broken})
+        assert told.value.code == "invalid_input"
+
+
+def test_a_whole_amount_has_no_decimals(conn):
+    # 3196.0 was read as 31,960 by a small model.
+    def floats(value):
+        if isinstance(value, dict):
+            return [f for v in value.values() for f in floats(v)]
+        if isinstance(value, list):
+            return [f for v in value for f in floats(v)]
+        return [value] if isinstance(value, float) else []
+
+    found = ask(conn, "search_payments", {"limit": 50})
+    assert found["rows"] and not [f for f in floats(found) if f.is_integer()]
+    assert all(isinstance(row["amount"], (int, float)) for row in found["rows"])
