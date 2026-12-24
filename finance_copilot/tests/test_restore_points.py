@@ -14,6 +14,7 @@ from finance_copilot.changes import replacing
 from finance_copilot.db import restore_points
 from finance_copilot.db.connection import get_connection
 from finance_copilot.db.lifecycle import reconcile_database
+from finance_copilot.db.queries.statement_bin import list_bin
 
 
 def _points(client) -> list[dict]:
@@ -55,7 +56,7 @@ class TestGoingBack:
         back = _go_back(client, point["id"])
         assert back.status_code == 200, back.text
         assert _txn_ids(conn) == {"t1"}
-        assert client.get("/api/statements/bin").json() == []  # the point is from before the delete
+        assert list_bin(conn) == []  # the point is from before the delete
 
     def test_everything_deleted_comes_back(self, file_db):  # noqa: F811
         client, conn, _ = file_db

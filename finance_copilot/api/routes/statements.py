@@ -9,15 +9,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from finance_copilot import changes
-from finance_copilot.actions.write_statements import put_back_statement, queue_the_waiting_sort
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.engine import apply_now
-from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.accounts import account_labels, label_for_statement, list_accounts
 from finance_copilot.db.queries.annotations import sorted_counts_by_statement
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
-from finance_copilot.db.queries.statement_bin import BinError, list_bin
 from finance_copilot.db.queries.transactions import list_transactions, statement_balance_checks
 from finance_copilot.demo_seed import has_demo_data
 from finance_copilot.parsers import spreadsheet as sheet
@@ -252,38 +248,6 @@ def delete_statement(
     be put back for 30 days, and a restore point of the whole ledger is saved first."""
     out, change_id = apply_now(conn, "delete_statement", {"statement_id": statement_id})
     return {**out.model_dump(), "change_id": change_id}
-
-
-@router.get("/bin")
-def list_deleted_statements(conn: sqlite3.Connection = Depends(get_db)):
-    """The deleted statements that can still be put back, the latest delete first."""
-    return list_bin(conn)
-
-
-@router.post("/bin/{statement_id}/put-back")
-def put_statement_back(statement_id: str, conn: sqlite3.Connection = Depends(get_db)):
-    """Return a deleted statement, with everything that was attached to it: the undo of
-    its delete. 409 with a plain reason when the ledger has moved on in a way that has to
-    be settled first."""
-    if not any(b["statement_id"] == statement_id for b in list_bin(conn)):
-        raise BinError("not_in_bin", "That statement isn't in the bin any more.")
-    deleted = conn.execute(
-        "SELECT id FROM change_sets WHERE action = 'delete_statement' AND status = 'applied' "
-        "AND json_extract(input_json, '$.statement_id') = ? ORDER BY rowid DESC LIMIT 1",
-        (statement_id,),
-    ).fetchone()
-    if deleted:
-        done = changes.undo(conn, deleted["id"])
-        result = {**done.extra, **({"left": done.left} if done.left else {})}
-        result.pop("statement_id")
-        result.pop("was_waiting_to_sort")
-    else:  # the list of changes was cleared (sample data removed), the bin was not
-        with write_transaction(conn):
-            result = put_back_statement(conn, statement_id)
-            if not result["left"]:
-                del result["left"]
-        queue_the_waiting_sort(conn, statement_id, result)
-    return {"put_back": statement_id, **result, "change_id": deleted["id"] if deleted else None}
 
 
 @router.delete("/{statement_id}/data")

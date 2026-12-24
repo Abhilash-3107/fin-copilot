@@ -295,8 +295,13 @@ def _pair_made_it(entry: Entry) -> bool:
 
 
 def clear(conn: sqlite3.Connection) -> None:
-    conn.execute("DELETE FROM change_log")
-    conn.execute("DELETE FROM change_sets")
+    """Forget the list of changes, except the delete of each statement still in the bin:
+    that entry is the only way to put the statement back."""
+    kept = (
+        "SELECT id FROM change_sets WHERE action = 'delete_statement' AND status = 'applied' "
+        "AND json_extract(input_json, '$.statement_id') IN (SELECT statement_id FROM statement_bin)")
+    conn.execute(f"DELETE FROM change_log WHERE change_set_id NOT IN ({kept})")
+    conn.execute(f"DELETE FROM change_sets WHERE id NOT IN ({kept})")
 
 
 def carry(conn: sqlite3.Connection, rows: Iterable[Row]) -> None:
