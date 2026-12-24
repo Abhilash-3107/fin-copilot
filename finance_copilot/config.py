@@ -140,6 +140,9 @@ class Settings(BaseSettings):
     # truncates silently from the front (the system prompt) - prompt_eval_count is
     # logged per call so truncation is observable.
     ollama_num_ctx: int = 2048
+    # Context window of the assistant in the app, for Ollama and the built-in model. Its
+    # tools, system prompt and results do not fit in sorting's.
+    chat_num_ctx: int = 16384
     # LLM call robustness (pipeline/llm.py). llm_timeout_s bounds how long one
     # request may wait for the provider's answer; a cold model load on a slow
     # CPU is the long case. A connection that can't even be opened fails in 5s.
