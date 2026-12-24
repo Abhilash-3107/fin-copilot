@@ -39,7 +39,7 @@ WAITING = "Waiting for the person to approve. Nothing has changed yet."
 _DESCRIPTIONS = {
     "get_overview": (
         "The figures for one period: money in, out, invested and kept, spending by category after "
-        "refunds, the change from the month before, and what is left to sort. Use it for what was "
+        "refunds, the change from the month before, and what is left to categorise. Use it for what was "
         "spent, earned or kept."
     ),
     "search_payments": (
@@ -55,7 +55,7 @@ _DESCRIPTIONS = {
     "rename_transaction": "Name one transaction only; the payee's other transactions keep their name",
     "set_tags": "Replace the tags on one transaction",
     "create_rule": (
-        "Add a rule that sorts transactions arriving from now on by a word or phrase. It does not "
+        "Add a rule that categorises transactions arriving from now on by a word or phrase. It does not "
         "change the ones already there."
     ),
     "create_subcategory": "Add a subcategory under an existing category",
@@ -229,7 +229,7 @@ def offered(name: str) -> Action:
 def run_read(conn: sqlite3.Connection, name: str, arguments: dict) -> dict:
     """Run a read and return its answer as JSON values. Raises ActionError."""
     if offered(name).effect != "read":
-        raise ActionError("unknown_action", f"{name!r} changes the ledger, so it cannot be run as a read.")
+        raise ActionError("unknown_action", f"{name!r} changes things, so it cannot be run as a read.")
     out: BaseModel = run(conn, name, arguments)
     return out.model_dump(mode="json", by_alias=True)
 
