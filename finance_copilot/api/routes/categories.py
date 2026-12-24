@@ -3,25 +3,20 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from finance_copilot.api.deps import get_db
-from finance_copilot.db.queries.categories import (
-    CategoryError,
-    add_category,
-    add_subcategory,
-    get_category_tree,
-    merge_subcategory,
-    rename_subcategory,
-)
-from finance_copilot.db.queries.taxonomy import (
-    dismiss_duplicate,
-    map_orphan_subcategory,
-    taxonomy_health,
-)
+from finance_copilot.changes.engine import apply_now
+from finance_copilot.db.queries.categories import get_category_tree
+from finance_copilot.db.queries.taxonomy import taxonomy_health
 
 router = APIRouter()
+
+
+def _applied(conn: sqlite3.Connection, action: str, data: dict) -> dict:
+    out, change_id = apply_now(conn, action, data)
+    return {**out.model_dump(), "change_id": change_id}
 
 
 @router.get("")
@@ -37,12 +32,7 @@ class AddCategory(BaseModel):
 @router.post("", status_code=201)
 def create_category(body: AddCategory, conn: sqlite3.Connection = Depends(get_db)):
     """Add a top-level category."""
-    try:
-        created = add_category(conn, body.name)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    conn.commit()
-    return created
+    return _applied(conn, "create_category", body.model_dump())
 
 
 class AddSubcategory(BaseModel):
@@ -67,12 +57,7 @@ class MapOrphan(BaseModel):
 @router.post("/subcategories", status_code=201)
 def create_subcategory(body: AddSubcategory, conn: sqlite3.Connection = Depends(get_db)):
     """Add a subcategory under a top-level category."""
-    try:
-        created = add_subcategory(conn, body.parent_id, body.name)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    conn.commit()
-    return created
+    return _applied(conn, "create_subcategory", body.model_dump())
 
 
 @router.patch("/subcategories/{category_id}")
@@ -80,12 +65,7 @@ def patch_subcategory(
     category_id: str, body: RenameSubcategory, conn: sqlite3.Connection = Depends(get_db)
 ):
     """Rename a subcategory; the new name cascades onto its annotations."""
-    try:
-        updated = rename_subcategory(conn, category_id, body.name)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    conn.commit()
-    return updated
+    return _applied(conn, "rename_subcategory", {"category_id": category_id, "name": body.name})
 
 
 @router.post("/subcategories/{category_id}/merge")
@@ -93,12 +73,7 @@ def merge_into(
     category_id: str, body: MergeSubcategory, conn: sqlite3.Connection = Depends(get_db)
 ):
     """Merge this subcategory into another (repoints annotations, then deletes it)."""
-    try:
-        result = merge_subcategory(conn, category_id, body.target_id)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    conn.commit()
-    return result
+    return _applied(conn, "merge_subcategories", {"source_id": category_id, "target_id": body.target_id})
 
 
 @router.get("/tidy-up")
@@ -112,19 +87,13 @@ class DismissPair(BaseModel):
     merge_id: str
 
 
-@router.post("/tidy-up/dismiss", status_code=204)
+@router.post("/tidy-up/dismiss")
 def tidy_up_dismiss(body: DismissPair, conn: sqlite3.Connection = Depends(get_db)):
     """Two look-alike subcategories are meant to differ; stop suggesting the merge."""
-    dismiss_duplicate(conn, body.keep_id, body.merge_id)
-    conn.commit()
+    return _applied(conn, "dismiss_lookalike", body.model_dump())
 
 
 @router.post("/tidy-up/orphans")
 def map_orphan(body: MapOrphan, conn: sqlite3.Connection = Depends(get_db)):
     """Move transactions labeled with an orphaned subcategory name onto a real one."""
-    try:
-        moved = map_orphan_subcategory(conn, body.category_id, body.name, body.target_id)
-    except CategoryError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    conn.commit()
-    return {"moved": moved}
+    return _applied(conn, "map_orphan", body.model_dump())

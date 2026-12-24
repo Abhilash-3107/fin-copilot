@@ -300,7 +300,7 @@ class TestDeleteRacesTheClaim:
         lambda client: client.delete("/api/statements/s1/data"),
     ], ids=["delete", "reset"])
     def test_a_claim_waits_for_the_delete_that_passed_the_guard(self, ledger, call):
-        from finance_copilot.api.routes import statements
+        from finance_copilot.actions import write_statements
         from finance_copilot.api.routes.annotations import _run_next_queued_job
 
         client, conn = ledger
@@ -315,7 +315,7 @@ class TestDeleteRacesTheClaim:
         claimer = threading.Thread(
             target=lambda: _run_next_queued_job(), name="claimer")
 
-        real_guard = statements._refuse_while_sorting
+        real_guard = write_statements._refuse_while_sorting
 
         def guard_then_a_runner_tries_to_claim(c, statement_id, action):
             real_guard(c, statement_id, action)
@@ -326,7 +326,7 @@ class TestDeleteRacesTheClaim:
         with patch("finance_copilot.api.routes.annotations._run_annotation_job",
                    lambda job_id, *a: labels_when_sorted.append(
                        conn.execute("SELECT COUNT(*) FROM annotations").fetchone()[0])), \
-                patch.object(statements, "_refuse_while_sorting", guard_then_a_runner_tries_to_claim):
+                patch.object(write_statements, "_refuse_while_sorting", guard_then_a_runner_tries_to_claim):
             assert call(client).status_code == 200
             claimer.join(10)
         # A reset keeps the waiting sort, so it may run afterwards, on nothing; a
