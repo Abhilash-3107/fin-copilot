@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { CalendarDays } from 'lucide-react'
 import { useLedger } from '../contexts/LedgerContext.jsx'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
 import AccountFilter from '../components/AccountFilter.jsx'
@@ -13,6 +14,7 @@ import { categoryLabel, monthValue, monthWords, spanWords } from '../components/
 import { Button, InlineError, Page, PageHeader, Section, Skeleton } from '../components/ui'
 import { cx } from '../components/ui/cx.js'
 import { MONTH_PATTERN } from '../lib/months.js'
+import { focusTitle } from '../lib/focusTitle.js'
 import { joinWords } from '../lib/plural.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 
@@ -48,6 +50,9 @@ function show(el, part) {
 // /money-map/2026-11?open=categories for a month with "Where it went" open.
 export default function MoneyMap() {
   const navigate = useNavigate()
+  // A month opened from the year page starts at the title.
+  const { state: from } = useLocation()
+  useEffect(() => { if (from?.focusTitle) focusTitle() }, [from])
   const { month: urlMonth } = useParams()
   const [params] = useSearchParams()
   const { month: periodMonth, setMonth, months: ledgerMonths } = usePeriod()
@@ -229,26 +234,30 @@ export default function MoneyMap() {
         title="Money Map"
         documentTitle="Money Map"
         className="mb-2"
-        actions={data && (
-          <>
-            <AccountFilter className="w-48 max-w-full" />
-            {!first && data.history > 6 && (
-              <div role="group" aria-label="Stretch of time" className="flex rounded-control bg-raised p-[3px]">
-                {SPANS.map(([value, words]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={span === value}
-                    onClick={() => go({ stretch: value })}
-                    className={cx('min-h-[38px] cursor-pointer whitespace-nowrap rounded-[6px] px-3.5 pointer-coarse:min-h-11', span === value ? 'bg-ground text-ink' : 'text-muted hover:text-ink')}
-                  >
-                    {words}
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
-        )}
+        actions={<>
+          {data && (
+            <>
+              <AccountFilter className="w-48 max-w-full" />
+              {!first && data.history > 6 && (
+                <div role="group" aria-label="Stretch of time" className="flex rounded-control bg-raised p-[3px]">
+                  {SPANS.map(([value, words]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={span === value}
+                      onClick={() => go({ stretch: value })}
+                      className={cx('min-h-[38px] cursor-pointer whitespace-nowrap rounded-[6px] px-3.5 pointer-coarse:min-h-11', span === value ? 'bg-ground text-ink' : 'text-muted hover:text-ink')}
+                    >
+                      {words}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {/* On the narrowest phone it has a line to itself, in line with what is above. */}
+          <Button as={Link} to="/money-map/year" variant="ghost" icon={CalendarDays} className="max-[22rem]:basis-full max-[22rem]:justify-start max-[22rem]:px-0">Year</Button>
+        </>}
       />
       {habits.error ? (
         <InlineError what="your money map" error={habits.error} onRetry={habits.reload} />

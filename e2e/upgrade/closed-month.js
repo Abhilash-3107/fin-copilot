@@ -40,6 +40,16 @@ async function answerTo(change) {
   }
 }
 
+/** What the app says changed in a month; null from a release that predates the question. */
+async function changesOf(api, month) {
+  try {
+    return await api.get(`/months/${month}/changes`)
+  } catch (error) {
+    if (/-> 404:/.test(error.message)) return null
+    throw error
+  }
+}
+
 /**
  * What the app says about each closed month, and its answer to each change a person could try on it.
  * It tries for real, so call it after every other reading of the ledger.
@@ -58,6 +68,7 @@ export async function closedMonthsInTheApp(api) {
     found[month] = {
       state,
       summary,
+      changes: await changesOf(api, month),
       answers: {
         relabel: await answerTo(() => api.patch(`/annotations/${labelled.annotation_id}`, { category: 'Travel' })),
         unpair: await answerTo(() => api.post('/transfers/unpair', { transaction_id: paired.id })),
