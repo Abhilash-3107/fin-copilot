@@ -1,8 +1,12 @@
 // J13 - External agent. An assistant outside the app reads the ledger over /mcp and asks to
 // change it. Nothing changes until the person approves it on screen, and everything that
 // should not get in is refused.
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { test, expect } from '../fixtures.js'
+import { TEMP_PREFIX } from '../global-setup.js'
 import { assistant, PROTOCOLS, send } from '../lib/assistant.js'
 import { killTree, startServer, TODAY } from '../lib/server.js'
 import { storedFacts } from '../lib/snapshot.js'
@@ -281,14 +285,24 @@ test.describe('J13 external agent', () => {
     expect((await send(app.url, { token })).status).toBe(401)
     expect((await send(app.url, { token: fresh })).status).toBe(200)
 
-    // The hosted demo, on this same ledger with access on, has no endpoint.
-    const demo = await startServer(app.dataDir, null, { today: TODAY, env: { FC_DEMO_MODE: '1' } })
+  })
+
+  test('the hosted demo has no endpoint, even where access was left on', async () => {
+    // A folder of its own: two copies of the app cannot run on one.
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), TEMP_PREFIX))
+    let server
     try {
-      expect(await send(demo.url, { token: fresh })).toMatchObject({
-        status: 403, body: { detail: 'The demo does not connect to assistants.' },
+      server = await startServer(dataDir, null, { today: TODAY })
+      const token = await setAccess({ url: server.url }, 'change')
+      expect((await send(server.url, { token })).status).toBe(200)
+      await killTree(server.child)
+      server = await startServer(dataDir, null, { today: TODAY, env: { FC_DEMO_MODE: '1' } })
+      expect(await send(server.url, { token })).toMatchObject({
+        status: 403, body: { detail: expect.stringContaining('shared demo') },
       })
     } finally {
-      await killTree(demo.child)
+      if (server) await killTree(server.child)
+      rmSync(dataDir, { recursive: true, force: true })
     }
   })
 })
