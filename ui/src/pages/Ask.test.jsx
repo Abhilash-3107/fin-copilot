@@ -7,6 +7,8 @@ import { chatServer, READY } from '../test/chatServer.js'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { ChatProvider } from '../contexts/ChatContext.jsx'
+import CommandPalette from '../components/CommandPalette.jsx'
+import { LedgerProvider } from '../contexts/LedgerContext.jsx'
 import ChatPanel from '../components/chat/ChatPanel.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
 import { PageHeader } from '../components/ui'
@@ -39,6 +41,7 @@ function app(path = '/ask') {
               <Route path="/settings/assistant" element={<p>Assistant settings</p>} />
             </Routes>
             <ChatPanel />
+            <LedgerProvider><CommandPalette /></LedgerProvider>
           </MemoryRouter>
         </ChatProvider>
       </ToastProvider>
@@ -196,7 +199,7 @@ describe('an answer', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
     await userEvent.click(within(log()).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(server.turns).toHaveLength(2))
-    expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body.text)).toEqual(['How much on food?', 'How much on food?'])
+    expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ text: 'How much on food?' }, { retry: true }])
     expect(within(log()).getAllByText('How much on food?')).toHaveLength(1)
     expect(within(log()).queryByText('The model could not be reached.')).toBeNull()
   })
@@ -370,6 +373,162 @@ describe('what a screen reader is told', () => {
   })
 })
 
+// A question typed into search and sent to Ask AI.
+async function fromSearch(text) {
+  fireEvent.keyDown(document.activeElement, { key: 'k', ctrlKey: true })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Search' }), { target: { value: text } })
+  await act(() => new Promise(r => setTimeout(r, 250))) // the search's own pause
+  await userEvent.click(screen.getByRole('option', { name: `Ask AI: "${text}"` }))
+}
+const msg = (id, role, text, more) => ({ id, role, created_at: new Date().toISOString(), text, figures: [], steps: [], blocks: [], stopped: null, ...more })
+const kept = messages => ({ id: 'c1', title: 'Hi', mode: 'answer', messages })
+const posts = server => server.sent('POST /chat/conversations/c1/messages').map(c => c.body)
+const focusWindow = () => act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
+
+describe('try again', () => {
+  const failed = 'The model could not be reached.'
+
+  it('asks the server to answer the stored question again, and replaces the failed answer', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Half an ans', { stopped: failed })])
+    await server.turns[0].send('text', { delta: 'Half an ans' })
+    await server.turns[0].send('error', { message: failed, can_retry: true })
+    await within(log()).findByText('Half an ans')
+    expect(within(log()).getAllByText(failed)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await box()).toHaveFocus()
+    expect(posts(server)).toEqual([{ text: 'Hi' }, { retry: true }])
+    expect(log().textContent).not.toContain('Half an ans')
+    expect(within(log()).queryByText(failed)).toBeNull()
+    await server.turns[1].done({ text: 'Whole.' })
+    expect(within(log()).getAllByText('Hi')).toHaveLength(1)
+  })
+
+  it('sends the words again when the question was never stored', async () => {
+    const server = chatServer()
+    app()
+    server.refuse = { status: 409, detail: 'The built-in model is answering another question.' }
+    server.stored.c1 = kept([])
+    await ask('Hi')
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'Hi' }, { text: 'Hi' }]))
+    expect(within(log()).getAllByText('Hi')).toHaveLength(1)
+  })
+})
+
+describe('after a stop or an error', () => {
+  it('loads the kept conversation again, figures marked and title with it', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'About ₹900' })
+    server.stored.c1 = { ...kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'About ₹900', { figures: [{ start: 6, end: 10, found: false }], stopped: 'You stopped this answer.' })]), title: 'The kept title' }
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(document.querySelector('[data-unfound]')).not.toBeNull())
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('The kept title')
+    expect(server.turns[0].signal.aborted).toBe(true)
+  })
+
+  it('waits for the server to have kept the stopped answer', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'Partly' })
+    server.stored.c1 = kept([msg('1', 'user', 'Hi')])
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(server.sent('GET /chat/conversations/c1')).not.toHaveLength(0))
+    expect(within(log()).getByText('Partly')).toBeInTheDocument()
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Partly kept', { stopped: 'You stopped this answer.' })])
+    expect(await within(log()).findByText('Partly kept', {}, { timeout: 3000 })).toBeInTheDocument()
+  })
+})
+
+describe('two tabs', () => {
+  it('says an answer is being written elsewhere, without Try again, and shows it on coming back', async () => {
+    const server = chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi')]) } })
+    app('/ask/c1')
+    expect(await screen.findByText('An answer to this is still being written.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'From the other tab.')])
+    await focusWindow()
+    expect(within(log()).getByText('From the other tab.')).toBeInTheDocument()
+    expect(screen.queryByText('An answer to this is still being written.')).toBeNull()
+  })
+
+  it('does not say so of a question left unanswered long ago', async () => {
+    chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi', { created_at: '2026-01-01T00:00:00Z' })]) } })
+    app('/ask/c1')
+    await within(await screen.findByTestId('chat-log')).findByText('Hi')
+    expect(screen.queryByText('An answer to this is still being written.')).toBeNull()
+  })
+
+  it('loads again after a 409, keeping the words that were not taken', async () => {
+    const server = chatServer({ stored: { c1: kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Hello.')]) } })
+    app('/ask/c1')
+    await within(await screen.findByTestId('chat-log')).findByText('Hello.')
+    server.stored.c1 = kept([...server.stored.c1.messages, msg('3', 'user', 'Asked in the other tab')])
+    server.refuse = { status: 409, detail: 'This conversation is still answering.' }
+    const before = server.sent('GET /chat/status').length
+    await ask('Mine')
+    expect(await within(log()).findByText('Asked in the other tab')).toBeInTheDocument()
+    expect(await box()).toHaveValue('Mine')
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(server.sent('GET /chat/status').length).toBeGreaterThan(before)
+  })
+
+  it('asks for the status again when the window is come back to', async () => {
+    const server = chatServer()
+    app()
+    await box()
+    server.status = { ...READY, hosted: false, host: null }
+    await focusWindow()
+    expect(screen.getByRole('link', { name: 'On this computer' })).toBeInTheDocument()
+  })
+})
+
+describe('a question from search', () => {
+  it('leaves a half written message in the box', async () => {
+    const server = chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.type(await box(), 'half written')
+    await fromSearch('zzq')
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq' }]))
+    expect(await box()).toHaveValue('half written')
+  })
+
+  it('is not sent while an answer is being written, and waits in the box with the draft', async () => {
+    const server = chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await ask('Hi')
+    await userEvent.type(await box(), 'draft{Enter}')
+    await fromSearch('zzq')
+    expect(server.turns).toHaveLength(1)
+    expect(await box()).toHaveValue('draft\nzzq')
+  })
+})
+
+it('closes the panel when chat stops being ready, and leaves it closed', async () => {
+  const server = chatServer()
+  app('/month')
+  await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+  server.status = { ...READY, state: 'not_checked' }
+  await focusWindow()
+  server.status = { ...READY }
+  await focusWindow()
+  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
+  expect(screen.queryByRole('complementary')).toBeNull()
+})
+
+it('opens no conversation for an address that names part of the app', async () => {
+  chatServer()
+  app('/ask/constructor')
+  expect(await screen.findByText(/This conversation is no longer here/)).toBeInTheDocument()
+})
+
 describe('the side panel', () => {
   async function open(server) {
     app('/month')
@@ -426,9 +585,8 @@ describe('the first time with a hosted model', () => {
     app()
     const consent = await screen.findByRole('region', { name: 'Before your first question' })
     expect(consent.textContent).toContain('api.openai.com')
-    for (const sent of [/your question/i, /category and account names/i, /payments it finds/i, /Amounts are hidden/i]) {
-      expect(consent.textContent).toMatch(sent)
-    }
+    const said = consent.querySelector('p').textContent.replace(/\s+/g, ' ')
+    expect(said).toBe('Ask AI uses gpt-6-luna at api.openai.com. It is sent your question as you type it, your category and account names, and the names, dates and notes of the transactions it finds. Numbers in those are replaced before sending and filled in here. A provider that tried could still work some amounts out.')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()
   })
@@ -437,7 +595,7 @@ describe('the first time with a hosted model', () => {
     const server = chatServer({ status: NEW })
     app()
     await userEvent.click(await screen.findByRole('switch', { name: 'Hide amounts from this online model' }))
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Before your first question' }).textContent).toMatch(/Amounts are sent/))
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Before your first question' }).textContent).toMatch(/sent as they are/))
     await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
     expect(await box()).toHaveFocus()
     expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ hide_amounts: false }, { agree: true }])
@@ -448,6 +606,32 @@ describe('the first time with a hosted model', () => {
     app()
     await userEvent.click(await screen.findByRole('button', { name: 'Not now' }))
     expect(where()).toBe('/month')
+  })
+
+  it('shows the waiting question, and sends it as edited', async () => {
+    const server = chatServer({ status: NEW })
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await fromSearch('zzq')
+    const question = await screen.findByRole('textbox', { name: 'Your question' })
+    expect(question).toHaveValue('zzq')
+    await userEvent.type(question, ' edited')
+    expect(server.turns).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq edited' }]))
+  })
+
+  it('drops the waiting question on Not now, and puts its words back in the box', async () => {
+    const server = chatServer({ status: NEW })
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await fromSearch('zzq')
+    await userEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }))
+    expect(screen.queryByRole('textbox', { name: 'Your question' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
+    expect(await box()).toHaveValue('zzq')
+    expect(server.turns).toHaveLength(0)
   })
 })
 

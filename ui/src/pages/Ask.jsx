@@ -42,7 +42,7 @@ export default function Ask() {
   }
   if (!ready) return <Navigate to="/settings/assistant" replace />
   const key = id ?? currentKey
-  const plain = plainDirection(threads[key]?.title || '')
+  const plain = plainDirection(threads.get(key)?.title || '')
   const title = hidden ? dotDigits(plain) : plain
   const startNew = () => { newChat(); navigate('/ask') }
 

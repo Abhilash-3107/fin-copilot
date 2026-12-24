@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { Button, InlineError, Skeleton } from '../ui'
 import { dotDigits } from '../Amount.jsx'
@@ -24,7 +24,7 @@ export const EXAMPLES = [
 const AT_END = 40
 
 // The answer being written, or what became of it.
-function Turn({ turn, onRetry }) {
+function Turn({ turn, said, onRetry }) {
   const { hidden } = usePrivacy()
   const current = turn.steps.findLast(s => s.state === 'started')
   const done = turn.steps.filter(s => s !== current).map(s => ({ label: s.label, failed: s.state === 'failed' }))
@@ -41,14 +41,35 @@ function Turn({ turn, onRetry }) {
           </div>
         </div>
       )}
-      {turn.error && (
+      {turn.error && (turn.error !== said || turn.canRetry) && (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p className="text-negative [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>
+          {turn.error !== said && <p className="text-negative [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>}
           {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
         </div>
       )}
     </div>
   )
+}
+
+// The server gives an answer this long at most, so a question older than that with no
+// answer is not getting one.
+const ELSEWHERE_MS = 200_000
+const LOOK_AGAIN_MS = 3000
+
+// Whether the last question is being answered somewhere else, such as another tab. It is
+// looked for again until the answer is there.
+function useElsewhere({ messages, turn }, look) {
+  const last = messages.at(-1)
+  const waiting = !turn && last?.role === 'user' && Date.now() - Date.parse(last.created_at) < ELSEWHERE_MS
+  const latest = useRef(look)
+  latest.current = look
+  const [, setLooked] = useState(0)
+  useEffect(() => {
+    if (!waiting) return undefined
+    const timer = setInterval(() => { latest.current(); setLooked(n => n + 1) }, LOOK_AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [waiting])
+  return waiting
 }
 
 function Examples({ onPick, wide }) {
@@ -72,8 +93,8 @@ function Examples({ onPick, wide }) {
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
 export default function Conversation({ threadKey, panel = false, focusRequest, onNotNow }) {
-  const { status, threads, send, retry, open } = useChat()
-  const thread = threads[threadKey]
+  const { status, threads, send, retry, open, reload } = useChat()
+  const thread = threads.get(threadKey)
   if (!thread) return <div className="px-4"><Skeleton lines={3} label="Loading the conversation" /></div>
   return (
     <Open
@@ -85,18 +106,20 @@ export default function Conversation({ threadKey, panel = false, focusRequest, o
       consent={Boolean(status?.consent_needed)}
       send={send}
       retry={retry}
+      refresh={reload}
       reload={() => open(threadKey)}
     />
   )
 }
 
-function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send, retry, reload }) {
+function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send, retry, refresh, reload }) {
   const box = useRef(null)
   const scroll = useRef(null)
   const atEnd = useRef(true)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
   const { messages, turn } = thread
+  const elsewhere = useElsewhere(thread, () => refresh(threadKey))
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
 
@@ -131,7 +154,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
   const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
   const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
   const composer = consent
-    ? <Consent onNotNow={onNotNow} />
+    ? <Consent threadKey={threadKey} waiting={thread.waiting} onNotNow={onNotNow} />
     : <Composer ref={box} threadKey={threadKey} thread={thread} canAdd={!panel} />
 
   let body
@@ -175,7 +198,21 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
               </>
             )}
             {messages.map(message => <Message key={message.id} message={message} />)}
-            {turn && <Turn turn={turn} onRetry={() => retry(threadKey)} />}
+            {elsewhere && (
+              <p className="flex items-center gap-2.5 text-muted">
+                <MessageSquare size={20} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-pulse" />
+                An answer to this is still being written.
+              </p>
+            )}
+            {turn && (
+              <Turn
+                turn={turn}
+                // The kept answer above may say it already.
+                said={messages.at(-1)?.stopped}
+                // The button goes, so the keyboard goes to the box.
+                onRetry={() => { retry(threadKey); box.current?.focus() }}
+              />
+            )}
           </div>
         </div>
         <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>

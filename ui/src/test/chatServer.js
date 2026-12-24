@@ -76,7 +76,7 @@ export function chatServer({ status = READY, conversations = [], stored = {} } =
       server.conversations = server.conversations.filter(c => c.id !== one[1])
       return new Response(null, { status: 204 })
     }
-    if (one) return server.stored[one[1]] ? json(server.stored[one[1]]) : json({ detail: 'Not found' }, 404)
+    if (one) return Object.hasOwn(server.stored, one[1]) ? json(server.stored[one[1]]) : json({ detail: 'Not found' }, 404)
     return json([])
   }))
   return server
