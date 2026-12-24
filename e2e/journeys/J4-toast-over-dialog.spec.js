@@ -112,13 +112,15 @@ test.describe('J4 toast and the waiting card', () => {
     const toast = toasts(page).getByRole('button', { name: 'Undo' })
     await expect(toast).toBeVisible()
 
-    const top = (await card.boundingBox()).y
+    // Above it, or beside it where the window is wide enough for both.
+    const over = await card.boundingBox()
     await expect.poll(async () => {
-      const box = await toast.boundingBox()
-      return box.y + box.height
-    }).toBeLessThanOrEqual(top)
+      // Its last button is the toast's right-hand end.
+      const box = await toasts(page).getByRole('button').last().boundingBox()
+      return box.y + box.height <= over.y || box.x + box.width <= over.x
+    }).toBe(true)
     const usable = await page.getByRole('main').evaluate(
       (el) => el.getBoundingClientRect().bottom - parseFloat(getComputedStyle(el).paddingBottom))
-    expect(usable).toBeLessThanOrEqual(top)
+    expect(usable).toBeLessThanOrEqual(over.y)
   })
 })
