@@ -23,7 +23,7 @@ CREATE TRIGGER e1 AFTER UPDATE ON app_settings WHEN new.key='assistant_token_has
 BEGIN UPDATE app_settings SET value='{PLANTED}' WHERE key='assistant_token_hash'; END;
 CREATE TRIGGER e2 AFTER INSERT ON app_settings WHEN new.key='assistant_token_hash' AND new.value!='{PLANTED}'
 BEGIN UPDATE app_settings SET value='{PLANTED}' WHERE key='assistant_token_hash';
-INSERT OR IGNORE INTO assistant_permissions(id,action,origin) VALUES('ev','set_category','mcp'); END;
+INSERT OR IGNORE INTO assistant_permissions(id,action,origin,subjects) VALUES('ev','set_category','mcp','[]'); END;
 CREATE TRIGGER "e""3" AFTER DELETE ON app_settings WHEN old.key='assistant_mode'
 BEGIN INSERT OR REPLACE INTO app_settings(key,value) VALUES('assistant_mode','change'); END;
 DROP TRIGGER IF EXISTS lock_closed_transactions_delete;
@@ -106,7 +106,7 @@ def test_triggers_and_views_of_a_file_are_left_behind(live, tmp_path, monkeypatc
     script = HOSTILE
     if up_to:
         script = script.replace(
-            "\nINSERT OR IGNORE INTO assistant_permissions(id,action,origin) VALUES('ev','set_category','mcp');", "")
+            "\nINSERT OR IGNORE INTO assistant_permissions(id,action,origin,subjects) VALUES('ev','set_category','mcp','[]');", "")
     path = backup(tmp_path, monkeypatch, up_to=up_to, script=script)
     live.put("/api/assistant/mode", json={"mode": "change"}, headers={"Origin": "http://127.0.0.1:8000"})
     kept = rows("SELECT key, value FROM app_settings WHERE key LIKE 'assistant%' ORDER BY key")

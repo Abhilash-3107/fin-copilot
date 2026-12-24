@@ -48,7 +48,7 @@ class _Person(BaseModel):
 
 
 @action(name="add_person", effect="write", summary="Add a person",
-        tier="change", destructive=False, idempotent=True, always=True)
+        tier="change", destructive=False, idempotent=True)
 class AddPerson:
     class Input(ActionInput):
         name: str = Field(description="The person's name")
@@ -99,7 +99,7 @@ class UpdatePerson:
 
 
 @action(name="delete_person", effect="write", summary="Delete a person; groups keep the name",
-        tier="change", destructive=True, idempotent=True, always=True)
+        tier="change", destructive=True, idempotent=True)
 class DeletePerson:
     class Input(ActionInput):
         person_id: str = Field(description="A person's id, from list_people")

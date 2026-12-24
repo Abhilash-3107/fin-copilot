@@ -76,7 +76,7 @@ class _Rule(BaseModel):
 
 
 @action(name="create_rule", effect="write", summary="Add a rule that sorts transactions by a word or phrase",
-        tier="change", destructive=False, idempotent=False, always=True)
+        tier="change", destructive=False, idempotent=False)
 class CreateRule:
     class Input(ActionInput):
         pattern: str = Field(description="The word or phrase a transaction's bank line has to hold")
@@ -129,7 +129,7 @@ class UpdateRule:
 
 
 @action(name="delete_rule", effect="write", summary="Delete a rule; what it already labelled keeps its label",
-        tier="change", destructive=True, idempotent=True, always=True)
+        tier="change", destructive=True, idempotent=True)
 class DeleteRule:
     class Input(ActionInput):
         rule_id: str = Field(description="A rule's id, from list_rules")

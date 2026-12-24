@@ -54,7 +54,7 @@ class _Member(BaseModel):
 
 
 @action(name="create_group", effect="write", summary="Make a group of transactions",
-        tier="change", destructive=False, idempotent=True, always=True)
+        tier="change", destructive=False, idempotent=True)
 class CreateGroup:
     class Input(ActionInput):
         name: str = Field(description="The group's name")
@@ -105,7 +105,7 @@ class UpdateGroup:
 
 
 @action(name="delete_group", effect="write", summary="Delete a group; its transactions stay",
-        tier="change", destructive=True, idempotent=True, always=True)
+        tier="change", destructive=True, idempotent=True)
 class DeleteGroup:
     class Input(ActionInput):
         group_id: str = Field(description="A group's id, from list_groups")

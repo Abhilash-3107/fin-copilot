@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from approval_helpers import payee_ledger
+from approval_helpers import allowed, payee_ledger
 from changes_helpers import category_id, label, one
 
 from finance_copilot import changes
@@ -31,7 +31,7 @@ def fits(conn, name, data) -> bool:
     """Would a standing permission for `name` cover this proposal?"""
     change = changes.propose(conn, name, data, actor=AGENT)[1]
     assert change, f"{name} {data} changes nothing"
-    return permissions.fits(conn, name, store.entries_of(conn, change))
+    return permissions.subjects_of(conn, name, store.entries_of(conn, change)) is not None
 
 
 def put(*ids):
@@ -73,20 +73,12 @@ def test_transfers_between_two_payees_ask(conn):
 
 
 def test_people(conn):
-    assert fits(conn, "add_person", {"name": "Asha"})
     one_ = made(conn, "add_person", {"name": "Ravi"}).person_id
-    two = made(conn, "add_person", {"name": "Meena"}).person_id
     assert fits(conn, "update_person", {"person_id": one_, "name": "Ravi K"})
-    assert fits(conn, "delete_person", {"person_id": two})
-    group = made(conn, "create_group", {"name": "Goa"}).group_id
-    for tid in ("t1", "t3"):
-        made(conn, "add_to_group", {"group_id": group, "transaction_id": tid, "people": [one_]})
-    assert not fits(conn, "delete_person", {"person_id": one_})
 
 
 def test_groups(conn):
     person = made(conn, "add_person", {"name": "Asha"}).person_id
-    assert fits(conn, "create_group", {"name": "Trip"})
     group = made(conn, "create_group", {"name": "Goa"}).group_id
     assert fits(conn, "update_group", {"group_id": group, "note": "beach"})
     member = {"group_id": group, "transaction_id": "t1"}
@@ -96,29 +88,18 @@ def test_groups(conn):
     assert fits(conn, "update_group_member", {**member, "role": "paid"})
     assert not fits(conn, "update_group_member", {**member, "people": [person]})
     assert fits(conn, "remove_from_group", member)
-    assert fits(conn, "delete_group", {"group_id": group})
-    made(conn, "add_to_group", {"group_id": group, "transaction_id": "t3"})
-    assert not fits(conn, "delete_group", {"group_id": group})
 
 
 def test_rules_by_how_many_payees_they_match(conn):
-    narrow = {"pattern": "shop one", "category": "Shopping"}
-    wide = {"pattern": "shop", "category": "Shopping"}
-    assert fits(conn, "create_rule", narrow)
-    assert not fits(conn, "create_rule", wide)
-    rule = made(conn, "create_rule", narrow).rule_id
+    rule = made(conn, "create_rule", {"pattern": "shop one", "category": "Shopping"}).rule_id
     assert fits(conn, "update_rule", {"rule_id": rule, "category": "Travel"})
     assert not fits(conn, "update_rule", {"rule_id": rule, "pattern": "shop"})
-    assert fits(conn, "delete_rule", {"rule_id": rule})
-    other = made(conn, "create_rule", wide).rule_id
-    assert not fits(conn, "delete_rule", {"rule_id": other})
+    other = made(conn, "create_rule", {"pattern": "shop", "category": "Shopping"}).rule_id
     assert not fits(conn, "update_rule", {"rule_id": other, "pattern": "dinner"})  # what it gives up counts
 
 
 def test_categories_and_accounts(conn):
     parent = category_id(conn, "Shopping")
-    assert fits(conn, "create_category", {"name": "Pets"})
-    assert fits(conn, "create_subcategory", {"parent_id": parent, "name": "Toys"})
     sub = made(conn, "create_subcategory", {"parent_id": parent, "name": "Games"}).id
     for tid in ("t1", "t3"):
         made(conn, "set_category", {"transaction_ids": [tid], "values": {"category": "Shopping", "subcategory": "Games"}})
@@ -133,45 +114,45 @@ def test_every_action_that_may_be_allowed_takes_one_subject_and_not_two(conn):
         return store.Entry("transactions", {"id": tid}, {"id": tid, "user_note": None}, {"user_note": "x"})
 
     def person(pid):
-        return store.Entry("people", {"id": pid}, None, {"id": pid, "name": pid})
+        return store.Entry("people", {"id": pid}, {"id": pid, "name": pid}, {"relationship": "friend"})
 
-    allowed = [a.name for a in actions() if a.always]
-    assert len(allowed) == 26
-    for name in allowed:
-        assert permissions.fits(conn, name, [note("t1"), person("p")]), name
-        assert not permissions.fits(conn, name, [note("t1"), note("t3")]), name
-        assert not permissions.fits(conn, name, [person("p"), person("q")]), name
+    names = [a.name for a in actions() if a.always]
+    assert len(names) == 18
+    for name in names:
+        assert permissions.subjects_of(conn, name, [note("t1"), person("p")]), name
+        assert permissions.subjects_of(conn, name, [note("t1"), note("t3")]) is None, name
+        assert permissions.subjects_of(conn, name, [person("p"), person("q")]) is None, name
 
 
 @pytest.mark.parametrize("table", [
     "people", "transaction_groups", "user_rules", "categories", "accounts", "payee_names"])
 def test_two_things_are_never_covered(conn, table):
     key = "counterparty_key" if table == "payee_names" else "id"
-    entries = [store.Entry(table, {key: n}, None, {key: n, "pattern": "dinner"}) for n in ("a", "b")]
-    assert not permissions.fits(conn, "add_note", entries)
-    assert permissions.fits(conn, "add_note", entries[:1])
+    entries = [store.Entry(table, {key: n}, {key: n, "name": n, "pattern": "dinner"}, {"color": "red"}) for n in ("a", "b")]
+    assert permissions.subjects_of(conn, "add_note", entries) is None
+    assert permissions.subjects_of(conn, "add_note", entries[:1])
 
 
 def test_what_is_never_covered(conn):
     entries = [store.Entry("transactions", {"id": "t1"}, {"id": "t1"}, {})]
     for name in ("delete_statement", "apply_rule", "apply_to_similar", "close_month", "unsnooze", "gone", "run",
                  "list_accounts"):
-        assert not permissions.fits(conn, name, entries), name
+        assert permissions.subjects_of(conn, name, entries) is None, name
     for table in ("statements", "month_closes", "a_new_table"):
-        assert not permissions.fits(conn, "add_note", [store.Entry(table, {"id": "s1"}, {"id": "s1"}, None)])
+        assert permissions.subjects_of(conn, "add_note", [store.Entry(table, {"id": "s1"}, {"id": "s1"}, None)]) is None
 
 
 def test_a_permission_applies_the_next_one(conn):
     first = changes.propose_or_apply(conn, "add_note", {"transaction_id": "t1", "note": "a"}, actor=AGENT)
     assert first.status == "waiting"
     changes.decide(conn, first.change_id, True, remember="always")
-    then = changes.propose_or_apply(conn, "add_note", {"transaction_id": "t3", "note": "b"}, actor="mcp:Codex")
-    assert then.status == "applied" and then.output.transaction_id == "t3"
+    then = changes.propose_or_apply(conn, "add_note", {"transaction_id": "v1", "note": "b"}, actor="mcp:Codex")
+    assert then.status == "applied" and then.output.transaction_id == "v1"
     assert one(conn, "SELECT decided_by FROM change_sets WHERE id = ?", then.change_id) == "permission"
     [found] = permissions.listed(conn)
     assert (found["action"], found["origin"], found["conversation_id"]) == ("add_note", "mcp", None)
     assert found["last_used_at"]
-    assert changes.propose_or_apply(conn, "add_note", {"transaction_id": "t3", "note": "b"}, actor=AGENT).status \
+    assert changes.propose_or_apply(conn, "add_note", {"transaction_id": "v1", "note": "b"}, actor=AGENT).status \
         == "unchanged"
     # Another origin, another kind of change and a wider one all still ask.
     assert changes.propose_or_apply(
@@ -211,17 +192,20 @@ def test_a_permission_that_may_not_be_given_is_refused_whole(conn, name, data, r
 
 def test_a_row_written_by_hand_covers_nothing_it_may_not(conn):
     for name in ("delete_statement", "a_removed_action"):
-        permissions.grant(conn, name, "mcp", None)
+        conn.execute(
+            "INSERT INTO assistant_permissions (id, action, origin, subjects) VALUES (?, ?, 'mcp', ?)",
+            (name, name, '[["payee", "SHOP ONE"]]'))
     conn.commit()
-    assert not permissions.covers(conn, "delete_statement", "mcp", None, [])
-    assert not permissions.covers(conn, "a_removed_action", "mcp", None, [])
+    note = [store.Entry("transactions", {"id": "t1"}, {"id": "t1"}, {})]
+    assert not permissions.covers(conn, "delete_statement", "mcp", None, note)
+    assert not permissions.covers(conn, "a_removed_action", "mcp", None, note)
+    assert not permissions.covers(conn, "add_note", "mcp", None, note)
     out = changes.propose_or_apply(conn, "delete_statement", {"statement_id": "s2"}, actor=AGENT)
     assert out.status == "waiting"
 
 
 def test_a_covered_change_does_not_count_as_waiting(conn):
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     for n in range(20):
         changes.propose(conn, "add_person", {"name": f"P{n}"}, actor=AGENT)
     assert changes.propose_or_apply(
