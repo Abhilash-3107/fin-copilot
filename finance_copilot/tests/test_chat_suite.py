@@ -392,7 +392,7 @@ def test_a_later_case_hears_the_earlier_turn():
     run_suite(model, cases=[5])
     messages, offered = model.seen[0]
     assert [m.role for m in messages] == ["system", "user", "assistant", "tool", "assistant", "user"]
-    assert "Uber" in messages[1].content and messages[-1].content == "Move those to Travel."
+    assert "Uber" in messages[1].content and messages[-1].content == CASES[4].wordings[0]
     assert len(offered) == 25
 
 
