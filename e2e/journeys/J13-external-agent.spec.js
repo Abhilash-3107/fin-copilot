@@ -231,6 +231,21 @@ test.describe('J13 external agent', () => {
     expect(await agent.outcome(again)).toBe('waiting')
   })
 
+  test('a long payee name on Always allow wraps and is never cut', async ({ page, app }) => {
+    const { agent } = await connected(app)
+    const name = 'Sri Lakshmi Venkateshwara Condiments and Sweet Stall Indiranagar'
+    await app.api.put(`/transactions/${SWIGGY[0]}/payee-name`, { name })
+    await page.setViewportSize({ width: 320, height: 640 })
+    await open(page, '/month')
+    await asked(agent, 'set_category', { transaction_ids: [SWIGGY[0]], category: 'Travel' })
+    const dialog = await review(page)
+    const always = dialog.getByRole('button', { name: /^Always allow for "?Sri Lakshmi/ })
+    await expect(always).toContainText('Sweet Stall Indira')
+    const cut = (node) => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight
+    expect(await always.evaluate(cut)).toBe(false)
+    expect(await always.locator('span').evaluate(cut)).toBe(false)
+  })
+
   test('a heavy change says what it takes, has no Always allow, and is put back from Changes', async ({ page, app }) => {
     const { agent } = await connected(app)
     const before = await rows(app)
