@@ -116,7 +116,7 @@ def test_a_pending_change_is_decided_through_the_route(app_client):
 
 
 # --- an answer in To sort, then an edit through the real routes ----------------------------
-# The answer's write is the route's own, made as a change: part C moves the routes themselves.
+# The answer's write is the action's own, made as a change that shares no code with the route's.
 
 
 def _guess(conn):
@@ -131,7 +131,7 @@ def _stored(conn):
 @pytest.mark.usefixtures("test_actions")
 def test_a_confirmation_is_not_undone_after_the_person_corrected_it(app_client):
     """The two writes share no column: confirming sets who decided, correcting sets what."""
-    from finance_copilot.api.routes.annotations import _apply_confirmation
+    from finance_copilot.actions.write_labels import _apply_confirmation
     from finance_copilot.db.queries.annotations import get_annotation
 
     client, conn = app_client
@@ -148,7 +148,7 @@ def test_a_confirmation_is_not_undone_after_the_person_corrected_it(app_client):
 @pytest.mark.parametrize("later", [{"tags": ["trip"]}, {"merchant": "Acme"}])
 @pytest.mark.usefixtures("test_actions")
 def test_a_later_tag_or_merchant_edit_survives_undoing_the_category(app_client, later):
-    from finance_copilot.api.routes.annotations import _apply_correction
+    from finance_copilot.actions.write_labels import _apply_correction
     from finance_copilot.db.queries.annotations import get_annotation
 
     client, conn = app_client

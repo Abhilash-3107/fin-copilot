@@ -200,7 +200,8 @@ class TestUndoOfAnUnpairAfterAMove:
         client, conn, token, debit, credit = self._unpaired_then_moved(api, move=True)
         resp = client.post("/api/annotations/review-queue/undo", json={"token": token})
         assert resp.status_code == 409
-        assert "can't be undone" in resp.json()["detail"]
+        assert resp.json()["code"] == "undo_changed"
+        assert [i["why"] for i in resp.json()["left"]] == ["both sides are in one account now"] * 2
         assert conn.execute("SELECT COUNT(*) FROM transaction_links").fetchone()[0] == 0
         assert client.get(f"/api/transactions/{debit}").json()["transfer"] is None
 
