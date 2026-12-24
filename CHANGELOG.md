@@ -32,7 +32,8 @@ What an assistant cannot do:
 - It cannot see or set your AI provider's key.
 - It cannot turn access on, and it cannot see the token.
 - It cannot read or write a backup file.
-- It cannot change a closed month.
+- Short of deleting all data or going back to a restore point, it cannot change the amounts, categories, pairs or groups of a closed month.
+  It can ask you to reopen one, and names, notes and tags in it can still change, as in the app.
 - When it changes the category of several payees at once, the app does not learn those payees from it.
 
 What leaves your computer:
@@ -48,6 +49,7 @@ Always allow:
   It covers one kind of change, for one payee at a time.
   A change across several payees still asks.
   Deleting a statement, deleting all data and changing settings ask every time.
+  The app may then categorise similar transactions of other payees again, as it does after your own changes.
 - Settings > Assistant lists what is always allowed, and you can remove each one.
   "Delete all data" removes them all and turns access off.
 
@@ -83,6 +85,10 @@ Nothing here changes your data, and no AI is involved.
   Settings > Changes keeps it now.
 - A rule for small payments identical to one you already have is refused.
 - Deleting the rule for small payments now says that transactions may be categorised again.
+- Other web pages can no longer reach the app.
+  Before, a page you had open could erase or replace your data, and one that pointed its own name at your computer could read it.
+  If you open the app under a domain name (one with a dot that does not end in `.local`), for example through a reverse proxy or a VPN, set `API_TOKEN` now, or open it at `127.0.0.1` or `localhost`.
+  A proxy in front has to pass the `Host` header on unchanged.
 
 ### Before you upgrade
 
