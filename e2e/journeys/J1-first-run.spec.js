@@ -178,7 +178,7 @@ test.describe('J1 first run', () => {
     await page.getByRole('row').nth(1).click()
     await expect(page.getByText('As printed on the statement')).toBeVisible()
     await check('a payment panel')
-    for (const tab of ['Categorising', 'Categories', 'Payees and rules', 'Your data']) {
+    for (const tab of ['Categorising', 'Categories', 'Payees and rules', 'Assistant', 'Your data']) {
       await openSettingsView(page, tab)
       if (tab === 'Categorising') await page.getByRole('button', { name: 'Advanced' }).click()
       await check(`Settings > ${tab}`)

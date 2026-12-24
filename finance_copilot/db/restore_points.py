@@ -11,7 +11,8 @@ does not run (the API answers 409 with the reason, api/errors.py).
 A point is one file, restore-points/<UTC time>.db next to the ledger. What it was
 taken for travels inside it, in a small `restore_point` table, so a file is never
 separated from its description; `forget_marker` drops that table once the file has
-become the live ledger. A copy never holds the model's API key.
+become the live ledger. A copy never holds the model's API key, nothing that says who may
+connect or what they may do without asking, and no change that was not made.
 
 Points share the ledger's disk: they undo a wrong action, not a lost disk.
 """
@@ -51,6 +52,28 @@ _CLEANUP_WAIT_MS = 500
 _OLD_COPY_RE = re.compile(r"pre-restore-\d{8}-\d{6}\.db(-wal|-shm|-journal)?")
 _lock = threading.Lock()
 
+# Who may connect (assistant/access.py writes these) and the API key. Like the permissions,
+# they are the running install's and never come from a copy: an old one must not bring back
+# access that was taken away.
+ACCESS_KEYS = ("assistant_mode", "assistant_token_hash")
+SECRET_KEYS = ("llm_api_key", *ACCESS_KEYS)
+
+
+def strip_copy(copy: sqlite3.Connection, keys: Collection[str] = SECRET_KEYS) -> None:
+    """Take out of a copy what only the live ledger may hold: the settings in `keys`, the
+    permissions and the changes that were not made. An older copy may lack the tables. The caller
+    commits."""
+    tables = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    copy.execute(f"DELETE FROM app_settings WHERE key IN ({','.join('?' * len(keys))})", list(keys))
+    if "assistant_permissions" in tables:
+        copy.execute("DELETE FROM assistant_permissions")
+    if "change_sets" in tables:
+        # Only what happened: what waits must not be asked again, and a change being made
+        # as the copy is taken would read there as one that never finished.
+        unmade = "status NOT IN ('applied', 'reverted')"
+        copy.execute(f"DELETE FROM change_log WHERE change_set_id IN (SELECT id FROM change_sets WHERE {unmade})")
+        copy.execute(f"DELETE FROM change_sets WHERE {unmade}")
+
 
 class RestorePointError(Exception):
     """No restore point could be saved, so the action it was for must not run. The
@@ -66,7 +89,8 @@ def folder() -> Path:
 
 
 def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
-    """Copy the ledger `conn` is on into the (empty) file at `path`, without the API key:
+    """Copy the ledger `conn` is on into the (empty) file at `path`, without what
+    `strip_copy` takes out:
     as last committed for a ledger in a file, and as `conn` sees it for one in memory.
 
     For a file, SQLite's online backup is consistent while other connections write. It cannot read
@@ -90,7 +114,7 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
                 copy.executescript("\n".join(lines))
     with closing(sqlite3.connect(path)) as copy:
         copy.execute("PRAGMA journal_mode=DELETE")
-        copy.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")
+        strip_copy(copy)
         copy.commit()
         copy.execute("VACUUM")
 
@@ -126,7 +150,7 @@ def create_restore_point(
             if partial is not None:
                 _remove(partial)
             raise RestorePointError(
-                f"No restore point could be saved, so nothing was changed ({e}). "
+                f"No restore point could be saved, so nothing was changed ({getattr(e, 'strerror', None) or e}). "
                 "Check that the disk has free space, then try again."
             ) from e
         _prune(keep)
@@ -234,6 +258,28 @@ def delete_saved_copies() -> list[str]:
         return sorted(p.name for p in copies if p.exists())
 
 
+# The names a restore gives its working copies (api/routes/data.py), sidecars included.
+_UPLOAD = re.compile(rf"{UPLOAD_PREFIX}[a-z0-9_]+\.db(-wal|-shm|-journal)?")
+
+
+def remove_left_uploads() -> None:
+    """Remove the copies of a ledger that a restore cut off by a crash left in the data
+    folder. Nothing while a restore runs: they are its own."""
+    from finance_copilot.actions.errors import ActionError
+    from finance_copilot.changes.replacing import one_replacement_at_a_time
+
+    try:
+        with one_replacement_at_a_time():
+            for path in folder().parent.glob(f"{UPLOAD_PREFIX}*"):
+                if _UPLOAD.fullmatch(path.name):
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("could not remove %s, left by a restore", path.name, exc_info=True)
+    except ActionError:
+        pass  # the turn is taken
+
+
 def clear_traces(conn: sqlite3.Connection) -> bool:
     """Rebuild the ledger file and empty its write-ahead log, so that nothing deleted can
     still be read from either. False when another connection is in the way."""
@@ -277,14 +323,24 @@ def finish_pending_cleanup(conn: sqlite3.Connection) -> None:
 def _prune(keep: Collection[str] = ()) -> None:
     """The last KEEP_LAST stay, none older than KEEP_DAYS, but never fewer than
     KEEP_AT_LEAST. Runs under the lock, so no other thread is writing a .partial."""
-    oldest = (_now() - timedelta(days=KEEP_DAYS)).strftime(_ID_FORMAT)
     for position, path in enumerate(_paths()):
-        within_limits = position < KEEP_LAST and path.stem >= oldest
-        if position >= KEEP_AT_LEAST and not within_limits and path.stem not in keep:
+        if _past_limits(position, path) and path.stem not in keep:
             _remove(path)
     if folder().is_dir():
         for leftover in folder().glob(f"*{_PARTIAL}*"):
             _remove(leftover)
+
+
+def _past_limits(position: int, path: Path) -> bool:
+    """Is the point in this place, counted from the newest, one too many?"""
+    oldest = (_now() - timedelta(days=KEEP_DAYS)).strftime(_ID_FORMAT)
+    within_limits = position < KEEP_LAST and path.stem >= oldest
+    return position >= KEEP_AT_LEAST and not within_limits
+
+
+def would_push_out() -> int:
+    """How many of the saved points saving one more would remove."""
+    return sum(_past_limits(position, path) for position, path in enumerate(_paths(), start=1))
 
 
 def _remove(path: Path) -> None:

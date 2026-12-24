@@ -8,6 +8,7 @@ the Ledger address that shows the same payments.
 from __future__ import annotations
 
 import calendar
+import re
 import sqlite3
 from datetime import date
 from typing import Annotated, Literal
@@ -63,9 +64,11 @@ class Period(_Part):
     def as_month(self) -> str | None:
         """The calendar month this period is exactly, however it was given."""
         first, last = self.bounds()
-        if first and last and Period(month=first[:7]).bounds() == (first, last):
-            return first[:7]
-        return None
+        if not (first and last and re.match(MONTH_PATTERN, first[:7])):
+            return None
+        year, month = int(first[:4]), int(first[5:7])
+        whole = (f"{first[:7]}-01", f"{first[:7]}-{calendar.monthrange(year, month)[1]:02d}")
+        return first[:7] if (first, last) == whole else None
 
 
 class AmountRange(_Part):
@@ -95,10 +98,11 @@ class TransactionFilter(_Part):
     payee: Text | None = Field(None, description="Part of the name of who was paid, or who paid")
     person: Text | None = Field(None, description="A person's id, from list_people")
     text: Text | None = Field(None, description="Part of the transaction's note or of the line the bank printed")
-    amount: AmountRange | None = None
+    amount: AmountRange | None = Field(None, description="Smallest and largest amount")
     state: Literal["sorted", "unsorted", "guessed"] | None = Field(
         None,
-        description="unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest",
+        description="Leave out unless asked about: each value hides the other transactions. unsorted has no "
+                    "category yet, guessed has a guess waiting to be checked, sorted is the rest",
     )
     tags: list[Text] | None = Field(None, description="Tags on the transaction")
 

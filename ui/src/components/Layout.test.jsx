@@ -9,6 +9,7 @@ vi.mock('../contexts/AnnotationJobContext.jsx', () => ({ useAnnotationJob: () =>
 vi.mock('./Sidebar.jsx', () => ({ default: () => <nav /> }))
 vi.mock('./BottomBar.jsx', () => ({ default: () => <nav /> }))
 vi.mock('./AnnotationProgress.jsx', () => ({ default: () => null }))
+vi.mock('./ApprovalCard.jsx', () => ({ default: () => null }))
 vi.mock('./CommandPalette.jsx', () => ({ default: () => null }))
 vi.mock('./ShortcutSheet.jsx', () => ({ default: () => null }))
 vi.mock('./DemoBanner.jsx', () => ({ default: () => null }))
@@ -80,5 +81,15 @@ describe('Layout grounds', () => {
     expect(screen.getByRole('main')).toHaveClass('bg-ground')
     // No raw colour anywhere in the shell: tokens only.
     expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b|bg-\[|text-\[#|\b(slate|gray|zinc|neutral)-\d/i)
+  })
+})
+
+describe('Layout and the approval card', () => {
+  it('leaves room under the page for the card in the corner', () => {
+    // A window wide enough for the side menu, which is where the card floats.
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    renderAt('/month')
+    expect(screen.getByRole('main').getAttribute('style')).toContain('--approval-space')
+    vi.unstubAllGlobals()
   })
 })

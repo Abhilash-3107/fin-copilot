@@ -110,7 +110,8 @@ function Sheet({
       onClick={event => {
         const onBackdrop = event.target === event.currentTarget && pressedOnBackdrop.current
         pressedOnBackdrop.current = false
-        if (onBackdrop && dismissOnBackdrop) onClose?.()
+        // The second click of a double click may miss a panel that the first one shrank.
+        if (onBackdrop && dismissOnBackdrop && event.detail < 2) onClose?.()
       }}
       className={cx(
         PANEL,

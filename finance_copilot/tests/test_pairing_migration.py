@@ -44,10 +44,12 @@ def _rows(conn):
 def test_every_annotation_survives_unchanged_column_for_column(ledger_043):
     before = _rows(ledger_043)
     init_db(ledger_043)
-    assert _rows(ledger_043) == before
+    # no_teach (051) is added at the end, unset.
+    assert _rows(ledger_043) == [(*row, 0) for row in before]
     assert [c[1] for c in ledger_043.execute("PRAGMA table_info(annotations)")] == [
         "id", "transaction_id", "merchant", "category", "subcategory", "tags", "confidence", "source",
         "annotated_at", "original_source", "category_id", "subcategory_id", "reasoning",
+        "no_teach",
     ]
 
 

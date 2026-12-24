@@ -9,6 +9,11 @@ export function announceUndone(detail) {
   window.dispatchEvent(new CustomEvent(UNDONE_EVENT, { detail }))
 }
 
+// A change approved or declined here (and not by editing a screen) is read the same way.
+export function announceDecided(transactions = []) {
+  announceUndone({ ids: [], transactions, decided: true })
+}
+
 export function useOnUndone(fn) {
   const latest = useRef(fn)
   latest.current = fn

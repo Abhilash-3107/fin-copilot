@@ -10,7 +10,9 @@ from pydantic import model_serializer
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput
 from finance_copilot.db.queries.categories import CategoryError
+from finance_copilot.db.queries.common import dump_string_list
 from finance_copilot.db.queries.payee import with_payee
+from finance_copilot.pipeline.sources import VERIFIED_SOURCES
 
 
 class PatchInput(ActionInput):
@@ -49,6 +51,51 @@ def still_there(found: dict | None, what: str) -> dict:
     if found is None:
         raise ActionError("not_found", f"{what} not found")
     return found
+
+
+# --- an agent's answer over several payees ------------------------------------------------
+
+_LABELS = (
+    "SELECT transaction_id, category, subcategory, source, no_teach FROM annotations "
+    "WHERE transaction_id IN (SELECT value FROM json_each(?))")
+
+
+def _taught_as(row) -> tuple | None:
+    """What a label teaches about its payee; None when it teaches nothing."""
+    if row is None or row["no_teach"] or row["source"] not in VERIFIED_SOURCES:
+        return None
+    return row["category"], row["subcategory"]
+
+
+@contextmanager
+def bulk_guard(conn, change, transaction_ids: list[str]) -> Iterator[None]:
+    """Wrap the writes of an answer over `transaction_ids`. One approval of many payees is
+    weak evidence about each, so when someone other than the interface answers several
+    payees at once, the labels it writes are marked to teach nothing: no remembered payee
+    and no payee prior, and `change.quiet` tells the follow-up to decide nothing again.
+    What the person had already taught stays taught. A later answer clears the mark
+    (update_annotation)."""
+    if change.actor == "ui":
+        yield
+        return
+    ids = dump_string_list(list(dict.fromkeys(transaction_ids)))
+    before = {r["transaction_id"]: _taught_as(r) for r in conn.execute(_LABELS, (ids,))}
+    yield
+    if not change.quiet:
+        payees = conn.execute(
+            "SELECT COUNT(DISTINCT COALESCE(counterparty_key, id)) FROM transactions "
+            "WHERE id IN (SELECT value FROM json_each(?))", (ids,)).fetchone()[0]
+        change.quiet = payees > 1
+    if not change.quiet:
+        return
+    marked = [
+        r["transaction_id"] for r in conn.execute(_LABELS, (ids,))
+        if r["source"] in VERIFIED_SOURCES
+        and (before.get(r["transaction_id"]) is None or before[r["transaction_id"]] != (r["category"], r["subcategory"]))
+    ]
+    conn.execute(
+        "UPDATE annotations SET no_teach = 1 WHERE transaction_id IN (SELECT value FROM json_each(?))",
+        (dump_string_list(marked),))
 
 
 def count(n: int, word: str) -> str:

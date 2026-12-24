@@ -18,6 +18,7 @@ NOT_RECORDED = (
     "embedding_meta", "vec_items",                   # embeddings: derived from the text
     "statement_bin",                                 # deleting a statement is undone by put-back
     "month_events",                                  # a history: undo appends to it
+    "assistant_permissions",                         # who may do what, not the ledger
     "change_sets", "change_log",                     # the records themselves
     "schema_migrations",
 )
@@ -42,7 +43,7 @@ CLOCK_COLUMNS = frozenset(
 TOGETHER: dict[str, tuple[frozenset[str], ...]] = {
     "annotations": (frozenset({
         "category", "category_id", "subcategory", "subcategory_id",
-        "source", "confidence", "original_source", "reasoning",
+        "source", "confidence", "original_source", "reasoning", "no_teach",
     }),),
     "user_rules": (frozenset({"category_id", "subcategory_id"}),),
     "review_policies": (frozenset({"category_id", "subcategory_id"}),),

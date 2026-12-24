@@ -867,7 +867,8 @@ function theChangeListStartsWithTheBin(before, after) {
       id: `bin_${b.id}`, action: 'delete_statement', input_json: { statement_id: b.id },
       summary: `Deleted ${b.account_label} (${b.span}), ${b.payments} transaction${b.payments === 1 ? '' : 's'}`,
       actor: 'ui', status: 'applied', transactions: b.payments, created_at: b.deleted_at, decided_at: b.deleted_at,
-      reverted_at: null, expires_at: null, fingerprint: null, remember_json: null, forgotten: 0,
+      reverted_at: null, expires_at: null, remember_json: null, forgotten: 0,
+      conversation_id: null, decided_by: null, consequence: null, result_json: null, error: null,
     }))
     : before.facts.changeSets
   const have = (after.facts.changeSets ?? []).map((c) => (had === null ? { ...c, input_json: JSON.parse(c.input_json) } : c))
@@ -882,6 +883,27 @@ function theChangeListStartsWithTheBin(before, after) {
     }
   }
   for (const change of have) if (!want.some((c) => c.id === change.id)) problems.push(`the change ${change.id} is in the list and nothing deleted it`)
+  return problems
+}
+
+/**
+ * Migrations 050 and 051 bring assistants in. An upgrade lets nobody in and allows nothing: access
+ * stays absent or off with no token, nothing is always allowed, no change waits for approval, and no
+ * label is marked as teaching nothing.
+ */
+function nobodyIsLetIn(before, after) {
+  const access = after.facts.assistant
+  if (!access) return ['the access for assistants was not read after the upgrade']
+  const problems = []
+  if (access.mode !== null && access.mode !== 'off') problems.push(`access for assistants is ${access.mode} after the upgrade`)
+  if (access.hasToken) problems.push('there is a token for assistants after the upgrade')
+  if (access.permissions.length > 0) problems.push(`${access.permissions.length} kinds of change are always allowed after the upgrade`)
+  for (const change of after.facts.changeSets ?? []) {
+    if (change.status === 'pending') problems.push(`the change ${change.id} waits for approval after the upgrade`)
+  }
+  for (const label of after.facts.annotationRows) {
+    if ((label.no_teach ?? 0) !== 0) problems.push(`the label of ${label.transaction_id} has no_teach ${label.no_teach} after the upgrade`)
+  }
   return problems
 }
 
@@ -987,6 +1009,7 @@ export function checkLedgerInvariants(before, after) {
     ...guessFollowsTheLabel(before, after),
     ...everyExtraRowSaysItsGuess(before, after),
     ...ordersDoNotChange(before, after),
+    ...nobodyIsLetIn(before, after),
   ]
 }
 

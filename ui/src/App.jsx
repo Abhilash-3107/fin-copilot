@@ -6,6 +6,7 @@ import { PrivacyProvider } from './contexts/PrivacyContext.jsx'
 import { PeriodProvider } from './contexts/PeriodContext.jsx'
 import { AnnotationJobProvider } from './contexts/AnnotationJobContext.jsx'
 import { AddQueueProvider } from './contexts/AddQueueContext.jsx'
+import { ApprovalsProvider } from './contexts/ApprovalsContext.jsx'
 import { DevModeProvider } from './contexts/DevModeContext.jsx'
 import { DemoDataProvider } from './contexts/DemoDataContext.jsx'
 import { MonthStatesProvider } from './contexts/MonthStatesContext.jsx'
@@ -50,6 +51,7 @@ export default function App() {
       <DemoDataProvider>
       <MonthStatesProvider>
       <AddQueueProvider>
+      <ApprovalsProvider>
       <HashRouter future={ROUTER_FUTURE}>
         <Routes>
           <Route path="/" element={<Layout />}>
@@ -72,6 +74,7 @@ export default function App() {
           </Route>
         </Routes>
       </HashRouter>
+      </ApprovalsProvider>
       </AddQueueProvider>
       </MonthStatesProvider>
       </DemoDataProvider>
