@@ -163,7 +163,7 @@ export function killTree(child) {
  * so another process can take it in between: that shows up as the child
  * exiting, and the start is tried again on a new port.
  */
-export async function startServer(dataDir, modelUrl, { launch = serverCommand, today = null, timeoutMs = 90_000 } = {}) {
+export async function startServer(dataDir, modelUrl, { launch = serverCommand, today = null, timeoutMs = 90_000, env = {} } = {}) {
   const chunks = []
   const log = { all: () => chunks.join(''), text: () => chunks.join('').slice(-4000) }
   for (let attempt = 1; ; attempt++) {
@@ -172,7 +172,7 @@ export async function startServer(dataDir, modelUrl, { launch = serverCommand, t
     const { cmd, args, cwd } = launch(dataDir, port)
     const child = spawn(cmd, args, {
       cwd,
-      env: serverEnv(dataDir, port, modelUrl, today),
+      env: { ...serverEnv(dataDir, port, modelUrl, today), ...env },
       detached: true, // its own process group, so the whole tree can be killed
       stdio: ['ignore', 'pipe', 'pipe'],
     })
