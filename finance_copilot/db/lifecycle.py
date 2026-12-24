@@ -24,7 +24,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     from finance_copilot.changes.store import prune as prune_changes
     from finance_copilot.config import Settings, settings
     from finance_copilot.db.queries.app_settings import (
-        _LLM_KEYS,
+        KEY_FIRST,
         apply_llm_config,
         ensure_llm_provider_default,
     )
@@ -34,7 +34,7 @@ def reconcile_database(conn: sqlite3.Connection, *, after_restore: bool = False)
     init_db(conn)
     if after_restore:
         defaults = Settings()
-        for key in _LLM_KEYS:
+        for key in KEY_FIRST:
             setattr(settings, key, getattr(defaults, key))
     # First run only: pick "ollama" vs "none" from a one-shot probe so a machine
     # without Ollama starts in the honest no-AI tier instead of timing out per

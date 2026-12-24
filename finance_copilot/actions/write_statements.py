@@ -9,11 +9,12 @@ import json
 import logging
 import sqlite3
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import count, later
+from finance_copilot.config import settings
 from finance_copilot.db.queries.accounts import (
     NAME_MAX_LENGTH,
     account_labels,
@@ -79,6 +80,12 @@ def _embed_again(conn: sqlite3.Connection, transaction_ids: list[str]) -> None:
         later(conn, lambda own: embed_transactions(own, labelled))
 
 
+def refuse_in_demo(change) -> None:
+    """The demo's guard is on the app's routes; an assistant's approval does not pass them."""
+    if settings.demo_mode and change.actor != "ui":
+        raise ActionError("conflict", "The demo does not allow this.")
+
+
 # --- move --------------------------------------------------------------------------------
 
 
@@ -123,15 +130,16 @@ def _refuse_into_closed_months(conn: sqlite3.Connection, record) -> None:
     refuse_closed_payments(conn, ids, action="undo this move", with_partners=True)
 
 
-@action(name="move_statement", effect="write", summary="Move a statement to another account")
+@action(name="move_statement", effect="write", summary="Move a statement to another account",
+        tier="change", destructive=True, idempotent=False)
 class MoveStatement:
     """An account left with no statements goes away."""
 
     class Input(ActionInput):
-        statement_id: str
-        account_id: str | None = None
-        new_account: bool = False  # start one (bank and number taken from the statement)
-        name: str | None = None  # what to call the new account
+        statement_id: str = Field(description="A statement's id, from list_accounts")
+        account_id: str | None = Field(None, description="The account to move it to, from list_accounts")
+        new_account: bool = Field(False, description="true starts a new account for it instead")
+        name: str | None = Field(None, description="What to call the new account")
 
     class Output(BaseModel):
         id: str
@@ -223,7 +231,7 @@ class MoveStatement:
         change.remember = {"statements": _all_statements(conn)}
         labels = account_labels(conn)
         if old_account != target:
-            change.summary = f"Moved {account_label} ({span}) to {labels[target]}"
+            change.summary = f"Moved {in_summary(account_label)} ({span}) to {in_summary(labels[target])}"
         return MoveStatement.Output(
             id=statement_id,
             account_id=target,
@@ -264,13 +272,14 @@ class MoveStatement:
 # --- start over --------------------------------------------------------------------------
 
 
-@action(name="clear_statement_labels", effect="write", summary="Start over with a statement's categories")
+@action(name="clear_statement_labels", effect="write", summary="Start over with a statement's categories",
+        tier="change", destructive=True, idempotent=True)
 class ClearStatementLabels:
     """Remove every category and tag on a statement's transactions, keeping the statement
     and its transactions."""
 
     class Input(ActionInput):
-        statement_id: str
+        statement_id: str = Field(description="A statement's id, from list_accounts")
 
     class Output(BaseModel):
         reset: str
@@ -278,6 +287,7 @@ class ClearStatementLabels:
 
     @staticmethod
     def apply(conn, inp, change) -> ClearStatementLabels.Output:
+        refuse_in_demo(change)
         statement = _statement(conn, inp.statement_id)
         _refuse_while_sorting(conn, inp.statement_id, "Start over")
         txn_ids = _ids(conn, inp.statement_id)
@@ -298,7 +308,7 @@ class ClearStatementLabels:
             delete_embeddings(conn, txn_ids)
             pair_transfers_locked(conn)
         account_label, span = _named(conn, statement)
-        change.summary = f"Started over with {account_label} ({span})"
+        change.summary = f"Started over with {in_summary(account_label)} ({span})"
         return ClearStatementLabels.Output(reset=inp.statement_id, annotations_deleted=deleted)
 
     @staticmethod
@@ -348,15 +358,32 @@ def queue_the_waiting_sort(conn: sqlite3.Connection, statement_id: str, result: 
             logger.exception("could not queue sorting for statement %s", statement_id)
 
 
-@action(name="delete_statement", effect="write", summary="Delete a statement with everything on it")
+def _what_deleting_takes(conn: sqlite3.Connection, statement_id: str, payments: int) -> str:
+    """What the person agrees to lose, and what putting it back does and does not do
+    (db/queries/statement_bin.py). Asked before the delete."""
+    from finance_copilot.api.routes.statements import _shared_with_others
+
+    shared = _shared_with_others(conn).get(statement_id, 0)
+    also = f" {count(shared, 'transaction')} another statement also covered go too." if shared else ""
+    return (
+        f"Deletes this statement's {count(payments, 'transaction')} with their categories, notes, names and "
+        f"groups, and takes apart any transfer with another statement.{also} "
+        "You can put it back from Settings > Changes for 30 days, unless the same file has been added again "
+        "or one of its months is closed. What you change in the meantime stays as you left it. "
+        "A restore point is saved first.")
+
+
+@action(name="delete_statement", effect="write", summary="Delete a statement with everything on it",
+        tier="heavy", destructive=True, idempotent=True)
 class DeleteStatement:
     """It goes to the bin, where it can be put back for 30 days, and a restore point of the
     whole ledger is saved first."""
 
     recorded = False
+    saves_point = True
 
     class Input(ActionInput):
-        statement_id: str
+        statement_id: str = Field(description="A statement's id, from list_accounts")
 
     class Output(BaseModel):
         deleted: str
@@ -364,6 +391,7 @@ class DeleteStatement:
 
     @staticmethod
     def apply(conn, inp, change) -> DeleteStatement.Output:
+        refuse_in_demo(change)
         statement = _statement(conn, inp.statement_id)
         _refuse_while_sorting(conn, inp.statement_id, "Delete it")
         txn_ids = _ids(conn, inp.statement_id)
@@ -374,8 +402,9 @@ class DeleteStatement:
             point = create_restore_point(
                 conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}",
                 change_id=change.record_id)
+        change.consequence = _what_deleting_takes(conn, inp.statement_id, len(txn_ids))
         move_to_bin(conn, inp.statement_id, account_label=account_label, span=span)
-        change.summary = f"Deleted {account_label} ({span}), {count(len(txn_ids), 'transaction')}"
+        change.summary = f"Deleted {in_summary(account_label)} ({span}), {count(len(txn_ids), 'transaction')}"
         change.transactions = len(txn_ids)
         return DeleteStatement.Output(deleted=inp.statement_id, restore_point=point)
 

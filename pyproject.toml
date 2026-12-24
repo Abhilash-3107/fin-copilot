@@ -64,6 +64,9 @@ dependencies = [
     # Raise the bound once onnxruntime ships wheels for the next version.
     "fastembed>=0.4; python_version < '3.15'",
     "tenacity>=8.3,<10",       # LLM call retries with backoff (RetryCallState.upcoming_sleep needs 8.3)
+    # The endpoint assistants connect to (/mcp). 2.3 is the last release for
+    # Python 3.10 and already speaks the 2026-07-28 protocol; newer Pythons get newer.
+    "mcp>=2.3,<3",
 ]
 
 [project.optional-dependencies]

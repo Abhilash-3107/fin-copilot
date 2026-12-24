@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
-import threading
 from collections.abc import Collection, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -20,10 +19,14 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
-from finance_copilot.config import settings
+from finance_copilot.changes.replacing import one_replacement_at_a_time
+from finance_copilot.config import Settings, settings
 from finance_copilot.db.connection import get_connection, write_transaction
+from finance_copilot.db.queries.app_settings import KEY_FIRST, get_llm_config
 from finance_copilot.db.restore_points import (
+    ACCESS_KEYS,
     FOLDER,
+    SECRET_KEYS,
     UPLOAD_PREFIX,
     changes_lost,
     clear_traces,
@@ -33,8 +36,10 @@ from finance_copilot.db.restore_points import (
     list_restore_points,
     note_pending_cleanup,
     restore_point_path,
+    strip_copy,
     write_copy,
 )
+from finance_copilot.model_config import origin
 
 router = APIRouter()
 
@@ -55,6 +60,7 @@ _WIPE_ORDER = (
     "statement_bin",
     "change_log",
     "change_sets",
+    "assistant_permissions",
     "transaction_links",
     "transfer_unpaired",
     "transaction_group_members",
@@ -76,23 +82,6 @@ _WIPE_ORDER = (
 
 
 BUSY_SORTING = "Finance Copilot is busy categorising. Try again when it finishes."
-BUSY_REPLACING = "Finance Copilot is busy restoring or deleting your data. Try again when it finishes."
-
-# Restore and delete-all take turns: a delete can remove the very file a restore is
-# about to read, and SQLite would open an empty database in its place. One process
-# serves a data folder (db/folder_lock.py), so a lock in memory is enough.
-_replacing = threading.Lock()
-
-
-@contextmanager
-def _one_replacement_at_a_time() -> Iterator[None]:
-    if not _replacing.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail=BUSY_REPLACING)
-    try:
-        yield
-    finally:
-        _replacing.release()
-
 
 def _refuse_while_job_running(conn: sqlite3.Connection) -> None:
     """409 while a sort or an update of matching is really running.
@@ -169,22 +158,39 @@ def _validate_backup(path: str) -> None:
 
 
 def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str] = ()) -> dict:
-    """Make the ledger file at `source_path` the live ledger, after a restore point of
+    """Make the ledger file at `source_path` the live ledger (the caller holds
+    one_replacement_at_a_time), after a restore point of
     the current one (`keep` names points that must outlive it).
 
     The swap uses SQLite's backup API into the live file rather than a file rename,
-    which is safe with WAL and with other connections open. Copies carry no API key, so
-    the current one is kept; everything else (model config, review threshold) comes
-    from the copy.
+    which is safe with WAL and with other connections open. Who may connect and what they
+    may do without asking stay as they are now. Access and permissions are taken out of the
+    source first (a hand-made copy can hold them), so an old one is never live, not even for
+    a moment. The API key stays too, unless the copy brings back another service address
+    (scheme, host or port): then it is removed, and `key_removed` says so. Everything else
+    (model config, review threshold) comes from the copy.
     """
     from finance_copilot.db.lifecycle import reconcile_database
 
     _validate_backup(str(source_path))
-    with closing(get_connection(settings.db_path)) as live:
+    with closing(get_connection(settings.db_path)) as live, _stripped(source_path) as stripped:
         live.execute("BEGIN IMMEDIATE")
         try:
             _refuse_while_job_running(live)
-            key_row = live.execute("SELECT value FROM app_settings WHERE key = 'llm_api_key'").fetchone()
+            kept = live.execute(
+                f"SELECT key, value FROM app_settings WHERE key IN ({','.join('?' * len(SECRET_KEYS))})",
+                SECRET_KEYS,
+            ).fetchall()
+            granted = [dict(r) for r in live.execute("SELECT * FROM assistant_permissions")]
+            # The key goes only to the address it was saved for. A copy that brings back
+            # another address leaves no key: stored empty, so one from the environment
+            # is not sent there either.
+            now = get_llm_config(live, include_secret=True)
+            moved = origin(now["llm_base_url"]) != origin(_address_in(stripped))
+            key_removed = moved and bool(now["llm_api_key"])
+            if moved:
+                kept = [row for row in kept if row["key"] != "llm_api_key"]
+                kept.append({"key": "llm_api_key", "value": ""})
             point = create_restore_point(live, reason="restore", label=label, keep=keep)
             # The copy below needs the lock this transaction holds, so it is given up here
             # and taken again by the copy's first step.
@@ -192,30 +198,76 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         except BaseException:
             live.rollback()
             raise
-        with closing(sqlite3.connect(source_path)) as source:
+        with closing(sqlite3.connect(stripped)) as source:
             source.backup(live)
         forget_marker(live)
-        if key_row:
-            live.execute(
-                "INSERT INTO app_settings (key, value) VALUES ('llm_api_key', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key_row[0],),
-            )
+        _keep_settings(live, [row for row in kept if row["key"] not in ACCESS_KEYS])
         live.commit()
         reconcile_database(live, after_restore=True)
+        # Access and permissions last and together: cut off before this, both stay off.
+        _keep_settings(live, [row for row in kept if row["key"] in ACCESS_KEYS])
+        for row in granted:  # after the migrations: an older copy has no such table before
+            live.execute(
+                f"INSERT INTO assistant_permissions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                list(row.values()),
+            )
+        live.commit()
         counts = {
             table: live.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             for table in ("statements", "transactions", "annotations")
         }
     # safety_copy: where the replaced ledger went, for the message the page shows.
-    return {**counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point}
+    return {
+        **counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point,
+        "key_removed": key_removed,
+    }
+
+
+def _address_in(ledger: str) -> str:
+    """The OpenAI-compatible address a ledger file would bring back."""
+    with closing(sqlite3.connect(ledger)) as conn:
+        found = conn.execute("SELECT value FROM app_settings WHERE key = 'llm_base_url'").fetchone()
+    return found[0] if found else Settings().llm_base_url
+
+
+def _keep_settings(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> None:
+    conn.executemany(
+        "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [(row["key"], row["value"]) for row in rows],
+    )
+
+
+@contextmanager
+def _stripped(source_path: str | Path) -> Iterator[str]:
+    """A temporary copy of a ledger file that holds no access, permissions or changes
+    waiting. A key a hand-made copy carries stays: the live one, if any, replaces it."""
+    fd, path = tempfile.mkstemp(suffix=".db", prefix=UPLOAD_PREFIX, dir=Path(settings.db_path).resolve().parent)
+    os.close(fd)
+    try:
+        with closing(sqlite3.connect(source_path)) as source, closing(sqlite3.connect(path)) as copy:
+            source.backup(copy)
+            copy.execute("PRAGMA journal_mode=DELETE")
+            strip_copy(copy, ACCESS_KEYS)
+            copy.commit()
+        yield path
+    finally:
+        _remove_database(path)
+
+
+def _remove_database(path: str) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            os.unlink(path + suffix)
+        except FileNotFoundError:
+            pass
 
 
 @router.post("/restore")
 def restore_database(file: UploadFile):
     """Replace the ledger with an uploaded backup. A restore point of the current
     ledger is saved first, so a wrong restore is recoverable."""
-    with _one_replacement_at_a_time():
+    with one_replacement_at_a_time():
         data_dir = Path(settings.db_path).resolve().parent
         fd, upload_path = tempfile.mkstemp(suffix=".db", prefix=UPLOAD_PREFIX, dir=data_dir)
         try:
@@ -228,11 +280,7 @@ def restore_database(file: UploadFile):
                     out.write(chunk)
             return _replace_ledger(upload_path, label="Before restoring a backup")
         finally:
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                try:
-                    os.unlink(upload_path + suffix)
-                except FileNotFoundError:
-                    pass
+            _remove_database(upload_path)
 
 
 @router.get("/restore-points")
@@ -256,7 +304,7 @@ def lost_by_going_back(point_id: str, conn: sqlite3.Connection = Depends(get_db)
 def restore_from_point(point_id: str):
     """Take the whole ledger back to a restore point. Everything done since is lost from
     the ledger, but a fresh restore point is saved first, so this can be reversed too."""
-    with _one_replacement_at_a_time():
+    with one_replacement_at_a_time():
         path = restore_point_path(point_id)
         if path is None:
             raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
@@ -325,7 +373,7 @@ def delete_all(body: DeleteAllRequest | None = None, conn: sqlite3.Connection = 
 
     Refused while any job is waiting or running: a sort writing into rows that
     vanish under it dies with a foreign-key error."""
-    with _one_replacement_at_a_time():
+    with one_replacement_at_a_time():
         return _wipe_everything(conn, forget_copies=body is not None and body.delete_saved_copies)
 
 
@@ -352,6 +400,10 @@ def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
     # The wipe is committed: nothing from here may turn the answer into a failure.
+    # The model settings are gone from the ledger, so from memory too: the key with them.
+    defaults = Settings()
+    for key in KEY_FIRST:
+        setattr(settings, key, getattr(defaults, key))
     cleared = clear_traces(conn)
     copies_left = delete_saved_copies() if forget_copies else []
     # Only someone who asked for the copies to go is told of traces, and has them cleared

@@ -12,9 +12,10 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.actions.write_common import (
     PatchInput,
+    bulk_guard,
     category_refusals,
     count,
     deferring,
@@ -35,6 +36,7 @@ from finance_copilot.db.queries.user_rules import (
     create_user_rule,
     delete_user_rule,
     get_user_rule,
+    matching_ids,
     update_user_rule,
 )
 
@@ -66,13 +68,14 @@ class _Rule(BaseModel):
     rule_id: str
 
 
-@action(name="create_rule", effect="write", summary="Add a rule that sorts transactions by a word or phrase")
+@action(name="create_rule", effect="write", summary="Add a rule that sorts transactions by a word or phrase",
+        tier="change", destructive=False, idempotent=False, always=True)
 class CreateRule:
     class Input(ActionInput):
-        pattern: str
-        category: str
-        subcategory: str | None = None
-        merchant: str | None = None
+        pattern: str = Field(description="The word or phrase a transaction's bank line has to hold")
+        category: str = Field(description="The category name, from list_categories")
+        subcategory: str | None = Field(None, description="A subcategory name under that category")
+        merchant: str | None = Field(None, description="The merchant name to give them")
 
     Output = _Rule
 
@@ -80,19 +83,20 @@ class CreateRule:
     def apply(conn, inp, change) -> _Rule:
         with category_refusals():
             rule = create_user_rule(conn, inp.pattern, inp.category, inp.subcategory, inp.merchant)
-        change.summary = f"Added a rule for {rule['pattern']}"
+        change.summary = f"Added a rule for {in_summary(rule['pattern'])}"
         return _Rule(rule_id=rule["id"])
 
 
-@action(name="update_rule", effect="write", summary="Change a rule, or switch it on or off")
+@action(name="update_rule", effect="write", summary="Change a rule, or switch it on or off",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdateRule:
     class Input(PatchInput):
-        rule_id: str
-        pattern: str | None = None
-        category: str | None = None
-        subcategory: str | None = None
-        merchant: str | None = None
-        enabled: bool | None = None
+        rule_id: str = Field(description="A rule's id, from list_rules")
+        pattern: str | None = Field(None, description="The new word or phrase")
+        category: str | None = Field(None, description="The new category name")
+        subcategory: str | None = Field(None, description="The new subcategory name")
+        merchant: str | None = Field(None, description="The new merchant name")
+        enabled: bool | None = Field(None, description="false switches the rule off")
 
     Output = _Rule
 
@@ -108,16 +112,17 @@ class UpdateRule:
         with category_refusals():
             rule = update_user_rule(conn, inp.rule_id, edits)
         if set(edits) == {"enabled"}:
-            change.summary = f"Switched {'on' if rule['enabled'] else 'off'} the rule for {rule['pattern']}"
+            change.summary = f"Switched {'on' if rule['enabled'] else 'off'} the rule for {in_summary(rule['pattern'])}"
         else:
-            change.summary = f"Changed the rule for {current['pattern']}"
+            change.summary = f"Changed the rule for {in_summary(current['pattern'])}"
         return _Rule(rule_id=inp.rule_id)
 
 
-@action(name="delete_rule", effect="write", summary="Delete a rule; what it already labelled keeps its label")
+@action(name="delete_rule", effect="write", summary="Delete a rule; what it already labelled keeps its label",
+        tier="change", destructive=True, idempotent=True, always=True)
 class DeleteRule:
     class Input(ActionInput):
-        rule_id: str
+        rule_id: str = Field(description="A rule's id, from list_rules")
 
     Output = _Rule
 
@@ -125,14 +130,16 @@ class DeleteRule:
     def apply(conn, inp, change) -> _Rule:
         pattern = _rule(conn, inp.rule_id)["pattern"]
         delete_user_rule(conn, inp.rule_id)
-        change.summary = f"Deleted the rule for {pattern}"
+        change.summary = f"Deleted the rule for {in_summary(pattern)}"
         return _Rule(rule_id=inp.rule_id)
 
 
-@action(name="apply_rule", effect="write", summary="Label the transactions a rule matches today")
+@action(name="apply_rule", effect="write", summary="Label the transactions a rule matches today",
+        tier="change", destructive=False, idempotent=True)
 class ApplyRule:
     class Input(ActionInput):
         rule_id: str
+        skip_transaction_ids: list[str] = []  # matches to leave as they are
 
     class Output(BaseModel):
         relabeled: int
@@ -142,12 +149,26 @@ class ApplyRule:
         transaction_ids: list[str]
         reevaluation_failed: bool = False
 
+    class AgentInput(ActionInput):
+        rule_id: str = Field(description="A rule's id, from list_rules")
+
+    @staticmethod
+    def from_agent(conn, inp) -> ApplyRule.Input:
+        return ApplyRule.Input(rule_id=inp.rule_id)
+
+    @staticmethod
+    def leave_out(inp: ApplyRule.Input, ids: set[str]) -> ApplyRule.Input:
+        return inp.model_copy(update={"skip_transaction_ids": sorted({*inp.skip_transaction_ids, *ids})})
+
     @staticmethod
     def apply(conn, inp, change) -> ApplyRule.Output:
         rule = _rule(conn, inp.rule_id)
-        result = apply_rule_to_existing(conn, rule)
+        skip = set(inp.skip_transaction_ids)
+        matched = [t for t in matching_ids(conn, rule["pattern"]) if t not in skip]
+        with bulk_guard(conn, change, matched):
+            result = apply_rule_to_existing(conn, rule, skip=skip)
         touched = result["transaction_ids"]
-        change.summary = f"Applied the rule for {rule['pattern']} to {count(len(touched), 'transaction')}"
+        change.summary = f"Applied the rule for {in_summary(rule['pattern'])} to {count(len(touched), 'transaction')}"
         return ApplyRule.Output(**result)
 
     @staticmethod
@@ -167,7 +188,10 @@ class ApplyRule:
                 reevaluation_candidates,
             )
 
-            candidates = reevaluation_candidates(own, out.transaction_ids)
+            if change.quiet:
+                return
+            left_out = change.left_out | set(inp.skip_transaction_ids)
+            candidates = [c for c in reevaluation_candidates(own, out.transaction_ids) if c not in left_out]
             reevaluate_after_teaching(own, out.transaction_ids, candidates, change.extend)
 
         def embed(own) -> None:
@@ -246,13 +270,15 @@ class _Decided(BaseModel):
     reevaluation_failed: bool = False
 
 
-@action(name="create_policy", effect="write", summary="Sort every small payment to a person the same way")
+@action(name="create_policy", effect="write", summary="Sort every small payment to a person the same way",
+        tier="change", destructive=False, idempotent=True)
 class CreatePolicy:
     class Input(ActionInput):
-        kind: Literal["small_personal_payment"] = SMALL_PERSONAL_PAYMENT
-        max_amount: float = Field(gt=0)
-        category: str
-        subcategory: str | None = None
+        kind: Literal["small_personal_payment"] = Field(
+            SMALL_PERSONAL_PAYMENT, description="The only kind there is: small payments to people")
+        max_amount: float = Field(gt=0, description="The largest payment in rupees it sorts")
+        category: str = Field(description="The category name, from list_categories")
+        subcategory: str | None = Field(None, description="A subcategory name under that category")
 
     Output = _Decided
     after_undo = staticmethod(_after_policy_undo)
@@ -261,7 +287,14 @@ class CreatePolicy:
     def apply(conn, inp, change) -> _Decided:
         with category_refusals():
             policy = create_policy(conn, inp.kind, inp.max_amount, inp.category, inp.subcategory)
-        change.summary = f"Added the rule for small payments to people, filed under {policy['category']}"
+        if conn.execute(
+            "SELECT 1 FROM review_policies p JOIN review_policies n ON n.id = ? WHERE p.id != n.id AND "
+            "p.kind = n.kind AND p.max_amount = n.max_amount AND p.category_id IS n.category_id AND "
+            "p.subcategory_id IS n.subcategory_id", (policy["id"],),
+        ).fetchone():
+            raise ActionError(
+                "conflict", "There is already a rule for small payments up to that amount with that category.")
+        change.summary = f"Added the rule for small payments to people, filed under {in_summary(policy['category'])}"
         return _Decided(policy_id=policy["id"])
 
     @staticmethod
@@ -272,14 +305,15 @@ class CreatePolicy:
         out.reevaluation_failed = not _twice(conn, change, decide)
 
 
-@action(name="update_policy", effect="write", summary="Change the rule for small payments to people")
+@action(name="update_policy", effect="write", summary="Change the rule for small payments to people",
+        tier="change", destructive=False, idempotent=True)
 class UpdatePolicy:
     class Input(PatchInput):
-        policy_id: str
-        max_amount: float | None = Field(default=None, gt=0)
-        category: str | None = None
-        subcategory: str | None = None
-        enabled: bool | None = None
+        policy_id: str = Field(description="Its id: the small_payments row of list_rules")
+        max_amount: float | None = Field(default=None, gt=0, description="The largest payment in rupees it sorts")
+        category: str | None = Field(None, description="The new category name, sent with its subcategory")
+        subcategory: str | None = Field(None, description="The new subcategory name")
+        enabled: bool | None = Field(None, description="false switches it off")
 
     Output = _Decided
     after_undo = staticmethod(_after_policy_undo)
@@ -310,10 +344,11 @@ class _Returned(BaseModel):
     reevaluation_failed: bool = False
 
 
-@action(name="delete_policy", effect="write", summary="Delete the rule for small payments to people")
+@action(name="delete_policy", effect="write", summary="Delete the rule for small payments to people",
+        tier="change", destructive=True, idempotent=True)
 class DeletePolicy:
     class Input(ActionInput):
-        policy_id: str
+        policy_id: str = Field(description="Its id: the small_payments row of list_rules")
 
     Output = _Returned
     after_undo = staticmethod(_after_policy_undo)

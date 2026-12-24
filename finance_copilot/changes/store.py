@@ -53,7 +53,8 @@ class Entry:
         """The columns that must be as the change left them for it to be undone."""
         if self.before is None or self.after is None:
             return set(self.after or self.before or {}) - CLOCK_COLUMNS
-        return watched(self.table, set(self.after))
+        # A column newer than the entry was not part of the change.
+        return watched(self.table, set(self.after)) & set(self.before)
 
     @property
     def name_only(self) -> bool:
@@ -83,6 +84,20 @@ class Entry:
         if self.table in ("annotations", "transaction_group_members"):
             return [data["transaction_id"]]
         return []
+
+
+def tied(proposed: list[Entry]) -> list[set[str]]:
+    """Groups of transactions whose writes go together: the two sides of a pair that is
+    made, broken or kept apart. One of them cannot be left out without the others."""
+    groups: list[set[str]] = []
+    for entry in proposed:
+        if entry.table in PAIRED:
+            joined = set(entry.transaction_ids())
+            for group in [g for g in groups if g & joined]:
+                joined |= group
+                groups.remove(group)
+            groups.append(joined)
+    return groups
 
 
 def _dump(row: dict | None) -> str | None:
@@ -258,12 +273,16 @@ def forget_transactions(conn: sqlite3.Connection, transaction_ids: Iterable[str]
         ).fetchone()
         if left is None:
             drop_rows(conn, change_id)
+            # One still waiting can no longer be approved.
+            conn.execute(
+                "UPDATE change_sets SET status = 'stale', decided_at = datetime('now') "
+                "WHERE id = ? AND status = 'pending'", (change_id,))
             conn.execute(
                 "UPDATE change_sets SET forgotten = 1, input_json = '{}', summary = '', remember_json = NULL, "
-                "transactions = 0 WHERE id = ?", (change_id,))
+                "consequence = NULL, result_json = NULL, error = NULL, transactions = 0 WHERE id = ?", (change_id,))
         else:
             conn.execute(
-                "UPDATE change_sets SET transactions = ? WHERE id = ?",
+                "UPDATE change_sets SET result_json = NULL, transactions = ? WHERE id = ?",
                 (count_transactions(conn, change_id), change_id))
 
 

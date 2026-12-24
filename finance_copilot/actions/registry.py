@@ -42,6 +42,10 @@ set, do nothing outside the database. See actions/write_transactions.py.
 
 Optional, on the same class (all static methods or class attributes):
 
+  AgentInput, from_agent(conn, inp)  what an assistant gives instead of Input, and how it
+                                     becomes one (actions/agent.py). Every argument of
+                                     either that an assistant sees has a description.
+
   follow_up(conn, inp, out, change)  work after the commit (embedding, deciding others
                                      again). Writes that belong to the change go inside
                                      `with write_transaction(conn), change.extend(conn):`.
@@ -55,11 +59,36 @@ Optional, on the same class (all static methods or class attributes):
   recorded = False                   no rows are logged; then `undo` is required.
   undo(conn, record) -> Undone       instead of the generic undo, inside its transaction.
   undo_until(conn, record)           until when (UTC text), None when it cannot be undone.
+  leave_out(inp, ids) -> inp         the input without those transactions, so a person can
+                                     untick them on the approval. `change.left_out` then
+                                     holds them: follow-up work must leave them alone.
+  saves_point = True                 apply saves its own restore point, so the engine
+                                     does not save a second one.
+
+A write also says how it is approved (finance_copilot/changes/engine.py, permissions.py):
+`tier` "change" (undone row by row), "heavy" (only a restore point brings it back) or
+"access" (who may do what); `destructive` (it removes or merges something) and
+`idempotent` (asking twice does no more than asking once), which tools tell an agent; and
+`always=True` when a standing permission may cover it.
+
+An action whose work is not rows of the ledger (deleting everything, the model, access)
+sets `outside = True` and, in place of `apply`, has
+
+    describe(conn, inp, change)       the checks, `change.summary` and `change.consequence`.
+                                      Writes nothing: this is all a proposal runs.
+                                      Every name put into either sentence goes through
+                                      `in_summary`: both are read by the person who says yes.
+    perform(conn, inp, change) -> Output   the work, after a person approved. It is not
+                                      inside a transaction and commits what it writes. It
+                                      runs once: nothing runs it again, and it has no undo.
+                                      Raise ActionError to refuse; any other failure is
+                                      told as "may be only partly done".
 """
 from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -70,6 +99,7 @@ from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.queries.accounts import MASK
 
 Effect = Literal["read", "write"]
+Tier = Literal["change", "heavy", "access"]
 
 _METHODS: dict[str, tuple[str, ...]] = {
     "read": ("run",),
@@ -90,6 +120,18 @@ class Action:
     summary: str
     effect: Effect
     handler: type
+    tier: Tier | None = None  # None only for reads (a test holds every write to that)
+    destructive: bool | None = None
+    idempotent: bool | None = None
+    always: bool = False  # may a standing permission cover it?
+
+    @property
+    def outside(self) -> bool:
+        return getattr(self.handler, "outside", False)
+
+    @property
+    def can_leave_out(self) -> bool:
+        return getattr(self.handler, "leave_out", None) is not None
 
     @property
     def input_model(self) -> type[BaseModel]:
@@ -100,12 +142,22 @@ class Action:
         return self.handler.Output
 
     @property
+    def agent_input_model(self) -> type[BaseModel]:
+        """What an assistant gives: `AgentInput` when the action's own Input is made for a
+        screen, and then `from_agent(conn, inp)` turns it into one, fixing ids then."""
+        return getattr(self.handler, "AgentInput", self.handler.Input)
+
+    @property
     def input_schema(self) -> dict[str, Any]:
-        return _untitled(self.input_model.model_json_schema())
+        return schema_of(self.input_model)
 
     @property
     def output_schema(self) -> dict[str, Any]:
         return _untitled(self.output_model.model_json_schema(mode="serialization"))
+
+
+def schema_of(model: type[BaseModel]) -> dict[str, Any]:
+    return _untitled(model.model_json_schema())
 
 
 def _untitled(schema: Any) -> Any:
@@ -132,16 +184,102 @@ def mask_numbers(text: str) -> str:
     return _LONG_NUMBER.sub(f"{MASK}\\1", text)
 
 
-def _with_masked_summary(apply: Callable) -> Callable:
+NAME_LENGTH = 60
+FACT_LENGTH = 200
+SUMMARY_LENGTH = 300
+
+# A name is printed by a bank or typed by someone, and it is read back by the person who
+# approves and by a model. What nobody can see is taken out of it: control, direction and
+# zero-width characters (all of Unicode's Cc, Cf, Cs and Co), the fillers that draw as
+# nothing, the tag characters and the extra variation selectors. Kept, because ordinary
+# text needs them: the Arabic number signs, a joiner between two characters that are not
+# ASCII (an emoji family, an Indic or Persian word) or after a virama, and the one
+# variation selector that follows an emoji. None of those can hold a message.
+_JOINERS = "\u200c\u200d"
+_VISIBLE_FORMAT = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u0890\u0891\u08e2")
+_BLANK = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0d\uffa0\ufff0-\ufff8"
+    "\U000e0000-\U000e0fff]")
+_VIRAMA = 9  # the combining class
+
+
+def _emoji_base(c: str) -> bool:
+    return not c.isascii() and unicodedata.category(c)[0] in "SP"
+
+
+def _visible(text: str) -> str:
+    text = "".join(
+        c for c in _BLANK.sub("", text)
+        if c in _JOINERS or c in _VISIBLE_FORMAT or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co"))
+
+    def letter(c: str) -> bool:  # something a joiner can join
+        return not (c.isascii() or c.isdigit() or c in _JOINERS)
+
+    out: list[str] = []
+    for i, c in enumerate(text):
+        before, after = out[-1] if out else " ", text[i + 1] if i + 1 < len(text) else " "
+        if c in _JOINERS:
+            if not (letter(before) and (letter(after) or unicodedata.combining(before) == _VIRAMA)):
+                continue
+        elif c == "\ufe0f" and not (_emoji_base(before) or (before in "0123456789#*" and after == "\u20e3")):
+            continue
+        out.append(c)
+    return "".join(out)
+
+
+def clean_text(text: str, limit: int | None = NAME_LENGTH) -> str:
+    """`text` as it may be shown: what cannot be seen taken out, on one line, account
+    numbers masked, at most `limit` characters with an ellipsis."""
+    # Lines and tabs become spaces before the rest of the control characters go.
+    text = mask_numbers(" ".join(_visible(" ".join(text.split())).split()))
+    if limit is not None and len(text) > limit:
+        text = text[: limit - 1].rstrip(" " + _JOINERS) + "\u2026"
+    return text
+
+
+# What would let a name read as a sentence of the summary it stands in.
+_SENTENCE = re.compile(r"[.!?\u2026]\s|[:\uff1a\u3002\uff01\uff1f]")
+
+
+# Every mark that could pass for the end of a quoted name.
+_QUOTES = re.compile('["\u00ab\u00bb\u02ba\u02ee\u201c\u201d\u201e\u201f\u2033\u2036\u3003\u301d\u301e\u301f\uff02]')
+
+
+def quoted(text: str) -> str:
+    """`text` in quotes, with nothing inside that could close them."""
+    said = _QUOTES.sub("'", text)
+    return f'"{said}"'
+
+
+def in_summary(name: str | None) -> str:
+    """A name as a summary says it: cleaned, and in quotes when it could read as part of
+    the sentence around it: it holds the end of a sentence, a comma or a quote mark, or it
+    is more than four words."""
+    name = clean_text(name or "")
+    if _SENTENCE.search(name) or "," in name or _QUOTES.search(name) or len(name.split()) > 4:
+        return quoted(name)
+    return name
+
+
+def _with_masked_text(method: Callable) -> Callable:
     def masked(conn, inp, change):
-        out = apply(conn, inp, change)
-        change.summary = mask_numbers(change.summary)
+        out = method(conn, inp, change)
+        # An action that names a file says so: the person must see which one, digits and
+        # all, and it has checked that nothing in the path is hidden.
+        if change.verbatim:
+            return out
+        # Whatever an action put together, the whole of it is cleaned once more.
+        change.summary = clean_text(change.summary, SUMMARY_LENGTH)
+        change.consequence = clean_text(change.consequence, None)
         return out
 
     return masked
 
 
-def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]:
+def action(
+    *, name: str, effect: Effect, summary: str, tier: Tier | None = None, destructive: bool | None = None,
+    idempotent: bool | None = None, always: bool = False,
+) -> Callable[[type], type]:
     """Register the decorated class as the action `name`."""
 
     def register(handler: type) -> type:
@@ -151,14 +289,21 @@ def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]
             found = getattr(handler, model, None)
             if not (isinstance(found, type) and issubclass(found, BaseModel)):
                 raise TypeError(f"action {name!r} needs a pydantic {model}")
-        for method in _METHODS[effect]:
+        outside = effect == "write" and getattr(handler, "outside", False)
+        methods = ("describe", "perform") if outside else _METHODS[effect]
+        for method in methods:
             if not callable(getattr(handler, method, None)):
                 raise TypeError(f"action {name!r} ({effect}) needs {method}()")
         if not getattr(handler, "recorded", True) and not callable(getattr(handler, "undo", None)):
             raise TypeError(f"action {name!r} records nothing, so it needs its own undo()")
+        if always and (tier != "change" or outside):
+            raise TypeError(f"action {name!r}: only a plain change can be allowed for good")
         if effect == "write":
-            handler.apply = staticmethod(_with_masked_summary(handler.apply))
-        _registry[name] = Action(name=name, summary=summary, effect=effect, handler=handler)
+            for method in methods:
+                setattr(handler, method, staticmethod(_with_masked_text(getattr(handler, method))))
+        _registry[name] = Action(
+            name=name, summary=summary, effect=effect, handler=handler, tier=tier, destructive=destructive,
+            idempotent=idempotent, always=always)
         return handler
 
     return register
@@ -178,10 +323,14 @@ def get_action(name: str) -> Action:
 
 def parse_input(found: Action, data: BaseModel | dict | None) -> BaseModel:
     """`data` as the action's Input, or an ActionError naming each argument that is wrong."""
-    if isinstance(data, found.input_model):
+    return validate(found.input_model, data)
+
+
+def validate(model: type[BaseModel], data: BaseModel | dict | None) -> BaseModel:
+    if isinstance(data, model):
         return data
     try:
-        return found.input_model.model_validate(data or {})
+        return model.model_validate(data or {})
     except ValidationError as e:
         problems = "; ".join(
             f"{'.'.join(str(part) for part in err['loc']) or 'input'}: {err['msg'].removeprefix('Value error, ')}"

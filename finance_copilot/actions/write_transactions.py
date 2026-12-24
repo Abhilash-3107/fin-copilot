@@ -1,10 +1,10 @@
 """Writes to one transaction's own words: its name and its note."""
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from finance_copilot.actions.errors import ActionError
-from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.actions.registry import ActionInput, action, in_summary
 from finance_copilot.db.queries.payee import (
     MAX_NAME_LENGTH,
     MAX_NOTE_LENGTH,
@@ -15,7 +15,7 @@ from finance_copilot.db.queries.payee import (
 
 
 class _One(ActionInput):
-    transaction_id: str
+    transaction_id: str = Field(description="A transaction's id, from search_payments")
 
 
 class _Changed(BaseModel):
@@ -37,10 +37,11 @@ def _transaction(conn, transaction_id: str) -> dict:
     return with_payee(conn, [dict(row)])[0]
 
 
-@action(name="rename_transaction", effect="write", summary="Name one transaction")
+@action(name="rename_transaction", effect="write", summary="Name one transaction",
+        tier="change", destructive=False, idempotent=True, always=True)
 class RenameTransaction:
     class Input(_One):
-        name: str | None = None  # null or blank goes back to the payee's name
+        name: str | None = Field(None, description="The new name. null or blank goes back to the payee's name")
 
         @field_validator("name")
         @classmethod
@@ -55,16 +56,17 @@ class RenameTransaction:
         set_payment_name(conn, inp.transaction_id, inp.name)
         now = _transaction(conn, inp.transaction_id)
         if now["display_name"]:
-            change.summary = f"Named {was} as {now['payee']}"
+            change.summary = f"Named {in_summary(was)} as {in_summary(now['payee'])}"
         else:
-            change.summary = f"Removed the name {was}"
+            change.summary = f"Removed the name {in_summary(was)}"
         return _Changed(transaction_id=inp.transaction_id)
 
 
-@action(name="add_note", effect="write", summary="Write, change or clear the note on one transaction")
+@action(name="add_note", effect="write", summary="Write, change or clear the note on one transaction",
+        tier="change", destructive=False, idempotent=True, always=True)
 class AddNote:
     class Input(_One):
-        note: str | None = None  # null or blank clears it
+        note: str | None = Field(None, description="The note. null or blank clears it")
 
         @field_validator("note")
         @classmethod
@@ -79,8 +81,8 @@ class AddNote:
         set_payment_note(conn, inp.transaction_id, inp.note)
         now = _transaction(conn, inp.transaction_id)
         if not now["note_is_yours"]:
-            change.summary = f"Removed the note on {now['payee']}"
+            change.summary = f"Removed the note on {in_summary(now['payee'])}"
         else:
             verb = "Changed" if was["note_is_yours"] else "Added"
-            change.summary = f"{verb} a note on {now['payee']}"
+            change.summary = f"{verb} a note on {in_summary(now['payee'])}"
         return _Changed(transaction_id=inp.transaction_id)
