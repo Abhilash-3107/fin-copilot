@@ -19,7 +19,8 @@ export function PeriodProvider({ children }) {
   // Once statements load, default the shared period to the latest month unless
   // the user (or a previous session) already chose one.
   useEffect(() => {
-    if (month == null && months.length > 0) setMonthRaw(months[0])
+    // Asked again at the time of writing: a choice made between this render and here stands.
+    if (month == null && months.length > 0) setMonthRaw(current => current ?? months[0])
   }, [month, months])
 
   // Whether the period is decided: the accounts and months have arrived and a
