@@ -190,7 +190,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   } else {
     body = (
       <>
-        <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} />
+        <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} column={column} />
         <div
           ref={stayAtEnd}
           onScroll={onScroll}
