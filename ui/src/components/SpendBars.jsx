@@ -7,7 +7,9 @@ import { cx } from './ui/cx.js'
 // One line per row of spending (lib/spend.js): what, how much, and a bar on the scale of
 // the largest, with the part that is a best guess faded. The faded part is under 3:1, so
 // the figure is always beside it and the page says what it adds up to in words. With
-// `icons`, each row is a way into the rows behind it; without, it is a small picture.
+// `icons`, a row with `to` is a way into the rows behind it; without, it is a small picture.
+const LINE = 'flex min-h-13 items-center gap-4 py-1.5 text-ink max-nav:min-h-11 max-nav:py-1'
+
 export default function SpendBars({ rows, icons = false }) {
   const max = Math.max(1, ...rows.map(r => (r.plain ? 0 : r.total)))
   return (
@@ -49,12 +51,12 @@ export default function SpendBars({ rows, icons = false }) {
         )
         return (
           <li key={row.key} data-row={row.rest ? 'rest' : 'category'} className={icons ? 'border-t border-rule' : undefined}>
-            {icons ? (
-              <Link to={row.to} className={cx('flex min-h-13 items-center gap-4 py-1.5 text-ink transition-colors duration-base hover:bg-hover max-nav:min-h-11 max-nav:py-1')}>
+            {icons && row.to ? (
+              <Link to={row.to} className={cx(LINE, 'transition-colors duration-base hover:bg-hover')}>
                 {body}
               </Link>
             ) : (
-              <div className="flex py-1.5">{body}</div>
+              <div className={icons ? LINE : 'flex py-1.5'}>{body}</div>
             )}
           </li>
         )

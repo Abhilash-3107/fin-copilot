@@ -14,6 +14,9 @@ history plus the current partial month, so the demo always looks current:
 - History months are fully annotated with a realistic mix of pipeline sources
   and confidences; the current month carries a small low-confidence review
   backlog plus a batch of unannotated transactions for a live auto-annotate.
+- The latest complete month has something in each line of "since last month": a price
+  change, a new repeating charge, a double payment and a bank fee. The current financial
+  year holds a health insurance premium, a donation and a tax payment.
 - A second account, an SBI savings account, holds a life insurance premium, a
   recurring deposit, one month of interest and the credit side of the monthly
   Rs 10,000 move from Kotak. Its credits are seeded unsorted: the real pairing
@@ -159,8 +162,11 @@ def _with_ref(desc: str, note: str, txn_id: str) -> str:
     return "/".join([parts[0], parts[1], ref, *note_parts]) if note_parts else f"UPI/{parts[1]}/{ref}/UPI"
 
 
-def _fixed_monthly(led: Ledger, year: int, month: int, rng: random.Random, first_month: bool) -> None:
-    """Commitments that repeat every month with stable amounts and dates."""
+def _fixed_monthly(
+    led: Ledger, year: int, month: int, rng: random.Random, first_month: bool, netflix: int = 649,
+) -> None:
+    """Commitments that repeat every month with stable amounts and dates. `netflix` is its
+    price that month."""
     # Salary and rent land on the 1st; salary is inserted first so the balance
     # never dips at the top of the month.
     led.add(year, month, 1, 125000, "credit",
@@ -182,7 +188,7 @@ def _fixed_monthly(led: Ledger, year: int, month: int, rng: random.Random, first
     # Subscriptions and the home loan EMI on the 5th.
     led.add(year, month, 5, 349, "debit", "UPI/JIO/AUTOPAY", "Jio monthly plan",
             ("Jio", "Bills & Utilities", "Mobile Recharge", "mobile,recharge", "rule", 0.95))
-    led.add(year, month, 5, 649, "debit", "UPI/NETFLIX/AUTOPAY", "",
+    led.add(year, month, 5, netflix, "debit", "UPI/NETFLIX/AUTOPAY", "",
             ("Netflix", "Entertainment", "Movies & OTT", "subscription,ott", "rule", 0.95))
     led.add(year, month, 5, 119, "debit", "UPI/SPOTIFY/AUTOPAY", "",
             ("Spotify", "Entertainment", "Movies & OTT", "subscription,music", "rule", 0.95))
@@ -493,7 +499,7 @@ def build_ledger(today: date) -> Ledger:
     months = [_month_add(today, off) for off in (-3, -2, -1, 0)]
     for i, (year, month) in enumerate(months):
         rng = random.Random(1000 + i)
-        _fixed_monthly(led, year, month, rng, first_month=(i == 0))
+        _fixed_monthly(led, year, month, rng, first_month=(i == 0), netflix=799 if i >= 2 else 649)
         _variable_monthly(led, year, month, rng)
     _stories(led, months)
     _recent_activity_policy(led, today, random.Random(7))
@@ -503,7 +509,52 @@ def build_ledger(today: date) -> Ledger:
     _savings_account(led, months)
     _earlier_history(led, today)
     _savings_account(led, [_month_add(today, off) for off in _EARLIER], interest_in=None)
+    # Last, and with no random draw, so every row above keeps its id, amount and date.
+    _month_changes(led, months)
+    _tax_papers(led, today)
     return led
+
+
+def _month_changes(led: Ledger, months: list[tuple[int, int]]) -> None:
+    """What "since last month" finds in the latest complete month, besides Netflix's new
+    price: a charge that has now repeated three months, one payment made twice in a day and
+    a bank fee with its GST. The month before has a double payment that was paid back, which
+    is not reported."""
+    for year, month in months:
+        led.add(year, month, 8, 149, "debit", "UPI/YOUTUBE PREMIUM/AUTOPAY", "",
+                ("YouTube Premium", "Entertainment", "Movies & OTT", "subscription", "rule", 0.95))
+
+    (y2, m2), (y1, m1) = months[1], months[2]
+    for _ in range(2):
+        led.add(y2, m2, 14, 449, "debit", "UPI/NYKAA/ORDER", "",
+                ("Nykaa", "Shopping", "Online Shopping", "shopping", "rule", 0.95))
+    led.add(y2, m2, 16, 449, "credit", "UPI/NYKAA/REFUND", "charged twice",
+            ("Nykaa", "Income", "Refund", "refund", "manual", 1.0))
+
+    # Each gets its own UPI reference, from its own id.
+    for _ in range(2):
+        led.add(y1, m1, 12, 346.5, "debit", "UPI/BIGBASKET/GROCERIES", "Weekly groceries",
+                ("BigBasket", "Food & Dining", "Groceries", "groceries", "rule", 0.95))
+    for amount, line in ((199, "DEBIT CARD ANNUAL FEE"), (35.82, "GST ON DEBIT CARD ANNUAL FEE")):
+        led.add(y1, m1, 18, amount, "debit", line, "",
+                (None, "Finances", None, "bank-fee", "rule", 0.95))
+
+
+def _tax_papers(led: Ledger, today: date) -> None:
+    """A health insurance premium, a donation and a tax payment in the current financial year
+    (April to March), for the year page. Early in the year they fall on 1 April."""
+    start = date(today.year - (today.month < 4), 4, 1).isoformat()
+    payments = (
+        (-7, 20, 3150, "NEFT/STAR HEALTH INSURANCE/PREMIUM",
+         ("Star Health", "Health", "Health Insurance Premium", "insurance", "manual", 1.0)),
+        (-7, 22, 1100, "UPI/GOONJ/DONATION",
+         ("Goonj", "Gifts & Donations", "Charity", "donation", "manual", 1.0)),
+        (-7, 14, 2800, "NEFT/INCOME TAX/SELF ASSESSMENT",
+         ("Income Tax", "Finances", "Tax Payment", "tax", "manual", 1.0)),
+    )
+    for offset, day, amount, line, ann in payments:
+        paid_on = date.fromisoformat(max(start, _clamp_date(*_month_add(today, offset), day)))
+        led.add(paid_on.year, paid_on.month, paid_on.day, amount, "debit", line, "", ann)
 
 
 # Everything the seeder writes carries a "demo_" id, and every demo transaction

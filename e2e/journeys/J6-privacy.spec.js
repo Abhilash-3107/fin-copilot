@@ -2,8 +2,9 @@
 // a percentage of money: not in the text, a tooltip, a toast, the command
 // palette, a chart, a field, the accessibility tree, or a title or aria-label.
 import { test, expect } from '../fixtures.js'
-import { accessibleMoneyLeaks, fewWaiting, moneyLeaks, open, openSettingsView, skipToPayment, withFilters, pressShellButton } from '../lib/ui.js'
+import { accessibleMoneyLeaks, fewWaiting, moneyLeaks, open, openSettingsView, skipToPayment, withFilters, pressShellButton, openEveryTotal } from '../lib/ui.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
+import { pdfText, printed } from '../lib/pdf.js'
 import { CLEAN_REASON } from '../stub-model.js'
 
 const hideWithButton = async (page) => {
@@ -286,4 +287,78 @@ test.describe('J6 privacy mode on a card the model sorted', () => {
     await expect(why).toHaveText(`Why: ${CLEAN_REASON}`)
     expect(await why.innerText()).not.toMatch(/\d|confidence/i)
   })
+})
+
+// What R10 added: the block of changes and the year page, on screen and on paper.
+test.describe('J6 privacy on the changes and the year', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.loadDemo()
+  })
+
+  /** Every bank reference the block of October and the year's totals carry. */
+  async function references(app) {
+    const changes = await app.api.get('/months/2026-10/changes')
+    const { evidence } = await app.api.get('/years/2026-27')
+    const block = changes.paid_twice.flatMap((p) => p.payments.map((x) => x.ref))
+    const year = evidence.flatMap((g) => g.items.map((i) => i.ref)).filter(Boolean)
+    expect([block.length, year.length > 0], 'references to look for').toEqual([2, true])
+    return { block, year }
+  }
+
+  /** The page's words without the masked figures. */
+  const readable = (page) => page.evaluate(() => {
+    const clone = document.body.cloneNode(true)
+    for (const el of clone.querySelectorAll('[data-privacy-mask]')) el.remove()
+    return clone.textContent
+  })
+
+  async function expectNothingReadable(page, refs, where) {
+    await expectNoLeaks(page, where)
+    expect(await accessibleMoneyLeaks(page), `money read out on ${where}`).toEqual([])
+    const text = `${await readable(page)} ${await page.locator('body').ariaSnapshot()}`
+    expect(refs.filter((ref) => text.includes(ref)), `references showing on ${where}`).toEqual([])
+  }
+
+  test('neither the changes nor the year show an amount or a reference once hidden', async ({ page, app }) => {
+    const refs = await references(app)
+    await open(page, '/month/2026-10')
+    const block = page.getByRole('region', { name: 'Since September' })
+    // Shown: the references are there to be found, so their absence means something.
+    await expect(block).toContainText(refs.block[0])
+    await hideWithButton(page)
+    await block.getByRole('button', { name: /^Bank fees/ }).click()
+    await expectNothingReadable(page, refs.block, 'the changes on This month')
+
+    await open(page, '/month/2026-10/summary')
+    await expect(page.getByRole('region', { name: 'Since September' })).toBeVisible()
+    await expectNothingReadable(page, refs.block, 'the changes in the summary')
+
+    await open(page, '/money-map/year')
+    await openEveryTotal(page)
+    await expectNothingReadable(page, refs.year, 'the year page')
+  })
+
+  for (const [name, route, which, ready] of [
+    ['the month summary', '/month/2026-10/summary', 'block', (page) => expect(page.getByRole('region', { name: 'Since September' })).toBeVisible()],
+    ['the year', '/money-map/year', 'year', (page) => expect(page.getByRole('region', { name: 'For your tax papers' })).toBeVisible()],
+  ]) {
+    test(`${name} prints its amounts and references when shown, and dots when hidden`, async ({ page, app }) => {
+      const refs = (await references(app))[which]
+      await open(page, route)
+      await ready(page)
+      const shown = pdfText((await printed(page)).pdf)
+      expect(shown, 'amounts on paper').toMatch(/₹\s?\d/)
+      expect(refs.filter((ref) => !shown.includes(ref)), 'references missing from paper').toEqual([])
+
+      await hideWithButton(page)
+      const hidden = pdfText((await printed(page)).pdf)
+      expect(hidden, 'the page is there').toContain(name === 'the year' ? 'For your tax papers' : 'Since September')
+      expect(hidden.match(/₹\s?[−-]?\d[\d,.]*/g) ?? [], 'amounts on paper with amounts hidden').toEqual([])
+      expect(refs.filter((ref) => hidden.includes(ref)), 'references on paper with amounts hidden').toEqual([])
+      expect(hidden).toContain('••••')
+      // A reference prints as dots by itself, so for the totals look on a total's own line:
+      // without the print rule its blur is a picture, and the line ends at the count.
+      if (which === 'year') expect(hidden, 'dots for a tax total').toMatch(/^Rent \d+ transactions? ••••$/m)
+    })
+  }
 })

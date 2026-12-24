@@ -3,6 +3,7 @@
 // event is listed) and closed again. Expected values come from the screen or the API.
 import { test, expect } from '../fixtures.js'
 import { figureNear, firstRupees, open, skipToPayment, waitForRows } from '../lib/ui.js'
+import { printed } from '../lib/pdf.js'
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 
 const MONTH = '2026-10'
@@ -156,6 +157,54 @@ test.describe('J11 close a month', () => {
     await open(page, `/month/${MONTH}/summary`)
     await expect(page.getByRole('region', { name: 'History' })).toContainText(/Closed .* · Reopened .* · Closed /)
     expect(firstRupees(await page.getByText('Left', { exact: true }).first().locator('..').innerText())).toBe(keptBefore)
+  })
+
+  test('the summary keeps what changed, and closing again writes it anew', async ({ page, app }) => {
+    const changes = () => app.api.get(`/months/${MONTH}/changes`)
+    const kept = async () => (await app.api.get(`/months/${MONTH}`)).summary.changes
+    const lines = [
+      /^Possibly paid twice: BigBasket, ₹346\.50 on 12\sOctober/, /^Netflix charged ₹799, was ₹649/,
+      /^YouTube Premium now repeats every month, ₹149/, /^Bank fees: ₹234\.82 in 2 charges/,
+    ]
+    const block = page.getByRole('region', { name: 'Since September' })
+    const expectLines = async (expected) => {
+      await expect(block.locator(':scope ul > li')).toHaveCount(expected.length)
+      for (const [at, line] of expected.entries()) await expect(block.locator(':scope ul > li').nth(at)).toContainText(line)
+    }
+
+    await open(page, `/month/${MONTH}`)
+    await expectLines(lines)
+    const live = await changes()
+    await closeFromTheFoot(page)
+    expect(await kept()).toEqual(live)
+    await expectLines(lines)
+    await open(page, `/month/${MONTH}/summary`)
+    await expect(block).toContainText(/Possibly paid twice[\s\S]*Netflix charged[\s\S]*YouTube Premium[\s\S]*Bank fees[\s\S]*GST ON DEBIT CARD ANNUAL FEE/)
+    // The month with every kind of finding still prints on one sheet.
+    expect((await printed(page)).sheets, 'sheets of the closed summary').toBe(1)
+
+    // Open again, one of the two BigBasket payments turns out to be a move between own accounts.
+    await open(page, `/month/${MONTH}`)
+    await reopenFromTheMenu(page)
+    const [{ payments }] = live.paid_twice
+    const rows = await app.api.get(`/transactions?month=${MONTH}&include=annotation&limit=1000`)
+    await app.api.patch(`/annotations/${rows.find((t) => t.id === payments[1].id).annotation_id}`, { category: 'Self Transfers' })
+    await open(page, `/month/${MONTH}`)
+    await expectLines(lines.slice(1))
+    await closeFromTheFoot(page)
+    expect((await kept()).paid_twice).toEqual([])
+    await open(page, `/month/${MONTH}/summary`)
+    await expect(block).toContainText('Netflix charged')
+    await expect(block).not.toContainText('Possibly paid')
+
+    // Undoing a reopen from its message brings the kept changes back, with no reload.
+    const closedWith = await kept()
+    await open(page, `/month/${MONTH}`)
+    await reopenFromTheMenu(page)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: /Closed/ })).toBeVisible()
+    await expectLines(lines.slice(1))
+    expect(await kept()).toEqual(closedWith)
   })
 
   test('best guesses never block the close: the dialog says how many, and they stay', async ({ page, app }) => {
