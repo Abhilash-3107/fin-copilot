@@ -9,7 +9,7 @@ import json
 import sqlite3
 
 from finance_copilot.actions import ActionError, get_action
-from finance_copilot.actions.registry import FACT_LENGTH, Action, clean_text
+from finance_copilot.actions.registry import FACT_LENGTH, Action, clean_text, in_summary, spelled
 from finance_copilot.changes import engine, permissions, restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
@@ -43,6 +43,9 @@ _FACTS = {
 }
 # What a fact holds, so the page knows what Hide amounts covers; "text" for the rest.
 _KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"}
+# What transactions are recognised by. One digit decides which, so it is shown with all of
+# them; a summary, which is kept for a year, still masks.
+_EXACT = frozenset({("people", "upi"), ("user_rules", "pattern")})
 # Rows whose presence is the fact.
 _PRESENCE = {
     "transaction_links": "Linked", "transfer_unpaired": "Kept apart", "month_closes": "Closed",
@@ -71,6 +74,48 @@ def as_request(summary: str) -> str:
     """"Deleted ..." as "Delete ..."; a summary that starts some other way stays as it is."""
     first, space, rest = summary.partition(" ")
     return f"{INSTRUCTIONS.get(first, first)}{space}{rest}"
+
+
+def _whole_request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -> str:
+    """The stored summary as an instruction, with the numbers it masked put back where the
+    person has to tell one from another: what a rule matches, and a rename between two
+    names that mask alike."""
+    request = as_request(row["summary"])
+    patterns = []
+    for entry in entries:
+        was, now = entry.before or {}, entry.full_after or {}
+        if entry.table == "user_rules":
+            patterns += [was.get("pattern"), now.get("pattern")]
+        old, new = was.get("name"), now.get("name")
+        if old and new and old != new and in_summary(old) == in_summary(new) \
+                and request.startswith("Rename "):
+            return f"Rename {in_summary(old, None, mask=False)} to {in_summary(new, None, mask=False)}"
+    rule_id = json.loads(row["input_json"] or "{}").get("rule_id")
+    if rule_id:
+        patterns.append((read_row(conn, "user_rules", {"id": rule_id}) or {}).get("pattern"))
+    for pattern in filter(None, patterns):
+        request = request.replace(in_summary(pattern), in_summary(pattern, None, mask=False), 1)
+    return request
+
+
+def _shown(was, now, exact: bool) -> tuple:
+    """Two different values as text that differs too: cleaned as usual; whole when that
+    reads the same; and with what the eye cannot see written out when that does too."""
+    def clean(value, limit, mask):
+        if isinstance(value, list):
+            return ", ".join(clean_text(str(v), limit, mask=mask) for v in value) or None
+        return clean_text(value, limit, mask=mask) if isinstance(value, str) else value
+
+    def spell(value):
+        if isinstance(value, list):
+            return ", ".join(f'"{spelled(str(v))}"' for v in value) or None
+        return spelled(value) or None if isinstance(value, str) else value
+
+    for limit, mask in ((FACT_LENGTH, not exact), (None, False)):
+        a, b = clean(was, limit, mask), clean(now, limit, mask)
+        if (a or "") != (b or ""):
+            return a, b
+    return spell(was), spell(now)
 
 
 def _who(actor: str) -> str:
@@ -151,7 +196,7 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
     found = _action(row["action"])
     ids = {tid for e in entries for tid in e.transaction_ids()}
     return {
-        "request": as_request(row["summary"]),
+        "request": _whole_request(conn, row, entries),
         "relabels": bool(json.loads(row["remember_json"] or "{}").get("relabels")),
         "actor": _who(row["actor"]),
         "origin": permissions.origin_of(row["actor"]),
@@ -251,7 +296,8 @@ def _missing(tid: str) -> dict:
 def _row_name(conn: sqlite3.Connection, entry: Entry, accounts: dict | None = None) -> str:
     """What a row that is not about a transaction is called. `accounts` has the labels
     of accounts the change removes, too."""
-    return clean_text(_thing_name(conn, entry, accounts))
+    # A rule is told apart by what it matches, digits and all.
+    return clean_text(_thing_name(conn, entry, accounts), mask=entry.table != "user_rules")
 
 
 def _statement_name(conn: sqlite3.Connection, row: dict, accounts: dict | None) -> str:
@@ -368,9 +414,9 @@ class _Words:
         if column == "enabled":
             return "Yes" if value else "No"
         if column in ("tags", "labels"):
-            return ", ".join(parse_string_list(value)) or None
+            return parse_string_list(value) or None
         if column == "people":
-            return ", ".join(self.names["people"].get(p, p) for p in parse_string_list(value)) or None
+            return [self.names["people"].get(p, p) for p in parse_string_list(value)] or None
         if column in self.names:
             return self.names[column].get(value)
         return value
@@ -385,12 +431,22 @@ class _Words:
                 continue
             if column == "enabled" and before is None:
                 continue  # a new rule is on: that it was added says so
-            was, now = self.value(column, (before or {}).get(column)), self.value(column, (after or {}).get(column))
-            if was != now:
-                kind = _KINDS.get(column, "text")
-                if kind == "text":
-                    was, now = (clean_text(v, FACT_LENGTH) if isinstance(v, str) else v for v in (was, now))
-                found.append({"fact": word, "kind": kind, "before": was, "after": now})
+            stored = ((before or {}).get(column), (after or {}).get(column))
+            was, now = self.value(column, stored[0]), self.value(column, stored[1])
+            # Two people, groups or accounts may share a name.
+            namesakes = column in self.names and stored[0] != stored[1] and was == now
+            if column == "people":
+                namesakes = was == now and parse_string_list(stored[0]) != parse_string_list(stored[1])
+            if (was or "") == (now or "") and not namesakes and isinstance(was or now or "", str):
+                continue  # nothing and empty text are one
+            if was == now and not namesakes:
+                continue
+            kind = _KINDS.get(column, "text")
+            if kind == "text":
+                was, now = _shown(was, now, (entry.table, column) in _EXACT)
+                if namesakes:
+                    now = f"{now} (another of the same name)"
+            found.append({"fact": word, "kind": kind, "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
         if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
                 and after["source"] not in MACHINE_SOURCES:

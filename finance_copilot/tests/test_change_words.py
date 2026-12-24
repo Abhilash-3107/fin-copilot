@@ -3,6 +3,7 @@ in for, whether more will be decided again, and why something did not happen."""
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from finance_copilot import actions as actions_package
 from finance_copilot import changes
 from finance_copilot.actions import ActionError, actions
 from finance_copilot.changes import engine, view
+from finance_copilot.changes.store import Entry
 
 AGENT = "mcp:Claude Code"
 EXTRA = (("v1", "SHOP ONE", "SHOP ONE"), ("v2", "SHOP ONE", "SHOP ONE"), ("w1", "SHOP TWO", "SHOP TWO"))
@@ -252,3 +254,94 @@ def test_a_waiting_change_names_its_kind(conn):
     kind = next(a.summary for a in actions() if a.name == "add_note")
     assert changes.get_change(conn, change)["kind"] == kind
     assert changes.waiting(conn)[0]["kind"] == kind
+
+
+# --- before and after never read the same ------------------------------------------------
+
+_SAME_LOOKING = [
+    ("9876543210@ybl", "1111113210@ybl"),
+    ("500123451234", "999993451234"),
+    ("a" * 250 + "b", "a" * 250 + "c"),
+    ("swiggy", "swi\u200bggy"),
+    ("swiggy", "swiggy\u3164"),
+    ("a b", "a  b"),
+    ("a\nb", "a b"),
+    (None, "\u200b"),
+]
+_TEXT_COLUMNS = [
+    (table, column)
+    for table, columns in view._FACTS.items() for column in columns
+    if column not in ("amount", "max_amount", "txn_date", "enabled", "review_snoozed_at", "tags", "labels",
+                      "people", "category_id", "subcategory_id", "group_id", "account_id")
+]
+
+
+def _facts(conn, table, before, after):
+    entry = Entry(table, {"id": "x"}, before, after)
+    return view._Words(conn, [], {}).facts(entry, "x")
+
+
+@pytest.mark.parametrize("table,column", _TEXT_COLUMNS)
+def test_no_fact_reads_the_same_before_and_after(conn, table, column):
+    for before, after in _SAME_LOOKING:
+        for was, now in ((before, after), (after, before)):
+            fixed = {"source": "manual"} if table == "annotations" else {}
+            [fact] = _facts(conn, table, {**fixed, column: was}, {column: now})
+            assert (fact["before"] or "") != (fact["after"] or ""), (was, now)
+    assert _facts(conn, table, {column: "", "source": "manual"}, {column: None}) == []
+
+
+@pytest.mark.parametrize("column", ["tags", "labels"])
+def test_no_list_reads_the_same_before_and_after(conn, column):
+    table = "annotations" if column == "tags" else "transaction_group_members"
+    for before, after in _SAME_LOOKING[:-1]:
+        [fact] = _facts(
+            conn, table, {column: json.dumps([before]), "source": "manual"}, {column: json.dumps([after])})
+        assert fact["before"] != fact["after"]
+
+
+def test_two_things_of_one_name_do_not_read_as_one(conn):
+    conn.execute("INSERT INTO people (id, name) VALUES ('p1', 'Asha'), ('p2', 'Asha')")
+    [fact] = _facts(conn, "transaction_group_members", {"people": '["p1"]'}, {"people": '["p2"]'})
+    assert fact["before"] != fact["after"]
+
+
+def test_a_payment_address_is_read_with_all_its_digits(conn):
+    person = changes.apply_now(conn, "add_person", {"name": "Asha", "upi": "9876543210@ybl"})[0].person_id
+    change = propose(conn, "update_person", {"person_id": person, "upi": "1111113210@ybl"})
+    [fact] = changes.get_change(conn, change)["rows"][0]["facts"]
+    assert (fact["before"], fact["after"]) == ("9876543210@ybl", "1111113210@ybl")
+
+
+def test_a_rule_is_read_with_all_its_digits_and_stored_masked(conn):
+    conn.execute("UPDATE transactions SET raw_description = 'NEFT 500123451234' WHERE id = 't3'")
+    conn.commit()
+    out, made = changes.apply_now(conn, "create_rule", {"pattern": "500123451234", "category": "Shopping"})
+    assert changes.get_change(conn, made)["rows"][0]["facts"][0]["after"] == "500123451234"
+    for name, data in (
+        ("update_rule", {"rule_id": out.rule_id, "pattern": "999993451234"}),
+        ("update_rule", {"rule_id": out.rule_id, "enabled": False}),
+        ("delete_rule", {"rule_id": out.rule_id}),
+        ("apply_rule", {"rule_id": out.rule_id}),
+    ):
+        change = propose(conn, name, data)
+        found = changes.get_change(conn, change)
+        assert "500123451234" in found["request"], name
+        assert "500123451234" not in found["summary"], name
+        assert "500123451234" not in one(conn, "SELECT summary FROM change_sets WHERE id = ?", change)
+        assert [w["request"] for w in changes.waiting(conn) if w["id"] == change] == [found["request"]]
+        assert "500123451234" not in changes.outcome(conn, change, "mcp")["request"]
+        changes.decide(conn, change, False)
+
+
+def test_a_new_rule_is_asked_for_with_its_digits(conn):
+    change = propose(conn, "create_rule", {"pattern": "500123451234", "category": "Shopping"})
+    found = changes.get_change(conn, change)
+    assert found["request"] == "Add a rule for 500123451234"
+    assert found["rows"][0]["name"] == "Rule for 500123451234"
+
+
+def test_a_rename_that_masks_alike_is_read_whole(conn):
+    person = changes.apply_now(conn, "add_person", {"name": "9876543210"})[0].person_id
+    change = propose(conn, "update_person", {"person_id": person, "name": "1111113210"})
+    assert changes.get_change(conn, change)["request"] == "Rename 9876543210 to 1111113210"
