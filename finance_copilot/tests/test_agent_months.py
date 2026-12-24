@@ -83,3 +83,9 @@ def test_no_total_when_an_account_has_no_balance(conn):
     assert missing
     assert found["facts"]["total_balance"] is None and found["facts"]["total_balance_as_of"] is None
     assert found["facts"]["without_balance"] == missing
+
+
+@pytest.mark.parametrize("written", ["2026 Feb", "Feb-2026", "February, 2026", "2026-February"])
+def test_the_year_may_come_first_or_after_a_hyphen(conn, written):
+    found = ask(conn, "list_recurring", {"month": written})
+    assert found["facts"]["month"] == "2026-02"
