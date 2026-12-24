@@ -351,6 +351,9 @@ def test_closing_a_month_does_not_make_a_guess_look_checked(client, conn, acct):
     assert group["guesses"] == 2
     assert result["evidence_to_check"] == 1
     assert [r[-1] for r in rows_of(client)[1:]] == ["yes", "yes", "yes"]
+    # "Where it went" agrees with the tax papers: a close checks nothing.
+    assert row_guesses(result) == {"Housing": 260.0}
+    assert result["guesses"]["money_out"] == 300.0
 
 
 def came_back(result, key):

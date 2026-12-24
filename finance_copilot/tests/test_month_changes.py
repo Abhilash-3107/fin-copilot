@@ -719,6 +719,13 @@ def test_a_charge_45_days_before_the_first_one_counts_against_new(conn, earlier,
     assert new_names(conn) == ({"club"} if reported else set())
 
 
+def test_a_usual_day_is_judged_on_the_last_three_charges(conn):
+    account(conn)
+    pay(conn, "2026-06-20", 900, "gym")  # an odd day, long enough ago
+    monthly(conn, "gym", 900, "2026-07", "2026-09")
+    assert of_type(month_changes(conn, "2026-10"), "not_paid")
+
+
 # --- possibly paid twice ------------------------------------------------------------------
 
 
@@ -1160,6 +1167,11 @@ def test_not_a_bank_fee_line(line):
     assert not is_bank_fee(line)
 
 
+def test_a_year_after_a_transfer_word_is_no_reference():
+    assert is_bank_fee("NEFT 2026 CHARGES")
+    assert not is_bank_fee("NEFT 202610 CHARGES")
+
+
 def fees(conn, month="2026-10"):
     return month_changes(conn, month)["fees"]
 
@@ -1249,6 +1261,14 @@ def test_no_charge_or_two_unrelated_ones_say_nothing_instead(conn, charged):
     for amount in charged:
         pay(conn, "2026-10-07", amount, "netflix")
     assert instead(conn) == {("netflix", 649): None}
+
+
+def test_one_other_amount_charged_twice_says_it_with_the_first_date(conn):
+    account(conn)
+    monthly(conn, "adobe", 1500, "2026-07", "2026-09", day=20)
+    pay(conn, "2026-10-20", 1800, "adobe")
+    pay(conn, "2026-10-21", 1800, "adobe")
+    assert instead(conn) == {("adobe", 1500): {"amount": 1800, "date": "2026-10-20"}}
 
 
 def test_the_closed_months_summary_carries_what_was_charged_instead(conn):

@@ -826,8 +826,8 @@ def recurring_charges(
     month (None while it is still to come), and `usual_day`, the day of the month it
     usually falls on, so a row can say "paid 3 Nov" or "expected around the 25th". It also
     adds `charged_instead`, {amount, date}: when the unit was not paid in that month and the
-    payee's one charge of the month that is in no other row is another amount, what that was.
-    It claims no reason and moves no figure.
+    payee's charges of the month that are in no other row are all one other amount, what that
+    was and the first day it was charged. It claims no reason and moves no figure.
 
     `through` asks as of an earlier day: only charges up to it are read, and `latest_date`
     is then the newest payment up to it.
@@ -887,10 +887,10 @@ def recurring_units(
             key = item["keys"][0]
             listed = {c["id"] for i, mine in items if i["keys"] == [key] for c in mine}
             left = [c for c in payees[key] if c["month"] == month and c["id"] not in listed]
-            item["charged_instead"] = (
-                {"amount": left[0]["charged"], "date": left[0]["txn_date"][:10]}
-                if item["paid_on"] is None and len(left) == 1 else None
-            )
+            item["charged_instead"] = None
+            if item["paid_on"] is None and len({round(c["charged"] * 100) for c in left}) == 1:
+                first = min(left, key=lambda c: c["txn_date"])
+                item["charged_instead"] = {"amount": first["charged"], "date": first["txn_date"][:10]}
     items.sort(key=lambda i: -i[0]["amount"])
     return items
 
@@ -996,12 +996,13 @@ def top_merchants(
 
 
 def guesses_in(
-    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
+    conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None, *, closed_months: bool = False
 ) -> tuple[dict, dict[str, float]]:
     """The best guesses dated in [start, end]: {count, set_aside, money_out} and the
     guessed debits per category. `count` is every guess of either direction, `set_aside`
-    how many of those were skipped, `money_out` the debits among them that count in Out."""
-    condition, params = guess_condition(get_confidence_threshold(conn))
+    how many of those were skipped, `money_out` the debits among them that count in Out.
+    `closed_months` takes in the guesses of closed months too (guess_condition)."""
+    condition, params = guess_condition(get_confidence_threshold(conn), closed_months=closed_months)
     scope, scope_params = account_scope_sql(account_id)
     rows = conn.execute(
         f"""
