@@ -638,6 +638,17 @@ def test_a_move_is_not_undone_into_a_month_closed_since(app):
     _month_closed(client, conn, moved["change_id"])
 
 
+def test_a_move_that_paired_nothing_is_not_undone_into_a_month_closed_since(app):
+    client, conn = app
+    conn.execute("DELETE FROM transaction_links")
+    conn.execute("DELETE FROM annotations WHERE transaction_id IN ('t2', 'u1')")
+    _sql(conn, "UPDATE transactions SET amount = amount + 1 WHERE statement_id = 's2'")  # nothing to pair with
+    moved = _call(client, "PATCH", "/api/statements/s2", account_id="a1")
+    assert one(conn, "SELECT COUNT(*) FROM transaction_links") == 0
+    _close_october(conn)
+    _month_closed(client, conn, moved["change_id"])
+
+
 def test_a_move_does_not_bring_a_duplicate_back_into_a_closed_month(app):
     client, conn = app
     conn.execute("DELETE FROM transaction_links")
