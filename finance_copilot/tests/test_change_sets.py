@@ -273,6 +273,6 @@ def test_statements_deleted_before_the_upgrade_are_in_the_list(tmp_path, monkeyp
     connection.init_db(conn)
     found = changes.list_changes(conn)
     assert [c["summary"] for c in found] == [
-        "Deleted HDFC ··8877, 1 - 30 Nov (1 transaction)", "Deleted HDFC ··8877, 1 - 30 Nov (45 transactions)"]
+        "Deleted HDFC ··8877 (1 - 30 Nov), 1 transaction", "Deleted HDFC ··8877 (1 - 30 Nov), 45 transactions"]
     assert [c["transactions"] for c in found] == [1, 45]
     assert found[0]["created_at"] == one(conn, "SELECT deleted_at FROM statement_bin WHERE statement_id = 's8'")
