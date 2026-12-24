@@ -236,3 +236,10 @@ def test_every_heavy_ledger_change_says_what_it_takes(conn):
     said = found["consequence"]
     assert "2 transactions" in said and "Settings > Changes" in said and "30 days" in said
     assert "same file" in said and "closed" in said and "restore point" in said.lower()
+
+
+def test_a_waiting_change_names_its_kind(conn):
+    change = propose(conn, "add_note", {"transaction_id": "t1", "note": "x"})
+    kind = next(a.summary for a in actions() if a.name == "add_note")
+    assert changes.get_change(conn, change)["kind"] == kind
+    assert changes.waiting(conn)[0]["kind"] == kind

@@ -158,6 +158,8 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
         "conversation_id": row["conversation_id"],
         "expires_at": row["expires_at"],
         "tier": found.tier if found else None,
+        # The kind of change, in the action's words: what Always allow would cover.
+        "kind": found.summary if found else None,
         "consequence": row["consequence"],
         "can_always": permissions.origin_of(row["actor"]) != "ui"
         and permissions.fits(conn, row["action"], entries),
