@@ -8,11 +8,14 @@ import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
-// Plain words first. The stored provider is one of four: two of them run on this computer,
-// and which of the two is a choice inside it.
+// Plain words first. The stored provider is one of four. Two of them run on this computer,
+// and which of the two is a choice inside it. The online one ("openai") is two choices here:
+// GPT-6 Luna, whose address and model are known, and any other service.
+const LUNA = { llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna' }
 const PROVIDERS = [
+  { id: 'luna', label: 'GPT-6 Luna', hint: 'Made by OpenAI. Works with your own API key. Transaction details are sent to OpenAI.' },
+  { id: 'other', label: 'Another online service', hint: 'Bring your own model and API key. Transaction details are sent to that service.' },
   { id: 'computer', label: 'On this computer', hint: 'Private. Nothing leaves your computer.' },
-  { id: 'openai', label: 'Online service', hint: 'Often better at guessing. Transaction details are sent to it.' },
   { id: 'none', label: 'None', hint: 'Only your rules and remembered payees are used.' },
 ]
 const ON_THIS_COMPUTER = [
@@ -20,6 +23,17 @@ const ON_THIS_COMPUTER = [
   { id: 'local', label: 'Built-in download', hint: 'Downloads a model once (about 2.7GB), then works offline in the app.' },
 ]
 const runsHere = provider => ON_THIS_COMPUTER.some(p => p.id === provider)
+const isLuna = cfg => cfg.llm_model === LUNA.llm_model && origin(cfg.llm_base_url) === origin(LUNA.llm_base_url)
+// Which of PROVIDERS a stored configuration is.
+const choiceOf = cfg => {
+  if (runsHere(cfg.llm_provider)) return 'computer'
+  if (cfg.llm_provider === 'none') return 'none'
+  return isLuna(cfg) ? 'luna' : 'other'
+}
+// Scheme, host and port. A saved key belongs to them (finance_copilot/model_config.py).
+function origin(address) {
+  try { return new URL(address).origin } catch { return address ?? '' }
+}
 const OLLAMA_ADDRESS = 'http://localhost:11434'
 
 // How transactions are matched with ones you have already categorised. Developer detail,
@@ -184,6 +198,10 @@ function AiStatus({ saved, health, localReady }) {
     text = ok
       ? 'Categorising uses the model on this computer.'
       : "The model on this computer isn't ready yet, so only your rules and remembered payees are categorising."
+  } else if (isLuna(saved)) {
+    text = saved.llm_api_key_set
+      ? 'Categorising uses GPT-6 Luna from OpenAI. Use Test connection to check that it is reachable.'
+      : 'GPT-6 Luna needs your OpenAI API key. Until then, only your rules and remembered payees are categorising.'
   } else {
     text = `Categorising uses ${saved.llm_model || 'your model'} from an online service. Use Test connection to check that it is reachable.`
   }
@@ -279,6 +297,11 @@ export default function ModelSettings() {
   const [health, setHealth] = useState(null)
   const [localReady, setLocalReady] = useState(null)
   const [advanced, setAdvanced] = useState(false)
+  // Which of PROVIDERS is chosen, and what was typed for another service, for going back to it.
+  const [choice, setChoice] = useState(null)
+  const otherDraft = useRef({ llm_base_url: '', llm_model: '' })
+  // Set by a save that lacked something, so the empty fields say so.
+  const [incomplete, setIncomplete] = useState(false)
   // Which of the two on this computer was last chosen, for going back to it.
   const lastHere = useRef('ollama')
   const [addressOpened, setAddressOpened] = useState(false)
@@ -289,7 +312,12 @@ export default function ModelSettings() {
   const loadConfig = useCallback(() => {
     setLoadError(null)
     api.get('/config/llm')
-      .then(c => { setCfg({ ...c, llm_api_key: '' }); setSaved(c) })
+      .then(c => {
+        setCfg({ ...c, llm_api_key: '' })
+        setSaved(c)
+        setChoice(choiceOf(c))
+        if (choiceOf(c) === 'other') otherDraft.current = { llm_base_url: c.llm_base_url, llm_model: c.llm_model }
+      })
       .catch(setLoadError)
       .finally(() => setLoading(false))
     api.get('/health').then(setHealth).catch(() => {})
@@ -307,9 +335,27 @@ export default function ModelSettings() {
     setResult(null)
   }
 
+  function choose(id) {
+    if (id === choice) return
+    if (choice === 'other') otherDraft.current = { llm_base_url: cfg.llm_base_url, llm_model: cfg.llm_model }
+    // Off the online choices the saved service stays as it is, and its key with it.
+    const service = id === 'luna' ? LUNA
+      : id === 'other' ? otherDraft.current
+      : { llm_base_url: saved.llm_base_url, llm_model: saved.llm_model }
+    const provider = id === 'computer' ? lastHere.current : id === 'none' ? 'none' : 'openai'
+    // A key typed for one service is not carried to the next.
+    setCfg(c => ({ ...c, ...service, llm_provider: provider, llm_api_key: '' }))
+    setChoice(id)
+    setIncomplete(false)
+    setResult(null)
+  }
+
   // Resolves true once the config is persisted; false when the save failed
   // (already toasted), so callers that depend on it can stop.
   async function save() {
+    const lacking = Object.values(errors).some(Boolean)
+    setIncomplete(lacking)
+    if (lacking) return false
     setSaving(true)
     try {
       const payload = {
@@ -366,6 +412,14 @@ export default function ModelSettings() {
     }
   }
 
+  const keySaved = !!saved?.llm_api_key_set && origin(cfg?.llm_base_url) === origin(saved.llm_base_url)
+  const errors = {
+    address: choice === 'other' && !cfg.llm_base_url?.trim() && 'Enter the address of the service.',
+    model: choice === 'other' && !cfg.llm_model?.trim() && 'Enter the name of the model.',
+    key: choice === 'luna' && !keySaved && !cfg.llm_api_key && 'Enter your OpenAI API key.',
+  }
+  const errorFor = field => (incomplete && errors[field]) || undefined
+
   if (loadError) return <InlineError what="your model settings" error={loadError} onRetry={loadConfig} />
   if (loading || !cfg) return <Skeleton lines={3} />
 
@@ -391,17 +445,54 @@ export default function ModelSettings() {
         <div role="group" aria-labelledby="ai-model-title">
           {PROVIDERS.map(p => {
             const here = p.id === 'computer'
-            const checked = here ? runsHere(provider) : provider === p.id
+            const checked = choice === p.id
             return (
               <Fragment key={p.id}>
                 <ChoiceCard
                   name="provider"
                   checked={checked}
-                  onChange={() => set('llm_provider', here ? lastHere.current : p.id)}
+                  onChange={() => choose(p.id)}
                   title={p.label}
                 >
                   {p.hint}
                 </ChoiceCard>
+                {checked && (p.id === 'luna' || p.id === 'other') && (
+                  <div className="border-b border-rule pb-4 pl-7 pt-3">
+                    <div className="max-w-xl space-y-3">
+                      {p.id === 'other' && (
+                        <>
+                          <Field label="Address of the service" hint="Any OpenAI-compatible service, such as OpenRouter or LM Studio." error={errorFor('address')}>
+                            <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://openrouter.ai/api/v1" />
+                          </Field>
+                          <Field label="Model" error={errorFor('model')}>
+                            <Input value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} />
+                          </Field>
+                        </>
+                      )}
+                      <Field
+                        label={p.id === 'luna' ? 'OpenAI API key' : 'API key'}
+                        hint={keySaved ? 'A key is saved. Leave this blank to keep it.'
+                          : saved?.llm_api_key_set ? 'The saved key belongs to another service. Saving this one removes it.'
+                          : undefined}
+                        error={errorFor('key')}
+                      >
+                        <Input
+                          type="password"
+                          autoComplete="off"
+                          value={cfg.llm_api_key ?? ''}
+                          onChange={e => set('llm_api_key', e.target.value)}
+                          placeholder={keySaved ? '••••••••' : 'sk-…'}
+                        />
+                      </Field>
+                      {p.id === 'luna' && !keySaved && (
+                        <p className="text-sm text-muted">
+                          <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">Get a key from OpenAI</a>.
+                          {' '}OpenAI bills your account for what you use.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {here && checked && (
                   <div className="border-b border-rule pb-3 pl-7">
                     <div role="group" aria-label="On this computer">
@@ -439,26 +530,6 @@ export default function ModelSettings() {
           })}
         </div>
       </section>
-
-      {provider === 'openai' && (
-        <div className="max-w-xl space-y-3">
-          <p className="text-sm text-muted">Any OpenAI-compatible service, such as OpenAI, LM Studio or OpenRouter.</p>
-          <Field label="Address of the service">
-            <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
-          </Field>
-          <Field label="Model">
-            <Input value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} placeholder="gpt-4o-mini" />
-          </Field>
-          <Field label="API key" hint={cfg.llm_api_key_set ? 'A key is saved. Leave this blank to keep it.' : undefined}>
-            <Input
-              type="password"
-              value={cfg.llm_api_key ?? ''}
-              onChange={e => set('llm_api_key', e.target.value)}
-              placeholder={cfg.llm_api_key_set ? '•••••••• (leave blank to keep)' : 'sk-…'}
-            />
-          </Field>
-        </div>
-      )}
 
       {/* Advanced: the machinery behind sorting. */}
       <div className="rounded-panel border border-border">
