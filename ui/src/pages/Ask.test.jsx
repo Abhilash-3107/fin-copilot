@@ -7,8 +7,7 @@ import { chatServer, READY } from '../test/chatServer.js'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { ChatProvider } from '../contexts/ChatContext.jsx'
-import CommandPalette from '../components/CommandPalette.jsx'
-import { LedgerProvider } from '../contexts/LedgerContext.jsx'
+import { useOpenAsk } from '../lib/useOpenAsk.js'
 import ChatPanel from '../components/chat/ChatPanel.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
 import { PageHeader } from '../components/ui'
@@ -23,6 +22,12 @@ afterEach(() => { vi.unstubAllGlobals(); delete window.matchMedia })
 
 function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>
+}
+
+// What choosing Ask AI in search does with the words typed there.
+function Search() {
+  const openAsk = useOpenAsk()
+  return <button type="button" onClick={event => openAsk(event.currentTarget.dataset.words)}>Search</button>
 }
 
 function app(path = '/ask') {
@@ -41,7 +46,7 @@ function app(path = '/ask') {
               <Route path="/settings/assistant" element={<p>Assistant settings</p>} />
             </Routes>
             <ChatPanel />
-            <LedgerProvider><CommandPalette /></LedgerProvider>
+            <Search />
           </MemoryRouter>
         </ChatProvider>
       </ToastProvider>
@@ -373,12 +378,10 @@ describe('what a screen reader is told', () => {
   })
 })
 
-// A question typed into search and sent to Ask AI.
 async function fromSearch(text) {
-  fireEvent.keyDown(document.activeElement, { key: 'k', ctrlKey: true })
-  fireEvent.change(screen.getByRole('combobox', { name: 'Search' }), { target: { value: text } })
-  await act(() => new Promise(r => setTimeout(r, 250))) // the search's own pause
-  await userEvent.click(screen.getByRole('option', { name: `Ask AI: "${text}"` }))
+  const search = screen.getByRole('button', { name: 'Search' })
+  search.dataset.words = text
+  await userEvent.click(search)
 }
 const msg = (id, role, text, more) => ({ id, role, created_at: new Date().toISOString(), text, figures: [], steps: [], blocks: [], stopped: null, ...more })
 const kept = messages => ({ id: 'c1', title: 'Hi', mode: 'answer', messages })
