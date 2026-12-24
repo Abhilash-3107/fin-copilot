@@ -65,7 +65,8 @@ export default function AnswerText({ text, figures }) {
         }
         const align = n => (block.right[n] ? 'text-right' : 'text-left')
         return (
-          <div key={i} className="overflow-x-auto">
+          // Positioned, so the hidden words in its cells cannot widen the page.
+          <div key={i} className="relative overflow-x-auto">
             <table className="w-full border-collapse text-[0.9375rem] [overflow-wrap:normal]">
               <thead>
                 <tr>

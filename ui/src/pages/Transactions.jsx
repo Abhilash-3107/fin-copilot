@@ -25,6 +25,7 @@ import { useOnUndone } from '../lib/undone.js'
 import { useChangeMessage } from '../lib/undo.js'
 import { closedMessage, monthName, monthOf, monthTitle } from '../lib/months.js'
 import { shortName } from '../lib/text.js'
+import { categoryName } from '../lib/categoryName.js'
 
 const PAGE_SIZE = 500
 
@@ -105,7 +106,6 @@ function unpairMessage({ to_sort: waiting = [], account_labels: labels = {} }) {
 
 const NO_SOURCES = new Set()
 
-const categoryName = c => (c === 'Uncategorized' ? 'No category' : c)
 
 export default function Transactions() {
   const toast = useToast()

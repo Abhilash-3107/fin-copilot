@@ -188,7 +188,7 @@ function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send,
           ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
-          className={cx('min-h-0 flex-1 overflow-y-auto pb-6 pt-2', gutter)}
+          className={cx('relative min-h-0 flex-1 overflow-y-auto pb-6 pt-2', gutter)}
         >
           <div className={cx('flex flex-col gap-6', column)}>
             {!started && !consent && (
