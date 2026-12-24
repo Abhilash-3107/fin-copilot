@@ -661,13 +661,15 @@ def _record_outcome(
     with write_transaction(conn):
         if conn.execute("SELECT 1 FROM change_sets WHERE id = ?", (change.id,)).fetchone() is None:
             # The action replaced or emptied the ledger. What happened is written again,
-            # with nothing of what the ledger held but what the action itself answered.
+            # with nothing of what the ledger held. Of the answer, only the fields the action
+            # names as safe to keep are.
+            said = {name: getattr(out, name) for name in getattr(found.handler, "keeps", ()) if out is not None}
             conn.execute(
                 "INSERT INTO change_sets (id, action, input_json, summary, actor, status, decided_at, "
                 "conversation_id, decided_by, error, result_json) "
                 "VALUES (?, ?, '{}', ?, ?, ?, datetime('now'), ?, ?, ?, ?)",
                 (change.id, found.name, found.summary, change.actor, status, row["conversation_id"], by, failure,
-                 None if out is None else _result(out)))
+                 json.dumps(said) if said else None))
             return
         conn.execute(
             "UPDATE change_sets SET status = ?, decided_at = datetime('now'), error = ?, result_json = ?, "

@@ -426,6 +426,7 @@ def _totals(conn) -> tuple[int, int]:
 class RestoreBackup:
     outside = True
     saves_point = True
+    keeps = ("key_removed",)  # of the answer, in the record written after the ledger is replaced
 
     class Input(ActionInput):
         id: Text = Field(description="A restore point's id, from list_restore_points")
