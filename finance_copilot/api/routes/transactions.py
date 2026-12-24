@@ -14,6 +14,7 @@ from pydantic import BaseModel, ValidationError, field_validator
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.filters import TransactionFilter
+from finance_copilot.api.csv_cells import csv_cell
 from finance_copilot.api.deps import get_db
 from finance_copilot.db.queries.accounts import with_account
 from finance_copilot.db.queries.app_settings import get_dev_mode
@@ -191,20 +192,6 @@ _EXPORT_COLUMNS = [
 _INTERNAL_COLUMNS = ("confidence", "source")
 
 
-# A spreadsheet runs a cell that starts with one of these as a formula, and
-# payees, notes and printed lines are text the user (or a stranger paying them)
-# typed. A leading apostrophe makes the cell plain text; the apostrophe itself is
-# not shown in a spreadsheet.
-_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _csv_cell(value):
-    """A cell safe to open in a spreadsheet. Numbers pass through as numbers."""
-    if isinstance(value, str) and value.startswith(_FORMULA_STARTS):
-        return "'" + value
-    return value
-
-
 @router.get("/export")
 def export_transactions(
     format: str = Query("csv", pattern="^(csv|json)$"),
@@ -255,7 +242,7 @@ def export_transactions(
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=columns)
     writer.writeheader()
-    writer.writerows({k: _csv_cell(v) for k, v in r.items()} for r in records)
+    writer.writerows({k: csv_cell(v) for k, v in r.items()} for r in records)
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),

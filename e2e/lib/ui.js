@@ -48,6 +48,8 @@ const ARRIVED = {
   // The month page names its month once the figures are in; before that, and on an empty ledger, "This month".
   '/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
   '/month/month': (page) => page.getByRole('heading', { level: 1, name: MONTH_HEADING }),
+  // The year page names its year once the list of years is in.
+  '/money-map/year': (page) => page.getByRole('heading', { level: 1, name: /^(April \d{4} to March \d{4}|\d{4})$/ }),
   '/add': (page) => page.getByRole('list', { name: 'Steps' }),
   '/money-map': (page) => page.getByRole('heading', { level: 1, name: 'Money Map', exact: true }),
   '/month/summary': (page) => page.getByRole('heading', { level: 1, name: /summary$/ }),
@@ -65,7 +67,7 @@ const ARRIVED = {
 export async function open(page, route) {
   const key = route.split('?')[0]
   // Every Settings view has the Settings heading; a month by its address (/month/2026-10, /month/2026-10/summary).
-  const generic = key.startsWith('/settings/') ? '/settings' : key.replace(/^\/month\/\d{4}-\d{2}(\/summary)?$/, (m, s) => (s ? '/month/summary' : '/month/month')).replace(/^\/money-map\/\d{4}-\d{2}$/, '/money-map')
+  const generic = key.startsWith('/settings/') ? '/settings' : key.replace(/^\/month\/\d{4}-\d{2}(\/summary)?$/, (m, s) => (s ? '/month/summary' : '/month/month')).replace(/^\/money-map\/\d{4}-\d{2}$/, '/money-map').replace(/^\/money-map\/year\/.*$/, '/money-map/year')
   const arrived = ARRIVED[generic]
   if (arrived === undefined) throw new Error(`open(): no landmark known for ${key}. Add it to ARRIVED in lib/ui.js.`)
   // Hash navigation inside the page does not reload it, so a route that is
@@ -309,4 +311,11 @@ export async function withFilters(page, fn) {
     await sheet.getByRole('button', { name: 'Done' }).click()
     await expect(sheet).toBeHidden()
   }
+}
+
+/** Open every total of the year page's tax section, so its transactions are on screen. */
+export async function openEveryTotal(page) {
+  const totals = page.getByRole('region', { name: 'For your tax papers' }).getByRole('button', { expanded: false })
+  await expect(totals.first()).toBeVisible()
+  while ((await totals.count()) > 0) await totals.first().click()
 }
