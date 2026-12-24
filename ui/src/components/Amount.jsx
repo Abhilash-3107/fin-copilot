@@ -39,10 +39,18 @@ export function formatRupeesCompact(amount) {
 // What a hidden figure becomes where it has to be a plain string (a toast, a
 // chart tooltip or tick) and cannot be blurred in place.
 export const HIDDEN_FIGURE = '••••'
-// Rupee amounts inside free text we do not build ourselves, such as an error
-// or warning the server wrote. The sign may come before the rupee sign or
-// after it ("-₹5" and "₹-5" both occur).
-export const maskRupees = text => text.replace(/[−+-]?₹\s?[−-]?\d[\d,]*(\.\d+)?/g, HIDDEN_FIGURE)
+// Rupee amounts inside free text we do not build ourselves, such as an error, a warning
+// or a sentence about a change that carries a note or a name. Money is written with ₹, Rs
+// or INR before it (the sign on either side of the symbol), with "/-", "rupees", "lakh" or
+// "crore" after it, and in any script's digits.
+const NUMBER = String.raw`\p{Nd}(?:[\p{Nd},]*\p{Nd})?(?:\.\p{Nd}+)?`
+const UNIT = String.raw`(?:\s?(?:lakhs?|lacs?|crores?|cr|k|l)(?![\p{L}\p{N}]))?`
+const BEFORE = String.raw`(?:₹|(?<![\p{L}])(?:rs\.?|inr)(?![\p{L}]))`
+const AFTER = String.raw`(?:\/-|\s?(?:rupees?|lakhs?|lacs?|crores?|inr|₹)(?![\p{L}]))`
+const MONEY = new RegExp(
+  String.raw`(?:[−+-]\s?)?${BEFORE}\s?[−-]?${NUMBER}${UNIT}(?:\/-)?|[−+-]?(?<![\p{Nd}.,])${NUMBER}${AFTER}`, 'giu',
+)
+export const maskRupees = text => text.replace(MONEY, HIDDEN_FIGURE)
 const HIDDEN_TITLE = 'Amounts hidden - press Shift+P to reveal'
 
 // A figure hidden in place. The blurred text keeps the layout (it reads as

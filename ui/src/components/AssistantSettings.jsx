@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Copy } from 'lucide-react'
 import { Button, Card, InlineError, Skeleton } from './ui'
 import ConfirmDialog from './ConfirmDialog.jsx'
@@ -7,7 +7,6 @@ import { useApprovals } from '../contexts/ApprovalsContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { api } from '../lib/api.js'
 import { couldnt } from '../lib/errors.js'
-import { useLoad } from '../lib/useLoad.js'
 
 const MODES = [
   { value: 'off', label: 'Off', hint: 'No assistant can connect.' },
@@ -23,13 +22,19 @@ const json = value => JSON.stringify(value, null, 2)
 export const CLIENTS = [
   {
     name: 'Claude Code',
-    where: token => (token ? 'Run this in a terminal.' : 'Run this in a terminal, with your token in place of <token>.'),
-    snippet: (address, token) => `claude mcp add --transport http --scope user finance-copilot ${address} \\
+    where: token => [
+      token ? 'Run these in a terminal.' : 'Run these in a terminal, with your token in place of <token>.',
+      'The first line clears an earlier setup, and may say there is nothing to remove.',
+      "Your terminal's history and Claude Code's settings then hold the token.",
+    ].join(' '),
+    // No comment lines: a zsh prompt does not take them.
+    snippet: (address, token) => `claude mcp remove --scope user finance-copilot
+claude mcp add --transport http --scope user finance-copilot ${address} \\
   --header "Authorization: Bearer ${token ?? '<token>'}"`,
   },
   {
     name: 'Codex',
-    where: token => `Add this to ~/.codex/config.toml${token ? '.' : `, with your token in the environment variable ${VARIABLE}.`}`,
+    where: token => `Add this to ~/.codex/config.toml, or replace the finance-copilot part if it is there.${token ? '' : ` Put your token in the environment variable ${VARIABLE}.`}`,
     snippet: (address, token) => [
       '[mcp_servers.finance-copilot]',
       `url = "${address}"`,
@@ -39,7 +44,7 @@ export const CLIENTS = [
   },
   {
     name: 'Cursor',
-    where: token => `Add this to ~/.cursor/mcp.json${token ? '.' : `, with your token in the environment variable ${VARIABLE}.`}`,
+    where: token => `Add this to ~/.cursor/mcp.json, or replace the finance-copilot part if it is there.${token ? '' : ` Put your token in the environment variable ${VARIABLE}.`}`,
     snippet: (address, token) => json({
       mcpServers: {
         'finance-copilot': { url: address, headers: { Authorization: `Bearer ${token ?? `\${env:${VARIABLE}}`}` } },
@@ -148,13 +153,34 @@ function Connect({ address, token, onNewToken }) {
   )
 }
 
-function OtherApps() {
+// The mode, the token while it is new, and the way to change both. Only the answer to the
+// latest question counts, and Off is sent whatever else is under way.
+function useAssistant() {
   const toast = useToast()
   const { setMode } = useApprovals()
-  const { data, error, reload, setData } = useLoad(useCallback(() => api.get('/assistant'), []))
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
   const [token, setToken] = useState(null)
-  const [saving, setSaving] = useState(false)
-  const titleId = useId()
+  // What the person chose, while it is being saved.
+  const [chosen, setChosen] = useState(null)
+  const latest = useRef(0)
+  const saving = useRef(0)
+  const next = useRef(null)
+
+  const read = useCallback(() => {
+    if (saving.current) return
+    const mine = ++latest.current
+    setError(null)
+    api.get('/assistant').then(
+      status => { if (mine === latest.current) setData(status) },
+      e => { if (mine === latest.current) setError(e) },
+    )
+  }, [])
+  useEffect(() => {
+    read()
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
+  }, [read])
 
   // Turned off from anywhere, the token is no longer good for anything.
   const mode = data?.mode
@@ -169,17 +195,58 @@ function OtherApps() {
     if (fresh) setToken(fresh)
   }
 
-  async function choose(value) {
-    if (saving) return
-    setSaving(true)
+  async function send(value) {
+    const mine = ++latest.current
+    saving.current += 1
+    let failed = null
     try {
-      took(await api.put('/assistant/mode', { mode: value }))
+      const answer = await api.put('/assistant/mode', { mode: value })
+      if (mine === latest.current) took(answer)
     } catch (e) {
-      toast(couldnt('change that', e), 'error')
-      reload()
-    } finally {
-      setSaving(false)
+      if (mine === latest.current) failed = e
     }
+    saving.current -= 1
+    if (failed) toast(couldnt('change that', failed), 'error')
+    if (saving.current) return
+    const after = next.current
+    next.current = null
+    if (after) {
+      send(after)
+      return
+    }
+    setChosen(null)
+    if (failed) read()
+  }
+
+  function choose(value) {
+    setChosen(value)
+    if (!saving.current) {
+      send(value)
+      return
+    }
+    // Sent again once the others are done: one of them may reach the app after this one.
+    next.current = value
+    if (value === 'off') send(value)
+  }
+
+  async function newToken() {
+    const at = latest.current
+    const answer = await api.post('/assistant/token')
+    if (at === latest.current) took(answer)
+  }
+
+  return { data, error, read, token, shown: chosen ?? mode, choose, newToken }
+}
+
+function OtherApps() {
+  const { data, error, read, token, shown, choose, newToken } = useAssistant()
+  const [turningOff, setTurningOff] = useState(false)
+  const titleId = useId()
+
+  // Off cuts every connected app off, so it is asked about first: an arrow key can reach it.
+  function pick(value) {
+    if (value === 'off' && shown !== 'off') setTurningOff(true)
+    else choose(value)
   }
 
   return (
@@ -187,11 +254,11 @@ function OtherApps() {
       <section aria-labelledby={titleId}>
         <h2 id={titleId} className="mb-1 text-base font-medium text-ink">Assistant apps</h2>
         <p className="mb-3 max-w-xl text-sm text-muted">
-          Let an app such as Claude Code, Codex or Cursor use what is here. Your app only answers
-          programs on this computer. What an assistant reads here goes to the company that runs its model.
+          Let an app such as Claude Code, Codex or Cursor use what is here. Only programs on this
+          computer can connect. What an assistant reads here goes to the company that runs its model.
         </p>
-        {error ? (
-          <InlineError what="your assistant settings" error={error} onRetry={reload} />
+        {error && data == null ? (
+          <InlineError what="your assistant settings" error={error} onRetry={read} />
         ) : data == null ? (
           <Skeleton lines={3} label="Loading your assistant settings" />
         ) : (
@@ -208,10 +275,10 @@ function OtherApps() {
                     <input
                       type="radio"
                       name="assistant_mode"
-                      checked={data.mode === option.value}
+                      checked={shown === option.value}
                       disabled={off}
                       // Not disabled while saving: that would drop the focus of someone using the keys.
-                      onChange={() => choose(option.value)}
+                      onChange={() => pick(option.value)}
                       className="mt-1 size-4 shrink-0 accent-accent"
                     />
                     <span>
@@ -235,9 +302,18 @@ function OtherApps() {
         <Connect
           address={data.address}
           token={token}
-          onNewToken={async () => took(await api.post('/assistant/token'))}
+          onNewToken={newToken}
         />
       )}
+      <ConfirmDialog
+        open={turningOff}
+        danger
+        title="Turn off access?"
+        description="Connected apps stop working at once, and turning it on again makes a new token."
+        confirmLabel="Turn off"
+        onConfirm={() => { setTurningOff(false); choose('off') }}
+        onCancel={() => setTurningOff(false)}
+      />
     </>
   )
 }
