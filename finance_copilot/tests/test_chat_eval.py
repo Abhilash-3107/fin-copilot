@@ -89,7 +89,7 @@ def test_it_writes_everything_and_prints_a_table(monkeypatch, tmp_path, capsys):
     def run_suite(provider, on_progress, **options):
         asked.update(options, provider=provider)
         run = suite.RunResult(1, "Spending", 1, "How much?", reason="gave no answer", total_s=2.5)
-        result = suite.SuiteResult(1, "ollama", "m", False, True, 900, 3600, [run])
+        result = suite.SuiteResult(1, "ollama", "m", False, True, "scored", 900, 3600, [run])
         on_progress(1, 1, run)
         return result
 
@@ -97,7 +97,7 @@ def test_it_writes_everything_and_prints_a_table(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(chat_eval, "run_suite", run_suite)
     chat_eval.main(["--name", "arm a", "--provider", "ollama", "--model", "m", "--constrained", "--reads-only",
                     "--cases", "1,5", "--out", str(tmp_path / "out")])
-    assert asked["cases"] == [1, 5] and asked["reads_only"]
+    assert asked["cases"] == [1, 5] and asked["reads_only"] and asked["wordings"] == "scored"
     assert (asked["call_timeout_s"], asked["turn_timeout_s"]) == (600, 1800)
     (written,) = (tmp_path / "out").iterdir()
     data = json.loads(written.read_text())
@@ -121,7 +121,7 @@ def test_it_writes_the_runs_for_reading(monkeypatch, tmp_path):
         refused = suite.Call("search_payments", {"filter": 1}, {"error": "filter: not an object"}, error=True)
         run = suite.RunResult(1, "Spending", 2, "What did food cost?", reason="gave another figure",
                               answer="| Food | ```9``` |\nThat is all.", calls=[refused, call])
-        return suite.SuiteResult(2, "ollama", "m", False, False, 900, 3600, [run])
+        return suite.SuiteResult(3, "ollama", "m", False, False, "scored", 900, 3600, [run])
 
     monkeypatch.setattr(chat_eval, "_provider", lambda args: object())
     monkeypatch.setattr(chat_eval, "run_suite", run_suite)
