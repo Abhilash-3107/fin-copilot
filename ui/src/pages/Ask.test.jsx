@@ -384,6 +384,14 @@ describe('hidden amounts', () => {
     expect(screen.getByTestId('chat-announcement').textContent).not.toMatch(/\d/)
   })
 
+  it('covers a figure in the name of a row', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].done({ text: '.', blocks: [{ ...BLOCK, rows: [{ ...BLOCK.rows[0], name: 'Voucher ₹500' }] }] })
+    expect(log().textContent).not.toContain('₹500')
+  })
+
   it('covers a kept conversation, its title in the list and the question to delete it', async () => {
     const message = (role, text, more) => ({ id: role, role, created_at: '', text, figures: [], steps: [], blocks: [], stopped: null, ...more })
     chatServer({
@@ -607,6 +615,15 @@ describe('the side panel', () => {
     expect(server.turns[0].signal.aborted).toBe(false)
   })
 
+  it('is not shown on the Ask screen, keeps clear of the approval card and is left off paper', async () => {
+    await open(chatServer())
+    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    expect(panel).toHaveAttribute('data-print-hide')
+    expect(panel.getAttribute('style')).toContain('var(--approval-space, 0px)')
+    await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
   it('is the full screen on a narrow window', async () => {
     wide = false
     chatServer()
@@ -709,6 +726,32 @@ describe('conversations', () => {
     expect(screen.queryByRole('link', { name: 'Food in March' })).toBeNull()
     await waitFor(async () => expect(await box()).toHaveFocus())
     expect(screen.getByRole('heading', { name: 'What would you like to know?' })).toBeInTheDocument()
+  })
+
+  it('stops the answer being written when its conversation is deleted', async () => {
+    const server = chatServer({ conversations: [{ id: 'c1', title: 'Hi', updated_at: '' }] })
+    app()
+    await ask('Hi')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Hi' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(server.turns[0].signal.aborted).toBe(true))
+  })
+
+  it.each([404, 422])('offers no Try again after a %i', async status => {
+    const server = chatServer()
+    app()
+    server.refuse = { status, detail: 'Not that.' }
+    await ask('Hi')
+    expect(await within(await screen.findByTestId('chat-log')).findByText('Not that.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('takes direction marks out of a step', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].done({ text: '.', steps: [{ label: 'Looked at \u202eabc', failed: false }] })
+    expect(log().textContent).toContain('Looked at abc')
   })
 
   it('gives the keyboard to the list when one that is not open is deleted', async () => {

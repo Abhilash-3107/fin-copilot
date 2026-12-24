@@ -120,6 +120,29 @@ describe('Ask AI in Settings', () => {
     expect(el).not.toHaveTextContent(/8,0/)
   })
 
+  it('takes direction marks out of a missed question', async () => {
+    chatServer({ status: { ...READY, check: { ...CHECK, missed: [{ ...CHECK.missed[0], question: 'How \u202emuch?' }] } } })
+    show()
+    expect((await section()).textContent).toContain('How much?')
+  })
+
+  it('keeps the answer to a change over an older status still on its way', async () => {
+    const server = chatServer()
+    show()
+    const save = await screen.findByRole('switch', { name: 'Save conversations' })
+    const answer = globalThis.fetch
+    let late
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url === '/api/chat/status'
+      ? new Promise(resolve => { late = () => resolve(new Response(JSON.stringify(READY))) })
+      : answer(url, options))))
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await userEvent.click(save)
+    await waitFor(() => expect(save).not.toBeChecked())
+    await act(async () => { late(); await new Promise(r => setTimeout(r, 0)) })
+    expect(save).not.toBeChecked()
+    expect(server.status.save).toBe(false)
+  })
+
   it('saves both switches', async () => {
     const server = chatServer()
     show()
