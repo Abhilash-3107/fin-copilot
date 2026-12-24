@@ -5,6 +5,7 @@ import { reloadWithToast, useToast } from '../contexts/ToastContext.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import { Button, Checkbox } from './ui'
 import RemoveSampleData from './RemoveSampleData.jsx'
+import RestorePoints from './RestorePoints.jsx'
 import { useDemoData } from '../contexts/DemoDataContext.jsx'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
@@ -155,6 +156,8 @@ export default function DataSettings() {
           />
         </div>
       </section>
+
+      <RestorePoints />
 
       <section aria-labelledby="delete-title">
         <h2 id="delete-title" className="mb-1 text-base font-medium text-ink">Delete everything</h2>

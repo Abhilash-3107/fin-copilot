@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
+import { useOnUndone } from '../lib/undone.js'
 
 // Where each month stands (open, ready, closed), fetched once for the screens that mark or
 // lock a month: the period picker, the Ledger, the payment drawer. It is the list of
@@ -23,6 +24,7 @@ export function MonthStatesProvider({ children }) {
   }, [])
 
   useEffect(() => { reload() }, [reload])
+  useOnUndone(reload)
   useEffect(() => {
     window.addEventListener('fc:month-closed', reload)
     return () => window.removeEventListener('fc:month-closed', reload)

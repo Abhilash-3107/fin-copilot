@@ -115,17 +115,17 @@ class TestUndoPutsThePartnerBack:
         client, conn, debit, credit = _manual_paired(api)
         before = _state(conn)
         body = {"transaction_ids": [debit], "label": {"category": "Food & Dining", "subcategory": None}}
-        token = client.post("/api/annotations/bulk-label", json=body).json()["undo_token"]
+        token = client.post("/api/annotations/bulk-label", json=body).json()["change_id"]
         assert _state(conn) != before
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 200
+        assert client.post(f"/api/changes/{token}/undo").status_code == 200
         assert _state(conn) == before
 
     def test_undoing_a_bulk_label_of_a_pair_sourced_side_restores_both(self, paired):
         client, conn, k, s, debit, credit = paired
         before = _state(conn)
         body = {"transaction_ids": [debit], "label": {"category": "Food & Dining", "subcategory": None}}
-        token = client.post("/api/annotations/bulk-label", json=body).json()["undo_token"]
-        assert client.post("/api/annotations/review-queue/undo", json={"token": token}).status_code == 200
+        token = client.post("/api/annotations/bulk-label", json=body).json()["change_id"]
+        assert client.post(f"/api/changes/{token}/undo").status_code == 200
         assert _state(conn) == before
 
 
@@ -593,5 +593,5 @@ def test_the_unpair_body_names_each_payments_account(paired):
     client, conn, k, s, debit, credit = paired
     body = client.post("/api/transfers/unpair", json={"transaction_id": debit}).json()
     json.dumps(body)
-    assert set(body) == {"unpaired", "to_sort", "account_labels", "undo_token", "change_id"}
+    assert set(body) == {"unpaired", "to_sort", "account_labels", "change_id"}
     assert body["account_labels"] == {debit: "Kotak ··1111", credit: "SBI ··2222"}

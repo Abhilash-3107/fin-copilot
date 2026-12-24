@@ -9,6 +9,8 @@ import { useLedger } from '../contexts/LedgerContext.jsx'
 import { useMonthStates } from '../contexts/MonthStatesContext.jsx'
 import { usePeriod } from '../contexts/PeriodContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import ImportMapping from './ImportMapping.jsx'
 import LiveCategorising from './LiveCategorising.jsx'
 import NameField from './NameField.jsx'
@@ -19,6 +21,7 @@ import { statementSpan } from '../lib/dates.js'
 import { monthName } from '../lib/months.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
+import { shortName } from '../lib/text.js'
 
 // Adding statements, the first two of the three steps: choose or drop the files, which are
 // sent one by one, watch each transaction get its category, and land on the month.
@@ -69,6 +72,8 @@ function sortLine(entry) {
 function AccountLine({ statement, label, onName, accountNamed }) {
   const [naming, setNaming] = useState(false)
   const [named, setNamed] = useState(false)
+  // An undo may have taken the name back: the row follows what the accounts now say.
+  useOnUndone(() => setNamed(false))
   const lineRef = useRef(null)
   const nameItRef = useRef(null)
   // Where focus goes when the input closes. Null until the input has been used,
@@ -177,6 +182,7 @@ function FileRow({ entry, onRemove, accountLabel, accountNamed, onNameAccount, o
 
 export default function AddStatements() {
   const toast = useToast()
+  const say = useChangeMessage()
   const navigate = useNavigate()
   const { removable, hosted, refresh: refreshDemoData } = useDemoData()
   const { job } = useAnnotationJob()
@@ -212,10 +218,12 @@ export default function AddStatements() {
   }, [])
   const addedCount = entries.filter(e => e.statement).length
   useEffect(() => { loadAccounts() }, [loadAccounts, addedCount])
+  useOnUndone(loadAccounts)
 
   async function nameAccount(accountId, name) {
     try {
-      await api.patch(`/accounts/${accountId}`, { name })
+      const named = await api.patch(`/accounts/${accountId}`, { name })
+      say(`Account named ${shortName(name)}`, named?.change_id, { onlyIfChanged: true })
       await loadAccounts()
       reloadLedger()
       return true

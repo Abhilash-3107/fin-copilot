@@ -1231,10 +1231,10 @@ class TestMoveCarriesPairs:
         client, conn = api
         a, b, at, partner = self._setup(conn)
         self._pair(conn, at(b, 2), partner)
-        token = client.post("/api/transfers/unpair", json={"transaction_id": at(b, 2)}).json()["undo_token"]
+        token = client.post("/api/transfers/unpair", json={"transaction_id": at(b, 2)}).json()["change_id"]
         self._move(client, a, b)
         before = [tuple(r) for r in conn.execute("SELECT txn_a, txn_b FROM transfer_unpaired")]
-        r = client.post("/api/annotations/review-queue/undo", json={"token": token})
+        r = client.post(f"/api/changes/{token}/undo")
         assert r.status_code == 409
         assert "nothing to undo" in r.json()["detail"]
         # Refused cleanly: nothing was written for the payment that is gone.

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
+import { useOnUndone } from '../lib/undone.js'
 import { readStored, writeStored } from '../lib/storage.js'
 
 const LedgerContext = createContext(null)
@@ -24,6 +25,7 @@ export function LedgerProvider({ children }) {
   const [error, setError] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const reload = useCallback(() => setAttempt(n => n + 1), [])
+  useOnUndone(reload)
 
   useEffect(() => { writeStored(OLD_STATEMENT_KEY, null) }, [])
 

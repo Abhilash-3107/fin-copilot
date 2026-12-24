@@ -18,6 +18,9 @@ vi.mock('../contexts/DemoDataContext.jsx', () => ({
   useDemoData: () => demoCtx,
 }))
 
+// Its own tests cover it; here it would load after a test has ended.
+vi.mock('./RestorePoints.jsx', () => ({ default: () => null }))
+
 import DataSettings from './DataSettings.jsx'
 
 function pick(name = 'finance-copilot-backup.db') {

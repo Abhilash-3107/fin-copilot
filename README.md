@@ -178,11 +178,16 @@ The file leaves out your AI provider's API key, so it is safe to share or attach
 Restore from the same tab: the app checks the file, saves your current data as a restore point, then swaps the backup in.
 
 A restore point is a full copy of the ledger, without the API key, in `restore-points/` next to `finance.db`.
-The app saves one before it deletes a statement, deletes all data (unless you delete the saved copies too), restores a backup, or clears or rebuilds what it uses to match payments.
+The app saves one before it deletes or moves a statement, deletes all data (unless you delete the saved copies too), restores a backup, or clears or rebuilds what it uses to match payments.
 It keeps the last ten and drops those older than 30 days, but always keeps at least three, so a copy of your data stays there after "Delete all data".
 To remove them, tick "Also delete the saved copies" when you delete all data, or delete the `restore-points` folder yourself, and any `pre-restore-*.db` files next to `finance.db`, which older versions made and which can include your API key.
 Over the API, `POST /api/data/delete-all` takes `{"delete_saved_copies": true}`.
 A deleted statement also stays in the ledger file, and in backups taken from it, for 30 days so that it can be put back.
+The same tab lists the restore points, and going back to one replaces your data with that copy after saving what you have now.
+
+Your edits can be undone too.
+The message after an edit offers Undo, and Settings › Changes lists your edits and deletions for 12 months.
+An undo puts back what is still as that edit left it, and names anything it had to leave.
 
 To restore by hand instead, quit the app, replace `finance.db` in the data folder with the backup file, and start it again.
 Delete any `finance.db-wal` and `finance.db-shm` files next to it first, or SQLite may replay them over the restored file.

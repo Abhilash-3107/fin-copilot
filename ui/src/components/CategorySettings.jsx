@@ -2,16 +2,20 @@ import { useEffect, useState } from 'react'
 import { Plus, Pencil, GitMerge, Check, X } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
+import { useOnUndone } from '../lib/undone.js'
 import TaxonomyHealth from './TaxonomyHealth.jsx'
 import { Button, Card, IconButton, InlineError, Input, Select, Skeleton } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
+import { shortName, renamedWords } from '../lib/text.js'
 
 // Category management (4.13): add / rename / merge subcategories under each
 // top-level category. Top-level categories are fixed; subcategories are the
 // grain users actually refine.
 export default function CategorySettings() {
   const toast = useToast()
+  const say = useChangeMessage()
   const [cats, setCats] = useState([])
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(null)      // parent_id currently adding under
@@ -35,6 +39,7 @@ export default function CategorySettings() {
     }
   }
   useEffect(() => { load() }, [])
+  useOnUndone(() => load())
 
   const parents = cats.filter(c => c.parent_id === null)
   const subsOf = pid => cats.filter(c => c.parent_id === pid)
@@ -43,34 +48,35 @@ export default function CategorySettings() {
     const name = addName.trim()
     if (!name) return
     try {
-      await api.post('/categories/subcategories', { parent_id: parentId, name })
+      const made = await api.post('/categories/subcategories', { parent_id: parentId, name })
       setAdding(null); setAddName('')
       await load()
-      toast(`Added "${name}"`, 'success')
+      say(`Added "${shortName(name)}"`, made?.change_id)
     } catch (e) {
       toast(couldnt('add', e), 'error')
     }
   }
 
-  async function renameSub(id) {
+  async function renameSub(id, was) {
     const name = editName.trim()
     if (!name) return
     try {
-      await api.patch(`/categories/subcategories/${id}`, { name })
+      const renamed = await api.patch(`/categories/subcategories/${id}`, { name })
       setEditing(null); setEditName('')
       await load()
-      toast('Renamed', 'success')
+      say(renamedWords(was, name), renamed?.change_id)
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     }
   }
 
   async function mergeSub(sourceId, targetId) {
+    const named = id => shortName(cats.find(c => c.id === id)?.name)
     try {
-      const { moved } = await api.post(`/categories/subcategories/${sourceId}/merge`, { target_id: targetId })
+      const { moved, change_id: change } = await api.post(`/categories/subcategories/${sourceId}/merge`, { target_id: targetId })
       setMerging(null)
       await load()
-      toast(`Merged - ${count(moved, 'transaction')} moved`, 'info')
+      say(`Merged "${named(sourceId)}" into "${named(targetId)}" - ${count(moved, 'transaction')} moved`, change, { type: 'info' })
     } catch (e) {
       toast(couldnt('merge', e), 'error')
     }
@@ -145,10 +151,10 @@ export default function CategorySettings() {
                             aria-label={`New name for ${sub.name}`}
                             value={editName}
                             onChange={e => setEditName(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') renameSub(sub.id); if (e.key === 'Escape') setEditing(null) }}
+                            onKeyDown={e => { if (e.key === 'Enter') renameSub(sub.id, sub.name); if (e.key === 'Escape') setEditing(null) }}
                           />
                         </div>
-                        <IconButton size="sm" icon={Check} label="Save name" onClick={() => renameSub(sub.id)} />
+                        <IconButton size="sm" icon={Check} label="Save name" onClick={() => renameSub(sub.id, sub.name)} />
                         <IconButton size="sm" icon={X} label="Cancel rename" onClick={() => setEditing(null)} />
                       </>
                     ) : merging === sub.id ? (

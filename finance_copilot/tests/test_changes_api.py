@@ -161,3 +161,34 @@ def test_a_later_tag_or_merchant_edit_survives_undoing_the_category(app_client, 
     found = _stored(conn)
     assert (found["category"], found["source"]) == ("Shopping", "llm")
     assert ("trip" in found["tags"]) if "tags" in later else (found["merchant"] == "Acme")
+
+
+def test_undoing_a_delete_says_what_the_put_back_left_out(app_client):
+    client, conn = app_client
+    statement = conn.execute("SELECT id FROM statements").fetchone()[0]
+    rows = conn.execute("SELECT COUNT(*) FROM transactions WHERE statement_id = ?", (statement,)).fetchone()[0]
+    change = client.delete(f"/api/statements/{statement}").json()["change_id"]
+    done = client.post(f"/api/changes/{change}/undo")
+    assert done.status_code == 200, done.text
+    body = done.json()
+    assert (body["restored"], body["already_there"], body["groups_missing"]) == (rows, 0, 0)
+    assert "statement_id" not in body and "was_waiting_to_sort" not in body
+
+
+def test_undoing_a_label_says_what_was_decided_again(app_client):
+    client, conn = app_client
+    change = client.post("/api/annotations/bulk-label", json={
+        "transaction_ids": ["t1"], "label": {"category": "Travel"}}).json()["change_id"]
+    body = client.post(f"/api/changes/{change}/undo").json()
+    assert (body["reevaluated"], body["reevaluation_failed"]) == ([], False)
+
+
+def test_there_is_one_undo_and_no_second_name_for_it(app_client):
+    client, _ = app_client
+    body = client.post("/api/annotations/bulk-label", json={
+        "transaction_ids": ["t1"], "label": {"category": "Travel"}}).json()
+    assert body["change_id"] and "undo_token" not in body
+    skipped = client.post("/api/annotations/review-queue/skip", json={"transaction_id": "t2"}).json()
+    assert skipped["change_id"] and "undo_token" not in skipped
+    gone = client.post("/api/annotations/review-queue/undo", json={"token": body["change_id"]})
+    assert gone.status_code in (404, 405)

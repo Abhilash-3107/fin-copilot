@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { api } from '../lib/api.js'
-import { useToast } from '../contexts/ToastContext.jsx'
+import { useChangeMessage } from '../lib/undo.js'
 import GroupCard from '../components/GroupCard.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import { Button, EmptyState, InlineError, Input, SearchInput, Skeleton } from '../components/ui'
 import { count } from '../lib/plural.js'
 import { useLoad } from '../lib/useLoad.js'
 import { couldnt } from '../lib/errors.js'
+import { shortName } from '../lib/text.js'
 
 // The Groups view of People: the group cards, searchable, with a create field. A link with
 // ?group=<id> (from a person's balance) opens that group's card and brings it into view.
@@ -17,7 +18,7 @@ export default function Groups({ onSubtitle }) {
   const [params] = useSearchParams()
   const openId = params.get('group')
   const listRef = useRef(null)
-  const toast = useToast()
+  const say = useChangeMessage()
   const [search, setSearch] = useState('')
   const [newName, setNewName] = useState('')
   const [createError, setCreateError] = useState('')
@@ -46,10 +47,10 @@ export default function Groups({ onSubtitle }) {
     setCreating(true)
     setCreateError('')
     try {
-      await api.post('/groups', { name: newName.trim() })
+      const made = await api.post('/groups', { name: newName.trim() })
       setNewName('')
       reload()
-      toast('Group created', 'success')
+      say(`Created "${shortName(newName.trim())}"`, made?.change_id)
     } catch (e) {
       // Beside the field that caused it, e.g. a name that already exists.
       setCreateError(e.message)
@@ -61,9 +62,9 @@ export default function Groups({ onSubtitle }) {
   async function confirmDelete() {
     if (!deleteTarget) return
     try {
-      await api.delete(`/groups/${deleteTarget.id}`)
+      const removed = await api.delete(`/groups/${deleteTarget.id}`)
       setData(gs => (gs ?? []).filter(g => g.id !== deleteTarget.id))
-      toast(`Deleted "${deleteTarget.name}"`, 'info')
+      say(`Deleted "${shortName(deleteTarget.name)}"`, removed?.change_id, { type: 'info' })
       setDeleteTarget(null)
     } catch (e) {
       // The reason (a closed month, say) is shown in the dialog the person is looking at.

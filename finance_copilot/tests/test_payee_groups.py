@@ -201,7 +201,7 @@ def test_check_asks_once_per_payee_and_one_undo_takes_the_answer_back(conn, clie
     })
     assert res.status_code == 200, res.text
     assert not [i for i in queue(client) if "AQUA WATER" in i["raw_description"]]
-    undo = client.post("/api/annotations/review-queue/undo", json={"token": res.json()["undo_token"]})
+    undo = client.post(f"/api/changes/{res.json()['change_id']}/undo")
     assert undo.status_code == 200, undo.text
     assert [i["transaction_id"] for i in queue(client)] == [i["transaction_id"] for i in before]
 

@@ -46,7 +46,7 @@ beforeEach(() => {
     if (path === '/config') return Promise.resolve({ ai_active: false })
     return Promise.resolve([])
   })
-  mockApi.post.mockResolvedValue({ updated: 0, reevaluated: [], reevaluation_failed: false, undo_token: 'u1' })
+  mockApi.post.mockResolvedValue({ updated: 0, reevaluated: [], reevaluation_failed: false, change_id: 'u1' })
 })
 
 async function renderCheck() {
@@ -101,7 +101,7 @@ describe('Check with more than five waiting', () => {
 
   it('says how many other transactions were decided again, and that one Undo takes it all back', async () => {
     mockApi.post.mockResolvedValue({
-      updated: 2, reevaluated: [{ transaction_id: 't4', resolved: true }], reevaluation_failed: false, undo_token: 'u1',
+      updated: 2, reevaluated: [{ transaction_id: 't4', resolved: true }], reevaluation_failed: false, change_id: 'u1',
     })
     await renderCheck()
     fireEvent.click(within(row('BAKERY')).getByRole('button', { name: 'Yes' }))
@@ -109,18 +109,27 @@ describe('Check with more than five waiting', () => {
     expect(toast.mock.calls.at(-1)[0]).toBe('Confirmed 2 transactions. 1 other transaction was decided again.')
     mockApi.post.mockResolvedValue({})
     await act(async () => { toast.mock.calls.at(-1)[2].action.onClick() })
-    expect(mockApi.post).toHaveBeenLastCalledWith('/annotations/review-queue/undo', { token: 'u1' })
+    expect(mockApi.post).toHaveBeenLastCalledWith('/changes/u1/undo')
   })
 
-  it('says which payee changed when the server will not undo', async () => {
+  it('says in the server\'s words why it will not undo', async () => {
     await renderCheck()
     fireEvent.click(within(row('BAKERY')).getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(toast).toHaveBeenCalled())
-    mockApi.post.mockRejectedValue(Object.assign(new Error('Changed since.'), {
-      status: 409, body: { code: 'undo_changed', changed: ['t1'] },
-    }))
+    const refusal = 'What this changed has been edited since, so there is nothing to undo.'
+    mockApi.post.mockRejectedValue(Object.assign(new Error(refusal), { status: 409 }))
     await act(async () => { toast.mock.calls.at(-1)[2].action.onClick() })
-    await waitFor(() => expect(toast.mock.calls.at(-1)).toEqual(['Nothing was undone: BAKERY changed since.', 'error', { duration: 0 }]))
+    await waitFor(() => expect(toast.mock.calls.at(-1)).toEqual([refusal, 'error', { duration: 0 }]))
+  })
+
+  it('names what stayed when only some of an answer went back', async () => {
+    await renderCheck()
+    fireEvent.click(within(row('BAKERY')).getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    mockApi.post.mockResolvedValue({ restored: 1, left: [{ transaction_id: 't1', name: 'BAKERY', why: 'edited since' }] })
+    await act(async () => { toast.mock.calls.at(-1)[2].action.onClick() })
+    await waitFor(() => expect(toast.mock.calls.at(-1)).toEqual(
+      ['Undone. Left as it is, edited since: BAKERY.', 'info', { duration: 0 }]))
   })
 
   it('reads the list again when a guess changed before it was confirmed', async () => {

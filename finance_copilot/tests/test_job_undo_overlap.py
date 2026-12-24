@@ -82,11 +82,11 @@ def _answer(client, ids, category="Food & Dining"):
         "/api/annotations/bulk-label", json={"transaction_ids": ids, "label": {"category": category}}
     )
     assert resp.status_code == 200, resp.text
-    return resp.json()["undo_token"]
+    return resp.json()["change_id"]
 
 
 def _undo(client, token):
-    return client.post("/api/annotations/review-queue/undo", json={"token": token})
+    return client.post(f"/api/changes/{token}/undo")
 
 
 def _job(client, job_id):
