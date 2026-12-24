@@ -24,7 +24,7 @@ for _noisy in ("httpx", "httpcore"):
     logging.getLogger(_noisy).setLevel(max(logging.WARNING, logging.root.level))
 from fastapi.staticfiles import StaticFiles
 
-from finance_copilot.api import errors
+from finance_copilot.api import errors, own_page
 from finance_copilot.api.routes import (
     accounts,
     annotations,
@@ -107,13 +107,6 @@ errors.install(app)
 _SCHEMA_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 
 
-def _extract_token(request) -> str | None:
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return request.headers.get("x-api-token")
-
-
 # Demo-instance guardrails (FC_DEMO_MODE=1): the hosted demo must be incapable
 # of receiving real user data or leaking anything, at the API layer - hiding
 # buttons in the UI is not a security boundary. (method, path-prefix) pairs.
@@ -165,13 +158,26 @@ async def require_api_token(request, call_next):
     from fastapi.responses import JSONResponse
 
     token = settings.api_token
-    path = request.url.path
+    path = request.scope["path"]  # url.path is put together with the Host header
     gated = (path.startswith("/api/") and path != "/api/health") or path in _SCHEMA_PATHS
     if token and gated:
-        presented = (_extract_token(request) or "").encode()
+        presented = (own_page.token_given(request) or "").encode()
         # Constant-time so a LAN client can't recover the secret byte by byte.
         if not secrets.compare_digest(presented, token.encode()):
             return JSONResponse(status_code=401, content={"detail": "Missing or invalid API token"})
+    return await call_next(request)
+
+
+# Registered last, so it is asked first: what another web page sends is refused before
+# anything else looks at it. The demo is served under a domain and holds sample data only.
+@app.middleware("http")
+async def refuse_other_pages(request, call_next):
+    from fastapi.responses import JSONResponse
+
+    if not settings.demo_mode and request.scope["path"].startswith("/api/"):
+        why = own_page.refusal(request)
+        if why:
+            return JSONResponse(status_code=403, content={"detail": why})
     return await call_next(request)
 
 
