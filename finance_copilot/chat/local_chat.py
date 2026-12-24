@@ -15,6 +15,7 @@ import time
 from collections.abc import Iterator
 
 from finance_copilot import local_llm
+from finance_copilot.chat import cancel
 from finance_copilot.config import settings
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMTimeout, LLMUnavailableError
 
@@ -119,21 +120,47 @@ def _checked_grammar(llama, schema: dict):
     return grammar
 
 
+def _wait_for_the_model(deadline: float) -> None:
+    while not _lock.acquire(timeout=max(0.0, min(0.2, deadline - time.monotonic()))):
+        if cancel.stopped():
+            raise LLMUnavailableError(_STOPPED)
+        if time.monotonic() >= deadline:
+            raise LLMTimeout("the local model is busy")
+
+
+def _stop_between_batches(llama) -> None:
+    """llama-cpp reads a prompt in one call that cannot be interrupted, one decode a batch.
+    For the length of one reply, a stopped turn ends before the next batch. llama counts a
+    batch only once it is decoded, so the next reply finds its state as it is."""
+    ctx, stop = getattr(llama, "_ctx", None), cancel.current()
+    if ctx is None or stop is None:
+        return
+    decode = ctx.decode
+
+    def stoppable(batch):
+        if stop.event.is_set():
+            raise LLMUnavailableError(_STOPPED)
+        return decode(batch)
+
+    ctx._fc_decode, ctx.decode = decode, stoppable
+
+
 def stream(
     messages: list[dict], schema: dict, *, max_tokens: int, deadline: float, usage: dict
 ) -> Iterator[str]:
     """The model's output, held to `schema`, piece by piece. `usage` is filled at the end,
     with "cut" set when `max_tokens` stopped it.
 
-    The deadline is checked between tokens: reading the prompt cannot be interrupted."""
-    if not _lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
-        raise LLMTimeout("the local model is busy")
-    chunks = None
+    The deadline is checked between tokens. A turn that is stopped (cancel.py) also ends
+    between the batches its prompt is read in."""
+    _wait_for_the_model(deadline)
+    chunks = llama = None
     try:
         if _stop.is_set():
             raise LLMUnavailableError(_STOPPED)
         llama = _model()
         written = 0
+        _stop_between_batches(llama)
         try:
             grammar = _checked_grammar(llama, schema)
             chunks = llama.create_chat_completion(
@@ -141,7 +168,7 @@ def stream(
             for chunk in chunks:
                 if time.monotonic() >= deadline:
                     raise LLMTimeout("the local model did not finish in time")
-                if _stop.is_set():
+                if _stop.is_set() or cancel.stopped():
                     raise LLMUnavailableError(_STOPPED)
                 choice = chunk["choices"][0]
                 if choice.get("finish_reason") == "length":
@@ -160,6 +187,9 @@ def stream(
         # llama-cpp's own generator first: it must not be open when the model is freed.
         if close := getattr(chunks, "close", None):
             close()
+        if llama is not None and (ctx := getattr(llama, "_ctx", None)) is not None:
+            if original := vars(ctx).pop("_fc_decode", None):
+                ctx.decode = original
         if _stop.is_set():
             _close()
             _stop.clear()

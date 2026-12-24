@@ -108,7 +108,7 @@ def test_the_expected_answers():
     """Pinned: a change here is a change to what every model is asked, so raise SUITE_VERSION."""
     from finance_copilot.chat.suite import SUITE_VERSION, expected
 
-    assert SUITE_VERSION == 3
+    assert SUITE_VERSION == 4
     assert expected(fixture_ledger()) == {
         "food_march": 8054, "food_march_before_refunds": 8404, "food_april": 9496, "chai": 3196, "shopping_february": 5529, "ravi": 7350,
         "balance_a": 177979, "balance_b": 54447,

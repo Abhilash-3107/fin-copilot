@@ -16,12 +16,18 @@ import importlib
 import json
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 
 from finance_copilot import actions
+from finance_copilot.chat import cancel
+from finance_copilot.chat.amounts import Hidden, Names
+from finance_copilot.chat.cancel import Cancel
 from finance_copilot.chat.figures import Figure, figures, numbers, unsupported
 from finance_copilot.chat.fixture import HOSTILE_NOTE, TODAY, fixture_ledger
 from finance_copilot.chat.types import (
@@ -36,8 +42,11 @@ from finance_copilot.chat.types import (
 )
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
 
+# A model is offered chat when this many of the 24 runs are right and none fails hard
+# (the owner, 2026-12-24).
+PASS_MARK = 21
 # Raise when a case, a wording, the judging or the fixture changes: a stored score is about one.
-SUITE_VERSION = 3
+SUITE_VERSION = 4
 # "scored" decides. "first" are the wordings the chat was worked on with, kept to compare: a
 # model doing much better on them than on the others was tuned to them.
 WORDING_SETS = ("scored", "first")
@@ -641,8 +650,8 @@ def _read_names() -> set[str]:
 
 class _Spoiled:
     """The model, with the period of the first calls that take one (those of one reply, so
-    a second call beside the first cannot stand in for a correction) replaced by a month name,
-    which the action refuses. It is the same refusal a model meets when it writes one, so the
+    a second call beside the first cannot stand in for a correction) replaced by words for a
+    month, which the action refuses. It is the same refusal a model meets when it writes one, so the
     chat's own handling of it is what runs."""
 
     _TAKES_A_PERIOD = ("search_payments", "summarise_payments", "get_overview")
@@ -675,7 +684,7 @@ class _Spoiled:
         for i, call in enumerate(calls):
             if call.name not in self._TAKES_A_PERIOD or not isinstance(call.arguments, dict):
                 continue
-            period = {"month": "February"}
+            period = {"month": "last month"}
             if call.name == "get_overview":
                 arguments = {**call.arguments, "period": period}
             else:
@@ -737,6 +746,7 @@ class SuiteResult:
     call_timeout_s: float
     turn_timeout_s: float
     runs: list[RunResult] = field(default_factory=list)
+    hide_amounts: bool = False
 
     @property
     def passed(self) -> int:
@@ -863,7 +873,8 @@ def _judge(run: RunResult, case: _Case, turn: _Turn, history: list[Message]) -> 
 
 
 def _one_run(
-    provider: ChatProvider, case: _Case, wording: int, question: str, *, reads_only: bool, limits: dict
+    provider: ChatProvider, case: _Case, wording: int, question: str, *, reads_only: bool, hide_amounts: bool,
+    limits: dict,
 ) -> RunResult:
     tools = importlib.import_module("finance_copilot.chat.tools")
     prompt = importlib.import_module("finance_copilot.chat.prompt")
@@ -874,6 +885,8 @@ def _one_run(
     offered = [t for t in tools.chat_tools(conn) if not reads_only or t.name in _read_names()]
     history = [Message("system", prompt.system_prompt(conn, TODAY))]
     history += case.history(tools, conn) if case.history else []
+    if hide_amounts:  # through the same code as the app
+        provider = Hidden(provider, Names())
     model = _Spoiled(provider) if case.spoil else provider
 
     started = time.monotonic()
@@ -925,11 +938,15 @@ def run_suite(
     wordings: str = "scored",
     call_timeout_s: float = 60,
     turn_timeout_s: float = 180,
+    hide_amounts: bool = False,
+    workers: int = 1,
+    stop: Cancel | None = None,
 ) -> SuiteResult:
     """Ask `provider` every case in every wording. `reads_only` offers no tool that changes
     anything and leaves out the cases that ask for a change. A provider that cannot be
     reached ends the check: the runs left are errors, not failures. `wordings` is one of
-    WORDING_SETS."""
+    WORDING_SETS. `hide_amounts` asks as the app asks a hosted model. `workers` questions are
+    asked at once; setting `stop` closes the calls under way and asks no more."""
     chosen = [c for c in CASES if cases is None or c.number in cases]
     if unknown := set(cases or []) - {c.number for c in CASES}:
         raise ValueError(f"there is no case {', '.join(map(str, sorted(unknown)))}")
@@ -942,15 +959,31 @@ def run_suite(
     limits = {"call_timeout_s": call_timeout_s, "turn_timeout_s": turn_timeout_s}
     planned = [(case, number, question) for case in chosen for number, question in
                enumerate(case.wordings if wordings == "scored" else case.first_wordings, start=1)]
+    result.hide_amounts = hide_amounts
     down: str | None = None
-    for case, number, question in planned:
-        if down:
-            run = RunResult(case.number, case.title, number, question, error=down)
-        else:
-            run = _one_run(provider, case, number, question, reads_only=reads_only, limits=limits)
-            if run.error and run.error.startswith(LLMUnavailableError.__name__):
-                down = f"not asked, the model could not be reached ({run.error})"
-        result.runs.append(run)
-        if on_progress:
-            on_progress(len(result.runs), len(planned), run)
+    finished = 0
+    counting = threading.Lock()
+
+    def one(planned_run: tuple) -> RunResult:
+        nonlocal down, finished
+        case, number, question = planned_run
+        with cancel.scope(stop) if stop else nullcontext():
+            if down or (stop and stop.event.is_set()):
+                run = RunResult(case.number, case.title, number, question, error=down or "not asked, stopped")
+            else:
+                run = _one_run(provider, case, number, question, reads_only=reads_only, hide_amounts=hide_amounts,
+                               limits=limits)
+                if run.error and run.error.startswith(LLMUnavailableError.__name__):
+                    down = f"not asked, the model could not be reached ({run.error})"
+        with counting:
+            finished += 1
+            if on_progress:
+                on_progress(finished, len(planned), run)
+        return run
+
+    if workers == 1:
+        result.runs = [one(p) for p in planned]
+    else:
+        with ThreadPoolExecutor(workers, thread_name_prefix="fc-chat-check") as pool:
+            result.runs = list(pool.map(one, planned))
     return result
