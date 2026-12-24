@@ -9,6 +9,7 @@ from chat_helpers import FakeServer, delta, ndjson, sse
 
 from finance_copilot.chat import providers
 from finance_copilot.chat.providers import common, constrained
+from finance_copilot.chat.providers import openai as openai_module
 from finance_copilot.chat.providers.local import LocalProvider
 from finance_copilot.chat.providers.ollama import OllamaProvider
 from finance_copilot.chat.providers.openai import OpenAIProvider
@@ -32,6 +33,7 @@ def server(monkeypatch):
     fake = FakeServer()
     monkeypatch.setattr(llm, "_backoff", lambda state: 0.01)
     monkeypatch.setattr(llm, "_REFUSED_SETTINGS", {})
+    monkeypatch.setattr(openai_module, "_NO_REASONING", set())
     monkeypatch.setattr(settings, "llm_max_attempts", 3)
     yield fake
     fake.close()
@@ -140,6 +142,51 @@ def test_a_refused_setting_is_learned(server, openai, monkeypatch):
     bodies = [b for _, b, _ in server.requests]
     assert "temperature" in bodies[0] and "temperature" not in bodies[1] and "temperature" not in bodies[2]
     assert bodies[2]["reasoning_effort"] == "low"
+
+
+def _reasoning_refusal(**error):
+    return {"status": 400, "body": {"error": error}}
+
+
+# As gpt-6-luna says it; a server may name the setting only in `param`, or only in words.
+_WITH_TOOLS = ("On this model, function tools conflict with the default 'reasoning_effort' in Chat "
+               "Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'.")
+
+
+@pytest.mark.parametrize("error", [
+    {"message": _WITH_TOOLS}, {"message": "not with tools", "param": "reasoning_effort"},
+])
+@pytest.mark.parametrize("chosen", ["", "low"])
+def test_reasoning_is_turned_off_for_tools_where_nothing_else_works(server, openai, monkeypatch, error, chosen):
+    monkeypatch.setattr(settings, "llm_reasoning_effort", chosen)
+    answer = {"lines": sse(delta("ok", finish="stop"))}
+    server.responses += [_reasoning_refusal(**error), answer, answer, answer]
+    ask(openai)
+    ask(OpenAIProvider())  # remembered for the URL and model
+    ask(openai, tools=[])  # without tools, what the person chose
+    bodies = [b for _, b, _ in server.requests]
+    assert [b.get("reasoning_effort") for b in bodies] == [chosen or None, "none", "none", chosen or None]
+    # Sorting's memory and request are as they were.
+    assert llm._REFUSED_SETTINGS == {}
+    sorting = llm._build_provider_request([{"role": "user", "content": "x"}], ["Food"])[2]
+    assert sorting.get("reasoning_effort") == (chosen or None)
+
+
+def test_a_model_that_refuses_the_setting_altogether_is_asked_without_it(server, openai, monkeypatch):
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "low")
+    refused = _reasoning_refusal(code="unsupported_parameter", param="reasoning_effort")
+    answer = {"lines": sse(delta("ok", finish="stop"))}
+    server.responses += [refused, refused, answer, answer]
+    ask(openai)
+    ask(openai)
+    assert [b.get("reasoning_effort") for _, b, _ in server.requests] == ["low", "none", None, None]
+
+
+def test_reasoning_off_is_tried_once_a_request(server, openai):
+    server.responses += [_reasoning_refusal(message=_WITH_TOOLS)] * 4
+    with pytest.raises(llm.LLMRequestRejected, match="reasoning_effort"):
+        ask(openai)
+    assert [b.get("reasoning_effort") for _, b, _ in server.requests] == [None, "none"]
 
 
 def test_a_busy_provider_is_retried_before_the_first_piece(server, openai):

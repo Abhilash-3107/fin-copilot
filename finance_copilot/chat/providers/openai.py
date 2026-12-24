@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 
+import httpx
+
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, Usage
 from finance_copilot.config import settings
@@ -24,6 +26,39 @@ def _wire(message: Message) -> dict:
             for c in message.tool_calls
         ]
     return out
+
+
+# (url, model) of those that take tools only with reasoning off. The chat's own: sorting's
+# requests carry no tools, and llm._REFUSED_SETTINGS says what it sends.
+_NO_REASONING: set[tuple[str, str]] = set()
+
+
+def _about_reasoning(response: httpx.Response) -> bool:
+    try:
+        error = response.json()["error"]
+        return error.get("param") == "reasoning_effort" or "reasoning_effort" in str(error.get("message"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _fixes(url: str, model: str):
+    """What to change in a refused request before sending it again, for one request."""
+    key = (url, model)
+    turned_off = False
+
+    def fix(payload: dict, response: httpx.Response) -> bool:
+        nonlocal turned_off
+        if (not turned_off and "tools" in payload and payload.get("reasoning_effort") != "none"
+                and _about_reasoning(response)):
+            turned_off = True
+            payload["reasoning_effort"] = "none"
+            _NO_REASONING.add(key)
+            return True
+        if _about_reasoning(response):
+            _NO_REASONING.discard(key)  # "none" is refused too
+        return llm._learn_refused_setting(url, payload, response, "chat")
+
+    return fix
 
 
 class OpenAIProvider:
@@ -68,13 +103,16 @@ class OpenAIProvider:
             payload["reasoning_effort"] = settings.llm_reasoning_effort
         for setting in llm._REFUSED_SETTINGS.get((url, self.model), ()):
             llm._apply_setting_fix(payload, setting)
+        if tools and (url, self.model) in _NO_REASONING:
+            payload["reasoning_effort"] = "none"
 
         text: list[str] = []
         calls: list[dict] = []
         latest: dict[int, dict] = {}  # by the index its pieces carry
         usage = Usage()
         finished = cut = False
-        lines = common.stream_lines(url, payload, headers, deadline=deadline, log_prefix="chat", learn=True)
+        lines = common.stream_lines(url, payload, headers, deadline=deadline, log_prefix="chat",
+                                    fix=_fixes(url, self.model))
         try:
             for line in lines:
                 if not line.startswith("data:"):

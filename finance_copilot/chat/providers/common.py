@@ -8,7 +8,7 @@ import logging
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import httpx
 
@@ -173,13 +173,14 @@ def post_json(url: str, payload: dict, *, deadline: float) -> dict:
 
 
 def stream_lines(
-    url: str, payload: dict, headers: dict, *, deadline: float, log_prefix: str, learn: bool = False
+    url: str, payload: dict, headers: dict, *, deadline: float, log_prefix: str,
+    fix: Callable[[dict, httpx.Response], bool] | None = None,
 ) -> Iterator[str]:
     """POST and yield the response's lines.
 
     A busy or unreachable provider is asked again only while nothing of the answer has
-    arrived. With `learn`, a 400 that names a setting this model refuses is answered by
-    sending the request without it. Closing the iterator closes the connection."""
+    arrived. `fix` is given the payload and a 400's response, and answers True when it has
+    changed the payload so that it is worth sending again. Closing the iterator closes the connection."""
     key = headers.get("Authorization", "").removeprefix("Bearer ")
     attempts = 0
     received = False
@@ -197,8 +198,7 @@ def stream_lines(
                     response.read()
                     if time.monotonic() >= deadline:
                         raise llm.LLMTimeout("no answer within the time limit")
-                    if learn and response.status_code == 400 and llm._learn_refused_setting(
-                            url, payload, response, log_prefix):
+                    if fix and response.status_code == 400 and fix(payload, response):
                         attempts -= 1
                         continue
                     if response.status_code not in llm._RETRYABLE_STATUS or attempts >= settings.llm_max_attempts:
