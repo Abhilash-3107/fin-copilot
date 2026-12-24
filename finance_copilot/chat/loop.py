@@ -30,6 +30,7 @@ from finance_copilot.pipeline.llm import LLMTimeout, LLMUnavailableError
 logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 8
+MAX_CALLS = 8  # of one reply; the rest are refused
 CALL_TIMEOUT_S = 60.0
 TURN_TIMEOUT_S = 180.0
 
@@ -144,7 +145,11 @@ def run_turn(
         added.append(Message("assistant", reply.text, reply.tool_calls))
         stopped = None
         failed_now = False
-        for call in reply.tool_calls:
+        for number, call in enumerate(reply.tool_calls):
+            if number >= MAX_CALLS:
+                refused = {"error": f"Not run: at most {MAX_CALLS} calls are run at a time."}
+                added.append(Message("tool", compact_json(refused), tool_call_id=call.id, tool_name=call.name))
+                continue
             if stopped is None and time.monotonic() >= deadline:
                 stopped = "out_of_time"
             if stopped is None:

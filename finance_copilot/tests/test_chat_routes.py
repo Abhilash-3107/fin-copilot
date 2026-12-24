@@ -16,7 +16,7 @@ from finance_copilot.chat import check, store, turn
 from finance_copilot.chat.fixture import fixture_ledger
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.suite import SUITE_VERSION
-from finance_copilot.chat.types import Message, Tool, ToolCall
+from finance_copilot.chat.types import Message, ToolCall
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection
 from finance_copilot.main import app
@@ -284,7 +284,7 @@ def test_closing_the_request_closes_the_model_call(model):
         assert time.monotonic() - closed < 5
         _until(lambda: len(saved("SELECT * FROM chat_messages")) == 2)
         ((text, stopped),) = saved("SELECT text, stopped FROM chat_messages WHERE role = 'assistant'")
-        assert text.startswith("word") and stopped == "You stopped this answer."
+        assert text.startswith("word") and stopped == "This answer was stopped before it was finished."
         model.responses.append(answer("Here."))
         assert events(http.post(f"/api/chat/conversations/{conversation}/messages",
                                 json={"text": "once more"}).text)[-1][0] == "done"
@@ -367,35 +367,19 @@ def test_a_backup_keeps_conversations_and_not_consent(hosted, client):
 # --- history -----------------------------------------------------------------------------
 
 
-class _Model:
-    provider, context_tokens, constrained = "openai", 16_384, False
-
-
 def _turn(n: int) -> list[Message]:
-    result = compact_json({"facts": {"count": n}, "rows": [{"name": "x" * 60}] * 20})
+    result = compact_json({"facts": {"count": n}, "rows": [{"name": "x"}]})
     return [Message("user", f"question {n}"),
             Message("assistant", "", (ToolCall(f"c{n}", "search_payments", {}),)),
             Message("tool", result, tool_call_id=f"c{n}", tool_name="search_payments"),
-            Message("assistant", f"answer {n} " + "and so on " * 60)]
+            Message("assistant", f"answer {n}")]
 
 
-def test_a_long_conversation_fits_the_window():
-    offered = [Tool("search_payments", "d" * 6000, {"type": "object"})]
-    sent = turn.history(_Model(), "system", [_turn(n) for n in range(60)], "the question " * 300, offered)
-    assert turn._size(sent) + 6000 // 3 + 2000 <= 16_384
-    assert sent[0].content == "system" and sent[-1].content == "the question " * 300
-    asked = [m.content for m in sent if m.role == "user"]
-    assert asked[-3:-1] == ["question 58", "question 59"] and "question 0" not in asked and len(asked) > 10
+def test_results_of_older_turns_are_sent_as_their_facts():
+    sent = turn.history("system", [_turn(n) for n in range(5)], "q")
     results = [m for m in sent if m.role == "tool"]
-    assert all("rows" in m.content for m in results[-2:])
-    assert not any("rows" in m.content for m in results[:-2])
-    # Calls and their results stay together.
-    assert [m.role for m in sent[1:5]] == ["user", "assistant", "tool", "assistant"]
-
-
-def test_a_question_too_big_for_the_window_is_still_whole():
-    sent = turn.history(_Model(), "system", [_turn(1)], "q" * 100_000, [])
-    assert [m.role for m in sent] == ["system", "user"] and len(sent[1].content) == 100_000
+    assert all("rows" in m.content for m in results[-2:]) and not any("rows" in m.content for m in results[:-2])
+    assert sent[0].content == "system" and sent[-1].content == "q"
 
 
 def test_the_built_in_model_answers_one_question_at_a_time():

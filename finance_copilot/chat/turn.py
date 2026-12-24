@@ -16,10 +16,10 @@ from dataclasses import asdict
 from finance_copilot import clock
 from finance_copilot.actions import ActionError
 from finance_copilot.chat import cancel, shown, store, tools
-from finance_copilot.chat.amounts import PROMPT, Hidden, Names
+from finance_copilot.chat.amounts import Hidden, Names
+from finance_copilot.chat.fit import Fitted, facts_only
 from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.prompt import system_prompt
-from finance_copilot.chat.providers import constrained
 from finance_copilot.chat.types import (
     ChatProvider,
     Message,
@@ -38,13 +38,10 @@ logger = logging.getLogger(__name__)
 # The changes come in part E: until then a turn only reads, in both modes.
 OFFERED = tools.NAMES[:14]
 
-UNKNOWN_WINDOW = 32_000  # for a hosted model that does not say
-_ANSWER_ROOM = 2_000
 _FULL_TURNS = 2  # the results of older turns are sent as their facts only
-_CHARS_A_TOKEN = 3  # on the careful side, for JSON and names
 
 STOPPED = {
-    "stopped": "You stopped this answer.",
+    "stopped": "This answer was stopped before it was finished.",
     "replaced": "Your data was restored or deleted while this was being answered. Ask again.",
     "out_of_time": "This took too long, so it was stopped.",
     "too_many_steps": "I could not finish this answer.",
@@ -105,44 +102,12 @@ def past_turns(messages: list[dict]) -> list[list[Message]]:
     return turns
 
 
-def _facts_only(message: Message) -> Message:
-    if message.role != "tool":
-        return message
-    result = json.loads(message.content)
-    kept = {k: result[k] for k in ("facts", "error") if k in result}
-    return Message("tool", compact_json(kept), tool_call_id=message.tool_call_id, tool_name=message.tool_name)
-
-
-def _size(messages: list[Message]) -> int:
-    chars = sum(
-        len(m.content) + sum(len(c.name) + len(json.dumps(c.arguments)) for c in m.tool_calls) + 16
-        for m in messages)
-    return chars // _CHARS_A_TOKEN
-
-
-def history(provider: ChatProvider, system: str, turns: list[list[Message]], question: str,
-            offered: list[Tool]) -> list[Message]:
-    """What is sent: results of the last turns in full, older ones as their facts, and then
-    the oldest turns left out until the rest fits the window with room for the tools and the
-    answer. The question just asked is never cut."""
-    turns = [
-        turn if age < _FULL_TURNS else [_facts_only(m) for m in turn]
-        for age, turn in zip(range(len(turns) - 1, -1, -1), turns, strict=True)
-    ]
-    start, end = Message("system", system), Message("user", question)
-    if provider.provider == "local" or getattr(provider, "constrained", False):
-        described = constrained.describe(offered)
-    else:
-        described = json.dumps([[t.name, t.description, t.schema] for t in offered])
-    room = ((provider.context_tokens or UNKNOWN_WINDOW) - _ANSWER_ROOM - _size([start, end])
-            - len(described) // _CHARS_A_TOKEN - len(PROMPT) // _CHARS_A_TOKEN)
-    kept: list[Message] = []
-    for turn in reversed(turns):
-        room -= _size(turn)
-        if room < 0:
-            break
-        kept = turn + kept
-    return [start, *kept, end]
+def history(system: str, turns: list[list[Message]], question: str) -> list[Message]:
+    """The conversation so far: results of the last turns in full, older ones as their facts.
+    What the window holds of it is seen to at each call (fit.py)."""
+    older = max(0, len(turns) - _FULL_TURNS)
+    turns = [[facts_only(m) for m in turn] for turn in turns[:older]] + turns[older:]
+    return [Message("system", system), *(m for turn in turns for m in turn), Message("user", question)]
 
 
 # --- the turn ----------------------------------------------------------------------------
@@ -204,9 +169,13 @@ class Turn:
         try:
             with cancel.scope(self.cancel):
                 offered = [t for t in tools.chat_tools(conn) if t.name in OFFERED]
-                sent = history(self.provider, system_prompt(conn, clock.today(), names.hide_text if self.hide else str), turns, self.question, offered)
+                system = system_prompt(conn, clock.today(), names.hide_text if self.hide else str)
+                sent = history(system, turns, self.question)
                 conn.rollback()  # no read is held while the model is asked
-                provider = Hidden(self.provider, names) if self.hide else self.provider
+                # Cut to the window as it is sent: after the names are in.
+                provider = Fitted(self.provider)
+                if self.hide:
+                    provider = Hidden(provider, names)
 
                 def run(name: str, arguments: dict) -> dict:
                     result = tools.run(conn, name, arguments, conversation_id=self.conversation_id)
