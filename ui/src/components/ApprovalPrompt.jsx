@@ -142,8 +142,10 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
   const status = detail?.status === 'pending' && isPast(detail.expires_at) ? 'expired' : detail?.status
   const pending = status === 'pending'
 
+  // Decline is also there when the request cannot be read.
+  const unread = !detail && Boolean(loadError)
   const shownAt = useRef(0)
-  useEffect(() => { if (pending) shownAt.current = performance.now() }, [pending])
+  useEffect(() => { if (pending || unread) shownAt.current = performance.now() }, [pending, unread])
 
   // In a dialog the keyboard starts on Decline, once there is one.
   useEffect(() => {
@@ -252,10 +254,27 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
   }
 
+  const waits = name => ({ loading: busy === name, 'aria-disabled': lost || (busy && busy !== name) ? true : undefined })
+  const failure = (lost || refusal) && (
+    <p role="alert" className="mb-2 text-sm text-negative">
+      {lost ? 'No answer came back, so it may or may not have been done. Checking again.' : refusal}
+    </p>
+  )
+
   if (!detail) {
-    return loadError
-      ? <InlineError what="this request" error={loadError} onRetry={load} />
-      : <Skeleton lines={3} label="Loading the request" />
+    if (!loadError) return <Skeleton lines={3} label="Loading the request" />
+    // A no needs only the id, so it can be given whether or not the rest can be read.
+    return (
+      <div ref={root} onKeyDownCapture={held}>
+        <InlineError what="this request" error={loadError} onRetry={load} />
+        <div className="mt-3">
+          {failure}
+          <div className="flex justify-end">
+            <Button className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const shown = all ? rows : rows.slice(0, FIRST)
@@ -269,7 +288,6 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
   // A request that has ended names its asker as the list of changes does.
   const who = detail.actor ?? detail.asked_by
   const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
-  const waits = name => ({ loading: busy === name, 'aria-disabled': lost || (busy && busy !== name) ? true : undefined })
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
   return (
@@ -323,11 +341,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
       <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
         {pending ? (
           <>
-            {(lost || refusal) && (
-              <p role="alert" className="mb-2 text-sm text-negative">
-                {lost ? 'No answer came back, so it may or may not have been done. Checking again.' : refusal}
-              </p>
-            )}
+            {failure}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {onSuggest && <Suggest onSuggest={onSuggest} />}
               <Button ref={decline} data-autofocus aria-describedby={described} className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>

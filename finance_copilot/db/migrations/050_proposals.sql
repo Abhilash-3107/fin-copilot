@@ -20,3 +20,25 @@ CREATE TABLE assistant_permissions (
 );
 
 CREATE UNIQUE INDEX idx_assistant_permissions ON assistant_permissions(action, origin, COALESCE(conversation_id, ''));
+
+-- As in 048, for bin rows that have lost their change since: removing the sample data used
+-- to empty the list of changes and leave the bin.
+INSERT INTO change_sets (id, action, input_json, summary, actor, status, transactions, created_at, decided_at)
+SELECT 'bin_' || b.statement_id ||
+           CASE WHEN EXISTS (SELECT 1 FROM change_sets c WHERE c.id = 'bin_' || b.statement_id)
+                THEN '_again' ELSE '' END,
+       'delete_statement',
+       json_object('statement_id', b.statement_id),
+       'Deleted ' || b.account_label || ' (' || b.span || '), ' || b.payments ||
+           CASE b.payments WHEN 1 THEN ' transaction' ELSE ' transactions' END,
+       'ui',
+       'applied',
+       b.payments,
+       b.deleted_at,
+       b.deleted_at
+FROM statement_bin b
+WHERE NOT EXISTS (
+    SELECT 1 FROM change_sets c
+    WHERE c.action = 'delete_statement' AND c.status = 'applied'
+      AND json_extract(c.input_json, '$.statement_id') = b.statement_id)
+ORDER BY b.deleted_at, b.rowid;

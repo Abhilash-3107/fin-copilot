@@ -31,6 +31,46 @@ Add AI when you want it: open Settings › Categorising and choose [Ollama](http
 - **Money Map** - spending month by month over a year: what keeps rising, which month was unlike the others, what repeats every month (by card, direct debit, standing order, bank transfer or UPI), and the detail inside any month or category
 - **Your year** - April to March or January to December on one page, with the totals to take to your tax papers and their transactions, to print or save as CSV
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
+- **Assistant apps** - Claude Code, Codex or Cursor can read your ledger and ask to change it, and you approve each change in the app. Off until you turn it on
+
+## Use it from Claude Code, Codex or Cursor
+
+An assistant app on your computer can answer questions from your ledger, and ask to change it.
+It connects over MCP, to the app you are running.
+
+1. Start Finance Copilot and open it on the same computer, at `127.0.0.1` or `localhost`.
+2. Go to Settings > Assistant.
+   Choose "Read", or "Read and change".
+3. Copy the setup for your app from that page.
+   The token in it is shown only once.
+4. Keep Finance Copilot running while you use it.
+
+If your app says the connection failed, check that the token is the newest one.
+Codex says the server is "not logged in" and suggests `codex mcp login`.
+That command does not help here: copy the setup from Settings > Assistant again, with a new token.
+
+Claude Code and Codex were tried with these setups.
+The Cursor setup follows Cursor's documentation and has not been tried.
+
+With "Read and change", an assistant can ask for changes, and each waits for you in Finance Copilot.
+You see it before and after, and approve or decline it.
+"Always allow" skips the question for one kind of small change, for one payee at a time.
+You can remove it in Settings > Assistant.
+The app may then categorise similar transactions of other payees again, as it does after your own changes.
+
+What an assistant reads goes to the company that runs its model.
+That includes names, notes, amounts and bank descriptions.
+
+Limits:
+
+- Only programs on the same computer can connect.
+  A copy of the app opened over a network gives no address and no token.
+- An assistant cannot approve or undo anything, see your AI provider's key, or read or write a backup file.
+- One change holds at most 500 transactions.
+  At most 20 changes can wait at once, and each lapses after a day.
+- Approval covers what comes through this connection.
+  An assistant that can run commands on your computer could change your files without asking.
+- The sample demo on the web does not connect to assistants.
 
 ## How the Pipeline Works
 
@@ -109,6 +149,7 @@ RELOAD=1 uv run python -m finance_copilot
 
 > The server binds to `127.0.0.1` by default and needs no login there.
 > To expose it on your LAN, set `HOST=0.0.0.0` (you will get a startup warning) and set `API_TOKEN` to a shared secret: every API request must then carry it, and the app asks for it once in the browser.
+> Without a token the app answers only at `localhost`, an IP address, a name without a dot or a name ending in `.local`, so set one to serve it under a domain name, and have any proxy pass the `Host` header on unchanged.
 > `PORT` defaults to `8000`.
 
 ### Frontend
@@ -186,6 +227,7 @@ Over the API, `POST /api/data/delete-all` takes `{"delete_saved_copies": true}`.
 A deleted statement also stays in the ledger file, and in backups taken from it, for 30 days so that it can be put back.
 The list of changes keeps what a name, note or category was before you changed it for 12 months, there and in backups.
 The same tab lists the restore points, and going back to one replaces your data with that copy after saving what you have now.
+A backup or a restore point never holds the assistant access, its token or what is always allowed.
 
 Your edits can be undone too.
 The message after an edit offers Undo, and Settings › Changes lists your edits and deletions for 12 months.

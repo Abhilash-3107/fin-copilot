@@ -57,6 +57,13 @@ def _twice(conn, change, decide) -> bool:
     return False
 
 
+def _keep_under(edits: dict, current: dict, change) -> None:
+    """An assistant that names the category a rule already has keeps its subcategory, as
+    it does a label's; it sends empty text to drop it."""
+    if change.actor != "ui" and "subcategory" not in edits and edits.get("category") == current["category"]:
+        edits["subcategory"] = current["subcategory"]
+
+
 def _rule(conn, rule_id: str) -> dict:
     rule = get_user_rule(conn, rule_id)
     if rule is None:
@@ -90,12 +97,14 @@ class CreateRule:
 @action(name="update_rule", effect="write", summary="Change a rule, or switch it on or off",
         tier="change", destructive=False, idempotent=True, always=True)
 class UpdateRule:
+    unclearable = {"pattern": "A rule needs a word or phrase to match.", "category": "A rule needs a category."}
+
     class Input(PatchInput):
         rule_id: str = Field(description="A rule's id, from list_rules")
         pattern: str | None = Field(None, description="The new word or phrase")
         category: str | None = Field(None, description="The new category name")
-        subcategory: str | None = Field(None, description="The new subcategory name")
-        merchant: str | None = Field(None, description="The new merchant name")
+        subcategory: str | None = Field(None, description="The new subcategory name. Empty text leaves none")
+        merchant: str | None = Field(None, description="The new merchant name. Empty text clears it")
         enabled: bool | None = Field(None, description="false switches the rule off")
 
     Output = _Rule
@@ -109,6 +118,7 @@ class UpdateRule:
         if "subcategory" in edits and "category" not in edits:
             # A subcategory only means something under its category; set both.
             edits["category"] = current["category"]
+        _keep_under(edits, current, change)
         with category_refusals():
             rule = update_user_rule(conn, inp.rule_id, edits)
         if set(edits) == {"enabled"}:
@@ -308,6 +318,8 @@ class CreatePolicy:
 @action(name="update_policy", effect="write", summary="Change the rule for small payments to people",
         tier="change", destructive=False, idempotent=True)
 class UpdatePolicy:
+    unclearable = {"category": "The rule needs a category."}
+
     class Input(PatchInput):
         policy_id: str = Field(description="Its id: the small_payments row of list_rules")
         max_amount: float | None = Field(default=None, gt=0, description="The largest payment in rupees it sorts")
@@ -326,7 +338,7 @@ class UpdatePolicy:
         for field in ("max_amount", "enabled"):
             if field in edits and edits[field] is None:
                 raise ActionError("invalid_input", f"{field} cannot be empty")
-        _policy(conn, inp.policy_id)
+        _keep_under(edits, _policy(conn, inp.policy_id), change)
         with category_refusals():
             policy = update_policy(conn, inp.policy_id, edits)
         if set(edits) == {"enabled"}:

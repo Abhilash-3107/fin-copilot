@@ -27,13 +27,13 @@ router = APIRouter()
 
 class PolicyBody(BaseModel):
     kind: Literal["small_personal_payment"] = SMALL_PERSONAL_PAYMENT
-    max_amount: float = Field(gt=0)
+    max_amount: float = Field(gt=0, allow_inf_nan=False)
     category: str
     subcategory: str | None = None
 
 
 class PolicyPatch(BaseModel):
-    max_amount: float | None = Field(default=None, gt=0)
+    max_amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     category: str | None = None
     subcategory: str | None = None
     enabled: bool | None = None
