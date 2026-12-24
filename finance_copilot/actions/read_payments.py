@@ -293,8 +293,8 @@ def _account(conn: sqlite3.Connection, account: str | None) -> str | None:
 
 @action(
     name="get_overview", effect="read",
-    summary="Money in, out, invested and kept for a period, spending by category, the change from the "
-            "month before, and what is left to sort",
+    summary="A period's money in, out, invested and kept (left over, not a balance: see list_accounts), "
+            "spending by category after refunds, change from the month before, and what is left to sort",
 )
 class GetOverview:
     class Input(_Scope):

@@ -111,7 +111,8 @@ def _gaps(covered: list[tuple[str, str]]) -> list[Stretch]:
 
 @action(
     name="list_accounts", effect="read",
-    summary="Accounts, the days their statements cover, any gaps, and whether the balances add up",
+    summary="Accounts with their latest known balance and its date, the days their statements cover, any gaps, "
+            "and whether the balances add up",
 )
 class ListAccounts:
     class Input(ActionInput):
