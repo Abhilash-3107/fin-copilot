@@ -194,7 +194,8 @@ _MONTH_NUMBERS = {
         ("january february march april may june july august september october november december").split(), 1)
     for name in (full, full[:3])
 } | {"sept": 9}
-_WRITTEN_MONTH = re.compile(r"\s*([A-Za-z]+)\.?(?:[\s,]+((?:19|20)[0-9]{2}))?\s*")
+_WRITTEN_MONTH = re.compile(  # "Feb", "Feb 2026", "Feb-2026", "2026 Feb"
+    r"\s*(?:(?P<first>(?:19|20)[0-9]{2})[\s,-]+)?(?P<month>[A-Za-z]+)\.?(?:[\s,-]+(?P<last>(?:19|20)[0-9]{2}))?\s*")
 
 
 def _months_read(conn: sqlite3.Connection, value: Any) -> Any:
@@ -215,9 +216,9 @@ def _month(conn: sqlite3.Connection, written: str) -> str:
     if re.match(MONTH_PATTERN, written):
         return written
     found = _WRITTEN_MONTH.fullmatch(written)
-    number = _MONTH_NUMBERS.get(found[1].lower()) if found else None
-    if number and found[2]:
-        return f"{found[2]}-{number:02d}"
+    number = _MONTH_NUMBERS.get(found["month"].lower()) if found else None
+    if number and (year := found["first"] or found["last"]):
+        return f"{year}-{number:02d}"
     months = payment_months(conn)
     if not number:
         example = months[-1] if months else clock.today().strftime("%Y-%m")
