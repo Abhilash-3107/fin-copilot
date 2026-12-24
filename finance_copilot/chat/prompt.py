@@ -1,12 +1,10 @@
 """What the assistant is told before the conversation starts."""
 from __future__ import annotations
 
-import re
 import sqlite3
-import unicodedata
 from datetime import date
 
-from finance_copilot.actions.registry import mask_numbers
+from finance_copilot.actions.registry import clean_text
 from finance_copilot.assistant.conduct import CONDUCT
 from finance_copilot.db.queries.accounts import list_accounts
 from finance_copilot.db.queries.categories import get_category_tree
@@ -14,7 +12,6 @@ from finance_copilot.db.queries.coverage import statement_spans
 from finance_copilot.db.queries.transactions import payment_months
 
 _MAX_NAME = 60
-_JOINERS = "\u200c\u200d"  # part of how words are spelt in Indian scripts
 
 # What the chat adds to the conduct every assistant is told.
 _ALSO = ("Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly. "
@@ -22,13 +19,9 @@ _ALSO = ("Do no arithmetic. Leave out every argument the person did not ask for.
 
 
 def clean_name(name: str) -> str:
-    """A name the person or a bank wrote: one short line, no control or direction
-    characters, and nothing that could write a chat template's markers."""
-    kept = "".join(
-        " " if unicodedata.category(c).startswith("C") and c not in _JOINERS else c
-        for c in str(name) if c not in "<>")
-    text = mask_numbers(re.sub(r"\s+", " ", kept).strip())
-    return text if len(text) <= _MAX_NAME else text[: _MAX_NAME - 3] + "..."
+    """A name the person or a bank wrote, as the app shows one (actions/registry.py), and
+    with nothing that could write a chat template's markers."""
+    return clean_text(str(name).replace("<", "").replace(">", ""), _MAX_NAME)
 
 
 def system_prompt(conn: sqlite3.Connection, today: date) -> str:

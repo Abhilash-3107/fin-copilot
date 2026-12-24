@@ -6,12 +6,14 @@ import json
 import pytest
 from chat_helpers import TODAY, ledger, snapshot
 
+from finance_copilot import changes
 from finance_copilot.actions import ActionError, actions, agent, get_action
 from finance_copilot.assistant.conduct import CONDUCT
 from finance_copilot.changes import permissions
 from finance_copilot.chat import prompt, tools
 from finance_copilot.chat.fixture import fixture_ledger
 from finance_copilot.chat.loop import compact_json
+from finance_copilot.config import settings
 
 READS = [
     "get_overview", "search_payments", "summarise_payments", "get_payment", "list_recurring",
@@ -92,7 +94,7 @@ def test_a_change_waits_and_changes_nothing(conn):
     some = ids(conn, "debit_credit = 'debit'", 2)
     out = tools.run(conn, "set_category", {"transaction_ids": some, "category": "Travel"}, conversation_id="conv1")
     assert out["status"] == "waiting" and out["change_id"] and out["summary"]
-    assert out["message"] == "Waiting for the person to approve. Nothing has changed yet."
+    assert out["message"].startswith("Waiting for approval") and "get_change" not in out["message"]
     row = conn.execute(
         "SELECT status, actor, conversation_id FROM change_sets WHERE id = ?", (out["change_id"],)).fetchone()
     assert tuple(row) == ("pending", "chat", "conv1")
@@ -101,15 +103,53 @@ def test_a_change_waits_and_changes_nothing(conn):
 
 def test_a_change_says_when_nothing_would_change(conn):
     tid = ids(conn, "user_note IS NULL", 1)[0]
-    out = tools.run(conn, "add_note", {"transaction_id": tid, "note": None})
+    out = tools.run(conn, "add_note", {"transaction_id": tid, "note": ""})
     assert out["status"] == "unchanged" and out["change_id"] is None
 
 
-@pytest.mark.parametrize("name", ["rename_payee", "rename_transaction", "add_note", "set_tags"])
-def test_leaving_the_new_value_out_does_not_clear_it(conn, name):
-    with pytest.raises(ActionError) as refused:
-        tools.run(conn, name, {"transaction_id": ids(conn, "1", 1)[0]})
-    assert refused.value.code == "invalid_input"
+NEW_VALUES = [("rename_payee", "name", ""), ("rename_transaction", "name", ""), ("add_note", "note", ""),
+              ("set_tags", "tags", [])]
+
+
+@pytest.mark.parametrize("name, field, empty", NEW_VALUES)
+def test_leaving_the_new_value_out_does_not_clear_it(conn, name, field, empty):
+    for more in ({}, {field: None}):
+        with pytest.raises(ActionError) as refused:
+            tools.run(conn, name, {"transaction_id": ids(conn, "1", 1)[0], **more})
+        assert refused.value.code == "invalid_input" and f"{field} is needed" in refused.value.message
+
+
+def test_empty_text_clears_and_null_says_nothing(conn):
+    tid = ids(conn, "debit_credit = 'debit'", 1)[0]
+    conn.execute("UPDATE transactions SET user_note = 'rent' WHERE id = ?", (tid,))
+    out = tools.run(conn, "add_note", {"transaction_id": tid, "note": ""})
+    assert out["status"] == "waiting"
+    conn.commit()
+    changes.decide(conn, out["change_id"], True)
+    assert conn.execute("SELECT user_note FROM transactions WHERE id = ?", (tid,)).fetchone()[0] is None
+    out = tools.run(conn, "set_category",
+                    {"transaction_ids": [tid], "category": "Travel", "merchant": None, "tags": None,
+                     "subcategory": None, "filter": None})
+    assert stored(conn, out["change_id"])["values"] == {"category": "Travel"}
+
+
+def test_the_same_category_named_again_keeps_its_subcategory(conn, monkeypatch):
+    monkeypatch.setattr(settings, "embedding_provider", "none")
+    tid, category, subcategory = conn.execute(
+        "SELECT transaction_id, category, subcategory FROM annotations "
+        "WHERE subcategory IS NOT NULL ORDER BY transaction_id").fetchone()
+    out = tools.run(conn, "set_category", {"transaction_ids": [tid], "category": category, "merchant": "Corner shop"})
+    conn.commit()
+    changes.decide(conn, out["change_id"], True)
+    kept = conn.execute("SELECT subcategory, merchant FROM annotations WHERE transaction_id = ?", (tid,)).fetchone()
+    assert tuple(kept) == (subcategory, "Corner shop")
+
+
+def test_a_read_holds_nothing_that_cannot_be_seen_and_keeps_joiners(conn):
+    tid = ids(conn, "debit_credit = 'debit'", 1)[0]
+    conn.execute("UPDATE transactions SET user_note = ? WHERE id = ?",
+                 ("pay\u202e\u200bme\U000e0041 " + JOINED, tid))
+    assert tools.run(conn, "get_payment", {"id": tid})["rows"][0]["note"] == "payme " + JOINED
 
 
 # --- the system prompt -----------------------------------------------------------------
@@ -238,7 +278,7 @@ def test_the_prompt_drops_angle_brackets_and_keeps_joiners(conn):
     assert "- Under 500" in text and JOINED in text
 
 
-JOINED = "\u0915\u094d\u200d\u0937 \u200c\u0916"
+JOINED = "\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0916"
 
 
 @pytest.mark.parametrize("real, sent", [("Under <500>", "Under 500"), (JOINED, JOINED)])
