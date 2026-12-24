@@ -79,4 +79,9 @@ describe('AnswerText', () => {
     expect(container.textContent).toBe('Paid evil ₹10')
     expect(container.querySelector('p').getAttribute('dir')).toBe('auto')
   })
+
+  it('keeps the hidden words of a wide table inside its own scroll', () => {
+    show({ text: '| a |\n|---|\n| ₹20 |', figures: [] })
+    expect(screen.getByRole('table').parentElement).toHaveClass('relative', 'overflow-x-auto')
+  })
 })
