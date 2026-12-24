@@ -405,8 +405,7 @@ class RestoreBackup:
         lost = changes_lost(conn, path)
         change.summary = (
             f"Go back to the restore point of {point['created_at']} UTC ({clean_text(point['label'])})")
-        undone = "The changes made since cannot be counted." if lost is None else (
-            f"{count(lost, 'change')} made since {'is' if lost == 1 else 'are'} taken away." if lost else "")
+        listed = f" That includes {count(lost, 'change')} listed in Changes." if lost else ""
         cfg, then = get_llm_config(conn, include_secret=True), _config_in(path)
         model = ""
         if any(cfg[k] != then[k] for k in then):
@@ -417,7 +416,7 @@ class RestoreBackup:
         change.consequence = " ".join(filter(None, [
             f"Your records become what they were then: {count(point['payments'], 'transaction')} in "
             f"{count(point['statements'], 'statement')}, where there are {transactions} in {statements} now.",
-            "Everything added or changed since, by you, an assistant or sorting, is taken away.", undone, model,
+            f"Everything added or changed since, by you, an assistant or sorting, is taken away.{listed}", model,
             "Changes waiting for approval are dropped. Who may connect and what is always allowed stay as now.",
             "A restore point of how things are now is saved first.",
         ]))

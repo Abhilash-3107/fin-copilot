@@ -365,7 +365,7 @@ def test_restoring_says_what_is_lost_and_does_it(conn):
     changes.apply_now(conn, "create_group", {"name": "Later"})
     answer = ask(conn, "restore_backup", {"id": point})
     consequence = outcome(conn, answer)["consequence"]
-    assert "1 change made since is taken away" in consequence
+    assert "That includes 1 change listed in Changes." in consequence
     approve(conn, answer)
     assert rows(conn, "SELECT COUNT(*) FROM transaction_groups WHERE name = 'Later'") == [0]
     facts = outcome(conn, answer)
