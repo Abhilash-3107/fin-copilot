@@ -329,7 +329,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     body = <EmptyState title="No people yet" description="Add people to track who is involved in group transactions." />
   } else {
     body = (
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,min(24rem,50%))]">
         <Card>
           <div className="mb-4 flex flex-wrap gap-x-10 gap-y-3">
             <Total label="You are owed" value={owed} />
