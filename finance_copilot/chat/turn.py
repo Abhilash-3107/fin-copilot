@@ -17,6 +17,7 @@ from dataclasses import asdict
 
 from finance_copilot import clock
 from finance_copilot.actions import ActionError
+from finance_copilot.chat import asked as changed
 from finance_copilot.chat import cancel, shown, store, tools
 from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.fit import Fitted, facts_only
@@ -35,9 +36,6 @@ from finance_copilot.db.connection import get_connection
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
 
 logger = logging.getLogger(__name__)
-
-# The changes come in part E: until then a turn only reads, in both modes.
-OFFERED = tools.NAMES[:14]
 
 _FULL_TURNS = 2  # the results of older turns are sent as their facts only
 _STORE_WAIT_S = 10.0
@@ -131,12 +129,18 @@ def past_turns(messages: list[dict]) -> list[list[Message]]:
     return [turn for turn in turns if len(turn) > 1]
 
 
-def history(system: str, turns: list[list[Message]], question: str) -> list[Message]:
+def history(system: str, turns: list[list[Message]], question: str | None) -> list[Message]:
     """The conversation so far: results of the last turns in full, older ones as their facts.
-    What the window holds of it is seen to at each call (fit.py)."""
+    What the window holds of it is seen to at each call (fit.py). With no question it is
+    gone on with: it ends at the outcome of the last change."""
     older = max(0, len(turns) - _FULL_TURNS)
     turns = [[facts_only(m) for m in turn] for turn in turns[:older]] + turns[older:]
-    return [Message("system", system), *(m for turn in turns for m in turn), Message("user", question)]
+    said = [m for turn in turns for m in turn]
+    if question is not None:
+        return [Message("system", system), *said, Message("user", question)]
+    while said and said[-1].role == "assistant" and not said[-1].tool_calls:
+        said.pop()  # words cut off after the change: some models take no answer to go on from
+    return [Message("system", system), *said]
 
 
 # --- the turn ----------------------------------------------------------------------------
@@ -146,7 +150,7 @@ class Turn:
     """Start one with `begin`. `events` carries (name, data) and then None; setting
     `cancel` stops it."""
 
-    def __init__(self, conversation_id: str, question: str, provider: ChatProvider, hide: bool):
+    def __init__(self, conversation_id: str, question: str | None, provider: ChatProvider, hide: bool):
         self.conversation_id, self.question = conversation_id, question
         self.provider, self.hide = provider, hide
         self.events: queue.Queue = queue.Queue()
@@ -182,7 +186,9 @@ class Turn:
             return
         conversation, messages = found
         messages = [m for m in messages if m["id"] not in self.replaces]
-        turns = past_turns(messages[:-1])  # the last is this question
+        # The question just stored is not part of what went before.
+        turns = changed.now(conn, past_turns(messages if self.question is None else messages[:-1]))
+        offered_names = tools.READS if conversation["mode"] == "answer" else tools.NAMES
         names = Names(json.loads(conversation["amount_names"]))
         for row in messages:
             if row["role"] == "user":
@@ -199,8 +205,9 @@ class Turn:
         failure = None
         try:
             with cancel.scope(self.cancel):
-                offered = [t for t in tools.chat_tools(conn) if t.name in OFFERED]
-                system = system_prompt(conn, clock.today(), names.hide_text if self.hide else str)
+                offered = [t for t in tools.chat_tools(conn) if t.name in offered_names]
+                system = system_prompt(conn, clock.today(), names.hide_text if self.hide else str,
+                                       answers_only=conversation["mode"] == "answer")
                 sent = history(system, turns, self.question)
                 conn.rollback()  # no read is held while the model is asked
                 # Cut to the window as it is sent: after the names are in.
@@ -209,11 +216,12 @@ class Turn:
                     provider = Hidden(provider, names)
 
                 def run(name: str, arguments: dict) -> dict:
-                    result = tools.run(conn, name, arguments, conversation_id=self.conversation_id)
+                    result = tools.run(conn, name, arguments, conversation_id=self.conversation_id,
+                                       only=offered_names)
                     conn.rollback()
                     return result
 
-                events = run_turn(provider, sent, offered, run=run)
+                events = run_turn(provider, sent, offered, run=run, end_on_waiting=True)
                 step = None
                 try:
                     for event in events:
@@ -227,7 +235,7 @@ class Turn:
                                 self._emit("reset", {})
                                 said = []
                             step = None
-                            if event.call.name in OFFERED and not event.call.refused:
+                            if event.call.name in offered_names and not event.call.refused:
                                 step = {"id": f"s{len(steps) + 1}",
                                         "label": shown.step_label(event.call.name, event.call.arguments)}
                                 steps.append(step)
@@ -269,8 +277,9 @@ class Turn:
         text = "".join(said)
         stopped = failure
         if done:
-            stopped = None if done.stopped == "answered" else done.stopped
-            text = done.text if stopped is None else text
+            stopped = None if done.stopped in ("answered", "waiting") else done.stopped
+            # Beside a change that waits the screen has its own words.
+            text = "" if done.stopped == "waiting" else done.text if stopped is None else text
             added = list(done.messages)
         else:
             # A step cut off before its result is not part of what the model did.
@@ -290,6 +299,10 @@ class Turn:
             names=names.entries if self.hide else None,
         )
         if stored is None:
+            # Nobody would see what this turn asked for.
+            for block in shown.blocks(made, figures):
+                if block["kind"] == "change" and not block["at_once"]:
+                    changed.decline(conn, block["id"])
             why = "replaced" if self.since != store.generation() else "failed"
             self._emit("error", {"message": STOPPED[why], "can_retry": False})
         elif failure in ("unreachable", "rejected", "failed"):
@@ -334,34 +347,47 @@ def message(row: dict) -> dict:
     }
 
 
+def running(conversation_id: str) -> bool:
+    with _lock:
+        return conversation_id in _running
+
+
 def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
     found = store.get(conn, turn.conversation_id)
     messages = found[1] if found else []
-    asked = [n for n, m in enumerate(messages) if m["role"] == "user"]
-    if not asked:
+    questions = [n for n, m in enumerate(messages) if m["role"] == "user"]
+    if not questions:
         raise Busy("There is no question to ask again.")
-    answers = messages[asked[-1] + 1:]
+    answers = messages[questions[-1] + 1:]
     if answers and not answers[-1]["stopped"]:
         raise Busy("That answer is complete.")
-    turn.question = messages[asked[-1]]["text"]
-    turn.replaces = [m["id"] for m in answers]
+    # An answer that holds a change is kept, with what came before it: asking the question
+    # again would ask for the change again. The turn goes on from it instead.
+    kept = max((n for n, m in enumerate(answers) if changed.of_answer(m)), default=-1)
+    turn.question = None if kept >= 0 else messages[questions[-1]]["text"]
+    turn.replaces = [m["id"] for m in answers[kept + 1:]]
 
 
 def begin(
     conn: sqlite3.Connection, conversation_id: str, question: str | None, provider: ChatProvider, *, save: bool,
-    hide: bool,
+    hide: bool, after: str | None = None,
 ) -> Turn:
-    """Claim the conversation, store the question and start answering. With no question the
-    last one is asked again, and its failed or stopped answer replaced. Raises Busy,
-    store.Replaced, ActionError (a restore has its turn) and sqlite3.OperationalError."""
-    turn = Turn(conversation_id, question or "", provider, hide)
+    """Claim the conversation, store the question and start answering. With `after`, a
+    change approved, it goes on from that change. With neither the last question is asked
+    again, and its failed or stopped answer replaced. Raises Busy, store.Replaced,
+    ActionError (a restore has its turn) and sqlite3.OperationalError."""
+    turn = Turn(conversation_id, question, provider, hide)
     _claim(turn)
     try:
         if not save:
             store.keep_off_disk(conn, conversation_id)
         turn.memory = store.in_memory(conversation_id)
         store.watch(turn.cancel)
-        if question is None:
+        if after is not None:
+            found = store.get(conn, conversation_id)
+            if not changed.can_go_on_from(conn, found[1] if found else [], after):
+                raise Busy("There is nothing to go on with there.")
+        elif question is None:
             _ask_again(conn, turn)
         else:
             store.add_question(conn, conversation_id, question, memory=turn.memory, since=turn.since)

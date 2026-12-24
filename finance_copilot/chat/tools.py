@@ -25,6 +25,10 @@ NAMES = (
     "set_category", "confirm_guess", "rename_payee", "rename_transaction", "add_note", "set_tags",
     "create_rule", "create_subcategory", "create_group", "add_to_group", "pair_movements",
 )
+READS, CHANGES = NAMES[:14], NAMES[14:]
+_REACH = "The same filter in set_category reaches all of them; ids reach only those shown."
+# In place of the door's words, which say "always allows" of a permission for one conversation too.
+_ALLOWED = "Done at once: the person has allowed this, so it was not asked again. Change id {}."
 MAX_ROWS_GIVEN = 40  # more would push the prompt out of a small model's window
 
 # What a model held to a grammar may write, at most: without a limit a small one can
@@ -174,12 +178,21 @@ def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
     return walk("", arguments)
 
 
-def run(conn: sqlite3.Connection, name: str, arguments: dict, *, conversation_id: str | None = None) -> dict:
-    """Run one call and answer with what the model is told. A change is kept waiting for
-    the person, never made here. Raises ActionError."""
+def run(
+    conn: sqlite3.Connection, name: str, arguments: dict, *, conversation_id: str | None = None,
+    only: tuple[str, ...] = NAMES,
+) -> dict:
+    """Run one call and answer with what the model is told. A change waits for the person,
+    or is made because they allowed exactly that. Raises ActionError."""
     result = agent.call(
         conn, name, _ledger_names(conn, arguments), actor="chat", origin="chat",
-        conversation_id=conversation_id, only=NAMES)
+        conversation_id=conversation_id, only=only)
+    if name in CHANGES and result["status"] == "applied":
+        result["message"] = _ALLOWED.format(result["change_id"])
+    # A model that can change things would name the rows it sees, and miss the rest.
+    if name == "search_payments" and result["more"] + max(len(result["rows"]) - MAX_ROWS_GIVEN, 0) \
+            and "set_category" in only:
+        result["note"] = _REACH
     if (over := len(result.get("rows", ())) - MAX_ROWS_GIVEN) > 0:
         result["rows"] = result["rows"][:MAX_ROWS_GIVEN]
         result["more"] += over

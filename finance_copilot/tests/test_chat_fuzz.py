@@ -1,6 +1,8 @@
 """Seeded random turns over the made-up ledger with secret numbers in it: in amounts,
 balances, notes, merchants and names. A hosted model calls the tools at random, with the
-names it has seen among its arguments, and no secret may be in anything it is sent.
+names it has seen among its arguments, and no secret may be in anything it is sent. A change
+ends its turn; it is then approved (with rows left out), declined, undone or left to wait,
+and what became of it is sent too.
 
 A longer run: FC_FUZZ_SEED=1 FC_FUZZ_SECONDS=50 pytest tests/test_chat_fuzz.py
 """
@@ -12,7 +14,9 @@ import random
 import re
 import time
 
-from finance_copilot.chat import tools
+from finance_copilot import changes
+from finance_copilot.actions import ActionError
+from finance_copilot.chat import asked, tools
 from finance_copilot.chat.amounts import MONEY, Hidden, Names
 from finance_copilot.chat.fit import Fitted
 from finance_copilot.chat.fixture import TODAY, fixture_ledger
@@ -149,7 +153,7 @@ class Model:
         """Mostly at random; sometimes what the harder changes need to go through."""
         if self.random.random() < 0.5:
             if tool.name == "set_category":
-                return {"category": "Food & Dining", "transaction_ids": [self.random.choice(self.txns)]}
+                return {"category": "Food & Dining", "transaction_ids": self.random.sample(self.txns, 3)}
             if tool.name == "confirm_guess":
                 return {"transaction_ids": [self.random.choice(self.guesses)]}
             if tool.name == "pair_movements":
@@ -188,6 +192,29 @@ def _money(value, out, key=""):
         out.add(str(abs(int(value))))
 
 
+def _answer(random_, conn, change_id, seen):
+    """The person's answer to a change. Whether the turn goes on from it."""
+    choice = random_.random()
+    if choice < 0.15:
+        return False  # left to wait
+    try:
+        if choice < 0.3:
+            changes.decide(conn, change_id, False)
+            return False
+        detail = changes.get_change(conn, change_id)
+        rows = [r["transaction_id"] for r in detail["rows"] if r.get("transaction_id")]
+        left = [rows[0]] if detail["can_leave_out"] and random_.random() < 0.7 else []
+        changes.decide(conn, change_id, True, without=left)
+        seen["decided"] += 1
+        seen["left_out"] += bool(left)
+        if detail["origin"] == "chat" and random_.random() < 0.2:
+            changes.undo(conn, change_id)
+    except (ActionError, KeyError):
+        conn.rollback()
+        return False
+    return True
+
+
 def _conversation(random_, seen):
     """One ledger, four turns of one conversation."""
     conn, secrets, pair = _ledger(random_)
@@ -209,17 +236,28 @@ def _conversation(random_, seen):
         # Some turns go to a model on this machine, whose answers the hosted one is sent later.
         model.local = random_.random() < 0.3
         hide = str if model.local else names.hide_text
-        said = history(system_prompt(conn, TODAY, hide), turns, "what about it?")
         provider = model if model.local else Hidden(Fitted(model), names)
-        events = list(run_turn(provider, said, offered, run=run))
-        done = events[-1]
-        shown = "".join(e.text for e in events if isinstance(e, TextDelta))
-        if done.stopped == "answered" and shown != done.text:
-            seen["wrong"].setdefault("stream", (shown[-200:], done.text[-200:]))
-        if "AMOUNT_" in done.text and not model.local:
-            seen["wrong"].setdefault("unfilled", done.text[:300])
-        seen["failed"] += sum(isinstance(e, ToolFinished) and e.error for e in events)
-        turns.append([Message("user", "what about it?"), *done.messages])
+        question, added = "what about it?", []
+        while True:
+            said = history(system_prompt(conn, TODAY, hide), asked.now(conn, [*turns, added] if added else turns),
+                           question)
+            events = list(run_turn(provider, said, offered, run=run, end_on_waiting=True))
+            done = events[-1]
+            shown = "".join(e.text for e in events if isinstance(e, TextDelta))
+            if done.stopped == "answered" and shown != done.text:
+                seen["wrong"].setdefault("stream", (shown[-200:], done.text[-200:]))
+            if "AMOUNT_" in done.text and not model.local:
+                seen["wrong"].setdefault("unfilled", done.text[:300])
+            seen["failed"] += sum(isinstance(e, ToolFinished) and e.error for e in events)
+            added += [*([Message("user", question)] if question else []), *done.messages]
+            if done.stopped != "waiting":
+                break
+            change = next(e.result["change_id"] for e in events
+                          if isinstance(e, ToolFinished) and e.result.get("status") == "waiting")
+            if not _answer(random_, conn, change, seen):
+                break
+            question, model.left = None, random_.randint(0, 2)
+        turns.append(added)
         stored = json.dumps(names.entries)
     conn.close()
 
@@ -228,12 +266,14 @@ def test_no_secret_reaches_a_hosted_model(monkeypatch):
     monkeypatch.setenv("FC_TODAY", TODAY.isoformat())
     seed, seconds = int(os.environ.get("FC_FUZZ_SEED", "7")), float(os.environ.get("FC_FUZZ_SECONDS", "0"))
     random_ = random.Random(seed)
-    seen = {"leaks": {}, "wrong": {}, "worked": set(), "failed": 0}
+    seen = {"leaks": {}, "wrong": {}, "worked": set(), "failed": 0, "decided": 0, "left_out": 0}
     end, ledgers = time.monotonic() + seconds, 0
     while ledgers < LEDGERS or time.monotonic() < end:
         _conversation(random_, seen)
         ledgers += 1
     print(f"ledgers {ledgers}, tools that worked {len(seen['worked'])}, calls refused or failed {seen['failed']}, "
           f"never worked {sorted(set(tools.NAMES) - seen['worked'])}")
+    print(f"approved {seen['decided']}, with a row left out {seen['left_out']}")
     assert not seen["leaks"] and not seen["wrong"]
+    assert seen["decided"] and seen["left_out"]
     assert CHANGES <= seen["worked"], CHANGES - seen["worked"]

@@ -1,0 +1,93 @@
+"""The changes a conversation has asked for: which answer asked, what the model is told of
+each one now, and what goes with a deleted conversation.
+
+The engine, the permissions and the person's answer are changes/ (nothing here makes a
+change). A tool result stored with a conversation says how things stood when it was
+asked; what the model is sent says how they stand now.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from dataclasses import replace
+
+from finance_copilot import changes
+from finance_copilot.actions import ActionError
+from finance_copilot.changes import permissions, view
+from finance_copilot.chat.loop import compact_json
+from finance_copilot.chat.types import Message
+
+logger = logging.getLogger(__name__)
+
+_STATUS = {"applied": "approved"}  # as the person would say it
+_GONE = "There is no record of this change any more. Do not assume it was made."
+
+
+def of_answer(row: dict) -> list[dict]:
+    """The change blocks of a stored answer."""
+    return [b for b in json.loads(row["shown_json"] or "{}").get("blocks", []) if b["kind"] == "change"]
+
+
+def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
+    """How a change stands, as the model is told."""
+    try:
+        found = changes.outcome(conn, change_id, "chat")
+    except ActionError:  # ended and forgotten, or gone with a restore
+        return {"change_id": change_id, "status": "gone", "message": _GONE}
+    told = {"change_id": change_id, "status": _STATUS.get(found["status"], found["status"]),
+            "summary": found["summary"]}
+    if found["reason"]:
+        told["reason"] = found["reason"]
+    # Only what names things: the group just made, to add to it.
+    if ids := {k: v for k, v in (found["result"] or {}).items() if k.endswith(("_id", "_ids"))}:
+        told["result"] = ids
+    if found["left_out"]:
+        told["left_out"] = view.named(conn, found["left_out"])
+    return told
+
+
+def now(conn: sqlite3.Connection, turns: list[list[Message]]) -> list[list[Message]]:
+    """`turns` with each change's result replaced by its outcome."""
+
+    def one(message: Message) -> Message:
+        if message.role != "tool":
+            return message
+        try:
+            change_id = json.loads(message.content).get("change_id")
+        except (ValueError, AttributeError):
+            return message
+        return replace(message, content=compact_json(outcome(conn, change_id))) if change_id else message
+
+    return [[one(m) for m in turn] for turn in turns]
+
+
+def can_go_on_from(conn: sqlite3.Connection, messages: list[dict], change_id: str) -> bool:
+    """Whether `change_id` is what the conversation ends on, asked for here and approved."""
+    blocks = of_answer(messages[-1]) if messages and messages[-1]["role"] == "assistant" else []
+    if not blocks or blocks[-1]["id"] != change_id or blocks[-1]["at_once"]:
+        return False
+    return outcome(conn, change_id)["status"] == "approved"
+
+
+def decline(conn: sqlite3.Connection, change_id: str) -> None:
+    """Decline a change nobody will see. One already decided is left as it is."""
+    try:
+        changes.decide(conn, change_id, False)
+    except ActionError:
+        if any(w["id"] == change_id for w in changes.waiting(conn, origin="chat")):
+            raise
+
+
+def drop(conn: sqlite3.Connection, conversation_id: str | None = None) -> None:
+    """What goes with a conversation, or with no id with all of them: its permissions, and
+    what still waits there. Raises ActionError while a restore has its turn."""
+    def of_it(found: str | None) -> bool:
+        return found is not None and conversation_id in (None, found)
+
+    for permission in permissions.listed(conn):
+        if permission["origin"] == "chat" and of_it(permission["conversation_id"]):
+            permissions.revoke(conn, permission["id"])
+    for change in changes.waiting(conn, origin="chat"):
+        if of_it(change["conversation_id"]):
+            decline(conn, change["id"])

@@ -12,7 +12,7 @@ from assistant_helpers import serve
 from chat_helpers import FakeServer, delta, sse
 from fastapi.testclient import TestClient
 
-from finance_copilot.chat import check, store, turn
+from finance_copilot.chat import check, store, tools, turn
 from finance_copilot.chat.fixture import fixture_ledger
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.suite import SUITE_VERSION
@@ -198,9 +198,9 @@ def test_a_turn_is_told_stored_and_read_back(model, client):
     assert found["messages"][0]["role"] == "user" and found["messages"][0]["text"] == question
     assert found["messages"][1] == message
     assert [c["id"] for c in client.get("/api/chat/conversations").json()] == [conversation]
-    # The tools offered are the 14 reads.
-    assert [t["function"]["name"] for t in model.requests[0][1]["tools"]] == list(turn.OFFERED)
-    assert len(turn.OFFERED) == 14 and "set_category" not in turn.OFFERED
+    # Asking before changes, the model is offered all 25.
+    assert [t["function"]["name"] for t in model.requests[0][1]["tools"]] == list(tools.NAMES)
+    assert len(tools.READS) == 14 and "set_category" not in tools.READS
 
     model.responses.append(answer("In April it was \u20b98,404 too."))
     again = ask(client, conversation, "And April?")[-1][1]["message"]
