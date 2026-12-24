@@ -355,7 +355,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
                 </Button>
               )}
               {detail.can_always && (
-                <Button className="min-w-0 max-w-full max-sm:flex-1 sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+                <Button className="min-w-0 max-w-full max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
                   <span className="truncate">Always allow for {covers}</span>
                 </Button>
               )}
