@@ -23,7 +23,7 @@ EMBEDDING_PROVIDERS = ("ollama", "local", "none")
 
 NOT_AN_ADDRESS = (
     "Give a web address such as https://host/v1 or http://127.0.0.1:11434, with no user name, "
-    "password, question mark or spaces."
+    "password, question mark or spaces; its path holds only letters, digits and . _ ~ - /."
 )
 
 

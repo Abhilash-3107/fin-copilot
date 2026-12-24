@@ -742,10 +742,9 @@ class SetModel:
                     _refuse_busy(conn)
                     cfg, values = _model_changes(conn, inp)
                     if drops := _drops_key(cfg, values):
-                        # Gone from memory before the new address is live, so no request
-                        # under way can pair the old key with it. Stored empty, which also
-                        # overrides a key from the environment at every start.
-                        settings.llm_api_key = ""
+                        # Stored empty, which also overrides a key from the environment at
+                        # every start. set_llm_config takes it out of memory before the new
+                        # address goes live, so no request under way can pair the two.
                         _set(conn, "llm_api_key", "")
                     set_llm_config(conn, values)
             except BaseException:

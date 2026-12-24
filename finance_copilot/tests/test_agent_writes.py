@@ -339,3 +339,9 @@ def test_nor_in_the_app(conn):
     assert client.post("/api/policies", json=body).status_code == 201
     again = client.post("/api/policies", json=body)
     assert again.status_code == 409 and "already a rule for small payments" in again.json()["detail"]
+
+
+def test_a_category_the_person_set_is_no_guess_to_confirm(conn):
+    mine = rows(conn, "SELECT transaction_id FROM annotations WHERE source = 'manual'")[0]
+    with pytest.raises(ActionError, match="guess"):
+        ask(conn, "confirm_guess", {"transaction_ids": [mine]})
