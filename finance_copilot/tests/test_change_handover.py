@@ -311,6 +311,18 @@ def left_alone(conn, change_id, done) -> set:
     return found - others
 
 
+def test_a_label_something_came_between_in_is_not_handed_on_in_part():
+    """The label's columns are one: none goes over when one was rewritten in between."""
+    conn = labelled("t1")
+    first = edit(conn, sql(relabel("t1", "Travel"), note("t3", "n")))
+    with write_transaction(conn):
+        conn.execute("UPDATE annotations SET confidence = 0.3")
+    later = edit(conn, sql(relabel("t1", "Groceries")))
+    assert [left["transaction_id"] for left in undo(conn, first).left] == ["t1"]
+    assert undo(conn, later).left == []
+    assert value(conn, "category") == "Travel"
+
+
 def not_handed(conn, change_id) -> list[tuple[set, set]]:
     """[(transactions, cells)] that must stay if this undo leaves them, although a later
     change holds some of them: something else went into a row the change added or removed,
