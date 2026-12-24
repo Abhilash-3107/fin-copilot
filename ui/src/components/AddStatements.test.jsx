@@ -79,6 +79,7 @@ const ledgerRows = (...rows) => rows.map(([id, total, sorted]) => ({ ...stmt, id
 import { DevModeOn } from '../test/devMode.jsx'
 import AddStatements from './AddStatements.jsx'
 import { AddQueueProvider } from '../contexts/AddQueueContext.jsx'
+import { announceUndone } from '../lib/undone.js'
 
 const page = <AddQueueProvider><HashRouter><AddStatements /></HashRouter></AddQueueProvider>
 const renderUpload = ({ devMode = false } = {}) => render(devMode ? <DevModeOn>{page}</DevModeOn> : page)
@@ -274,6 +275,22 @@ describe('AddStatements', () => {
       expect(within(row).queryByRole('button', { name: 'Name it' })).not.toBeInTheDocument()
       // Focus lands on the line that now says the name, not on the page.
       expect(within(row).getByText(/Added to a new account, Kotak savings\./)).toHaveFocus()
+    })
+
+    it('offers naming again once the name has been undone', async () => {
+      mockApi.upload.mockResolvedValue(uploaded('s1', { account_id: 'a9', account_label: 'Kotak ··8074', account_is_new: true }))
+      mockApi.patch.mockResolvedValue({})
+      const row = await drop()
+      fireEvent.click(await within(row).findByRole('button', { name: 'Name it' }))
+      const input = within(row).getByRole('textbox', { name: 'Name this account' })
+      ledger.accounts = [{ id: 'a9', account_label: 'Kotak savings', statement_count: 1, balance: null }]
+      fireEvent.change(input, { target: { value: 'Kotak savings' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await within(row).findByText(/Added to a new account, Kotak savings\./)
+
+      ledger.accounts = [{ id: 'a9', account_label: 'Kotak ··8074', statement_count: 1, balance: null }]
+      await act(async () => announceUndone({ ids: ['c1'], transactions: [] }))
+      expect(await within(row).findByRole('button', { name: 'Name it' })).toBeInTheDocument()
     })
 
     it('keeps Name it when a blank name is saved, and still puts focus on the line', async () => {

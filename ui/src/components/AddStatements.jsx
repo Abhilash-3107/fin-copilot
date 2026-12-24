@@ -72,6 +72,8 @@ function sortLine(entry) {
 function AccountLine({ statement, label, onName, accountNamed }) {
   const [naming, setNaming] = useState(false)
   const [named, setNamed] = useState(false)
+  // An undo may have taken the name back: the row follows what the accounts now say.
+  useOnUndone(() => setNamed(false))
   const lineRef = useRef(null)
   const nameItRef = useRef(null)
   // Where focus goes when the input closes. Null until the input has been used,
