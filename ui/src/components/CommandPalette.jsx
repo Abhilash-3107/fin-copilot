@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -84,11 +84,14 @@ function Palette({ onClose }) {
   const [txns, setTxns] = useState([])
   const [people, setPeople] = useState([])
   const [groups, setGroups] = useState([])
-  // null until the person moves: then the first result, or as `first` says.
+  // null until the person moves: then the first result.
   const [active, setActive] = useState(null)
   // A failed search says so quietly, with a retry; it is never "No matches".
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  // The words the results on screen are for, and whether Enter is waiting for them.
+  const [searched, setSearched] = useState('')
+  const entered = useRef(false)
   const dialog = useDialog({ onCancel: onClose })
   // Opened over a modal dialog (a payment's drawer), the page behind is inert and so is
   // anything drawn there: the palette goes inside that dialog, and Escape closes it first.
@@ -114,8 +117,11 @@ function Palette({ onClose }) {
         setTxns(tx); setPeople(pp.slice(0, 5)); setGroups(gg.slice(0, 5))
         setFailed(false)
         setActive(null)
+        setSearched(term)
       } catch (_) {
-        if (current) setFailed(true)
+        if (!current) return
+        setFailed(true)
+        setSearched(term)
       }
     }, 200)
     return () => { current = false; clearTimeout(t) }
@@ -183,12 +189,11 @@ function Palette({ onClose }) {
       run: () => openAsk(typed),
     }] : []
 
-    return [...askAi, ...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches]
+    return [...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches, ...askAi]
   }, [query, txns, people, groups, navigate, multiple, canAsk, openAsk])
 
-  // Ask AI is listed first. Enter still opens a page whose name is being typed.
-  const first = canAsk && query.trim() && items[1]?.kind === 'page' ? 1 : 0
-  const highlighted = Math.min(active ?? first, items.length - 1)
+  // Ask AI is last, so it is the first only when nothing else matches.
+  const highlighted = Math.min(active ?? 0, items.length - 1)
 
   const runItem = useCallback((item) => {
     if (!item) return
@@ -196,10 +201,24 @@ function Palette({ onClose }) {
     onClose()
   }, [onClose])
 
+  // Enter on Ask AI alone, before the search has answered, waits for it: a payee may
+  // match yet, and a question is not to be sent in its place.
+  const searching = query.trim() !== '' && searched !== query.trim()
+  useEffect(() => {
+    if (!entered.current || searching) return
+    entered.current = false
+    if (items.length === 1) runItem(items[0])
+  }, [searching, items, runItem])
+
   function onKeyDown(e) {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(highlighted + 1, items.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(highlighted - 1, 0)) }
-    else if (e.key === 'Enter') { e.preventDefault(); runItem(items[highlighted]) }
+    else if (e.key === 'Enter') {
+      e.preventDefault()
+      const item = items[highlighted]
+      if (item?.kind === 'ask' && searching && active === null) entered.current = true
+      else runItem(item)
+    }
   }
 
   const GROUP_TITLES = { ask: null, page: 'Go to', payee: 'Payees', txn: 'Transactions', person: 'People', group: 'Groups' }
@@ -221,7 +240,7 @@ function Palette({ onClose }) {
           <input
             data-autofocus
             value={query}
-            onChange={e => { setQuery(e.target.value); setActive(null) }}
+            onChange={e => { setQuery(e.target.value); setActive(null); entered.current = false }}
             onKeyDown={onKeyDown}
             placeholder="Search or jump to a page"
             role="combobox"
