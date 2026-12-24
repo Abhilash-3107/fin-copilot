@@ -155,7 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     _write_runtime(data_dir, port)
     _open_when_healthy(port, open_browser=not args.no_browser)
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning",
+                    timeout_graceful_shutdown=3)  # an open answer stream is not waited out
     except KeyboardInterrupt:
         pass
     finally:

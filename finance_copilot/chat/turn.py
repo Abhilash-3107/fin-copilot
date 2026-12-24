@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict
 
 from finance_copilot import clock
@@ -24,7 +26,6 @@ from finance_copilot.chat.types import (
     ChatProvider,
     Message,
     TextDelta,
-    Tool,
     ToolCall,
     ToolFinished,
     ToolStarted,
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 OFFERED = tools.NAMES[:14]
 
 _FULL_TURNS = 2  # the results of older turns are sent as their facts only
+_STORE_WAIT_S = 10.0
 
 STOPPED = {
     "stopped": "This answer was stopped before it was finished.",
@@ -53,7 +55,17 @@ STOPPED = {
 
 
 class Busy(Exception):
-    """A turn is running that this one must wait for. The message is for the person."""
+    """Why no turn starts now. The message is for the person."""
+
+
+_STOP_WAIT_S = 5.0  # for a stopped turn to end, before a new one is refused
+_GRACE_S = 0.25  # for the server to notice that the last request was closed
+# Whether the built-in model is being checked: set by check.py, which knows.
+def _never() -> bool:
+    return False
+
+
+checking_locally: Callable[[], bool] = _never
 
 
 _lock = threading.Lock()
@@ -61,12 +73,28 @@ _running: dict[str, Turn] = {}  # by conversation id
 
 
 def _claim(turn: Turn) -> None:
+    local = turn.provider.provider == "local"
+    began = time.monotonic()
+    while True:
+        with _lock:
+            if local and checking_locally():
+                raise Busy("The built-in model is being checked. Try again when it finishes.")
+            other = _running.get(turn.conversation_id)
+            why = "This conversation is still answering."
+            if other is None and local:
+                other = next((t for t in _running.values() if t.provider.provider == "local"), None)
+                why = "The built-in model is answering another question. Try again when it finishes."
+            if other is None:
+                _running[turn.conversation_id] = turn
+                return
+        if time.monotonic() - began > (_STOP_WAIT_S if other.cancel.event.is_set() else _GRACE_S):
+            raise Busy(why)
+        time.sleep(0.02)
+
+
+def answering_locally() -> bool:
     with _lock:
-        if turn.conversation_id in _running:
-            raise Busy("This conversation is still answering.")
-        if turn.provider.provider == "local" and any(t.provider.provider == "local" for t in _running.values()):
-            raise Busy("The built-in model is answering another question. Try again when it finishes.")
-        _running[turn.conversation_id] = turn
+        return any(t.provider.provider == "local" for t in _running.values())
 
 
 def _release(turn: Turn) -> None:
@@ -99,7 +127,8 @@ def past_turns(messages: list[dict]) -> list[list[Message]]:
             turns.append([Message("user", row["text"])])
         elif turns:
             turns[-1] += [_stored(m) for m in json.loads(row["turn_json"] or "[]")]
-    return turns
+    # A question nothing came back for is left out: two in a row, some models' templates refuse.
+    return [turn for turn in turns if len(turn) > 1]
 
 
 def history(system: str, turns: list[list[Message]], question: str) -> list[Message]:
@@ -124,6 +153,7 @@ class Turn:
         self.cancel = cancel.Cancel()
         self.since = store.generation()
         self.memory = False
+        self.replaces: list[str] = []  # the answer being asked for again
 
     def _emit(self, event: str, data: dict) -> None:
         if event in ("done", "error"):
@@ -151,6 +181,7 @@ class Turn:
             self._emit("error", {"message": STOPPED[why], "can_retry": False})
             return
         conversation, messages = found
+        messages = [m for m in messages if m["id"] not in self.replaces]
         turns = past_turns(messages[:-1])  # the last is this question
         names = Names(json.loads(conversation["amount_names"]))
         for row in messages:
@@ -220,10 +251,10 @@ class Turn:
                 finally:
                     events.close()
         except LLMUnavailableError as e:
-            logger.warning("chat | the model could not be reached: %s", e)
+            logger.warning("chat | the model could not be reached (%s)", _kind(e))
             failure = "unreachable"
         except LLMRequestRejected as e:
-            logger.warning("chat | the model did not finish: %s", e)
+            logger.warning("chat | the model did not finish (%s)", _kind(e))
             failure = "rejected"
         except ActionError:
             failure = "replaced"  # a restore holds the ledger
@@ -266,16 +297,29 @@ class Turn:
             self._emit("done", {"message": message(row), "title": title})
 
     def _store(self, conn: sqlite3.Connection, **answer):
-        # A short write is refused while a restore or a change of access has its turn.
-        for _ in range(50):
+        # A short write is refused while a restore or a change of access has its turn, and
+        # waits for another program's lock only so long.
+        deadline = time.monotonic() + _STORE_WAIT_S
+        while True:
             try:
-                return store.add_answer(
-                    conn, self.conversation_id, memory=self.memory, since=self.since, **answer)
+                if not self.memory and not store.saving(conn):  # turned off meanwhile
+                    store.keep_off_disk(conn, self.conversation_id)
+                    self.memory = True
+                return store.add_answer(conn, self.conversation_id, memory=self.memory, since=self.since,
+                                        replaces=self.replaces, **answer)
             except store.Replaced:
                 return None
-            except ActionError:
+            except (ActionError, sqlite3.OperationalError):
+                if time.monotonic() >= deadline:
+                    logger.warning("chat | an answer could not be saved")
+                    return None
                 time.sleep(0.2)
-        return None
+
+
+def _kind(error: Exception) -> str:
+    """What may be logged of a provider's error: its own words can quote what was sent."""
+    status = re.search(r"HTTP \d{3}", str(error))
+    return ", ".join(filter(None, (type(error).__name__, status and status[0])))
 
 
 def message(row: dict) -> dict:
@@ -288,19 +332,37 @@ def message(row: dict) -> dict:
     }
 
 
+def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
+    found = store.get(conn, turn.conversation_id)
+    messages = found[1] if found else []
+    asked = [n for n, m in enumerate(messages) if m["role"] == "user"]
+    if not asked:
+        raise Busy("There is no question to ask again.")
+    answers = messages[asked[-1] + 1:]
+    if answers and not answers[-1]["stopped"]:
+        raise Busy("That answer is complete.")
+    turn.question = messages[asked[-1]]["text"]
+    turn.replaces = [m["id"] for m in answers]
+
+
 def begin(
-    conn: sqlite3.Connection, conversation_id: str, question: str, provider: ChatProvider, *, save: bool, hide: bool
+    conn: sqlite3.Connection, conversation_id: str, question: str | None, provider: ChatProvider, *, save: bool,
+    hide: bool,
 ) -> Turn:
-    """Claim the conversation, store the question and start answering. Raises Busy,
-    store.Replaced and ActionError (a restore has its turn)."""
-    turn = Turn(conversation_id, question, provider, hide)
+    """Claim the conversation, store the question and start answering. With no question the
+    last one is asked again, and its failed or stopped answer replaced. Raises Busy,
+    store.Replaced, ActionError (a restore has its turn) and sqlite3.OperationalError."""
+    turn = Turn(conversation_id, question or "", provider, hide)
     _claim(turn)
     try:
         if not save:
             store.keep_off_disk(conn, conversation_id)
         turn.memory = store.in_memory(conversation_id)
         store.watch(turn.cancel)
-        store.add_question(conn, conversation_id, question, memory=turn.memory, since=turn.since)
+        if question is None:
+            _ask_again(conn, turn)
+        else:
+            store.add_question(conn, conversation_id, question, memory=turn.memory, since=turn.since)
         threading.Thread(target=turn._work, name="fc-chat-turn", daemon=True).start()
     except BaseException:
         store.unwatch(turn.cancel)

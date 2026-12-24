@@ -475,7 +475,7 @@ def test_a_provider_error_is_not_a_failed_case():
 
 def test_running_out_of_time_is_a_failed_run():
     result = run(1, LLMTimeout("slow"))
-    assert [(r.passed, r.reason, r.error) for r in result.runs] == [(False, "ran out of time", None)] * 3
+    assert [(r.passed, r.reason, r.error) for r in result.runs] == [(False, "too slow: no answer within the time limit", None)] * 3
     assert (result.errors, result.failed, result.score) == (0, 3, 0)
 
 

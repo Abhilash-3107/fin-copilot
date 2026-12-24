@@ -919,8 +919,11 @@ def _one_run(
     proposals = [(r["action"], json.loads(r["input_json"])) for r in conn.execute(
         "SELECT action, input_json FROM change_sets WHERE status = 'pending' ORDER BY id")]
     run.proposals = [{"action": name, "input": data} for name, data in proposals]
-    if done.stopped == "out_of_time":
-        run.reason = "ran out of time"
+    if done.stopped == "out_of_time" and provider.hosted:
+        # Not the model's answer: nobody can say it was wrong.
+        run.error = "LLMTimeout: the model did not answer in time"
+    elif done.stopped == "out_of_time":
+        run.reason = "too slow: no answer within the time limit"
     else:
         said = "\n".join(m.content for m in done.messages if m.role == "assistant" and m.content)
         turn = _Turn(conn, run.calls, done.text, said or done.text, proposals)

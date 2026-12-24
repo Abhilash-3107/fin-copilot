@@ -17,6 +17,7 @@ import httpx
 from finance_copilot import local_llm
 from finance_copilot.actions import ActionError
 from finance_copilot.changes.replacing import ledger_write
+from finance_copilot.chat import store, turn
 from finance_copilot.chat.cancel import Cancel
 from finance_copilot.chat.providers import common, current_provider
 from finance_copilot.chat.suite import PASS_MARK, SUITE_VERSION, SuiteResult, run_suite
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 HOSTED_AT_ONCE = 4
 # Kept on this computer: restore_points.LOCAL_KEYS keeps it out of copies.
 _CONSENT_KEY = "chat_consent"
-_HIDE_KEY, _SAVE_KEY = "chat_hide_amounts", "chat_save"
+_HIDE_KEY = "chat_hide_amounts"
 
 
 @dataclass(frozen=True)
@@ -82,7 +83,7 @@ def hide_amounts(conn: sqlite3.Connection) -> bool:
 
 
 def save(conn: sqlite3.Connection) -> bool:
-    return _get(conn, _SAVE_KEY) != "false"
+    return store.saving(conn)
 
 
 def agreed(conn: sqlite3.Connection) -> list[str]:
@@ -97,9 +98,30 @@ def change_settings(
         if hide is not None:
             _set(conn, _HIDE_KEY, "true" if hide else "false")
         if keep is not None:
-            _set(conn, _SAVE_KEY, "true" if keep else "false")
+            _set(conn, store.SAVE_KEY, "true" if keep else "false")
         if agree and now["hosted"] and now["host"] not in agreed(conn):
             _set(conn, _CONSENT_KEY, json.dumps([*agreed(conn), now["host"]]))
+
+
+def host_of(provider: ChatProvider) -> str:
+    """The host a hosted `provider` sends to: what consent is given for."""
+    address = getattr(provider, "_url", "")
+    if provider.provider == "ollama" and common.is_loopback(address):
+        return "ollama.com"  # a name here for a model that runs there
+    return Connected(provider.provider, address, provider.model, True).host
+
+
+def out_of_date(conn: sqlite3.Connection) -> str:
+    """Forget the check of the connected model, which no longer runs where it did when it
+    was checked. Says why, for the person."""
+    model = connected()
+    why = "This model now runs elsewhere. Check it again."
+    if model:
+        with ledger_write(), write_transaction(conn):
+            conn.execute("DELETE FROM chat_checks WHERE provider = ? AND address = ? AND model = ?",
+                         (model.provider, model.address, model.model))
+        _failed[model] = why
+    return why
 
 
 # --- status ------------------------------------------------------------------------------
@@ -180,6 +202,8 @@ def start() -> None:
     with _lock:
         if _job:
             raise CannotCheck("A check is already running.")
+        if model.provider == "local" and turn.answering_locally():
+            raise CannotCheck("The built-in model is answering a question. Check it when it finishes.")
         _job = job = _Job(model, Cancel())
         _failed.pop(model, None)
     threading.Thread(target=_run, args=(job, provider), name="fc-chat-check", daemon=True).start()
@@ -191,6 +215,9 @@ def stop() -> None:
         job, _job = _job, None
     if job:
         job.cancel.set()
+
+
+turn.checking_locally = lambda: _job is not None and _job.model.provider == "local"
 
 
 def _run(job: _Job, provider: ChatProvider) -> None:
