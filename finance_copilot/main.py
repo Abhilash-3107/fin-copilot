@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI):
     # Apply pending migrations once at startup; per-request connections skip this.
     from finance_copilot.clock import today
     from finance_copilot.db.lifecycle import reconcile_database
+    from finance_copilot.db.restore_points import remove_left_uploads
 
     today()  # a malformed FC_TODAY should stop the app here, not on the first demo load
     # Before anything touches the ledger or its jobs: a second copy on this
@@ -78,6 +79,7 @@ async def lifespan(app: FastAPI):
             reconcile_database(conn)
         finally:
             conn.close()
+        remove_left_uploads()
         # Sorting jobs wait in the database; this one thread runs them in turn,
         # starting with any a previous run left queued.
         from finance_copilot.api.routes.annotations import runner
