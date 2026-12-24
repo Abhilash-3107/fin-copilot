@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -146,7 +146,8 @@ class TestApiTokenGate:
         monkeypatch.setattr(settings, "api_token", "s3cret")
         with patch("finance_copilot.main.secrets.compare_digest", wraps=__import__("secrets").compare_digest) as cmp:
             assert client.get("/api/categories", headers={"X-API-Token": "s3cret"}).status_code == 200
-        cmp.assert_called_once()
+        # Asked twice: by the check for other web pages, then by the token gate.
+        assert cmp.call_args_list == [call(b"s3cret", b"s3cret")] * 2
         # Non-ASCII junk must be a clean 401, not a 500 from compare_digest.
         assert client.get("/api/categories", headers={"Authorization": b"Bearer t\xc3\xb6ken"}).status_code == 401
 
