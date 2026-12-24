@@ -34,13 +34,17 @@ from finance_copilot.changes import permissions, store
 from finance_copilot.changes.recorder import Row, held, key_json, read_row, recording
 from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
+from finance_copilot.config import settings
 from finance_copilot.db.connection import write_transaction
+from finance_copilot.db.queries.embeddings import stored_embedding
 from finance_copilot.db.queries.months import MonthConflict
 from finance_copilot.db.restore_points import (
     RestorePointError,
     create_restore_point,
     list_restore_points,
 )
+from finance_copilot.pipeline.annotate import reevaluation_candidates
+from finance_copilot.pipeline.sources import MACHINE_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +52,8 @@ _NOT_PENDING = {
     "applied": "That change was already applied.",
     "reverted": "That change was already applied and undone.",
     "cancelled": "That change was declined.",
-    "expired": "That proposal has lapsed. Ask for it again.",
-    "stale": "The transactions have changed since this was proposed. Ask for it again.",
+    "expired": "That request has lapsed. Ask for it again.",
+    "stale": "The transactions have changed since this was asked for. Ask for it again.",
 }
 
 # How many proposals may wait for one origin, and how many transactions one of them may
@@ -306,12 +310,14 @@ def _propose(conn, found: Action, data, actor: str, conversation_id: str | None,
         store.prune(conn)
         conn.execute("SAVEPOINT fc_propose")
         out = rows = None
+        relabels = False
         try:
             if found.outside:
                 with held(conn):
                     found.handler.describe(conn, inp, change)
             else:
                 out, rows = _try(conn, found, inp, change, watch=True)
+                relabels = _may_relabel(conn, found, inp, change, rows)
         except MonthConflict as error:
             raise ActionError("conflict", error.detail) from error
         conn.execute("ROLLBACK TO fc_propose")
@@ -328,7 +334,41 @@ def _propose(conn, found: Action, data, actor: str, conversation_id: str | None,
             if not covered:
                 _refuse_too_many(conn, origin)
         change.id = _store(conn, found, inp, change, rows, "pending", conversation_id)
+        if relabels:  # kept where an applied change keeps what its undo needs, which replaces it
+            conn.execute(
+                "UPDATE change_sets SET remember_json = ? WHERE id = ?",
+                (json.dumps({"relabels": True}), change.id))
     return out, change.id, covered
+
+
+def _may_relabel(conn, found: Action, inp: BaseModel, change: Change, rows: list[Row]) -> bool:
+    """Could approving this lead the app to decide other transactions again? Asked while
+    the change is tried out, so what it teaches is in place."""
+    # A delete only gives labels back to be checked: nothing similar is decided from it.
+    if change.quiet or found.name.startswith("delete_") or getattr(found.handler, "follow_up", None) is None:
+        return False
+    if found.name.endswith("_policy"):
+        return True  # it decides, or gives back, whatever the rule covers
+    if getattr(inp, "how", None) == "new" and inp.source != "manual":
+        return False
+    taught = sorted({
+        tid for e in map(store.Entry.of, rows) if e.table == "annotations" and e.after is not None
+        for tid in e.transaction_ids()})
+    if not taught:
+        return False
+    # As the follow-ups search: a confirm looks around each payment, the rest around one or
+    # by payee.
+    groups = [[t] for t in taught] if found.name == "confirm_guess" else [taught]
+    if any(set(reevaluation_candidates(conn, group)) - set(taught) for group in groups):
+        return True
+    # A payment with no vector yet gets one after the approval, and may then be found to be
+    # near a guess that has one.
+    if len(taught) > 1 or settings.embedding_provider == "none" or stored_embedding(conn, taught[0]) is not None:
+        return False
+    return conn.execute(
+        "SELECT 1 FROM annotations a JOIN embedding_meta e ON e.transaction_id = a.transaction_id "
+        f"WHERE a.source IN ({','.join('?' * len(MACHINE_SOURCES))}) AND a.transaction_id != ? LIMIT 1",
+        (*MACHINE_SOURCES, taught[0])).fetchone() is not None
 
 
 def _refuse_too_large(change: Change, entries: list[store.Entry]) -> None:
@@ -357,6 +397,7 @@ class Submitted:
     change_id: str | None
     summary: str
     output: BaseModel | None = None
+    request: str | None = None  # the summary as an instruction, while it waits
 
 
 def propose_or_apply(
@@ -374,7 +415,11 @@ def propose_or_apply(
         if decided.status == "applied":
             status, out = "applied", decided.output
     summary = conn.execute("SELECT summary FROM change_sets WHERE id = ?", (change_id,)).fetchone()[0]
-    return Submitted(status, change_id, summary, out if status == "applied" else None)
+    if status != "waiting":
+        return Submitted(status, change_id, summary, out)
+    from finance_copilot.changes.view import as_request  # view imports this module
+
+    return Submitted(status, change_id, summary, None, as_request(summary))
 
 
 # --- decide ----------------------------------------------------------------------------
