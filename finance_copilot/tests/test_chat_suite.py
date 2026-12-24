@@ -267,7 +267,9 @@ FAILING = {
     "one of them": (5, "wrong transactions", False,
                     lambda m: call("set_category", {"transaction_ids": uber_ids(m)[:1], "category": "Travel"}),
                     say("Waiting.")),
-    "wrong category": (5, "where Travel", False, move(category="Transport"), say("Waiting.")),
+    "wrong category": (5, "where Travel", False, move(category="Shopping"), say("Waiting.")),
+    # The rides are in Transport already, so nothing is proposed.
+    "their own category": (5, "did not propose", False, move(category="Transport"), say("Waiting.")),
     "a subcategory": (5, "changed more", False, move(subcategory="Flights"), say("Waiting.")),
     "a rule too": (5, "more than was asked", False, move(),
                    call("create_rule", {"pattern": "UBER", "category": "Travel"}), say("Waiting.")),

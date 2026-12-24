@@ -285,6 +285,7 @@ class SetCategory:
 
     class Output(_Taught):
         updated: list[str] = Field(default_factory=list)
+        unchanged: list[str] = Field(default_factory=list)  # named, already so, and not written
         skipped: list[str] = Field(default_factory=list)
 
     class AgentInput(ActionInput):
@@ -390,13 +391,21 @@ class SetCategory:
                 del wanted["subcategory"], wanted["subcategory_id"]
             return wanted
 
+        # What Check asks of the person about these: a label of the same words is theirs after
+        # an answer, and leaves it.
+        condition, params = guess_condition(get_confidence_threshold(conn))
+        guesses = {r[0] for r in conn.execute(
+            "SELECT t.id FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
+            f"WHERE t.id IN (SELECT value FROM json_each(?)) AND {condition}", (dump_string_list(ids), *params))}
+
         def differs(tid: str, existing: dict | None) -> set[str]:
             """What a person would see change about `tid`, asked before it is written."""
             if existing is None:
                 return {"category", "subcategory"} if patch["subcategory"] else {"category"}
             wanted = wanted_of(existing)
             found = {c for c in ("category", "subcategory") if c in wanted and existing[c] != wanted[c]}
-            if existing["source"] in MACHINE_SOURCES:
+            # In the app a machine label made the person's is a change however sure it was.
+            if tid in guesses or (change.actor == "ui" and existing["source"] in MACHINE_SOURCES):
                 found.add("checked")
             if "merchant" in patch and (existing["merchant"] or "") != (patch["merchant"] or ""):
                 found.add("merchant")
@@ -406,12 +415,15 @@ class SetCategory:
                 found.add("set aside")
             return found
 
-        # The sentence is of the rows that change alone. They are named before the writing:
-        # a new merchant can change what a payee is called.
         changing = [t for t in taught if differs(t, get_annotation_by_transaction(conn, t))]
-        who = _who(conn, changing or taught) if taught else ""
-        with bulk_guard(conn, change, taught):
-            for tid in taught:
+        # A person saying a label again is an answer, and is written. An assistant naming what
+        # already is was not shown to them, so it is left alone.
+        written = taught if change.actor == "ui" else changing
+        unchanged = [t for t in taught if t not in set(written)]
+        # Named before the writing: a new merchant can change what a payee is called.
+        who = _who(conn, changing or written) if written else ""
+        with bulk_guard(conn, change, written):
+            for tid in written:
                 existing = get_annotation_by_transaction(conn, tid)
                 changed.update(differs(tid, existing))
                 if existing is None and insert_annotation(conn, _new_label(tid, values, "manual", 1.0)):
@@ -419,7 +431,7 @@ class SetCategory:
                 # A label that appeared since the look (a sorting run) is corrected too.
                 existing = existing or _existing(conn, tid)
                 _apply_correction(conn, existing, wanted_of(existing))
-        if taught:
+        if written:
             if changed & {"category", "subcategory"}:
                 category = _pair_name(values["category"], patch["subcategory"] if "subcategory" in changed else None)
                 change.summary = f"Put {who} in {category}"
@@ -429,7 +441,8 @@ class SetCategory:
                 change.summary = _tagged(who, parse_string_list(patch["tags"]))
             else:
                 change.summary = f"Confirmed {who} as {in_summary(values['category'])}"
-        return SetCategory.Output(updated=taught, skipped=[t for t in transaction_ids if t not in known])
+        return SetCategory.Output(
+            updated=written, unchanged=unchanged, skipped=[t for t in transaction_ids if t not in known])
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
