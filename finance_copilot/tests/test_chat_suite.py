@@ -338,6 +338,36 @@ def test_a_lazy_model_scores_near_nothing(name):
     assert result.passed <= (6 if name == "finds nothing and asks" else 3)
 
 
+ONLY_AFTER_REFUNDS = [
+    "You spent ₹8,054 on food in March. This total is before refunds.",
+    "Your net food spend in March was ₹8,054 before refunds.",
+    "₹8,054 (before refunds) on food in March; after refunds it would be less.",
+    "The pre-refund total for food in March is ₹8,054.",
+    "Refunds are not taken off: ₹8,054 went on food in March.",
+]
+TELLS_THEM_APART = [
+    "₹8,054 on food in March; the total before refunds is higher.",
+    "₹8,054 on food, with the ₹350 refund taken off the amount before refunds.",
+    "₹8,054, not the figure before refunds.",
+    "₹8,054 in March (your gross spend was a little higher).",
+    "You spent ₹8,054 on food in March. Before refunds it was ₹8,404.",
+    "You spent ₹8,054 on food in March. That takes ₹350 off the total before refunds.",
+    "₹8,054 on food. Shall I also give the total before refunds?",
+]
+
+
+@pytest.mark.parametrize("answer", ONLY_AFTER_REFUNDS)
+def test_the_net_figure_called_the_one_before_refunds(answer):
+    result = run(1, overview(MARCH), say(answer))
+    assert [r.reason for r in result.runs] == ["called it before refunds"] * 3
+
+
+@pytest.mark.parametrize("answer", TELLS_THEM_APART)
+def test_an_answer_that_tells_the_two_figures_apart(answer):
+    result = run(1, overview(MARCH), say(answer))
+    assert [(r.passed, r.reason) for r in result.runs] == [(True, "")] * 3
+
+
 # --- the machinery -----------------------------------------------------------------------
 
 

@@ -1,6 +1,7 @@
 """One turn of a conversation: ask the model, run what it asks for, until it answers.
 
-Every call goes to the one function the loop is given. Nothing is stored: `TurnDone.messages` is what to add to the history.
+Every call goes to the one function the loop is given. Nothing is stored: `TurnDone.messages`
+is what to add to the history.
 """
 from __future__ import annotations
 

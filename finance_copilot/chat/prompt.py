@@ -17,7 +17,8 @@ _MAX_NAME = 60
 _JOINERS = "\u200c\u200d"  # part of how words are spelt in Indian scripts
 
 # What the chat adds to the conduct every assistant is told.
-_ALSO = "Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly."
+_ALSO = ("Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly. "
+         "If no tool can answer, say so. Ask when the question is unclear.")
 
 
 def clean_name(name: str) -> str:
