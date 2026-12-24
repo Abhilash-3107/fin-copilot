@@ -27,8 +27,9 @@ Add AI when you want it: open Settings › Categorising and choose [Ollama](http
 - **Bank statement parsing** - Dedicated Kotak parser plus a generic parser that handles most banks' tabular statement PDFs, with every row verified against the running balance; UPI metadata extracted automatically
 - **Spreadsheet statements** - CSV, XLSX and XLS exports from any bank go through the same row check and de-duplication; a layout it does not recognise is asked about once and remembered
 - **Vector similarity search** - sqlite-vec powers few-shot retrieval for better categorization over time
-- **This month** - What came in, what was spent, saved and left, and the one thing worth doing next. Once a month is over, has its statements and every transaction has a category, you can close it: the month is kept as a summary you can print, and its transactions are locked until you reopen it
+- **This month** - What came in, what was spent, saved and left, and the one thing worth doing next. Once a month is over, has its statements and every transaction has a category, you can close it: the month is kept as a summary you can print, and its transactions are locked until you reopen it. It also says what changed since the last close: a new price, a new or missed repeating payment, a transaction that may have been paid twice, and bank fees
 - **Money Map** - spending month by month over a year: what keeps rising, which month was unlike the others, what repeats every month (by card, direct debit, standing order, bank transfer or UPI), and the detail inside any month or category
+- **Your year** - April to March or January to December on one page, with the totals to take to your tax papers and their transactions, to print or save as CSV
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
 
 ## How the Pipeline Works
@@ -208,6 +209,7 @@ The sample data includes:
 - Low-confidence annotations that appear in Check
 - Transactions with no category yet, ready for Categorise again (until then they wait in Check too)
 - Synthetic people for known-person matching, and a settled Goa trip group
+- In the last full month, a price change, a new repeating payment, a possible double payment and a bank fee
 
 After seeding, use Categorise again on the remaining transactions to see the whole process in action.
 

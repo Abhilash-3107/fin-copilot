@@ -355,6 +355,8 @@ def figures(conn: sqlite3.Connection, month: str) -> dict | None:
 def close_month(conn: sqlite3.Connection, month: str) -> dict:
     """Close a month that is ready: write its snapshot and log the event in one
     transaction. Raises MonthConflict `already_closed` or `not_ready`."""
+    from finance_copilot.db.queries.changes import month_changes
+
     with write_transaction(conn):
         if month in closed_months(conn):
             raise MonthConflict("already_closed", f"{month_label(month)} is already closed.")
@@ -372,6 +374,7 @@ def close_month(conn: sqlite3.Connection, month: str) -> dict:
             "figures": figures(conn, month),
             "checklist": checklist,
             "learned": _learned(conn, month),
+            "changes": month_changes(conn, month),
         }
         conn.execute("INSERT INTO month_closes (month, summary) VALUES (?, ?)", (month, json.dumps(summary)))
         conn.execute("INSERT INTO month_events (month, event) VALUES (?, 'close')", (month,))
