@@ -1,13 +1,23 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Route, Routes } from 'react-router-dom'
 import { MemoryRouter } from '../../test/router.jsx'
+import { chatServer } from '../../test/chatServer.js'
+import { ApprovalsProvider } from '../../contexts/ApprovalsContext.jsx'
+import { ChatProvider } from '../../contexts/ChatContext.jsx'
+import { ToastProvider } from '../../contexts/ToastContext.jsx'
+import Ask from '../../pages/Ask.jsx'
 import { PrivacyProvider } from '../../contexts/PrivacyContext.jsx'
 import { DevModeContext } from '../../contexts/DevModeContext.jsx'
 import Message from './Message.jsx'
 import { ConversationTrace } from './AnswerTrace.jsx'
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  window.matchMedia = query => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} })
+})
+afterEach(() => { vi.unstubAllGlobals(); delete window.matchMedia })
 
 const call = more => ({
   kind: 'model', input: 4000, cached: 3000, output: 30, reasoning: null, first_s: 0.4, seconds: 1.2, ended: 'tools',
@@ -130,5 +140,32 @@ describe('what an answer used', () => {
     ]} />)
     expect(screen.getByText(/This conversation:/)).toHaveTextContent(
       'This conversation: input 18,824 tokens, 78% cached. Output 126. 4 model calls, 5.0 s. Recorded for 2 of 3 answers.')
+  })
+
+  it('reads a conversation again when developer mode is switched on', async () => {
+    const stored = { c1: { id: 'c1', title: 'Food', mode: 'ask', messages: [answer({})] } }
+    chatServer({ stored })
+    const app = devMode => (
+      <PrivacyProvider>
+        <ToastProvider>
+          <DevModeContext.Provider value={{ devMode, setDevMode: () => {} }}>
+            <ApprovalsProvider>
+              <ChatProvider>
+                <MemoryRouter initialEntries={['/ask/c1']}>
+                  <Routes><Route path="/ask/:id?" element={<Ask />} /></Routes>
+                </MemoryRouter>
+              </ChatProvider>
+            </ApprovalsProvider>
+          </DevModeContext.Provider>
+        </ToastProvider>
+      </PrivacyProvider>
+    )
+    const { rerender } = render(app(false))
+    await screen.findByText('You spent a lot.')
+    // What the server sends from now on, with developer mode on.
+    stored.c1 = { ...stored.c1, messages: [answer({ trace: trace() })] }
+    await act(async () => { rerender(app(true)) })
+    expect(await screen.findByText(/This conversation:/)).toBeInTheDocument()
+    expect(line()).toHaveTextContent('Input 9,412 tokens')
   })
 })

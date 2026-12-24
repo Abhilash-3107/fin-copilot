@@ -17,11 +17,11 @@ const calls = trace => trace.steps.filter(s => s.kind === 'model')
 
 // The parts of an input, darkest first, in the order they are sent.
 const PARTS = [
-  ['instructions', 'Instructions', 'opacity-90'],
-  ['tools', 'Tool descriptions', 'opacity-65'],
-  ['earlier', 'Earlier conversation', 'opacity-45'],
-  ['question', 'This question', 'opacity-30'],
-  ['results', 'Tool results', 'opacity-[0.18]'],
+  ['instructions', 'Instructions', 'opacity-100'],
+  ['tools', 'Tool descriptions', 'opacity-70'],
+  ['earlier', 'Earlier conversation', 'opacity-50'],
+  ['question', 'This question', 'opacity-35'],
+  ['results', 'Tool results', 'opacity-25'],
 ]
 const ENDED = {
   answered: 'Answered.', tools: 'Asked for tools.', timeout: 'Timed out.', stopped: 'Stopped.', failed: 'Failed.',
@@ -46,7 +46,7 @@ export function summary(made) {
 }
 
 // The conversation's totals so far, above it.
-export function ConversationTrace({ messages, threadKey, className }) {
+export function ConversationTrace({ messages, threadKey, className, column }) {
   const devMode = useDevMode()
   const { reload } = useChat()
   // Switched on with the conversation already here: it is read again, with its records.
@@ -57,7 +57,7 @@ export function ConversationTrace({ messages, threadKey, className }) {
   const words = summary(traces.flatMap(calls))
   return (
     <div data-print-hide className={cx('shrink-0 pb-2', className)}>
-      <p className="text-sm text-muted">
+      <p className={cx('border-b border-rule pb-2 text-sm text-muted', column)}>
         This conversation: {words[0].toLowerCase() + words.slice(1)}
         {traces.length < answers.length && ` Recorded for ${traces.length} of ${count(answers.length, 'answer')}.`}
       </p>
