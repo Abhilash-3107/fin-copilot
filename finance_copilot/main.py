@@ -103,8 +103,6 @@ errors.install(app)
 # otherwise serve bank statements to the whole network with no auth.
 # FastAPI's schema and docs pages sit outside /api/; they describe every route,
 # so they're gated along with it.
-# Answered without the API token: health, and the check an app makes that it is itself.
-_OPEN_PATHS = frozenset({"/api/health", "/api/assistant/instance"})
 _SCHEMA_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 
 
@@ -167,7 +165,7 @@ async def require_api_token(request, call_next):
 
     token = settings.api_token
     path = request.url.path
-    gated = (path.startswith("/api/") and path not in _OPEN_PATHS) or path in _SCHEMA_PATHS
+    gated = (path.startswith("/api/") and path != "/api/health") or path in _SCHEMA_PATHS
     if token and gated:
         presented = (_extract_token(request) or "").encode()
         # Constant-time so a LAN client can't recover the secret byte by byte.
