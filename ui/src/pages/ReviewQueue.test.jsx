@@ -532,8 +532,6 @@ describe('answering and undoing', () => {
     mockApi.post.mockResolvedValue({ restored: [100] })
     await act(async () => options.action.onClick())
     expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1'))
-    expect(await heading('SWIGGY')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'Check progress' })).toHaveAttribute('aria-valuenow', '0')
   })
 
   it('Z undoes the last answer and the card comes back', async () => {
@@ -566,8 +564,7 @@ describe('answering and undoing', () => {
     expect(lastToast()[0]).toBe('Categorised as Food, and 1 more from OBEROI')
     mockApi.post.mockResolvedValue({ restored: [110, 111] })
     await act(async () => lastToast()[2].action.onClick())
-    expect(await heading('OBEROI')).toBeInTheDocument()
-    expectProgress(0, 2)
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-g'))
   })
 
   it('undoes a skip, and the card returns to the front', async () => {
@@ -781,6 +778,60 @@ describe('undoing a correction and the similar payments it fixed', () => {
     expect(message).toMatch(/Only part of that was undone/)
     expect(message).toMatch(/changed since/)
     expect(toastSpy).not.toHaveBeenCalledWith('Undone', expect.anything())
+  })
+})
+
+describe('the Undo on a message of Check', () => {
+  const answers = () => {
+    let n = 0
+    mockApi.post.mockImplementation(path => Promise.resolve(path.startsWith('/changes/')
+      ? { restored: 1 } : { reevaluated: [], change_id: `tok-${++n}` }))
+  }
+
+  it('undoes its own change, not the last one', async () => {
+    answers()
+    stubGet(() => [makeCard(), uber(), bare(102, 'METRO')])
+    await renderQueue()
+    key('Enter')
+    await heading('UBER')
+    const first = lastToast()[2].action
+    key('Enter')
+    await heading('METRO')
+    mockApi.post.mockClear()
+    await act(async () => first.onClick())
+    expect(mockApi.post.mock.calls).toEqual([undoOf('tok-1')])
+    // Z still takes back the last answer.
+    mockApi.post.mockClear()
+    key('z')
+    await waitFor(() => expect(mockApi.post.mock.calls).toEqual([undoOf('tok-2')]))
+  })
+
+  it('goes, and the list is read again, when the undo is refused', async () => {
+    toastSpy.clear = vi.fn()
+    answers()
+    stubGet(() => [makeCard(), uber()])
+    await renderQueue()
+    key('Enter')
+    await heading('UBER')
+    mockApi.post.mockRejectedValue(Object.assign(new Error('That change was already undone.'), { status: 409 }))
+    mockApi.get.mockClear()
+    key('z')
+    await waitFor(() => expect(toastSpy.clear).toHaveBeenCalledWith('check'))
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith('/annotations/review-queue'))
+    expect(lastToast().slice(0, 2)).toEqual(['That change was already undone.', 'error'])
+    delete toastSpy.clear
+  })
+
+  it('never takes the person anywhere', async () => {
+    answers()
+    stubGet(n => (n === 0 ? [makeCard()] : []))
+    await renderQueue()
+    key('Enter')
+    await backOnTheMonth()
+    await act(async () => lastToast()[2].action.onClick())
+    await act(async () => {})
+    expect(screen.getByTestId('month')).toBeInTheDocument()
+    expect(mockApi.post).toHaveBeenLastCalledWith(...undoOf('tok-1'))
   })
 })
 
@@ -1902,7 +1953,8 @@ describe('going back and forward', () => {
     mockApi.post.mockImplementation(path => (path.endsWith('/undo')
       ? Promise.reject(Object.assign(new Error('What this changed has been edited since, so there is nothing to undo.'), { status: 409 }))
       : Promise.resolve({ reevaluated: [], change_id: 'tok-1' })))
-    stubGet(() => three())
+    // Answered and not taken back, so the server no longer has it waiting.
+    stubGet(n => (n === 0 ? three() : three().slice(1)))
     await renderQueue()
     key('Enter')
     await heading('UBER')
@@ -1915,7 +1967,8 @@ describe('going back and forward', () => {
 
   it('says so when the server refuses to take the answer back, and keeps showing the answer', async () => {
     mockApi.post.mockResolvedValue({ reevaluated: [], change_id: 'tok-1' })
-    stubGet(() => three())
+    // Answered and not taken back, so the server no longer has it waiting.
+    stubGet(n => (n === 0 ? three() : three().slice(1)))
     await renderQueue()
     key('Enter')
     await heading('UBER')

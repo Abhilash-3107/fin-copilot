@@ -3,40 +3,22 @@ import { api } from '../lib/api.js'
 import { reloadWithToast, useToast } from '../contexts/ToastContext.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import { Button, Card, EmptyState, InlineError, Skeleton } from './ui'
-import { formatStoredTime, parseStoredTime } from '../lib/dates.js'
+import { formatStoredTime } from '../lib/dates.js'
 import { useLoad } from '../lib/useLoad.js'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
 
-const PAGE = 200
+const ALSO = 'along with statements added, categorising done and settings changed since.'
 
-// These save their point in the same go as the change they are, which going back takes
-// away as asked: it is not counted as something else the person loses.
-const SAVED_FOR_A_CHANGE = ['delete_statement', 'move_statement']
-const AT_ONCE_MS = 60_000
-
-// How many changes made since the point (its time is stored as theirs are) are in force now.
-async function changesSince(point) {
-  const since = []
-  let before = ''
-  for (;;) {
-    const page = await api.get(`/changes?limit=${PAGE}${before}`)
-    const older = page.findIndex(change => change.created_at < point.created_at)
-    since.push(...(older < 0 ? page : page.slice(0, older)))
-    if (older >= 0 || page.length < PAGE) break
-    before = `&before=${page.at(-1).id}`
-  }
-  const first = since.at(-1)
-  if (first && SAVED_FOR_A_CHANGE.includes(point.reason)
-    && parseStoredTime(first.created_at) - parseStoredTime(point.created_at) < AT_ONCE_MS) since.pop()
-  return since.filter(change => change.status === 'applied').length
-}
-
+// What going back takes away. `changes` is undefined while the server counts, and null
+// when it cannot know: none is said only when it is known.
 function lost(changes) {
-  const also = 'statements added and settings changed since'
-  if (changes === 0) return `You have made no changes since then, but ${also} will be lost.`
+  if (changes === undefined) return 'Counting the changes you made since then\u2026'
+  if (changes === 0) {
+    return 'You have made no changes since then, but statements added, categorising done and settings changed since will be lost.'
+  }
   const made = changes == null ? 'Changes' : count(changes, 'change')
-  return `${made} you made since then will be lost, along with ${also}.`
+  return `${made} you made since then will be lost, ${ALSO}`
 }
 
 // The copies saved before the actions that are hard to take back, and going back to one.
@@ -47,11 +29,10 @@ export default function RestorePoints() {
   const [busy, setBusy] = useState(null)
 
   async function ask(point) {
-    setBusy(point.id)
-    // Unknown is said as "changes": the question is still worth asking.
-    const changes = await changesSince(point).catch(() => null)
-    setBusy(null)
-    setAsked({ point, changes })
+    setAsked({ point })
+    const changes = await api.get(`/data/restore-points/${point.id}/lost`).then(answer => answer.changes, () => null)
+    // Unless the question was closed, or another asked, while the server counted.
+    setAsked(now => (now?.point === point ? { point, changes } : now))
   }
 
   async function goBack() {
@@ -116,6 +97,7 @@ export default function RestorePoints() {
         title={asked ? `Go back to ${formatStoredTime(asked.point.created_at)}?` : 'Go back?'}
         description={asked && `${lost(asked.changes)} Your data as it is now is saved first, so you can come back to it.`}
         confirmLabel="Go back"
+        confirmDisabled={asked != null && asked.changes === undefined}
         onConfirm={goBack}
         onCancel={() => setAsked(null)}
       />

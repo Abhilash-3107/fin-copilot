@@ -119,3 +119,11 @@ describe('useChangeMessage', () => {
     expect(toastSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('long names', () => {
+  const left = [{ name: 'SRI VENKATESHWARA SUPERSPECIALITY HOSPITAL AND DIAGNOSTICS', why: 'edited since' }]
+  it('are cut in a message', () => {
+    expect(undoWords({ undone: ['a'], left }).message)
+      .toBe('Undone. Left as it is, edited since: SRI VENKATESHWARA SUPERSPECIA…')
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, within, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor, cleanup, act } from '@testing-library/react'
 import { Routes, Route } from 'react-router-dom'
 import { MemoryRouter } from '../test/router.jsx'
 
@@ -20,6 +20,7 @@ import { LedgerProvider } from '../contexts/LedgerContext.jsx'
 import { PeriodProvider } from '../contexts/PeriodContext.jsx'
 import { MonthStatesProvider } from '../contexts/MonthStatesContext.jsx'
 import Month from './Month.jsx'
+import { announceUndone } from '../lib/undone.js'
 import MonthSummary from './MonthSummary.jsx'
 
 const VERDICT = {
@@ -390,6 +391,15 @@ describe('What This month says after an action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo last' }))
     expect(await screen.findByText('Some transactions changed since.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo last' })).toBeNull()
+    // The button is gone with the keyboard on it: it goes to what says why.
+    expect(screen.getByRole('status')).toHaveFocus()
+  })
+
+  it('drops the note when what it counts was undone from elsewhere', async () => {
+    after({ checked: { count: 1, tokens: ['a'] } })
+    expect(await screen.findByText('1 transaction checked')).toBeInTheDocument()
+    await act(async () => announceUndone({ ids: ['a'], transactions: [] }))
+    expect(screen.queryByText('1 transaction checked')).toBeNull()
   })
 
   it('takes back what it can, goes to Check and names what stayed', async () => {

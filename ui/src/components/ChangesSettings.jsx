@@ -8,7 +8,7 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import Amount, { maskRupees } from './Amount.jsx'
 import { Button, Card, EmptyState, InlineError, Pill, Skeleton } from './ui'
 import { formatDate, parseStoredTime } from '../lib/dates.js'
-import { undoChanges, undoWords } from '../lib/undo.js'
+import { leftWords, undoChanges, undoWords } from '../lib/undo.js'
 import { useOnUndone } from '../lib/undone.js'
 
 const PAGE = 50
@@ -34,6 +34,16 @@ function byDay(changes) {
   return days
 }
 
+// Under the time: what else the change did, and whether it is too late.
+function secondLine(change) {
+  const n = change.again_others
+  return [
+    timeOf(change),
+    n > 0 && `, and ${n} ${n === 1 ? 'other' : 'others'} categorised again because of it`,
+    change.status !== 'reverted' && !change.can_undo && ', can no longer be undone',
+  ].filter(Boolean).join('')
+}
+
 // One value of a fact, before or after.
 function Value({ kind, value, hidden }) {
   if (value == null || value === '') return <span className="text-muted">none</span>
@@ -43,15 +53,16 @@ function Value({ kind, value, hidden }) {
 }
 
 function ChangedRow({ row, hidden }) {
+  const name = hidden ? maskRupees(row.name) : row.name
   // One the change knows nothing more about is gone: there is nowhere to go.
   const there = row.transaction_id && row.amount != null
   return (
     <li className="py-2">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 max-nav:flex-col max-nav:gap-0">
         <p className="min-w-0 break-words text-ink">
           {there
-            ? <Link to={`/transactions?txn=${encodeURIComponent(row.transaction_id)}`} className="rounded-control underline underline-offset-2 hover:text-muted">{row.name}</Link>
-            : row.name}
+            ? <Link to={`/transactions?txn=${encodeURIComponent(row.transaction_id)}`} className="rounded-control underline underline-offset-2 hover:text-muted">{name}</Link>
+            : name}
           {row.date && <span className="ml-2 whitespace-nowrap text-sm text-muted">{formatDate(row.date)}</span>}
         </p>
         {row.amount != null && <Amount value={row.amount} debitCredit={row.direction} />}
@@ -132,10 +143,7 @@ function Change({ change, open, onToggle, onUndo, busy, refusal, hidden, rowRef 
           <Chevron size={16} aria-hidden="true" className="mt-1 shrink-0 text-muted" />
           <span className="min-w-0">
             <span className="block break-words text-ink">{summary}</span>
-            <span className="block text-sm text-muted">
-              {time}
-              {!undone && !change.can_undo && ', can no longer be undone'}
-            </span>
+            <span className="block text-sm text-muted">{secondLine(change)}</span>
           </span>
         </button>
         <div className="flex min-h-11 shrink-0 items-center">
@@ -144,7 +152,12 @@ function Change({ change, open, onToggle, onUndo, busy, refusal, hidden, rowRef 
           )}
         </div>
       </div>
-      {refusal && <p role="alert" className="pb-1 pl-6 text-sm text-negative">{refusal}</p>}
+      {refusal && !undone && <p role="alert" className="pb-1 pl-6 text-sm text-negative">{refusal}</p>}
+      {undone && change.left.length > 0 && (
+        <p className="break-words pb-1 pl-6 text-sm text-muted">
+          {leftWords(hidden ? change.left.map(l => ({ ...l, name: maskRupees(l.name) })) : change.left, { full: true }).join(' ')}
+        </p>
+      )}
       {open && (
         <div id={panel} className="pb-1 pl-6">
           <Details change={change} hidden={hidden} />
@@ -164,7 +177,9 @@ export default function ChangesSettings() {
   const [moreError, setMoreError] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [open, setOpen] = useState(() => new Set())
-  const [busy, setBusy] = useState(null)
+  const [busy, setBusy] = useState(() => new Set())
+  // Where the keyboard goes once rows that were asked for have arrived.
+  const [focusRow, setFocusRow] = useState(null)
   const [refusals, setRefusals] = useState({})
   const rows = useRef({})
 
@@ -179,6 +194,11 @@ export default function ChangesSettings() {
     }
   }, [])
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (focusRow == null) return
+    rows.current[focusRow]?.focus()
+    setFocusRow(null)
+  }, [focusRow])
 
   async function loadMore() {
     setLoadingMore(true)
@@ -187,6 +207,8 @@ export default function ChangesSettings() {
       const page = await api.get(`/changes?limit=${PAGE}&before=${changes.at(-1).id}`)
       setChanges(list => [...list, ...page])
       setMore(page.length === PAGE)
+      // The button goes with the last page, and the keyboard would go with it.
+      if (page.length < PAGE) setFocusRow(page[0]?.id ?? changes.at(-1).id)
     } catch (e) {
       setMoreError(e)
     } finally {
@@ -195,17 +217,19 @@ export default function ChangesSettings() {
   }
 
   // Marked where they stand, however the undo was asked for: the pages loaded stay.
-  useOnUndone(({ ids }) => {
-    setChanges(list => list?.map(c => (ids.includes(c.id) ? { ...c, status: 'reverted', can_undo: false } : c)) ?? null)
+  useOnUndone(({ ids, leftBy = {} }) => {
+    setChanges(list => list?.map(c => (ids.includes(c.id)
+      ? { ...c, status: 'reverted', can_undo: false, left: leftBy[c.id] ?? c.left }
+      : c)) ?? null)
     setRefusals(all => Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id))))
   })
 
   async function undo(change) {
-    setBusy(change.id)
+    setBusy(set => new Set(set).add(change.id))
     setRefusals(({ [change.id]: _gone, ...rest }) => rest)
     const outcome = await undoChanges([change.id])
     const { message, type, stays } = undoWords(outcome)
-    setBusy(null)
+    setBusy(set => new Set([...set].filter(id => id !== change.id)))
     if (!outcome.undone.length) {
       // Beside the change it is about, and it stays listed: it may be possible later.
       setRefusals(all => ({ ...all, [change.id]: message }))
@@ -249,7 +273,7 @@ export default function ChangesSettings() {
                     open={open.has(change.id)}
                     onToggle={() => toggle(change.id)}
                     onUndo={() => undo(change)}
-                    busy={busy === change.id}
+                    busy={busy.has(change.id)}
                     refusal={refusals[change.id]}
                     rowRef={node => { rows.current[change.id] = node }}
                   />
