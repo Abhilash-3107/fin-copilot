@@ -190,7 +190,7 @@ def add_question(conn: sqlite3.Connection, conversation_id: str, text: str, *, m
 
 def add_answer(
     conn: sqlite3.Connection, conversation_id: str, *, text: str, turn: list, shown: dict, stopped: str | None,
-    names: dict | None, memory: bool, since: int, replaces: list[str] = (),
+    names: dict | None, memory: bool, since: int, replaces: list[str] = (), trace: dict | None = None,
 ) -> tuple[dict, str] | None:
     """The answer in one write: (the stored message, the title). None when the
     conversation was deleted meanwhile."""
@@ -198,7 +198,8 @@ def add_answer(
     row = {
         "id": f"msg_{ulid.ULID()}", "conversation_id": conversation_id, "role": "assistant", "text": text,
         "turn_json": json.dumps(turn, ensure_ascii=False), "shown_json": json.dumps(shown, ensure_ascii=False),
-        "stopped": stopped, "created_at": now,
+        "stopped": stopped, "trace_json": json.dumps(trace, ensure_ascii=False) if trace else None,
+        "created_at": now,
     }
     with _writing(conn, memory, since) as db:
         found = db.execute("SELECT title FROM chat_conversations WHERE id = ?", (conversation_id,)).fetchone()

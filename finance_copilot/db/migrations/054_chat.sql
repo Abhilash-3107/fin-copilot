@@ -21,6 +21,8 @@ CREATE TABLE chat_messages (
     -- JSON: the answer's figures, steps and blocks, as the screen shows them.
     shown_json      TEXT,
     stopped         TEXT,
+    -- JSON: what the answer used (chat/measure.py). Null unless developer mode was on.
+    trace_json      TEXT,
     created_at      TEXT NOT NULL
 );
 
