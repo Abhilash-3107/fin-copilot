@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { dotDigits } from '../Amount.jsx'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { useDevMode } from '../../contexts/DevModeContext.jsx'
@@ -24,21 +24,26 @@ const PARTS = [
   ['results', 'Tool results', 'opacity-25'],
 ]
 const ENDED = {
-  answered: 'Answered.', tools: 'Asked for tools.', timeout: 'Timed out.', stopped: 'Stopped.', failed: 'Failed.',
+  answered: 'Answered.', empty: 'Replied with nothing.', tools: 'Asked for tools.', timeout: 'Timed out.', stopped: 'Stopped.', failed: 'Failed.',
 }
 const ROLES = { system: 'System', user: 'User', assistant: 'Assistant', tool: 'Tool result' }
 
-// What the calls used, in one line. A count the provider did not give stays unknown.
-export function summary(made) {
+// What the calls used, in one line. A count the provider did not give stays unknown. An
+// answer's share is given only when each of its calls reported one; the conversation's
+// (`total`) is that of the calls that did, and says so.
+export function summary(made, { total = false } = {}) {
   const told = made.filter(c => c.input != null)
   const input = sum(told.map(c => c.input))
-  const known = told.length > 0 && input > 0 && told.every(c => c.cached != null)
+  const counted = told.filter(c => c.cached != null)
+  const of = sum(counted.map(c => c.input))
+  const every = counted.length === told.length
+  const share = of > 0 && (every || total)
+    ? `${Math.floor((sum(counted.map(c => c.cached)) / of) * 100)}% cached${every ? '' : ', not reported for every call'}`
+    : 'cached not reported'
   const written = made.filter(c => c.output != null)
   const silent = made.length - told.length
   return [
-    told.length
-      ? `Input ${number(input)} tokens, ${known ? `${Math.floor((sum(told.map(c => c.cached)) / input) * 100)}% cached` : 'cached not reported'}.`
-      : 'Input tokens not reported.',
+    told.length ? `Input ${number(input)} tokens, ${share}.` : 'Input tokens not reported.',
     written.length ? `Output ${number(sum(written.map(c => c.output)))}.` : 'Output not reported.',
     `${count(made.length, 'model call')}, ${seconds(sum(made.map(c => c.seconds)))}.`,
     told.length > 0 && silent > 0 && `${count(silent, 'call')} reported no tokens.`,
@@ -54,7 +59,7 @@ export function ConversationTrace({ messages, threadKey, className, column }) {
   const answers = messages.filter(m => m.role === 'assistant')
   const traces = answers.map(m => m.trace).filter(Boolean)
   if (!devMode || !traces.length) return null
-  const words = summary(traces.flatMap(calls))
+  const words = summary(traces.flatMap(calls), { total: true })
   return (
     <div data-print-hide className={cx('shrink-0 pb-2', className)}>
       <p className={cx('border-b border-rule pb-2 text-sm text-muted', column)}>
@@ -62,6 +67,19 @@ export function ConversationTrace({ messages, threadKey, className, column }) {
         {traces.length < answers.length && ` Recorded for ${traces.length} of ${count(answers.length, 'answer')}.`}
       </p>
     </div>
+  )
+}
+
+// A folded part. Its body is made once it has been opened: a long conversation holds many.
+function Fold({ line, lineClass, children, ...rest }) {
+  const [opened, setOpened] = useState(false)
+  return (
+    <details {...rest} onToggle={event => { if (event.currentTarget.open) setOpened(true) }}>
+      <summary className={cx('cursor-pointer rounded-control py-0.5 pointer-coarse:min-h-11 pointer-coarse:content-center', lineClass)}>
+        {line}
+      </summary>
+      {opened && children()}
+    </details>
   )
 }
 
@@ -135,23 +153,26 @@ function ToolRun({ step, show }) {
   return (
     <div>
       <p>
-        <span className="text-ink [overflow-wrap:anywhere]">{name}</span>: {seconds(step.seconds)}
-        {step.rows != null && `, ${count(step.rows, 'row')}`}, about {number(step.tokens)} tokens of result.
+        <span className="text-ink [overflow-wrap:anywhere]">{name}</span>: {step.ran
+          ? `${seconds(step.seconds)}${step.rows != null ? `, ${count(step.rows, 'row')}` : ''}.`
+          : 'not run.'}
       </p>
       <Box label={`Arguments of ${name}`}>{show(sent)}</Box>
-      {step.error && <p className="mt-1 text-negative [overflow-wrap:anywhere]">Did not work: {show(step.error)}</p>}
+      {step.error && (
+        <p className={cx('mt-1 [overflow-wrap:anywhere]', step.ran && 'text-negative')}>
+          {step.ran && 'Did not work: '}{show(step.error)}
+        </p>
+      )}
     </div>
   )
 }
 
-function Sent({ sent, amountsKept, show }) {
+function Sent({ sent, amountsKept, grammar, show }) {
   return (
-    <details>
-      <summary className="w-fit cursor-pointer rounded-control py-0.5 font-medium text-ink pointer-coarse:min-h-11 pointer-coarse:content-center">
-        What was sent
-      </summary>
+    <>
       <p className="mt-1">The messages of the last call, as they were sent.</p>
-      {amountsKept && <p>Amounts were hidden from this model: names such as AMOUNT_1 are what it was sent.</p>}
+      {amountsKept && <p>Amounts were hidden from this model: names such as AMOUNT_1 are what it was sent. What you typed was sent as you typed it.</p>}
+      {grammar && <p>This model has no tool calls of its own. The tools are described in the system message, and its replies are held to a format that lists your category names.</p>}
       {sent.tools.length > 0 && <p>{count(sent.tools.length, 'tool')} described: {sent.tools.join(', ')}.</p>}
       <ol className="mt-2 space-y-2">
         {sent.messages.map((message, i) => {
@@ -169,11 +190,36 @@ function Sent({ sent, amountsKept, show }) {
           )
         })}
       </ol>
-    </details>
+    </>
   )
 }
 
-export default function AnswerTrace({ trace }) {
+function Body({ trace, made, show }) {
+  let n = 0
+  return (
+    <div className="mt-2 space-y-4 border-l border-rule pl-3">
+      <Context window={trace.window} last={made.at(-1)} />
+      <section>
+        <h4 className="font-medium text-ink">Steps</h4>
+        {trace.hidden && trace.steps.some(s => s.kind === 'tool') && (
+          <p>Arguments are shown with your real amounts. The model wrote names such as AMOUNT_1.</p>
+        )}
+        <ol aria-label="Steps" className="mt-1 space-y-2">
+          {trace.steps.map((step, i) => (
+            <li key={i}>
+              {step.kind === 'model' ? <ModelCall step={step} n={++n} /> : <ToolRun step={step} show={show} />}
+            </li>
+          ))}
+        </ol>
+      </section>
+      <Fold line="What was sent" lineClass="w-fit font-medium text-ink">
+        {() => <Sent sent={trace.sent} amountsKept={trace.hidden} grammar={trace.grammar} show={show} />}
+      </Fold>
+    </div>
+  )
+}
+
+function AnswerTrace({ trace }) {
   const devMode = useDevMode()
   const { hidden } = usePrivacy()
   if (!devMode || !trace) return null
@@ -183,27 +229,15 @@ export default function AnswerTrace({ trace }) {
     const plain = plainDirection(text)
     return hidden ? dotDigits(plain) : plain
   }
-  let n = 0
   return (
-    <details data-print-hide className="mt-2 text-sm text-muted">
-      <summary className="cursor-pointer rounded-control py-0.5 pointer-coarse:min-h-11 pointer-coarse:content-center">
-        <span className="sr-only">What this answer used: </span>
-        {summary(made)}
-      </summary>
-      <div className="mt-2 space-y-4 border-l border-rule pl-3">
-        <Context window={trace.window} last={made.at(-1)} />
-        <section>
-          <h4 className="font-medium text-ink">Steps</h4>
-          <ol aria-label="Steps" className="mt-1 space-y-2">
-            {trace.steps.map((step, i) => (
-              <li key={i}>
-                {step.kind === 'model' ? <ModelCall step={step} n={++n} /> : <ToolRun step={step} show={show} />}
-              </li>
-            ))}
-          </ol>
-        </section>
-        <Sent sent={trace.sent} amountsKept={trace.hidden} show={show} />
-      </div>
-    </details>
+    <Fold
+      data-print-hide
+      className="mt-2 text-sm text-muted"
+      line={<><span className="sr-only">What this answer used: </span>{summary(made)}</>}
+    >
+      {() => <Body trace={trace} made={made} show={show} />}
+    </Fold>
   )
 }
+
+export default memo(AnswerTrace)
