@@ -128,10 +128,10 @@ describe('ModelSettings', () => {
       await screen.findByRole('heading', { name: 'Which AI does the categorising' })
     }
 
-    it('offers four plain choices, with no add-on or address in them', async () => {
+    it('offers three plain choices, with no add-on or address in them', async () => {
       await open({ llm_provider: 'none' })
-      expect(labels(main())).toEqual(['GPT-6 Luna', 'Another online service', 'On this computer', 'None'])
-      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama/)
+      expect(labels(main())).toEqual(['Frontier model', 'On this computer', 'None'])
+      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama|OpenAI/)
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
 
@@ -156,11 +156,11 @@ describe('ModelSettings', () => {
       expect(screen.getByRole('textbox', { name: 'Ollama address' })).toHaveValue('http://box.local:11434')
     })
 
-    it('keeps the choice made inside when going to another service and back', async () => {
+    it('keeps the choice made inside when going to a frontier model and back', async () => {
       await open({ llm_provider: 'local' })
       await screen.findByText(/Model ready/)
-      fireEvent.click(within(main()).getByRole('radio', { name: /^Another online service/ }))
-      expect(screen.getByRole('textbox', { name: 'Address of the service' })).toBeInTheDocument()
+      fireEvent.click(within(main()).getByRole('radio', { name: /^Frontier model/ }))
+      expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument()
       expect(screen.queryByRole('group', { name: 'On this computer' })).not.toBeInTheDocument()
       fireEvent.click(within(main()).getByRole('radio', { name: /^On this computer/ }))
       expect(within(inside()).getByRole('radio', { name: /^Built-in download/ })).toBeChecked()
@@ -180,32 +180,39 @@ describe('ModelSettings', () => {
     const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
-    it('shows a saved GPT-6 Luna as chosen, and says who gets the details', async () => {
+    const model = () => screen.getByRole('combobox', { name: 'Model' })
+    const pickModel = value => fireEvent.change(model(), { target: { value } })
+
+    it('shows the saved model in the list, and says who gets the details', async () => {
       await open(LUNA)
-      const luna = screen.getByRole('radio', { name: /^GPT-6 Luna/ })
-      expect(luna).toBeChecked()
-      expect(luna.closest('label')).toHaveTextContent('Transaction details are sent to OpenAI')
+      expect(screen.getByRole('radio', { name: /^Frontier model/ })).toBeChecked()
+      expect(model()).toHaveDisplayValue('GPT-6 Luna')
+      expect(within(model()).getByRole('group', { name: 'OpenAI' })).toBeInTheDocument()
       expect(screen.getByRole('status')).toHaveTextContent('Categorising uses GPT-6 Luna from OpenAI')
       expect(screen.getByLabelText('OpenAI API key')).toHaveAccessibleDescription(/A key is saved/)
       expect(screen.queryByLabelText('Address of the service')).not.toBeInTheDocument()
     })
 
-    it('needs only a key for GPT-6 Luna, and asks for it', async () => {
+    it('needs only a key for a listed model, and asks for it', async () => {
       await open(CONFIG)
-      pick(/^GPT-6 Luna/)
+      pick(/^Frontier model/)
+      expect(model()).toHaveDisplayValue('GPT-6 Luna')
       save()
       expect(await screen.findByText('Enter your OpenAI API key.')).toBeInTheDocument()
       expect(mockApi.put).not.toHaveBeenCalled()
       type('OpenAI API key', 'sk-mine')
+      // The same company takes the same key.
+      pickModel('gpt-6.3-astra')
+      expect(screen.getByLabelText('OpenAI API key')).toHaveValue('sk-mine')
       save()
       await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({
-        llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna', llm_api_key: 'sk-mine' })))
+        llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6.3-astra', llm_api_key: 'sk-mine' })))
     })
 
-    it('starts another service empty, keeps what is typed, and never carries a key over', async () => {
+    it('starts another model empty, keeps what is typed, and never carries a key over', async () => {
       await open(LUNA)
       type('OpenAI API key', 'sk-openai')
-      pick(/^Another online service/)
+      pickModel('another')
       expect(screen.getByLabelText('Address of the service')).toHaveValue('')
       expect(screen.getByLabelText('API key')).toHaveValue('')
       expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/belongs to another service/)
@@ -213,14 +220,24 @@ describe('ModelSettings', () => {
       expect(await screen.findByText('Enter the address of the service.')).toBeInTheDocument()
       expect(mockApi.put).not.toHaveBeenCalled()
       type('Address of the service', 'https://openrouter.ai/api/v1')
-      pick(/^GPT-6 Luna/)
-      pick(/^Another online service/)
+      pickModel('gpt-6-luna')
+      pickModel('another')
+      expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
+      pick(/^None/)
+      pick(/^Frontier model/)
       expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
     })
 
-    it('leaves the saved service alone when turning AI off by way of another one', async () => {
+    it('shows a saved model that is not listed with its address and name', async () => {
+      await open({ ...LUNA, llm_base_url: 'https://openrouter.ai/api/v1', llm_model: 'some/model' })
+      expect(model()).toHaveDisplayValue('Another model…')
+      expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
+      expect(screen.getByLabelText('Model name')).toHaveValue('some/model')
+    })
+
+    it('leaves the saved service alone when turning AI off by way of another model', async () => {
       await open(LUNA)
-      pick(/^Another online service/)
+      pickModel('another')
       pick(/^None/)
       save()
       await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({
