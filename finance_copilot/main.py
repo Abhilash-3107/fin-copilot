@@ -39,6 +39,7 @@ from finance_copilot.api.routes import (
     local_llm,
     months,
     people,
+    permissions,
     policies,
     rules,
     statements,
@@ -188,6 +189,7 @@ app.include_router(embeddings.router, prefix="/api/embeddings", tags=["embedding
 app.include_router(categories.router, prefix="/api/categories", tags=["categories"])
 app.include_router(changes.router, prefix="/api/changes", tags=["changes"])
 app.include_router(config.router, prefix="/api/config", tags=["config"])
+app.include_router(permissions.router, prefix="/api/assistant/permissions", tags=["assistant"])
 app.include_router(insights.router, prefix="/api/insights", tags=["insights"])
 app.include_router(months.router, prefix="/api/months", tags=["months"])
 app.include_router(data.router, prefix="/api/data", tags=["data"])

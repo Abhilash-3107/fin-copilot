@@ -16,7 +16,7 @@ from typing_extensions import TypedDict
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action
-from finance_copilot.actions.write_common import count, later
+from finance_copilot.actions.write_common import bulk_guard, count, later
 from finance_copilot.db.queries.annotations import (
     get_annotation_by_transaction,
     guess_condition,
@@ -99,8 +99,10 @@ def _taught_one(transaction_id: str, change):
 def _taught_many(transaction_ids: list[str], change):
     def decide(conn):
         embed_transactions(conn, transaction_ids)
-        return reevaluate_after_teaching(
-            conn, transaction_ids, reevaluation_candidates(conn, transaction_ids), change.extend)
+        if change.quiet:
+            return []
+        candidates = [c for c in reevaluation_candidates(conn, transaction_ids) if c not in change.left_out]
+        return reevaluate_after_teaching(conn, transaction_ids, candidates, change.extend)
 
     return decide
 
@@ -262,7 +264,8 @@ def _edit(conn: sqlite3.Connection, existing: dict, values: dict) -> bool:
 LabelSource = AnnotationCreate.model_fields["source"].annotation
 
 
-@action(name="set_category", effect="write", summary="Categorise transactions")
+@action(name="set_category", effect="write", summary="Categorise transactions",
+        tier="change", destructive=False, idempotent=True, always=True)
 class SetCategory:
     """`source` says where a new label came from, for the create route and the pipeline's
     callers. It is not for agents: an agent leaves it "manual", the person's own word."""
@@ -280,6 +283,10 @@ class SetCategory:
         skipped: list[str] = Field(default_factory=list)
 
     after_undo = staticmethod(_after_undo)
+
+    @staticmethod
+    def leave_out(inp: SetCategory.Input, ids: set[str]) -> SetCategory.Input:
+        return inp.model_copy(update={"transaction_ids": [t for t in inp.transaction_ids if t not in ids]})
 
     @staticmethod
     def apply(conn, inp, change) -> SetCategory.Output:
@@ -329,25 +336,25 @@ class SetCategory:
         refuse_closed_payments(conn, ids, action="change these transactions", with_partners=True)
         known = {r[0] for r in conn.execute(
             "SELECT id FROM transactions WHERE id IN (SELECT value FROM json_each(?))", (dump_string_list(ids),))}
-        taught, changed = [], set()
-        for tid in (t for t in ids if t in known):
-            existing = get_annotation_by_transaction(conn, tid)
-            if existing is None and insert_annotation(conn, _new_label(tid, values, "manual", 1.0)):
-                changed.add("category")
-                if patch["subcategory"]:
-                    changed.add("subcategory")
-            else:
-                # A label that appeared since the look (a sorting run) is corrected too.
-                existing = existing or _existing(conn, tid)
-                changed.update(c for c in ("category", "subcategory") if existing[c] != patch[c])
-                if existing["source"] in MACHINE_SOURCES:
-                    changed.add("checked")
-                if "merchant" in patch and existing["merchant"] != patch["merchant"]:
-                    changed.add("merchant")
-                if "tags" in patch and parse_string_list(existing["tags"]) != parse_string_list(patch["tags"]):
-                    changed.add("tags")
-                _apply_correction(conn, existing, patch)
-            taught.append(tid)
+        taught, changed = [t for t in ids if t in known], set()
+        with bulk_guard(conn, change, taught):
+            for tid in taught:
+                existing = get_annotation_by_transaction(conn, tid)
+                if existing is None and insert_annotation(conn, _new_label(tid, values, "manual", 1.0)):
+                    changed.add("category")
+                    if patch["subcategory"]:
+                        changed.add("subcategory")
+                else:
+                    # A label that appeared since the look (a sorting run) is corrected too.
+                    existing = existing or _existing(conn, tid)
+                    changed.update(c for c in ("category", "subcategory") if existing[c] != patch[c])
+                    if existing["source"] in MACHINE_SOURCES:
+                        changed.add("checked")
+                    if "merchant" in patch and existing["merchant"] != patch["merchant"]:
+                        changed.add("merchant")
+                    if "tags" in patch and parse_string_list(existing["tags"]) != parse_string_list(patch["tags"]):
+                        changed.add("tags")
+                    _apply_correction(conn, existing, patch)
         if taught:
             who = _who(conn, taught)
             if changed & {"category", "subcategory"}:
@@ -372,7 +379,8 @@ class SetCategory:
         _teach(conn, out, change, decide(target, change))
 
 
-@action(name="set_tags", effect="write", summary="Set the tags on one transaction")
+@action(name="set_tags", effect="write", summary="Set the tags on one transaction",
+        tier="change", destructive=False, idempotent=True, always=True)
 class SetTags:
     class Input(ActionInput):
         transaction_id: str
@@ -422,7 +430,8 @@ def _changed_guesses(conn: sqlite3.Connection, items: list[Seen]) -> list[str]:
     ))
 
 
-@action(name="confirm_guess", effect="write", summary="Confirm the category a transaction was given")
+@action(name="confirm_guess", effect="write", summary="Confirm the category a transaction was given",
+        tier="change", destructive=False, idempotent=True, always=True)
 class ConfirmGuess:
     class Input(ActionInput):
         items: list[Seen] = Field(min_length=1)
@@ -434,6 +443,10 @@ class ConfirmGuess:
         updated: list[str]
 
     after_undo = staticmethod(_after_undo)
+
+    @staticmethod
+    def leave_out(inp: ConfirmGuess.Input, ids: set[str]) -> ConfirmGuess.Input:
+        return inp.model_copy(update={"items": [i for i in inp.items if i.transaction_id not in ids]})
 
     @staticmethod
     def apply(conn, inp, change) -> ConfirmGuess.Output:
@@ -453,8 +466,9 @@ class ConfirmGuess:
             current = _existing(conn, ids[0])["category"]
             if current != inp.items[0].category:
                 raise ActionError("conflict", f"This transaction is now categorised as {current}")
-        for tid in ids:
-            _apply_confirmation(conn, _existing(conn, tid))
+        with bulk_guard(conn, change, ids):
+            for tid in ids:
+                _apply_confirmation(conn, _existing(conn, tid))
         if len(ids) == 1:
             change.summary = f"Confirmed {_name(conn, ids[0])} as {inp.items[0].category}"
         else:
@@ -469,11 +483,14 @@ class ConfirmGuess:
 
         def decide(own):
             embed_transactions(own, out.updated)
+            if change.quiet:
+                return []
             # Searched one payment at a time, as single confirms do: a lone payment's
             # neighbours are looked for too, not only its payee's other payments.
             candidates = dict.fromkeys(c for tid in out.updated for c in reevaluation_candidates(own, [tid]))
             return reevaluate_after_teaching(
-                own, out.updated, [c for c in candidates if c not in out.updated], change.extend)
+                own, out.updated, [c for c in candidates if c not in out.updated and c not in change.left_out],
+                change.extend)
 
         _teach(conn, out, change, decide)
 
@@ -481,7 +498,8 @@ class ConfirmGuess:
 # --- apply_to_similar --------------------------------------------------------------------
 
 
-@action(name="apply_to_similar", effect="write", summary="Copy one label onto similar transactions")
+@action(name="apply_to_similar", effect="write", summary="Copy one label onto similar transactions",
+        tier="change", destructive=False, idempotent=True)
 class ApplyToSimilar:
     class Input(ActionInput):
         annotation_id: str
@@ -492,6 +510,10 @@ class ApplyToSimilar:
         skipped: int
 
     after_undo = staticmethod(_after_undo)
+
+    @staticmethod
+    def leave_out(inp: ApplyToSimilar.Input, ids: set[str]) -> ApplyToSimilar.Input:
+        return inp.model_copy(update={"transaction_ids": [t for t in inp.transaction_ids if t not in ids]})
 
     @staticmethod
     def apply(conn, inp, change) -> ApplyToSimilar.Output:
@@ -513,14 +535,15 @@ class ApplyToSimilar:
         }
         frozen = ids_touching_closed(conn, list(dict.fromkeys(inp.transaction_ids)))
         applied, skipped, moved = [], 0, False
-        for tid in inp.transaction_ids:
-            target = get_annotation_by_transaction(conn, tid)
-            if target is None or target["source"] not in MACHINE_SOURCES or tid in frozen:
-                skipped += 1
-                continue
-            moved |= target["subcategory"] != donor["subcategory"]
-            _apply_correction(conn, target, patch)
-            applied.append(tid)
+        with bulk_guard(conn, change, inp.transaction_ids):
+            for tid in inp.transaction_ids:
+                target = get_annotation_by_transaction(conn, tid)
+                if target is None or target["source"] not in MACHINE_SOURCES or tid in frozen:
+                    skipped += 1
+                    continue
+                moved |= target["subcategory"] != donor["subcategory"]
+                _apply_correction(conn, target, patch)
+                applied.append(tid)
         if applied:
             category = _pair_name(donor["category"], donor["subcategory"] if moved else None)
             change.summary = f"Put {_who(conn, applied)} in {category}"
@@ -534,7 +557,8 @@ class ApplyToSimilar:
 # --- set aside ---------------------------------------------------------------------------
 
 
-@action(name="skip_item", effect="write", summary="Set one transaction aside, out of Check")
+@action(name="skip_item", effect="write", summary="Set one transaction aside, out of Check",
+        tier="change", destructive=False, idempotent=True, always=True)
 class SkipItem:
     class Input(ActionInput):
         transaction_id: str
@@ -550,7 +574,8 @@ class SkipItem:
         return SkipItem.Output(transaction_id=inp.transaction_id)
 
 
-@action(name="unsnooze", effect="write", summary="Bring every transaction set aside back into Check")
+@action(name="unsnooze", effect="write", summary="Bring every transaction set aside back into Check",
+        tier="change", destructive=False, idempotent=True)
 class Unsnooze:
     class Input(ActionInput):
         pass
@@ -574,8 +599,8 @@ def _must_exist(conn: sqlite3.Connection, transaction_id: str) -> None:
         raise ActionError("not_found", "That transaction is gone. Reload the list.")
 
 
-@action(name="pair_movements", effect="write",
-        summary="Pair a debit and a credit as a transfer between the person's own accounts")
+@action(name="pair_movements", effect="write", summary="Pair a debit and a credit as a transfer between the person's own accounts",
+        tier="change", destructive=False, idempotent=True, always=True)
 class PairMovements:
     class Input(ActionInput):
         transaction_id: str
@@ -599,7 +624,8 @@ class PairMovements:
         return PairMovements.Output(transaction_ids=ids)
 
 
-@action(name="unpair_movements", effect="write", summary="Take a transfer apart")
+@action(name="unpair_movements", effect="write", summary="Take a transfer apart",
+        tier="change", destructive=True, idempotent=True, always=True)
 class UnpairMovements:
     class Input(ActionInput):
         transaction_id: str
@@ -634,7 +660,8 @@ class UnpairMovements:
 # --- learned rules -----------------------------------------------------------------------
 
 
-@action(name="forget_payee", effect="write", summary="Stop giving a payee the category remembered for it")
+@action(name="forget_payee", effect="write", summary="Stop giving a payee the category remembered for it",
+        tier="change", destructive=True, idempotent=True, always=True)
 class ForgetPayee:
     class Input(ActionInput):
         counterparty_key: str

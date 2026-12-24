@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.api.deps import get_db
-from finance_copilot.api.own_page import own_page
+from finance_copilot.api.own_page import require_own_page
 from finance_copilot.api.routes.data import _one_replacement_at_a_time
 from finance_copilot.assistant import access, server
 from finance_copilot.config import settings
@@ -48,7 +48,7 @@ def get_assistant(request: Request, conn: sqlite3.Connection = Depends(get_db)):
     return _status(request, conn)
 
 
-@router.put("/mode", dependencies=[Depends(own_page)])
+@router.put("/mode", dependencies=[Depends(require_own_page)])
 def set_assistant_mode(body: ModeChange, request: Request, conn: sqlite3.Connection = Depends(get_db)):
     """`token` is the new token when this turns access on, else null. It is not stored and
     cannot be read again."""
@@ -60,7 +60,7 @@ def set_assistant_mode(body: ModeChange, request: Request, conn: sqlite3.Connect
     return {**_status(request, conn), "token": token}
 
 
-@router.post("/token", dependencies=[Depends(own_page)])
+@router.post("/token", dependencies=[Depends(require_own_page)])
 def replace_assistant_token(request: Request, conn: sqlite3.Connection = Depends(get_db)):
     with _one_replacement_at_a_time():
         try:

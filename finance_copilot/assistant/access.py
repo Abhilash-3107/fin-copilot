@@ -3,7 +3,7 @@
 Both live in the ledger's app_settings and are read on every request, so a change takes
 effect at once. Off is the default, and the state of a ledger that says nothing. Only the
 token's hash is stored: the token is returned once, by whatever made it. Neither value is
-carried by a backup or a restore point (db/queries/app_settings.ACCESS_KEYS).
+carried by a backup or a restore point (db/restore_points.ACCESS_KEYS).
 """
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ import sqlite3
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.connection import write_transaction
-from finance_copilot.db.queries.app_settings import ACCESS_KEYS, _get, _set
+from finance_copilot.db.queries.app_settings import _get, _set
+from finance_copilot.db.restore_points import ACCESS_KEYS
 
 MODES = ("off", "read", "change")
 _MODE_KEY, _HASH_KEY = ACCESS_KEYS
