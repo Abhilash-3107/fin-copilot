@@ -42,6 +42,7 @@ export const SETTINGS_VIEWS = [
   { id: 'categorising', label: 'Categorising' },
   { id: 'categories', label: 'Categories' },
   { id: 'rules', label: 'Payees and rules' },
+  { id: 'changes', label: 'Changes' },
   { id: 'data', label: 'Your data' },
 ]
 export const DEFAULT_SETTINGS_VIEW = 'categorising'

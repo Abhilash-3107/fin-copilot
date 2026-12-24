@@ -53,13 +53,14 @@ describe('Settings', () => {
     mockApi.put.mockResolvedValue({ dev_mode: false, confidence_threshold: 0.7 })
   })
 
-  it('lists the four views as links, not tabs, with the current one marked', async () => {
+  it('lists the five views as links, not tabs, with the current one marked', async () => {
     renderSettings('/settings/rules')
     const links = within(settingsNav()).getAllByRole('link')
     expect(links.map(l => [l.textContent, l.getAttribute('href')])).toEqual([
       ['Categorising', '/settings/categorising'],
       ['Categories', '/settings/categories'],
       ['Payees and rules', '/settings/rules'],
+      ['Changes', '/settings/changes'],
       ['Your data', '/settings/data'],
     ])
     expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null])
