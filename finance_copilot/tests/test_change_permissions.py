@@ -147,7 +147,7 @@ def test_every_action_that_may_be_allowed_takes_one_subject_and_not_two(conn):
     "people", "transaction_groups", "user_rules", "categories", "accounts", "payee_names"])
 def test_two_things_are_never_covered(conn, table):
     key = "counterparty_key" if table == "payee_names" else "id"
-    entries = [store.Entry(table, {key: n}, None, {key: n, "pattern": "zzz"}) for n in ("a", "b")]
+    entries = [store.Entry(table, {key: n}, None, {key: n, "pattern": "dinner"}) for n in ("a", "b")]
     assert not permissions.fits(conn, "add_note", entries)
     assert permissions.fits(conn, "add_note", entries[:1])
 
