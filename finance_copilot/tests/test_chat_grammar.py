@@ -3,7 +3,6 @@ with "any JSON" and says nothing."""
 from __future__ import annotations
 
 import json
-import re
 
 import pytest
 
@@ -40,19 +39,24 @@ def test_the_schema_uses_only_what_a_grammar_can_hold(tool):
 
 @pytest.fixture(scope="module")
 def grammar():
+    """The schema as llama.cpp's own parser takes it, which needs no model."""
     pytest.importorskip("llama_cpp", reason="llama-cpp-python is the local-llm extra; it holds the converter")
+    from llama_cpp import llama_cpp
     from llama_cpp.llama_grammar import LlamaGrammar, json_schema_to_gbnf
 
     def convert(schema: dict) -> str:
-        LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
-        rules = json_schema_to_gbnf(json.dumps(schema))
-        # from_json_schema does not parse the rules: that happens when a model samples,
-        # and a failure there only logs. These are the escapes the parser takes.
-        unknown = set(re.findall(r"\\(.)", rules)) - set('\\"[]nrtxuU')
-        assert not unknown, f"llama.cpp cannot parse the escapes {unknown}"
-        return rules
+        made = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+        sampler = llama_cpp.llama_sampler_init_grammar(None, made._grammar.encode(), made._root.encode())
+        assert sampler, "llama.cpp cannot parse this grammar"
+        llama_cpp.llama_sampler_free(sampler)
+        return json_schema_to_gbnf(json.dumps(schema))
 
     return convert
+
+
+def test_the_parser_refuses_what_it_cannot_read(grammar):
+    with pytest.raises(AssertionError, match="cannot parse"):
+        grammar({"type": "string", "pattern": "^\\d{4}$"})
 
 
 @pytest.mark.parametrize("tool", chat_tools(), ids=lambda t: t.name)
