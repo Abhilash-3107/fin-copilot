@@ -86,6 +86,7 @@ sets `outside = True` and, in place of `apply`, has
 """
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import unicodedata
@@ -93,7 +94,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.queries.accounts import MASK
@@ -112,6 +113,26 @@ class ActionInput(BaseModel):
     misspelt filter that was ignored would answer a wider question with total confidence."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _finite_numbers(self):
+        """No Infinity and no NaN, however deep: they are no amount, and an answer or a
+        stored change that holds one cannot be written as JSON."""
+        _refuse_unfinite(self, "input")
+        return self
+
+
+def _refuse_unfinite(value: Any, where: str) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{where} has to be an ordinary number")
+    if isinstance(value, BaseModel):
+        value = value.__dict__
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            _refuse_unfinite(inner, str(key))
+    elif isinstance(value, (list, tuple, set)):
+        for inner in value:
+            _refuse_unfinite(inner, where)
 
 
 @dataclass(frozen=True)
