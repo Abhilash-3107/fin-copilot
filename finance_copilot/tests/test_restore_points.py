@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -451,6 +452,11 @@ def _marker(tmp):
 def _startup(tmp) -> None:
     with closing(get_connection(str(tmp / "finance.db"))) as conn:
         reconcile_database(conn)
+    # Start-up looks for stale vectors on its own thread and connection. A test that reads
+    # the files next waits for it: its close removes the -wal file from under the reader.
+    for thread in threading.enumerate():
+        if thread.name == "embedding-refresh":
+            thread.join(timeout=30)
 
 
 def _holding(tmp) -> dict[str, list[str]]:
