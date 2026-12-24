@@ -25,8 +25,8 @@ from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
     FOLDER,
     UPLOAD_PREFIX,
-    clear_traces,
     changes_lost,
+    clear_traces,
     create_restore_point,
     delete_saved_copies,
     forget_marker,
