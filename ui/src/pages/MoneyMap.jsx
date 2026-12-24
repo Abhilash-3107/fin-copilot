@@ -236,24 +236,24 @@ export default function MoneyMap() {
         className="mb-2"
         actions={<>
           {data && (
-          <>
-            <AccountFilter className="w-48 max-w-full" />
-            {!first && data.history > 6 && (
-              <div role="group" aria-label="Stretch of time" className="flex rounded-control bg-raised p-[3px]">
-                {SPANS.map(([value, words]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={span === value}
-                    onClick={() => go({ stretch: value })}
-                    className={cx('min-h-[38px] cursor-pointer whitespace-nowrap rounded-[6px] px-3.5 pointer-coarse:min-h-11', span === value ? 'bg-ground text-ink' : 'text-muted hover:text-ink')}
-                  >
-                    {words}
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
+            <>
+              <AccountFilter className="w-48 max-w-full" />
+              {!first && data.history > 6 && (
+                <div role="group" aria-label="Stretch of time" className="flex rounded-control bg-raised p-[3px]">
+                  {SPANS.map(([value, words]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={span === value}
+                      onClick={() => go({ stretch: value })}
+                      className={cx('min-h-[38px] cursor-pointer whitespace-nowrap rounded-[6px] px-3.5 pointer-coarse:min-h-11', span === value ? 'bg-ground text-ink' : 'text-muted hover:text-ink')}
+                    >
+                      {words}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
           {/* On the narrowest phone it has a line to itself, in line with what is above. */}
           <Button as={Link} to="/money-map/year" variant="ghost" icon={CalendarDays} className="max-[22rem]:basis-full max-[22rem]:justify-start max-[22rem]:px-0">Year</Button>
