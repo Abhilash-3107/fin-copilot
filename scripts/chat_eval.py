@@ -43,6 +43,8 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--model", help="the model; for local, a key of the built-in manifest")
     parser.add_argument("--constrained", action="store_true", help="ollama: force each step by grammar")
     parser.add_argument("--reads-only", action="store_true", help="offer no change and skip the cases that need one")
+    parser.add_argument("--hide-amounts", action="store_true",
+                        help="tell the model no amount, as the app does with a hosted one")
     parser.add_argument("--cases", help="which cases, as 1,5; all of them when left out")
     parser.add_argument("--wordings", choices=WORDING_SETS, default="scored",
                         help="which wordings to ask: the ones that score, or the first ones, to compare")
@@ -143,7 +145,8 @@ def _fenced(text: str) -> str:
 
 def _page(name: str, result: SuiteResult) -> str:
     parts = [f"# {name}: {result.provider} {result.model}, suite {result.suite_version}, "
-             f"{result.wording_set} wordings", _summary(result).strip()]
+             f"{result.wording_set} wordings"
+             + (", amounts hidden" if result.hide_amounts else ""), _summary(result).strip()]
     for run in result.runs:
         calls = []
         for call in run.calls:
@@ -186,7 +189,8 @@ def main(argv: list[str] | None = None) -> None:
     started = datetime.now(timezone.utc)
     result = run_suite(
         provider, lambda done, total, run: print(_line(run), flush=True), cases=args.cases,
-        reads_only=args.reads_only, wordings=args.wordings, call_timeout_s=args.call_timeout, turn_timeout_s=args.turn_timeout,
+        reads_only=args.reads_only, wordings=args.wordings, hide_amounts=args.hide_amounts,
+        call_timeout_s=args.call_timeout, turn_timeout_s=args.turn_timeout,
     )
     data = {"name": args.name, "started": started.isoformat(timespec="seconds"),
             # Read after the run: an adapter left to decide has decided by now.
