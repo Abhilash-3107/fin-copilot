@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from test_data_routes import CANARY, _restore, _seed_txn, _txn_ids, file_db  # noqa: F401
 
-from finance_copilot.api import replacing
+from finance_copilot.changes import replacing
 from finance_copilot.db import restore_points
 from finance_copilot.db.connection import get_connection
 from finance_copilot.db.lifecycle import reconcile_database

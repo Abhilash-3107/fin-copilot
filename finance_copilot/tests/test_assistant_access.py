@@ -10,10 +10,10 @@ import pytest
 from assistant_helpers import LIST_TOOLS, bearer, quiet_models, raw, seeded_ledger, serve
 from fastapi.testclient import TestClient
 
-from finance_copilot.api.replacing import one_replacement_at_a_time
 from finance_copilot.api.routes import assistant as routes
 from finance_copilot.api.routes import data
 from finance_copilot.assistant import access
+from finance_copilot.changes.replacing import one_replacement_at_a_time
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection
 from finance_copilot.main import app
