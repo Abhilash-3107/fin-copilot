@@ -175,7 +175,7 @@ def test_a_turn_is_told_stored_and_read_back(model, client):
     question = "How much on food in March? " + "x" * 80
     told = ask(client, conversation, question)
     assert [name for name, _ in told] == ["text", "reset", "step", "step", "text", "text", "done"]
-    assert told[2][1] == {"id": "s1", "label": "Searched your payments for Food & Dining in March 2026",
+    assert told[2][1] == {"id": "s1", "label": "Searched your transactions for Food & Dining in March 2026",
                           "state": "started"}
     assert told[3][1]["state"] == "finished"
     message, title = told[-1][1]["message"], told[-1][1]["title"]

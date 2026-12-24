@@ -171,7 +171,8 @@ class Turn:
             self._answer(conn)
         except Exception:
             logger.exception("chat | a turn failed")
-            self._emit("error", {"message": STOPPED["failed"], "can_retry": True})
+            why = "failed"
+            self._emit("error", {"message": STOPPED[why], "can_retry": True})
         finally:
             store.unwatch(self.cancel)
             _release(self)
@@ -279,8 +280,8 @@ class Turn:
             names=names.values if self.hide else None,
         )
         if stored is None:
-            self._emit("error", {"message": STOPPED["replaced" if self.since != store.generation() else "failed"],
-                                 "can_retry": False})
+            why = "replaced" if self.since != store.generation() else "failed"
+            self._emit("error", {"message": STOPPED[why], "can_retry": False})
         elif failure in ("unreachable", "rejected", "failed"):
             self._emit("error", {"message": STOPPED[failure], "can_retry": True})
         else:

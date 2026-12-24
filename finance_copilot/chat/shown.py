@@ -105,14 +105,14 @@ def step_label(name: str, arguments, result: dict | None = None) -> str:
     if name == "get_overview":
         return f"Looked at {period or 'the latest month'}"
     if name == "search_payments":
-        return f"Searched your payments{about}{when}"
+        return f"Searched your transactions{about}{when}"
     if name == "summarise_payments":
         by = _GROUPED.get(str(args.get("group_by")))
-        return f"Added up your payments{about}{when}" + (f", by {by}" if by else "")
+        return f"Added up your transactions{about}{when}" + (f", by {by}" if by else "")
     if name == "get_month_status":
         return f"Checked how {period or 'the month'} stands"
     return {
-        "get_payment": "Opened one payment",
+        "get_payment": "Opened one transaction",
         "list_recurring": "Looked at what you pay regularly",
         "list_categories": "Looked at your categories",
         "list_accounts": "Looked at your accounts",
@@ -141,7 +141,7 @@ def _payments(name: str, arguments, result: dict) -> dict:
         count, total, title = facts["payments"], facts["spent"], facts["name"]
     else:
         count, total = facts["count"], facts["total_out"] or facts["total_in"]
-        subject = _subject(_asked(arguments)[1]) or "Payments"
+        subject = _subject(_asked(arguments)[1]) or "Transactions"
         title = ", ".join(filter(None, (subject, _period_of(arguments, result))))
     shown = [{"id": r.get("id") or r.get("payment_id"), "date": r["date"], "name": r["payee"],
               "category": r.get("category"), "amount": r["amount"], "direction": r["direction"]}
@@ -158,7 +158,7 @@ def _totals(name: str, arguments, result: dict) -> dict | None:
         made = [(r["name"], r[side], r["count"]) for r in rows]
         by = _GROUPED.get(str(_asked(arguments)[0].get("group_by")), "group")
         subject = _subject(_asked(arguments)[1])
-        title = ", ".join(filter(None, (f"{subject or 'Payments'} by {by}", period)))
+        title = ", ".join(filter(None, (f"{subject or 'Transactions'} by {by}", period)))
     elif name == "get_overview":
         made = [(r["category"], r["spent"], r["count"]) for r in rows]
         title = ", ".join(filter(None, ("Spending by category", period)))
@@ -172,9 +172,9 @@ def _totals(name: str, arguments, result: dict) -> dict | None:
         made = [(r["name"], r["balance"], sum(s["transactions"] for s in r["statement_files"]))
                 for r in rows if r["balance"] is not None]
         title = "Account balances"
-    elif name == "list_recurring":  # neither of these two counts payments
+    elif name == "list_recurring":  # neither of these two counts transactions
         made = [(r["payee"], r["amount"], None) for r in rows]
-        title = ", ".join(filter(None, ("Regular payments", period)))
+        title = ", ".join(filter(None, ("Paid regularly", period)))
     else:  # get_person
         made, title = [(r["group"], r["balance"], None) for r in rows], facts["name"]
     if not made:
