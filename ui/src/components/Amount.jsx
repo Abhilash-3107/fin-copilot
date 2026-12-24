@@ -66,6 +66,12 @@ function Masked({ text, label, className, style }) {
   )
 }
 
+// An amount that arrives already written, as in an answer's words.
+export function Figure({ text }) {
+  const { hidden } = usePrivacy()
+  return hidden ? <Masked text={text} label="Amount hidden" /> : text
+}
+
 // Polarity belongs here so no screen can drift: money out is plain ink with a
 // minus (the colour of whatever it sits in), money in is the positive colour with
 // a plus. The negative colour is for a change in the bad direction (Stat, Delta),
