@@ -63,7 +63,7 @@ describe('Settings', () => {
       ['Changes', '/settings/changes'],
       ['Your data', '/settings/data'],
     ])
-    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null])
+    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null, null])
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     await screen.findByRole('heading', { name: 'Remembered payees' })
   })
@@ -211,6 +211,7 @@ describe('Settings', () => {
     fireEvent.click(within(settingsNav()).getByRole('link', { name: 'Your data' }))
     expect(screen.getByTestId('where').textContent).toBe('/settings/data')
     expect(within(settingsNav()).getByRole('link', { name: 'Your data' })).toHaveAttribute('aria-current', 'page')
+    await screen.findByText('No restore points yet')
   })
 })
 
