@@ -7,6 +7,7 @@ waiting for it takes the work over with `deferred()` and runs it after the respo
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from typing_extensions import TypedDict
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.registry import ActionInput, action
+from finance_copilot.db.queries.accounts import MASK
 from finance_copilot.db.queries.annotations import (
     get_annotation_by_transaction,
     guess_condition,
@@ -32,7 +34,7 @@ from finance_copilot.db.queries.categories import (
     require_category_ids,
     resolve_category_ids,
 )
-from finance_copilot.db.queries.common import dump_string_list
+from finance_copilot.db.queries.common import dump_string_list, parse_string_list
 from finance_copilot.db.queries.feedback_stats import record_feedback
 from finance_copilot.db.queries.learned_rules import suppress_learned_rule
 from finance_copilot.db.queries.months import (
@@ -42,7 +44,7 @@ from finance_copilot.db.queries.months import (
 )
 from finance_copilot.db.queries.payee import payee_labels, with_payee
 from finance_copilot.db.queries.transfers import link_pair, transfer_link, unpair, with_transfer
-from finance_copilot.models.annotation import Annotation
+from finance_copilot.models.annotation import Annotation, AnnotationCreate
 from finance_copilot.pipeline.annotate import (
     reevaluate_after_teaching,
     reevaluate_after_undo,
@@ -145,25 +147,48 @@ def _count(n: int) -> str:
 
 
 def _payees(conn: sqlite3.Connection, transaction_ids: list[str]) -> list[str]:
-    """What each of these transactions is called, in the order given."""
+    """What each of these transactions is called, in the order given; "" for one with
+    nothing to call it."""
     rows = [dict(r) for r in conn.execute(
         "SELECT t.* FROM json_each(?) j JOIN transactions t ON t.id = j.value ORDER BY j.key",
         (dump_string_list(transaction_ids),))]
-    return [r["payee"] for r in with_payee(conn, rows)]
+    return [r["payee"] or "" for r in with_payee(conn, rows)]
 
 
 def _name(conn: sqlite3.Connection, transaction_id: str) -> str:
-    return next(iter(_payees(conn, [transaction_id])), "a transaction")
+    return next(iter(_payees(conn, [transaction_id])), "") or _count(1)
 
 
 def _who(conn: sqlite3.Connection, transaction_ids: list[str]) -> str:
-    """"3 transactions to Blue Tokai", or without the name when they are not one payee's."""
+    """"3 transactions to Blue Tokai" ("from" for money in). Without the name when they
+    are not one payee's, or some went out and some came in."""
     # Keys first: naming each of hundreds of transactions to find they differ is waste.
-    keys = conn.execute(
-        "SELECT COUNT(DISTINCT COALESCE(counterparty_key, id)) FROM transactions "
-        "WHERE id IN (SELECT value FROM json_each(?))", (dump_string_list(transaction_ids),)).fetchone()[0]
-    names = set(_payees(conn, transaction_ids)) if keys == 1 else set()
-    return _count(len(transaction_ids)) + (f" to {names.pop()}" if len(names) == 1 else "")
+    keys, directions, direction = conn.execute(
+        "SELECT COUNT(DISTINCT COALESCE(counterparty_key, id)), COUNT(DISTINCT debit_credit), MIN(debit_credit) "
+        "FROM transactions WHERE id IN (SELECT value FROM json_each(?))",
+        (dump_string_list(transaction_ids),)).fetchone()
+    names = set(_payees(conn, transaction_ids)) if keys == 1 and directions == 1 else set()
+    name = names.pop() if len(names) == 1 else ""
+    preposition = "from" if direction == "credit" else "to"
+    return _count(len(transaction_ids)) + (f" {preposition} {name}" if name else "")
+
+
+def _pair_name(category: str, subcategory: str | None) -> str:
+    return f"{category} \u203a {subcategory}" if subcategory else category
+
+
+def _tagged(who: str, tags: list[str]) -> str:
+    return f"Tagged {who}: {', '.join(tags)}" if tags else f"Removed the tags on {who}"
+
+
+# Nine digits or more in a row can be an account number (a printed line, a name the person
+# typed). A change's summary is kept for a year, so only the last four stay, written as the
+# app writes an account number.
+_LONG_NUMBER = re.compile(r"\d{5,}(\d{4})")
+
+
+def _say(change, summary: str) -> None:
+    change.summary = _LONG_NUMBER.sub(f"{MASK}\\1", summary)
 
 
 # --- writing one label -------------------------------------------------------------------
@@ -246,7 +271,8 @@ def _add(conn: sqlite3.Connection, transaction_id: str, values: dict, source: st
         raise ActionError("not_found", "Transaction not found")
     # insert_annotation never overwrites; an existing annotation must be edited so its
     # original_source/reasoning history survives.
-    if not insert_annotation(conn, _new_label(transaction_id, values, source, values.get("confidence", 0.0))):
+    confidence = values.get("confidence", 1.0 if source == "manual" else 0.0)
+    if not insert_annotation(conn, _new_label(transaction_id, values, source, confidence)):
         raise ActionError("conflict", _ALREADY_SORTED)
 
 
@@ -281,15 +307,22 @@ def _edit(conn: sqlite3.Connection, existing: dict, values: dict) -> bool:
     return bool(patch)
 
 
+# The sources the create route takes. Not "pair", which only pairing writes.
+LabelSource = AnnotationCreate.model_fields["source"].annotation
+
+
 @action(name="set_category", effect="write", summary="Categorise transactions")
 class SetCategory:
+    """`source` says where a new label came from, for the create route and the pipeline's
+    callers. It is not for agents: an agent leaves it "manual", the person's own word."""
+
     class Input(ActionInput):
         transaction_ids: list[str]
         values: LabelValues
         # "new": one transaction that has no label. "edit": one label, any of its fields.
         # "answer": the same category for every transaction named, labelled or not.
         how: Literal["new", "edit", "answer"] = "answer"
-        source: str = "manual"  # of a new label
+        source: LabelSource = "manual"  # of a new label; not for agents
 
     class Output(_Taught):
         updated: list[str] = Field(default_factory=list)
@@ -309,18 +342,23 @@ class SetCategory:
         tid = inp.transaction_ids[0]
         if inp.how == "new":
             _add(conn, tid, values, inp.source)
-            change.summary = f"Put {_who(conn, [tid])} in {values['category']}"
+            _say(change, f"Put {_who(conn, [tid])} in {_pair_name(values['category'], values.get('subcategory'))}")
             return SetCategory.Output(updated=[tid])
         existing = _existing(conn, tid)
         if not _edit(conn, existing, values):
             return SetCategory.Output()
         now = _existing(conn, tid)
-        if (now["category"], now["subcategory"]) != (existing["category"], existing["subcategory"]):
-            change.summary = f"Put {_who(conn, [tid])} in {now['category']}"
+        moved = now["subcategory"] != existing["subcategory"]
+        if moved or now["category"] != existing["category"]:
+            category = _pair_name(now["category"], now["subcategory"] if moved else None)
+            _say(change, f"Put {_who(conn, [tid])} in {category}")
         elif existing["source"] in MACHINE_SOURCES and now["source"] not in MACHINE_SOURCES:
-            change.summary = f"Confirmed {_name(conn, tid)} as {now['category']}"
+            _say(change, f"Confirmed {_name(conn, tid)} as {now['category']}")
+        elif now["merchant"] == existing["merchant"] and \
+                parse_string_list(now["tags"]) != parse_string_list(existing["tags"]):
+            _say(change, _tagged(_name(conn, tid), parse_string_list(now["tags"])))
         else:
-            change.summary = f"Edited {_name(conn, tid)}"
+            _say(change, f"Edited {_name(conn, tid)}")
         return SetCategory.Output(updated=[tid])
 
     @staticmethod
@@ -340,20 +378,36 @@ class SetCategory:
         refuse_closed_payments(conn, ids, action="change these transactions", with_partners=True)
         known = {r[0] for r in conn.execute(
             "SELECT id FROM transactions WHERE id IN (SELECT value FROM json_each(?))", (dump_string_list(ids),))}
-        taught, moved = [], False
+        taught, changed = [], set()
         for tid in (t for t in ids if t in known):
             existing = get_annotation_by_transaction(conn, tid)
             if existing is None and insert_annotation(conn, _new_label(tid, values, "manual", 1.0)):
-                moved = True
+                changed.add("category")
+                if patch["subcategory"]:
+                    changed.add("subcategory")
             else:
                 # A label that appeared since the look (a sorting run) is corrected too.
                 existing = existing or _existing(conn, tid)
-                moved |= (existing["category"], existing["subcategory"]) != (patch["category"], patch["subcategory"])
+                changed.update(c for c in ("category", "subcategory") if existing[c] != patch[c])
+                if existing["source"] in MACHINE_SOURCES:
+                    changed.add("checked")
+                if "merchant" in patch and existing["merchant"] != patch["merchant"]:
+                    changed.add("merchant")
+                if "tags" in patch and parse_string_list(existing["tags"]) != parse_string_list(patch["tags"]):
+                    changed.add("tags")
                 _apply_correction(conn, existing, patch)
             taught.append(tid)
         if taught:
-            verb = f"Put {_who(conn, taught)} in" if moved else f"Confirmed {_who(conn, taught)} as"
-            change.summary = f"{verb} {values['category']}"
+            who = _who(conn, taught)
+            if changed & {"category", "subcategory"}:
+                category = _pair_name(values["category"], patch["subcategory"] if "subcategory" in changed else None)
+                _say(change, f"Put {who} in {category}")
+            elif "checked" not in changed and "merchant" in changed:
+                _say(change, f"Edited {who}")
+            elif "checked" not in changed and "tags" in changed:
+                _say(change, _tagged(who, parse_string_list(patch["tags"])))
+            else:
+                _say(change, f"Confirmed {who} as {values['category']}")
         return SetCategory.Output(updated=taught, skipped=[t for t in transaction_ids if t not in known])
 
     @staticmethod
@@ -376,13 +430,10 @@ class SetTags:
     class Output(_Taught):
         transaction_id: str
 
-    after_undo = staticmethod(_after_undo)
-
     @staticmethod
     def apply(conn, inp, change) -> SetTags.Output:
         _edit(conn, _existing(conn, inp.transaction_id), {"tags": inp.tags})
-        name = _name(conn, inp.transaction_id)
-        change.summary = f"Tagged {name}: {', '.join(inp.tags)}" if inp.tags else f"Removed the tags on {name}"
+        _say(change, _tagged(_name(conn, inp.transaction_id), inp.tags or []))
         return SetTags.Output(transaction_id=inp.transaction_id)
 
     @staticmethod
@@ -454,9 +505,9 @@ class ConfirmGuess:
         for tid in ids:
             _apply_confirmation(conn, _existing(conn, tid))
         if len(ids) == 1:
-            change.summary = f"Confirmed {_name(conn, ids[0])} as {inp.items[0].category}"
+            _say(change, f"Confirmed {_name(conn, ids[0])} as {inp.items[0].category}")
         else:
-            change.summary = f"Confirmed {_who(conn, ids)}"
+            _say(change, f"Confirmed {_who(conn, ids)}")
         return ConfirmGuess.Output(updated=ids)
 
     @staticmethod
@@ -498,26 +549,30 @@ class ApplyToSimilar:
         donor = conn.execute("SELECT * FROM annotations WHERE id = ?", (inp.annotation_id,)).fetchone()
         if donor is None:
             raise ActionError("not_found", CHANGED_ELSEWHERE)
+        # An old label can hold names with no ids: find them, so a rename reaches the copies.
+        category_id, subcategory_id = resolve_category_ids(conn, donor["category"], donor["subcategory"])
         patch = {
             "category": donor["category"],
-            "category_id": donor["category_id"],
+            "category_id": donor["category_id"] or category_id,
             "subcategory": donor["subcategory"],
-            "subcategory_id": donor["subcategory_id"],
+            "subcategory_id": donor["subcategory_id"] or subcategory_id,
             "merchant": donor["merchant"],
             "tags": donor["tags"],
             "confidence": 1.0,
         }
         frozen = ids_touching_closed(conn, list(dict.fromkeys(inp.transaction_ids)))
-        applied, skipped = [], 0
+        applied, skipped, moved = [], 0, False
         for tid in inp.transaction_ids:
             target = get_annotation_by_transaction(conn, tid)
             if target is None or target["source"] not in MACHINE_SOURCES or tid in frozen:
                 skipped += 1
                 continue
+            moved |= target["subcategory"] != donor["subcategory"]
             _apply_correction(conn, target, patch)
             applied.append(tid)
         if applied:
-            change.summary = f"Put {_who(conn, applied)} in {donor['category']}"
+            category = _pair_name(donor["category"], donor["subcategory"] if moved else None)
+            _say(change, f"Put {_who(conn, applied)} in {category}")
         return ApplyToSimilar.Output(applied=len(applied), skipped=skipped)
 
     @staticmethod
@@ -540,7 +595,7 @@ class SkipItem:
     def apply(conn, inp, change) -> SkipItem.Output:
         if not snooze_transaction(conn, inp.transaction_id):
             raise ActionError("not_found", f"Transaction {inp.transaction_id} not found")
-        change.summary = f"Set aside {_name(conn, inp.transaction_id)}"
+        _say(change, f"Set aside {_name(conn, inp.transaction_id)}")
         return SkipItem.Output(transaction_id=inp.transaction_id)
 
 
@@ -556,7 +611,7 @@ class Unsnooze:
     def apply(conn, inp, change) -> Unsnooze.Output:
         restored = unsnooze_all(conn, get_confidence_threshold(conn))
         # Some of what was set aside has been answered since and does not come back.
-        change.summary = f"Brought back {_count(restored)} set aside" if restored else "Cleared what was set aside"
+        _say(change, f"Brought back {_count(restored)} set aside" if restored else "Cleared what was set aside")
         return Unsnooze.Output(restored=restored)
 
 
@@ -589,7 +644,7 @@ class PairMovements:
                 "conflict",
                 "These two transactions can't be paired any more. One may have been paired or categorised since.")
         link_pair(conn, *fit)
-        change.summary = "Paired {} and {} as a transfer".format(*_payees(conn, ids))
+        _say(change, "Paired {} and {} as a transfer".format(*(_name(conn, t) for t in ids)))
         return PairMovements.Output(transaction_ids=ids)
 
 
@@ -617,7 +672,7 @@ class UnpairMovements:
             sides[0]["id"]: sides[1]["transfer"]["account_label"],
         }
         unpair(conn, inp.transaction_id, remember=True)
-        change.summary = "Unpaired {} and {}".format(*_payees(conn, ids))
+        _say(change, "Unpaired {} and {}".format(*(_name(conn, t) for t in ids)))
         return UnpairMovements.Output(
             unpaired=ids,
             to_sort=[t for t in ids if get_annotation_by_transaction(conn, t) is None],
@@ -641,5 +696,5 @@ class ForgetPayee:
     def apply(conn, inp, change) -> ForgetPayee.Output:
         suppress_learned_rule(conn, inp.counterparty_key, inp.direction)
         payee = payee_labels(conn, [inp.counterparty_key]).get(inp.counterparty_key, inp.counterparty_key)
-        change.summary = f"Forgot the remembered category for {payee}"
+        _say(change, f"Forgot the remembered category for {payee}")
         return ForgetPayee.Output()
