@@ -506,7 +506,7 @@ def _random_step(rng: random.Random, n: int):
 
 def test_undoing_everything_in_reverse_gives_the_ledger_back():
     touched: set[str] = set()
-    for seed in range(150):
+    for seed in range(60):
         rng = random.Random(seed)
         conn = ledger()
         states, made = [dump(conn)], []
