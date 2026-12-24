@@ -433,3 +433,20 @@ def test_a_member_comes_back_under_the_name_a_person_had_not_one_since_undone():
     changes.undo(conn, added)
     changes.undo(conn, group)
     assert dict(people_of(conn))["t3"] == ["Meera"]
+
+
+def test_a_group_waits_for_the_deleted_statement_its_transactions_are_in(no_restore_points):
+    conn = grouped()
+    conn.execute("INSERT INTO transaction_group_members (group_id, transaction_id, role) VALUES ('g1', 'u1', 'paid')")
+    conn.commit()
+    before = rows(conn, "SELECT * FROM transaction_group_members ORDER BY transaction_id")
+    group = edit(conn, lambda c: delete_group(c, "g1"))
+    statement = changes.apply_now(conn, "delete_statement", {"statement_id": "s1"})[1]
+    with pytest.raises(ActionError) as refused:
+        changes.undo(conn, group)
+    assert refused.value.message == (
+        "Some of this is in a statement you deleted. Put the statement back first, then undo this.")
+    assert rows(conn, "SELECT id FROM transaction_groups") == []
+    changes.undo(conn, statement)
+    assert changes.undo(conn, group).left == []
+    assert rows(conn, "SELECT * FROM transaction_group_members ORDER BY transaction_id") == before
