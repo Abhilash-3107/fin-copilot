@@ -50,11 +50,16 @@ export default function DataSettings() {
       const r = await api.upload('/data/restore', form)
       // Hard reload so every page drops caches from the replaced ledger; the
       // message is shown by the reloaded app.
-      reloadWithToast(
-        `Restored ${count(r.transactions, 'transaction')} from ${file.name}. `
-          + `Your previous data was saved as ${r.safety_copy}.`,
-        'success',
-      )
+      const message = `Restored ${count(r.transactions, 'transaction')} from ${file.name}. `
+        + `Your previous data was saved as ${r.safety_copy}.`
+      // Something to act on: it stays until closed.
+      if (r.key_removed) {
+        reloadWithToast(
+          `${message} Your AI provider's API key was removed because this backup uses another address. `
+            + 'Enter it again in Settings > Categorising.',
+          'info', 0,
+        )
+      } else reloadWithToast(message, 'success')
     } catch (e) {
       toast(couldnt('restore', e), 'error', 8000)
       setBusy(null)
@@ -176,7 +181,7 @@ export default function DataSettings() {
         open={restoreFile !== null}
         danger
         title="Restore from this backup?"
-        description={`Everything in the app now - statements, transactions, categories, people, groups, remembered payees, and settings - will be replaced with the contents of ${restoreFile?.name ?? 'the backup'}. Your current data is first saved as a restore point in the app's restore-points folder, and your AI provider's API key is kept.`}
+        description={`Everything in the app now - statements, transactions, categories, people, groups, remembered payees, and settings - will be replaced with the contents of ${restoreFile?.name ?? 'the backup'}. Your current data is first saved as a restore point in the app's restore-points folder, and your AI provider's API key is kept, unless the backup uses another address.`}
         confirmLabel="Replace and restore"
         onConfirm={restore}
         onCancel={() => setRestoreFile(null)}
