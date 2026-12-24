@@ -9,14 +9,17 @@ becomes the one door for tools; delete them then.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from finance_copilot import changes
 from finance_copilot.actions import ActionError, get_action, parse_input, run
 from finance_copilot.actions.filters import Text, TransactionFilter
-from finance_copilot.actions.registry import Action, ActionInput
+from finance_copilot.actions.registry import Action, ActionInput, _untitled
+from finance_copilot.chat.prompt import clean_name
 from finance_copilot.chat.types import Tool
 from finance_copilot.db.queries.annotations import guess_condition
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
@@ -33,7 +36,13 @@ NAMES = (
     "create_rule", "create_subcategory", "create_group", "add_to_group", "pair_movements",
 )
 MAX_TRANSACTIONS = 500
+MAX_ROWS_GIVEN = 40  # more would push the prompt out of a small model's window
 WAITING = "Waiting for the person to approve. Nothing has changed yet."
+
+_BEFORE_REFUNDS = (
+    "Totals are before refunds; for what was spent, use get_overview, which has each category's "
+    "spending in its rows."
+)
 
 # Only where a model could not tell the tools apart, or use one, from the action's summary.
 _DESCRIPTIONS = {
@@ -43,11 +52,12 @@ _DESCRIPTIONS = {
         "spent, earned or kept."
     ),
     "search_payments": (
-        "List the transactions that match, with their ids, how many there are and their total in and out"
+        "List the transactions that match, with their ids, how many there are and their total in and out. "
+        + _BEFORE_REFUNDS
     ),
     "summarise_payments": (
         "Totals and counts of the transactions that match, grouped by category, payee, month, account "
-        "or person. Rows come largest amount first; months come newest first."
+        "or person. Rows come largest amount first; months come newest first. " + _BEFORE_REFUNDS
     ),
     "set_category": "File transactions under a category. Name them with transaction_ids or with filter, not both.",
     "confirm_guess": "Accept the guessed category of transactions as correct, without changing it",
@@ -160,8 +170,8 @@ _ADAPTED = {
 
 
 def _plain(schema: Any, defs: dict) -> Any:
-    """The schema with each $ref written out, and without what an optional field need not
-    say: that it may also be null. Validation still takes a null."""
+    """An untitled schema with each $ref written out, and without what an optional field
+    need not say: that it may also be null. Validation still takes a null."""
     if isinstance(schema, list):
         return [_plain(v, defs) for v in schema]
     if not isinstance(schema, dict):
@@ -169,8 +179,7 @@ def _plain(schema: Any, defs: dict) -> Any:
     if "$ref" in schema:
         own = {k: v for k, v in schema.items() if k != "$ref"}
         return _plain({**defs[schema["$ref"].rsplit("/", 1)[-1]], **own}, defs)
-    out = {k: v for k, v in schema.items() if k not in ("$defs", "title")
-           or (k == "title" and not isinstance(v, str))}
+    out = {k: v for k, v in schema.items() if k != "$defs"}
     if isinstance(out.get("pattern"), str):
         # llama.cpp cannot parse \d, and drops the whole grammar that holds it.
         out["pattern"] = out["pattern"].replace("\\d", "[0-9]")
@@ -200,7 +209,7 @@ def _not_null(schema: dict) -> dict:
 
 def _schema(name: str) -> dict:
     if name in _ADAPTED:
-        raw = _ADAPTED[name][0].model_json_schema()
+        raw = _untitled(_ADAPTED[name][0].model_json_schema())
     else:
         raw = get_action(name).input_schema
     defs = raw.get("$defs", {})
@@ -229,12 +238,40 @@ def offered(name: str) -> Action:
     return get_action(name)
 
 
+_CATEGORY_KEYS = ("category", "subcategory", "categories")
+
+
+def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
+    """The arguments with each category named as the ledger names it: the prompt shows a
+    name cleaned and cut short, and the model sends back what it was shown."""
+    names = [r[0] for r in conn.execute("SELECT DISTINCT name FROM categories")]
+    shown: dict[str, list[str]] = {}
+    for name in names:
+        shown.setdefault(clean_name(name), []).append(name)
+
+    def walk(key: str, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: walk(k, v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(key, v) for v in value]
+        if key in _CATEGORY_KEYS and isinstance(value, str) and value not in names:
+            found = shown.get(value, [])
+            return found[0] if len(found) == 1 else value
+        return value
+
+    return walk("", arguments)
+
+
 def run_read(conn: sqlite3.Connection, name: str, arguments: dict) -> dict:
     """Run a read and return its answer as JSON values. Raises ActionError."""
     if offered(name).effect != "read":
         raise ActionError("unknown_action", f"{name!r} changes things, so it cannot be run as a read.")
-    out: BaseModel = run(conn, name, arguments)
-    return out.model_dump(mode="json", by_alias=True)
+    out: BaseModel = run(conn, name, _ledger_names(conn, arguments))
+    result = out.model_dump(mode="json", by_alias=True)
+    if (over := len(result["rows"]) - MAX_ROWS_GIVEN) > 0:
+        result["rows"] = result["rows"][:MAX_ROWS_GIVEN]
+        result["more"] += over
+    return result
 
 
 def action_input(conn: sqlite3.Connection, name: str, arguments: dict) -> dict:
@@ -246,15 +283,10 @@ def action_input(conn: sqlite3.Connection, name: str, arguments: dict) -> dict:
     if field := _NEW_VALUE.get(name):
         if field not in arguments:
             raise ActionError("invalid_input", f"{field}: say what it should be, or null to clear it.")
+    arguments = _ledger_names(conn, arguments)
     if name in _ADAPTED:
         model, adapt = _ADAPTED[name]
-        try:
-            inp = model.model_validate(arguments)
-        except ValidationError as e:
-            problems = "; ".join(
-                f"{'.'.join(str(p) for p in err['loc']) or 'input'}: {err['msg']}" for err in e.errors())
-            raise ActionError("invalid_input", problems) from None
-        return adapt(conn, inp)
+        return adapt(conn, parse_input(replace(found, handler=SimpleNamespace(Input=model)), arguments))
     return parse_input(found, arguments).model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
