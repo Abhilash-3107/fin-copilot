@@ -40,6 +40,17 @@ describe('undoChanges', () => {
   })
 })
 
+describe('undoChanges and what was decided again', () => {
+  it('gathers the refused changes and the transactions categorised again', async () => {
+    mockApi.post
+      .mockResolvedValueOnce(answer({ reevaluated: [{ transaction_id: 't7' }] }))
+      .mockRejectedValueOnce(refusal('No.'))
+    const outcome = await undoChanges(['a', 'b'])
+    expect(outcome.reevaluated).toEqual(['t7'])
+    expect(outcome.refused).toEqual(['a'])
+  })
+})
+
 describe('undoWords', () => {
   const words = (extra, done) => undoWords({
     undone: ['a'], left: [], restored: 1, alreadyThere: 0, groupsMissing: 0, reevaluationFailed: false, error: null, ...extra,
@@ -69,6 +80,13 @@ describe('undoWords', () => {
       'Put back 40 transactions. 3 more were in the account already, from a file added since. '
       + '1 transaction was in a group that has been deleted since, and is in no group now.')
     expect(stays).toBe(true)
+  })
+
+  it('says how many other transactions were categorised again', () => {
+    expect(words({ transactions: ['t1'], reevaluated: ['t1', 't2', 't3', 't3'] })).toEqual({
+      message: 'Undone. 2 other transactions were categorised again.', type: 'info', stays: true,
+    })
+    expect(words({ transactions: [], reevaluated: ['t2'] }).message).toBe('Undone. 1 other transaction was categorised again.')
   })
 
   it('says when the others were not categorised again', () => {

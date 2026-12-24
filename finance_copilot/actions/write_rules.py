@@ -190,7 +190,8 @@ class ApplyRule:
     def after_undo(conn, undone) -> None:
         from finance_copilot.pipeline.annotate import reevaluate_after_undo
 
-        reevaluate_after_undo(conn, undone.taught, undone.since, undone.transactions)
+        _say_decided(conn, undone, lambda own: reevaluate_after_undo(
+            own, undone.taught, undone.since, undone.transactions))
 
 
 def _policy(conn, policy_id: str) -> dict:
@@ -208,6 +209,17 @@ def _decide_again(conn, change) -> list[dict]:
         return reevaluate_after_policy_change(conn)
 
 
+def _say_decided(conn, undone, decide) -> None:
+    """Run `decide` after an undo and put what it categorised into the answer."""
+    try:
+        undone.extra["reevaluated"] = decide(conn)
+        undone.extra["reevaluation_failed"] = False
+    except Exception:
+        logger.exception("deciding again after undoing change %s failed", undone.change_id)
+        conn.rollback()
+        undone.extra.update(reevaluated=[], reevaluation_failed=True)
+
+
 def _decide_after_undo(conn, undone) -> None:
     """Payments that arrived since may rest on the policies as they were: those a policy
     sorted, and those still waiting. What the undo itself put back stays as it was."""
@@ -221,7 +233,11 @@ def _decide_after_undo(conn, undone) -> None:
         (get_confidence_threshold(conn), json.dumps(undone.transactions)),
     )]
     with write_transaction(conn), changes.carrying(conn):
-        reevaluate_machine_labels(conn, waiting, reason="policy", retrieval=False)
+        return reevaluate_machine_labels(conn, waiting, reason="policy", retrieval=False)
+
+
+def _after_policy_undo(conn, undone) -> None:
+    _say_decided(conn, undone, lambda own: _decide_after_undo(own, undone))
 
 
 class _Decided(BaseModel):
@@ -239,7 +255,7 @@ class CreatePolicy:
         subcategory: str | None = None
 
     Output = _Decided
-    after_undo = staticmethod(_decide_after_undo)
+    after_undo = staticmethod(_after_policy_undo)
 
     @staticmethod
     def apply(conn, inp, change) -> _Decided:
@@ -266,7 +282,7 @@ class UpdatePolicy:
         enabled: bool | None = None
 
     Output = _Decided
-    after_undo = staticmethod(_decide_after_undo)
+    after_undo = staticmethod(_after_policy_undo)
 
     @staticmethod
     def apply(conn, inp, change) -> _Decided:
@@ -300,7 +316,7 @@ class DeletePolicy:
         policy_id: str
 
     Output = _Returned
-    after_undo = staticmethod(_decide_after_undo)
+    after_undo = staticmethod(_after_policy_undo)
 
     @staticmethod
     def apply(conn, inp, change) -> _Returned:

@@ -19,7 +19,7 @@ const NAMED = 3
 export async function undoChanges(ids) {
   const outcome = {
     undone: [], transactions: [], left: [], restored: 0, alreadyThere: 0, groupsMissing: 0,
-    reevaluationFailed: false, putBack: false, error: null,
+    reevaluationFailed: false, reevaluated: [], refused: [], putBack: false, error: null,
   }
   const leftBy = {}
   for (const id of [...ids].reverse()) {
@@ -37,7 +37,9 @@ export async function undoChanges(ids) {
         outcome.groupsMissing += done.groups_missing ?? 0
       }
       if (done?.reevaluation_failed) outcome.reevaluationFailed = true
+      outcome.reevaluated.push(...(done?.reevaluated ?? []).map(r => r.transaction_id))
     } catch (e) {
+      outcome.refused.push(id)
       outcome.error ??= e
     }
   }
@@ -83,6 +85,10 @@ export function undoWords(outcome, done = 'Undone') {
       + `been deleted since, and ${g === 1 ? 'is' : 'are'} in no group now.`)
   }
   more.push(...leftWords(outcome.left))
+  // Beyond what was put back: what the undo made the app decide again.
+  const back = new Set(outcome.transactions)
+  const again = new Set((outcome.reevaluated ?? []).filter(id => !back.has(id))).size
+  if (again) more.push(`${count(again, 'other transaction')} ${again === 1 ? 'was' : 'were'} categorised again.`)
   if (outcome.reevaluationFailed) more.push('The other transactions it affects could not be categorised again.')
   if (outcome.error) more.unshift(refusalWords(outcome.error))
   let first = outcome.putBack ? `Put back ${count(outcome.restored, 'transaction')}` : done
