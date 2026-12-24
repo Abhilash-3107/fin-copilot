@@ -57,16 +57,19 @@ def test_the_schema_uses_only_what_a_grammar_can_hold(offered, name):
     _walk(offered[name].grammar, name)
 
 
-def test_categories_are_a_choice_of_the_ledgers_names(offered):
+def test_a_stored_category_is_a_choice_of_the_ledgers_names(offered):
     tops = held(offered, "set_category", "category")["enum"]
     assert "Food & Dining" in tops and "Transport" in tops
     assert "Groceries" in held(offered, "set_category", "subcategory")["enum"]
     assert held(offered, "create_rule", "category")["enum"] == tops
     assert held(offered, "create_rule", "subcategory")["enum"]
+
+
+def test_a_filter_takes_any_category_name(offered):
     for name in ("search_payments", "summarise_payments", "set_category"):
-        wanted = held(offered, name, "filter", "categories", "[]")["enum"]
-        assert set(wanted) == {*tops, "Uncategorized"}
-        assert "Other" in held(offered, name, "filter", "subcategories", "[]")["enum"]
+        for field in ("categories", "subcategories"):
+            one = held(offered, name, "filter", field, "[]")
+            assert "enum" not in one and one["maxLength"] == 60
 
 
 def test_the_new_name_of_a_subcategory_stays_free(offered):
@@ -76,11 +79,41 @@ def test_the_new_name_of_a_subcategory_stays_free(offered):
 def test_lists_and_free_text_have_a_limit(offered):
     assert held(offered, "set_category", "transaction_ids")["maxItems"] == 100
     assert held(offered, "confirm_guess", "transaction_ids")["maxItems"] == 100
-    assert held(offered, "set_tags", "tags")["maxItems"] == 10
-    assert held(offered, "search_payments", "filter", "accounts")["maxItems"] == 10
+    assert held(offered, "set_tags", "tags")["maxItems"] == 30
+    for field in ("accounts", "categories", "subcategories", "tags"):
+        assert held(offered, "search_payments", "filter", field)["maxItems"] == 30
     assert held(offered, "search_payments", "filter", "payee")["maxLength"] == 200
     assert held(offered, "add_note", "note")["maxLength"] == MAX_NOTE_LENGTH
     assert held(offered, "rename_payee", "name")["maxLength"] == MAX_NAME_LENGTH
+
+
+# A quote, a backslash and a character past U+FFFF: llama-cpp-python's converter cannot
+# write them into a choice, and the first stops the whole grammar from being read.
+AWKWARD = ['TV 55"', "Back\\slash", "Toys \U0001F9FE", "a\\n", "end\\"]
+
+
+def awkward_ledger():
+    conn = ledger()
+    for i, name in enumerate(AWKWARD):
+        conn.execute("INSERT INTO categories (id, name) VALUES (?, ?)", (f"odd{i}", name))
+    conn.commit()
+    return conn
+
+
+def test_an_awkward_name_is_offered_in_a_form_a_grammar_can_hold():
+    tools = {t.name: t for t in chat_tools(awkward_ledger())}
+    offered_names = held(tools, "set_category", "category")["enum"]
+    assert {"TV 55'", "Backslash", "Toys ", "an", "end"} <= set(offered_names)
+    assert not any(c in name for name in offered_names for c in '"\\\U0001F9FE')
+
+
+def test_two_names_with_one_form_leave_the_field_free():
+    conn = ledger()
+    conn.execute("INSERT INTO categories (id, name) VALUES ('p1', 'TV 5\"')")
+    conn.execute("INSERT INTO categories (id, name) VALUES ('p2', \"TV 5'\")")
+    tools = {t.name: t for t in chat_tools(conn)}
+    assert "enum" not in held(tools, "set_category", "category")
+    assert "enum" in held(tools, "set_category", "subcategory")
 
 
 def test_the_model_reads_none_of_it(offered):
@@ -123,6 +156,10 @@ def test_the_union_converts(grammar, offered):
     rules = grammar(constrained.schema_for(list(offered.values())))
     for name in NAMES:
         assert name in rules
+
+
+def test_awkward_names_convert(grammar):
+    grammar(constrained.schema_for(chat_tools(awkward_ledger())))
 
 
 def test_the_union_converts_with_sixty_categories(grammar):

@@ -33,7 +33,7 @@ def server(monkeypatch):
     fake = FakeServer()
     monkeypatch.setattr(llm, "_backoff", lambda state: 0.01)
     monkeypatch.setattr(llm, "_REFUSED_SETTINGS", {})
-    monkeypatch.setattr(openai_module, "_NO_REASONING", set())
+    monkeypatch.setattr(openai_module, "_WITH_TOOLS", {})
     monkeypatch.setattr(settings, "llm_max_attempts", 3)
     yield fake
     fake.close()
@@ -180,13 +180,16 @@ def test_a_model_that_refuses_the_setting_altogether_is_asked_without_it(server,
     ask(openai)
     ask(openai)
     assert [b.get("reasoning_effort") for _, b, _ in server.requests] == ["low", "none", None, None]
+    assert llm._REFUSED_SETTINGS == {}
+    assert llm._build_provider_request([{"role": "user", "content": "x"}], ["Food"])[2]["reasoning_effort"] == "low"
 
 
 def test_reasoning_off_is_tried_once_a_request(server, openai):
     server.responses += [_reasoning_refusal(message=_WITH_TOOLS)] * 4
     with pytest.raises(llm.LLMRequestRejected, match="reasoning_effort"):
         ask(openai)
-    assert [b.get("reasoning_effort") for _, b, _ in server.requests] == [None, "none"]
+    assert [b.get("reasoning_effort") for _, b, _ in server.requests] == [None, "none", None]
+    assert llm._REFUSED_SETTINGS == {}
 
 
 def test_a_busy_provider_is_retried_before_the_first_piece(server, openai):

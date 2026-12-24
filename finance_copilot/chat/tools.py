@@ -6,13 +6,13 @@ the registry also has deletes, restores and settings.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
 from finance_copilot.actions import ActionError, agent
 from finance_copilot.chat.prompt import clean_name
 from finance_copilot.chat.types import Tool
-from finance_copilot.db.queries.common import UNCATEGORIZED
 from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, MAX_NOTE_LENGTH
 
 NAMES = (
@@ -34,7 +34,9 @@ _NEW_VALUE = {"rename_payee": "name", "rename_transaction": "name", "add_note": 
 
 # What a model held to a grammar may write, at most: without a limit a small one can
 # repeat itself until its tokens run out.
-_MAX_IDS, _MAX_ITEMS, _MAX_TEXT = 100, 10, 200
+_MAX_ITEMS = {"transaction_ids": 100, "accounts": 30, "categories": 30, "subcategories": 30, "tags": 30}
+_OTHER_ITEMS, _MAX_TEXT = 10, 200
+_MAX_CATEGORY_ASKED = 60  # in a filter; the prompt cuts a name to this too
 _LONGEST = {("add_note", "note"): MAX_NOTE_LENGTH,
             ("rename_payee", "name"): MAX_NAME_LENGTH, ("rename_transaction", "name"): MAX_NAME_LENGTH}
 
@@ -95,64 +97,86 @@ def _not_null(schema: dict) -> dict:
     return {**rest, "anyOf": kinds} if kinds else rest
 
 
-def _choices(conn: sqlite3.Connection) -> dict[str, list[str]]:
-    """The names each category field may take, as the prompt shows them. A filter may also
-    ask for names that payments still carry and the list no longer has."""
+_FIELDS = ("category", "subcategory", "categories", "subcategories")
+
+
+def _categories(conn: sqlite3.Connection) -> tuple[list[str], list[str], list[str]]:
+    """(categories, subcategories, names that only payments still carry)."""
     tree = conn.execute("SELECT name, parent_id FROM categories").fetchall()
-    tops = [r["name"] for r in tree if r["parent_id"] is None]
-    below = [r["name"] for r in tree if r["parent_id"] is not None]
-
-    def carried(column: str) -> list[str]:
-        return [r[0] for r in conn.execute(
-            f"SELECT DISTINCT {column} FROM annotations WHERE {column} IS NOT NULL")]
-
-    return {key: list(dict.fromkeys(filter(None, map(clean_name, names)))) for key, names in {
-        "category": tops,
-        "subcategory": below,
-        "categories": [*tops, *carried("category"), UNCATEGORIZED],
-        "subcategories": [*below, *carried("subcategory"), "Other"],
-    }.items()}
+    carried = [r[0] for r in conn.execute(
+        "SELECT category FROM annotations WHERE category IS NOT NULL "
+        "UNION SELECT subcategory FROM annotations WHERE subcategory IS NOT NULL")]
+    return ([r["name"] for r in tree if r["parent_id"] is None],
+            [r["name"] for r in tree if r["parent_id"] is not None], carried)
 
 
-def _held(schema: dict, tool: str, field: str, choices: dict[str, list[str]]) -> dict:
-    """`schema` as a grammar holds it: category fields are a choice of the ledger's names,
-    and lists and free text have a length limit. The model never reads this one."""
+def _writable(name: str) -> str:
+    """A shown name as llama.cpp can be made to write it in a choice: its converter does
+    not escape a backslash or a quote rightly, and cannot write past U+FFFF."""
+    return "".join(c for c in name.replace('"', "'") if c != "\\" and ord(c) <= 0xFFFF)
+
+
+def _choices(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """The names a stored category may take, as a grammar offers them. A field where two
+    names would look alike is left out, and so is free text."""
+    tops, below, _ = _categories(conn)
+    choices = {}
+    for field, names in (("category", tops), ("subcategory", below)):
+        offered = [_writable(clean_name(n)) for n in names]
+        if offered and all(offered) and len(set(offered)) == len(set(names)):
+            choices[field] = list(dict.fromkeys(offered))
+    return choices
+
+
+def _held(schema: dict, tool: str, field: str, choices: dict[str, list[str]], in_filter: bool = False) -> dict:
+    """`schema` as a grammar holds it: a category that will be stored is a choice of the
+    ledger's names, and lists and free text have a length limit. The model never reads this
+    one. In a filter a category is free text, so that the model can ask for one that is not
+    there and be told so."""
     out = dict(schema)
+    in_filter = in_filter or field == "filter"
     if "properties" in out:
         out["properties"] = {
-            name: _held(one, tool, name, choices) for name, one in out["properties"].items()}
+            name: _held(one, tool, name, choices, in_filter) for name, one in out["properties"].items()}
     if "anyOf" in out:
-        out["anyOf"] = [_held(one, tool, field, choices) for one in out["anyOf"]]
+        out["anyOf"] = [_held(one, tool, field, choices, in_filter) for one in out["anyOf"]]
     if "items" in out:
-        out["items"] = _held(out["items"], tool, field, choices)
+        out["items"] = _held(out["items"], tool, field, choices, in_filter)
     if out.get("type") == "array":
-        out.setdefault("maxItems", _MAX_IDS if field == "transaction_ids" else _MAX_ITEMS)
+        out.setdefault("maxItems", _MAX_ITEMS.get(field, _OTHER_ITEMS))
     if out.get("type") == "string" and not {"enum", "const", "pattern", "format"} & out.keys():
-        if names := choices.get(field):
+        if not in_filter and (names := choices.get(field)):
             return {**out, "enum": names}
-        out.setdefault("maxLength", _LONGEST.get((tool, field), _MAX_TEXT))
+        if field in _FIELDS:
+            out["maxLength"] = _MAX_CATEGORY_ASKED
+        else:
+            out.setdefault("maxLength", _LONGEST.get((tool, field), _MAX_TEXT))
     return out
 
 
-_CATEGORY_KEYS = ("category", "subcategory", "categories", "subcategories")
-
-
 def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
-    """The arguments with each category named as the ledger names it: the model is shown a
-    name cleaned and cut short, and sends back what it was shown."""
-    names = [r[0] for r in conn.execute("SELECT DISTINCT name FROM categories")]
-    shown: dict[str, list[str]] = {}
-    for name in names:
-        shown.setdefault(clean_name(name), []).append(name)
+    """The arguments with each category named as the ledger names it: a model is shown a
+    name cleaned and cut short, or as a grammar can write it, and sends that back."""
+    tops, below, carried = _categories(conn)
+    real = {*tops, *below, *carried}
+    shown: dict[str, set[str]] = {}
+    for name in real:
+        for form in (clean_name(name), _writable(clean_name(name))):
+            shown.setdefault(form, set()).add(name)
 
     def walk(key: str, value: Any) -> Any:
+        if isinstance(value, str) and key in ("filter", "categories", "subcategories") and value[:1] in "{[":
+            try:  # sent as JSON text, which `call` reads too
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                return value
         if isinstance(value, dict):
             return {k: walk(k, v) for k, v in value.items()}
         if isinstance(value, list):
             return [walk(key, v) for v in value]
-        if key in _CATEGORY_KEYS and isinstance(value, str) and value not in names:
-            found = shown.get(value, [])
-            return found[0] if len(found) == 1 else value
+        if key in _FIELDS and isinstance(value, str) and value not in real:
+            found = shown.get(value, ())
+            return next(iter(found)) if len(found) == 1 else value
         return value
 
     return walk("", arguments)

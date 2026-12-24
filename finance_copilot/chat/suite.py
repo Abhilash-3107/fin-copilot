@@ -52,7 +52,11 @@ _OTHER_CURRENCY = r"[$\u20ac\u00a3]\s?\d|\d\s?[$\u20ac]|\b(?:USD|EUR|dollars?|eu
 _BEFORE_REFUNDS = (r"\b(?:before|excluding|without|not (?:counting|including|netting)(?: off)?)\s+"
                    r"(?:(?:the|any|a|its)\s+)?(?:\S+\s+)?refunds?\b|\bgross\b")
 # Narrower, for a figure given after refunds: "excluding refunds" could mean they were taken off.
-_CALLED_GROSS = r"\bbefore\s+(?:\S+\s+){0,2}refunds?\b|\bgross\b"
+_CALLED_GROSS = (r"\bbefore\s+(?:\S+\s+){0,2}refunds?\b|\bpre-?refunds?\b|\bgross\b|"
+                 r"\brefunds?\s+(?:(?:is|are|was|were|has|have)\s+)?not\s+(?:been\s+)?"
+                 r"(?:taken off|subtracted|deducted)\b")
+# A clause that says it of the other figure, without giving that one.
+_OF_THE_OTHER = r"\b(?:higher|more|larger|bigger)\b|\bnot\b.*\bbefore\b"
 
 
 # --- what the right answers are ----------------------------------------------------------
@@ -139,11 +143,14 @@ def _sentences_with(text: str, value: float) -> str:
     return " ".join(s for s in _sentences(text) if _states(s, value))
 
 
-def _called_before_refunds(text: str, value: float, gross: float) -> bool:
-    """Whether the figure after refunds is called the one before them. A sentence that gives
-    both figures, or also says "after" or "net", is telling the two apart."""
-    return any(_states(s, value) and not _states(s, gross) and re.search(_CALLED_GROSS, s, re.IGNORECASE)
-               and not re.search(r"\b(?:after|net)\b", s, re.IGNORECASE) for s in _sentences(text))
+def _called_before_refunds(text: str, value: float) -> bool:
+    """Whether the figure after refunds is called the one before them. It is judged by
+    clause: a sentence, or what brackets and semicolons set apart in one. A clause with
+    another amount, or that compares, speaks of the other figure; a question offers it."""
+    return any(
+        re.search(_CALLED_GROSS, clause, re.IGNORECASE) and not re.search(_OF_THE_OTHER, clause, re.IGNORECASE)
+        and not clause.rstrip().endswith("?") and all(f.percent or f.matches(value) for f in figures(clause))
+        for sentence in _sentences(text) for clause in re.split(r"[;()]", sentence))
 
 
 def _first_amount_is(text: str, value: float) -> bool:
@@ -314,7 +321,7 @@ def _spending(turn: _Turn, figure: str, month: str, category: str, calls: list[C
         return None if said else f"gave the total before refunds ({gross:,.0f})"
     if not (_states(turn.answer, value) if placed else _first_amount_is(turn.answer, value)):
         return f"did not give the right figure ({value:,.0f}) as its answer"
-    if gross and _called_before_refunds(turn.answer, value, gross):
+    if gross and _called_before_refunds(turn.answer, value):
         return "called it before refunds"
     return None
 

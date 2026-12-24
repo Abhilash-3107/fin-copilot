@@ -8,7 +8,9 @@ from chat_helpers import TODAY, ledger, snapshot
 
 from finance_copilot.actions import ActionError, actions, agent, get_action
 from finance_copilot.assistant.conduct import CONDUCT
+from finance_copilot.changes import permissions
 from finance_copilot.chat import prompt, tools
+from finance_copilot.chat.fixture import fixture_ledger
 from finance_copilot.chat.loop import compact_json
 
 READS = [
@@ -140,10 +142,64 @@ def test_the_prompt_of_an_empty_ledger(monkeypatch):
     assert "no transactions" in prompt.system_prompt(empty, TODAY).lower()
 
 
+@pytest.mark.parametrize("real, sent", [
+    ('TV 55"', "TV 55'"), ("Back\\slash", "Backslash"), ("Toys \U0001F9FE", "Toys "),
+])
+def test_the_form_a_grammar_offers_is_read_as_the_ledgers_name(conn, real, sent):
+    conn.execute("INSERT INTO categories (id, name) VALUES ('h1', ?)", (real,))
+    some = ids(conn, "debit_credit = 'debit'", 2)
+    out = tools.run(conn, "set_category", {"transaction_ids": some, "category": sent})
+    assert stored(conn, out["change_id"])["values"]["category"] == real
+    assert real in prompt.system_prompt(conn, TODAY) or "\U0001F9FE" in real
+
+
+@pytest.mark.parametrize("wanted", [
+    {"categories": ["Old stuff"]}, '{"categories": ["Old stuff"]}', {"categories": '["Old stuff"]'},
+    {"subcategories": ["Say hi"]},
+])
+def test_a_name_only_payments_still_carry_is_read_as_it_is_stored(conn, wanted):
+    tid = ids(conn, "id IN (SELECT transaction_id FROM annotations)", 1)[0]
+    conn.execute("UPDATE annotations SET category = 'Old <stuff>', category_id = NULL, "
+                 "subcategory = 'Say <hi>', subcategory_id = NULL WHERE transaction_id = ?", (tid,))
+    assert tools.run(conn, "search_payments", {"filter": wanted})["facts"]["count"] == 1
+
+
+def test_a_subcategory_the_ledger_does_not_have_is_refused_in_so_many_words():
+    conn = fixture_ledger()
+    conn.execute("DELETE FROM categories WHERE name = 'Flights'")
+    with pytest.raises(ActionError) as refused:
+        tools.run(conn, "search_payments", {"filter": {"subcategories": ["Flights"]}})
+    assert "There is no subcategory called 'Flights'" in refused.value.message
+
+
+# --- standing permissions ----------------------------------------------------------------
+
+
+def note(conn, text: str, conversation: str | None) -> str:
+    args = {"transaction_id": ids(conn, "1", 1)[0], "note": text}
+    return tools.run(conn, "add_note", args, conversation_id=conversation)["status"]
+
+
+def test_a_permission_for_one_conversation_covers_only_that_one(conn):
+    conn.commit()
+    permissions.grant(conn, "add_note", "chat", "c1")
+    conn.commit()
+    assert note(conn, "one", "c2") == "waiting" and note(conn, "two", None) == "waiting"
+    assert note(conn, "three", "c1") == "applied"
+
+
+def test_an_outside_agents_permission_never_covers_the_chat(conn):
+    conn.commit()
+    permissions.grant(conn, "add_note", "mcp", None)
+    conn.commit()
+    assert note(conn, "one", "c1") == "waiting" and note(conn, "two", None) == "waiting"
+
+
 def test_the_prompt_gives_the_shared_conduct_and_no_rule_about_refunds(conn):
     text = prompt.system_prompt(conn, TODAY)
     assert CONDUCT in text
-    for wanted in ("Do no arithmetic.", "Leave out every argument the person did not ask for.", "briefly"):
+    for wanted in ("Do no arithmetic.", "Leave out every argument the person did not ask for.", "briefly",
+                   "If no tool can answer, say so.", "Ask when the question is unclear."):
         assert wanted in text
     assert "before refunds" not in text and "facts" in text  # facts is CONDUCT's own word
 

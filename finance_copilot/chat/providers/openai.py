@@ -28,9 +28,10 @@ def _wire(message: Message) -> dict:
     return out
 
 
-# (url, model) of those that take tools only with reasoning off. The chat's own: sorting's
-# requests carry no tools, and llm._REFUSED_SETTINGS says what it sends.
-_NO_REASONING: set[tuple[str, str]] = set()
+# For a (url, model) that refused a request with tools over reasoning_effort: what to send
+# with tools from then on, None to leave it out. The chat's own: sorting's requests carry no
+# tools, and llm._REFUSED_SETTINGS says what it sends.
+_WITH_TOOLS: dict[tuple[str, str], str | None] = {}
 
 
 def _about_reasoning(response: httpx.Response) -> bool:
@@ -43,20 +44,21 @@ def _about_reasoning(response: httpx.Response) -> bool:
 
 def _fixes(url: str, model: str):
     """What to change in a refused request before sending it again, for one request."""
-    key = (url, model)
     turned_off = False
 
     def fix(payload: dict, response: httpx.Response) -> bool:
         nonlocal turned_off
-        if (not turned_off and "tools" in payload and payload.get("reasoning_effort") != "none"
-                and _about_reasoning(response)):
+        if "tools" not in payload or not _about_reasoning(response):
+            return llm._learn_refused_setting(url, payload, response, "chat")
+        if not turned_off and payload.get("reasoning_effort") != "none":
             turned_off = True
-            payload["reasoning_effort"] = "none"
-            _NO_REASONING.add(key)
+            payload["reasoning_effort"] = _WITH_TOOLS[url, model] = "none"
             return True
-        if _about_reasoning(response):
-            _NO_REASONING.discard(key)  # "none" is refused too
-        return llm._learn_refused_setting(url, payload, response, "chat")
+        if "reasoning_effort" in payload:  # "none" is refused too
+            del payload["reasoning_effort"]
+            _WITH_TOOLS[url, model] = None
+            return True
+        return False
 
     return fix
 
@@ -103,8 +105,11 @@ class OpenAIProvider:
             payload["reasoning_effort"] = settings.llm_reasoning_effort
         for setting in llm._REFUSED_SETTINGS.get((url, self.model), ()):
             llm._apply_setting_fix(payload, setting)
-        if tools and (url, self.model) in _NO_REASONING:
-            payload["reasoning_effort"] = "none"
+        if tools and (url, self.model) in _WITH_TOOLS:
+            if effort := _WITH_TOOLS[url, self.model]:
+                payload["reasoning_effort"] = effort
+            else:
+                payload.pop("reasoning_effort", None)
 
         text: list[str] = []
         calls: list[dict] = []
