@@ -2,6 +2,7 @@ import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
 import AnswerText from './AnswerText.jsx'
+import AnswerTrace from './AnswerTrace.jsx'
 import ChangeBlock from './AskedChange.jsx'
 import ResultBlock from './ResultBlock.jsx'
 import Steps from './Steps.jsx'
@@ -26,6 +27,7 @@ export default function Message({ message, threadKey, pane }) {
         ? <ChangeBlock key={block.id} block={block} threadKey={threadKey} pane={pane} />
         : <ResultBlock key={i} block={block} />))}
       {message.stopped && <p className="mt-2 text-sm text-muted">{message.stopped}</p>}
+      <AnswerTrace trace={message.trace} />
     </div>
   )
 }
