@@ -1,0 +1,182 @@
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { MessageSquare } from 'lucide-react'
+import { Button, InlineError, Skeleton } from '../ui'
+import { maskRupees } from '../Amount.jsx'
+import { useChat } from '../../contexts/ChatContext.jsx'
+import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
+import { cx } from '../ui/cx.js'
+import AnswerText from './AnswerText.jsx'
+import Composer from './Composer.jsx'
+import Consent from './Consent.jsx'
+import Message from './Message.jsx'
+import Steps from './Steps.jsx'
+import { useAnnouncement } from './useAnnouncement.js'
+
+// They have to make sense for any ledger: no payee or month of one.
+export const EXAMPLES = [
+  'Where does most of the money go?',
+  'Which payments repeat every month?',
+  'Who gets paid most often?',
+  'How does the latest month compare with the one before?',
+]
+
+// How near the end still counts as being there.
+const AT_END = 40
+
+// The answer being written, or what became of it.
+function Turn({ turn, onRetry }) {
+  const { hidden } = usePrivacy()
+  const current = turn.steps.findLast(s => s.state === 'started')
+  const done = turn.steps.filter(s => s !== current).map(s => ({ label: s.label, failed: s.state === 'failed' }))
+  return (
+    <div>
+      <Steps steps={done} />
+      {turn.text && <AnswerText text={turn.text} figures={null} />}
+      {turn.running && (current || !turn.text) && (
+        <div className={cx('flex items-start gap-2.5 text-muted', turn.text && 'mt-3')}>
+          <MessageSquare size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-accent motion-safe:animate-pulse" />
+          <div>
+            <p>Looking through your transactions</p>
+            {current && <p className="text-sm">{hidden ? maskRupees(current.label) : current.label}</p>}
+          </div>
+        </div>
+      )}
+      {turn.error && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="text-negative [overflow-wrap:anywhere]">{hidden ? maskRupees(turn.error) : turn.error}</p>
+          {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Examples({ onPick, wide }) {
+  return (
+    <ul aria-label="Examples" className={cx('grid gap-2 text-left', wide && 'sm:grid-cols-2')}>
+      {EXAMPLES.map(example => (
+        <li key={example} className="flex">
+          <button
+            type="button"
+            onClick={() => onPick(example)}
+            className="min-h-11 w-full rounded-[0.625rem] border border-rule px-3.5 py-2.5 text-left text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink"
+          >
+            {example}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// One conversation with its message box: the body of the full screen and of the side panel
+// (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
+export default function Conversation({ threadKey, panel = false, focusRequest, onNotNow }) {
+  const { status, threads, send, retry, open } = useChat()
+  const thread = threads[threadKey]
+  if (!thread) return <div className="px-4"><Skeleton lines={3} label="Loading the conversation" /></div>
+  return (
+    <Open
+      key="open"
+      thread={thread}
+      threadKey={threadKey}
+      panel={panel}
+      focusRequest={focusRequest}
+      onNotNow={onNotNow}
+      consent={Boolean(status?.consent_needed)}
+      send={send}
+      retry={retry}
+      reload={() => open(threadKey)}
+    />
+  )
+}
+
+function Open({ thread, threadKey, panel, focusRequest, onNotNow, consent, send, retry, reload }) {
+  const box = useRef(null)
+  const scroll = useRef(null)
+  const atEnd = useRef(true)
+  const announcement = useAnnouncement(thread)
+  const { messages, turn } = thread
+  const started = messages.length > 0 || Boolean(turn)
+  const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
+
+  useEffect(() => {
+    if (focusRequest) box.current?.focus()
+  }, [focusRequest, consent, threadKey, started])
+
+  // A new question, or another conversation, is shown from its end.
+  useLayoutEffect(() => { atEnd.current = true }, [asked, thread.uid])
+  useLayoutEffect(() => {
+    const el = scroll.current
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight
+  }, [messages, turn, thread.uid])
+
+  function onScroll(event) {
+    const el = event.currentTarget
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
+  }
+
+  const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
+  const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
+  const composer = consent
+    ? <Consent onNotNow={onNotNow} />
+    : <Composer ref={box} threadKey={threadKey} thread={thread} canAdd={!panel} />
+
+  let body
+  if (thread.loadError) {
+    body = (
+      <div className={cx('flex-1 pt-4', gutter)}>
+        {thread.loadError.status === 404
+          ? <p className={cx('text-muted', column)}>This conversation is no longer here.</p>
+          : <InlineError what="this conversation" error={thread.loadError} onRetry={reload} className={column} />}
+      </div>
+    )
+  } else if (!thread.loaded) {
+    body = <div className={cx('flex-1 pt-4', gutter)}><Skeleton lines={3} label="Loading the conversation" className={column} /></div>
+  } else if (!started && !panel) {
+    body = (
+      <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
+        <div className={cx('my-auto text-center', column)}>
+          <MessageSquare size={34} strokeWidth={1.8} aria-hidden="true" className="mx-auto text-accent" />
+          <h2 className="mb-6 mt-3.5 text-[1.5625rem] font-medium tracking-[-0.015em] text-ink sm:text-[1.875rem]">
+            What would you like to know?
+          </h2>
+          {composer}
+          {!consent && <div className="mt-4"><Examples wide onPick={text => send(text, threadKey)} /></div>}
+        </div>
+      </div>
+    )
+  } else {
+    body = (
+      <>
+        <div
+          ref={scroll}
+          onScroll={onScroll}
+          data-testid="chat-log"
+          className={cx('min-h-0 flex-1 overflow-y-auto pb-6 pt-2', gutter)}
+        >
+          <div className={cx('flex flex-col gap-6', column)}>
+            {!started && !consent && (
+              <>
+                <p className="text-muted">Ask about your transactions.</p>
+                <Examples onPick={text => send(text, threadKey)} />
+              </>
+            )}
+            {messages.map(message => <Message key={message.id} message={message} />)}
+            {turn && <Turn turn={turn} onRetry={() => retry(threadKey)} />}
+          </div>
+        </div>
+        <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
+          <div className={column}>{composer}</div>
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <>
+      {body}
+      <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
+    </>
+  )
+}

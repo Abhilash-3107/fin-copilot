@@ -1,0 +1,28 @@
+import { maskRupees } from '../Amount.jsx'
+import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
+import { plainDirection } from '../../lib/bidi.js'
+import AnswerText from './AnswerText.jsx'
+import ResultBlock from './ResultBlock.jsx'
+import Steps from './Steps.jsx'
+
+export default function Message({ message }) {
+  const { hidden } = usePrivacy()
+  if (message.role === 'user') {
+    const text = plainDirection(message.text)
+    return (
+      <div className="max-w-[85%] self-end rounded-[1.125rem] bg-raised px-4 py-2.5 [overflow-wrap:anywhere]">
+        <span className="sr-only">You asked: </span>
+        <p dir="auto" className="whitespace-pre-wrap">{hidden ? maskRupees(text) : text}</p>
+      </div>
+    )
+  }
+  return (
+    <div>
+      <span className="sr-only">Answer: </span>
+      <Steps steps={message.steps ?? []} />
+      {message.text && <AnswerText text={message.text} figures={message.figures} />}
+      {message.blocks?.map((block, i) => <ResultBlock key={i} block={block} />)}
+      {message.stopped && <p className="mt-2 text-sm text-muted">{message.stopped}</p>}
+    </div>
+  )
+}
