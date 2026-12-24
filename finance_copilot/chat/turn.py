@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from finance_copilot import clock
 from finance_copilot.actions import ActionError
@@ -50,6 +50,10 @@ STOPPED = {
     "rejected": "The model could not finish this answer.",
     "failed": "This answer could not be finished.",
 }
+
+
+_SWITCHED = ('Not run: the person has just set this conversation to "Only answers". Nothing was changed. '
+             'If they want it, they can switch to "Asks before changes" below the message box.')
 
 
 class Busy(Exception):
@@ -109,6 +113,12 @@ def stop(conversation_id: str | None = None) -> None:
         turn.cancel.set()
 
 
+def _answers_only(conn: sqlite3.Connection, conversation_id: str) -> bool:
+    found = store.get(conn, conversation_id)
+    conn.rollback()
+    return found is not None and found[0]["mode"] == "answer"
+
+
 # --- history -----------------------------------------------------------------------------
 
 
@@ -135,7 +145,14 @@ def history(system: str, turns: list[list[Message]], question: str | None) -> li
     gone on with: it ends at the outcome of the last change."""
     older = max(0, len(turns) - _FULL_TURNS)
     turns = [[facts_only(m) for m in turn] for turn in turns[:older]] + turns[older:]
-    said = [m for turn in turns for m in turn]
+    said: list[Message] = []
+    for message_ in (m for turn in turns for m in turn):
+        before = said[-1] if said else None
+        # An answer cut off and then asked again: some models' templates take no two in a row.
+        if before and before.role == message_.role == "assistant" and not before.tool_calls:
+            said[-1] = replace(message_, content="\n".join(filter(None, (before.content, message_.content))))
+        else:
+            said.append(message_)
     if question is not None:
         return [Message("system", system), *said, Message("user", question)]
     while said and said[-1].role == "assistant" and not said[-1].tool_calls:
@@ -216,6 +233,9 @@ class Turn:
                     provider = Hidden(provider, names)
 
                 def run(name: str, arguments: dict) -> dict:
+                    # "Only answers" holds from the moment it is chosen, mid-turn too.
+                    if name in tools.CHANGES and _answers_only(conn, self.conversation_id):
+                        raise ActionError("invalid_input", _SWITCHED)
                     result = tools.run(conn, name, arguments, conversation_id=self.conversation_id,
                                        only=offered_names)
                     conn.rollback()
@@ -225,7 +245,8 @@ class Turn:
                 step = None
                 try:
                     for event in events:
-                        if self.cancel.event.is_set():
+                        # What a tool has done is kept, stopped or not: it is done.
+                        if self.cancel.event.is_set() and not isinstance(event, ToolFinished):
                             break
                         if isinstance(event, TextDelta):
                             said.append(event.text)
@@ -364,6 +385,9 @@ def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
     # An answer that holds a change is kept, with what came before it: asking the question
     # again would ask for the change again. The turn goes on from it instead.
     kept = max((n for n, m in enumerate(answers) if changed.of_answer(m)), default=-1)
+    if any(changed.outcome(conn, block["id"])["status"] == "waiting"
+           for answer in answers[:kept + 1] for block in changed.of_answer(answer)):
+        raise Busy("Answer the change above first, then try again.")
     turn.question = None if kept >= 0 else messages[questions[-1]]["text"]
     turn.replaces = [m["id"] for m in answers[kept + 1:]]
 

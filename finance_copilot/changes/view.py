@@ -42,8 +42,11 @@ _FACTS = {
     "accounts": {"name": "Name"},
     "statements": {"account_id": "Account"},
 }
-# What a fact holds, so the page knows what Hide amounts covers; "text" for the rest.
-_KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"}
+# What a fact holds, so the page knows what Hide amounts covers: "words" are a name or free
+# text, where any digit may be an amount; "text" for the rest (match texts, counts, yes and no).
+_KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"} | dict.fromkeys((
+    "display_name", "user_note", "name", "merchant", "tags", "labels", "note", "relationship", "people",
+    "category", "subcategory", "category_id", "subcategory_id", "group_id", "account_id", "role", "txn_type"), "words")
 # What transactions are recognised by. One digit decides which, so it is shown with all of
 # them; a summary, which is kept for a year, still masks.
 _EXACT = frozenset({("people", "upi"), ("user_rules", "pattern")})
@@ -391,6 +394,13 @@ def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
             row["facts"] = []  # that it goes says it; every field going to nothing does not
         elif row["added"]:
             row["facts"] = [f for f in row["facts"] if _worth_reading(row, f)]
+    # Named again what it already is: a row written only in what nobody is shown. Beside rows
+    # that do change it is not one of them, and the sentence does not count it.
+    def idle(row: dict) -> bool:
+        return bool(row["transaction_id"]) and not (row["again"] or row["added"] or row["removed"] or row["facts"])
+
+    if any(row["facts"] for row in rows.values() if not row["again"]):
+        rows = {key: row for key, row in rows.items() if not idle(row)}
     # The person's own first: a long list is cut, and those are what they look for.
     return sorted(rows.values(), key=lambda row: row["again"])
 
@@ -463,7 +473,7 @@ class _Words:
             if was == now and not namesakes:
                 continue
             kind = _KINDS.get(column, "text")
-            if kind == "text":
+            if kind in ("text", "words"):
                 was, now = _shown(was, now, (entry.table, column) in _EXACT)
                 was, now = (None if v == "" else v for v in (was, now))  # nothing is "none", not a blank
                 if namesakes:
@@ -485,5 +495,7 @@ class _Words:
                 word = "Transfer" if row["link_type"] == "transfer" else "Linked"
         if before is not None and after is not None:
             return []
-        return [{"fact": word, "kind": "text", "before": value if before else None,
+        # A transfer says the other payment's name.
+        kind = "text" if value == "Yes" else "words"
+        return [{"fact": word, "kind": kind, "before": value if before else None,
                  "after": value if after else None}]

@@ -107,3 +107,8 @@ def test_the_newest_result_loses_rows_from_its_end_before_it_loses_them_all():
 
 def test_tools_count_three_characters_a_token():
     assert 1_000 <= fit.tools_size([Tool("t", "d" * 3_000, {})], Model()) <= 1_020
+
+
+def test_what_became_of_a_change_is_told_whole_however_old():
+    result = Message("tool", '{"change_id":"c","status":"declined","summary":"Add a note"}', tool_call_id="c1")
+    assert fit.facts_only(result) == result
