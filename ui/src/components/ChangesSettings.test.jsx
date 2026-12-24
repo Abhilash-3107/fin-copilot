@@ -109,7 +109,19 @@ describe('the list of changes', () => {
       ? Promise.resolve(list) : Promise.resolve({ ...list[0], rows: [], more: 0 })))
     show()
     await userEvent.click(await screen.findByRole('button', { name: /^Deleted Kotak/ }))
-    expect(await screen.findByText(/40 transactions.*Undo puts them back, until 23 January 2027/)).toBeInTheDocument()
+    expect(await screen.findByText('Undo puts the statement and its transactions back. You can do that until 23 January 2027.')).toBeInTheDocument()
+  })
+
+  it('a change to something else opens to what became of it', async () => {
+    list = [change('r', { summary: 'Added a rule', transactions: 0 })]
+    mockApi.get.mockImplementation(path => (path.startsWith('/changes?') ? Promise.resolve(list) : Promise.resolve({
+      ...list[0], more: 0, rows: [{ transaction_id: null, date: null, name: 'Rule for swiggy', amount: null, direction: null,
+        again: false, facts: [{ fact: 'Pattern', kind: 'text', before: null, after: 'swiggy' }] }],
+    })))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: /^Added a rule/ }))
+    expect(await screen.findByText('Rule for swiggy')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
   })
 
   it('undo marks it undone and keeps the keyboard on it', async () => {
