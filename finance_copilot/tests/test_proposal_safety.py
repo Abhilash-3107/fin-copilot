@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from approval_helpers import payee_ledger
+from approval_helpers import allowed, payee_ledger
 from changes_helpers import dump, label, one
 
 from finance_copilot import changes
@@ -50,7 +50,7 @@ def summary(conn, change_id):
 
 def fits(conn, name, data) -> bool:
     change = propose(conn, name, data)
-    found = permissions.fits(conn, name, store.entries_of(conn, change))
+    found = permissions.subjects_of(conn, name, store.entries_of(conn, change)) is not None
     changes.decide(conn, change, False)
     return found
 
@@ -59,23 +59,22 @@ def fits(conn, name, data) -> bool:
 
 
 def test_a_persons_match_text_counts_the_payees_it_matches(conn):
-    assert fits(conn, "add_person", {"name": "Asha"})
-    assert fits(conn, "add_person", {"name": "Asha", "upi": "dinner"})
-    assert not fits(conn, "add_person", {"name": "Me", "upi": "shop", "relationship": "self"})
+    other = changes.apply_now(conn, "add_person", {"name": "Asha"})[0].person_id
+    assert fits(conn, "update_person", {"person_id": other, "upi": "dinner"})
+    assert not fits(conn, "update_person", {"person_id": other, "upi": "shop", "relationship": "self"})
     person = changes.apply_now(conn, "add_person", {"name": "Me", "upi": "shop"})[0].person_id
     # What it matched before counts, as what it will match does.
     assert not fits(conn, "update_person", {"person_id": person, "upi": "dinner"})
     assert not fits(conn, "update_person", {"person_id": person, "relationship": "self"})
-    assert not fits(conn, "delete_person", {"person_id": person})
 
 
 def test_match_text_that_matches_nothing_today_asks(conn):
-    assert not fits(conn, "add_person", {"name": "Later", "upi": "neft"})
-    assert not fits(conn, "create_rule", {"pattern": "neft", "category": "Shopping"})
-    assert fits(conn, "create_rule", {"pattern": "dinner", "category": "Shopping"})
-    permissions.grant(conn, "create_rule", "mcp", None)
-    conn.commit()
-    found = changes.propose_or_apply(conn, "create_rule", {"pattern": "neft", "category": "Shopping"}, actor=AGENT)
+    person = changes.apply_now(conn, "add_person", {"name": "Later"})[0].person_id
+    assert not fits(conn, "update_person", {"person_id": person, "upi": "neft"})
+    rule = changes.apply_now(conn, "create_rule", {"pattern": "dinner", "category": "Shopping"})[0].rule_id
+    first = propose(conn, "update_rule", {"rule_id": rule, "category": "Travel"})
+    changes.decide(conn, first, True, remember="always")
+    found = changes.propose_or_apply(conn, "update_rule", {"rule_id": rule, "pattern": "neft"}, actor=AGENT)
     assert found.status == "waiting"
 
 
@@ -340,8 +339,7 @@ def test_proposing_in_a_closed_month_is_an_action_error(conn):
 
 
 def test_a_permission_taken_away_before_it_is_used_covers_nothing(conn, path, monkeypatch):
-    permissions.grant(conn, "add_note", "mcp", None)
-    conn.commit()
+    allowed(conn)
     decide = engine._decide
 
     def revoked_first(*args, **kwargs):
@@ -355,18 +353,19 @@ def test_a_permission_taken_away_before_it_is_used_covers_nothing(conn, path, mo
     assert found.status == "waiting" and one(conn, "SELECT user_note FROM transactions WHERE id = 't1'") is None
 
 
-def test_transactions_with_no_payee_are_each_their_own(conn):
+def test_a_transaction_with_no_payee_asks(conn):
     conn.execute("UPDATE transactions SET counterparty_key = NULL WHERE id IN ('t1', 't3')")
     conn.commit()
-    assert fits(conn, "set_category", put("t1"))
-    assert not fits(conn, "set_category", put("t1", "t3"))
+    assert not fits(conn, "set_category", put("t1"))
 
 
 def test_a_rule_counts_what_it_matches_in_closed_months(path):
     conn = payee_ledger(path, extra=(("w1", "SHOP TWO", "SHOP TWO"),))
+    rule = changes.apply_now(conn, "create_rule", {"pattern": "shop two", "category": "Shopping"})[0].rule_id
     conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2026-10', '{}')")  # SHOP ONE's month
     conn.commit()
-    assert not fits(conn, "create_rule", {"pattern": "shop", "category": "Shopping"})
+    assert fits(conn, "update_rule", {"rule_id": rule, "category": "Travel"})
+    assert not fits(conn, "update_rule", {"rule_id": rule, "pattern": "shop"})
     conn.close()
 
 

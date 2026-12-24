@@ -24,7 +24,6 @@ from finance_copilot.actions.registry import (
     ActionInput,
     action,
     clean_text,
-    get_action,
     in_summary,
     mask_numbers,
     quoted,
@@ -771,23 +770,18 @@ def _who_of(origin_: str) -> str:
     return "the chat" if origin_ == "chat" else "connected assistants"
 
 
-def _who(change) -> str:
-    return _who_of("chat" if change.actor == "chat" else "mcp")
-
-
 @action(name="set_assistant_access", effect="write",
-        summary="Change what assistants may do: read, ask for changes, off, or what is made without asking",
+        summary="Change what assistants may do: read, ask for changes or off, or remove what is always allowed",
         tier="access", destructive=True, idempotent=True)
 class SetAssistantAccess:
-    """Never a token: turning access on from off makes one, so it is done in the app."""
+    """Never a token: turning access on from off makes one, so it is done in the app. Nor a
+    permission: one is given by the person, on a change they are looking at."""
 
     outside = True
 
     class Input(ActionInput):
         mode: Literal["off", "read", "change"] | None = Field(
-            None, description="Access over the connection. Give exactly one of mode, allow and revoke")
-        allow: str | None = Field(
-            None, max_length=100, description="The name of a change to make without asking from now on")
+            None, description="Access over the connection. Give mode or revoke, not both")
         revoke: str | None = Field(
             None, max_length=100, description="A permission's id from list_permissions, or all")
 
@@ -797,12 +791,10 @@ class SetAssistantAccess:
     @staticmethod
     def describe(conn, inp, change) -> None:
         refuse_in_demo(change)
-        if sum(v is not None for v in (inp.mode, inp.allow, inp.revoke)) != 1:
-            raise ActionError("invalid_input", "Give exactly one of mode, allow and revoke.")
+        if (inp.mode is None) == (inp.revoke is None):
+            raise ActionError("invalid_input", "Give mode or revoke, one of the two.")
         if inp.mode is not None:
             SetAssistantAccess._describe_mode(conn, inp.mode, change)
-        elif inp.allow is not None:
-            SetAssistantAccess._describe_allow(conn, inp.allow, change)
         else:
             SetAssistantAccess._describe_revoke(conn, inp.revoke, change)
 
@@ -819,25 +811,9 @@ class SetAssistantAccess:
             "off": "The token stops working at once and no assistant over the connection can read or ask for "
                    "anything. Turning it on again, in Settings, makes a new token.",
             "read": "Connected assistants can read everything in your records and can no longer ask for changes.",
-            "change": "Connected assistants can ask for changes. Each one waits for you, unless it is of a kind "
-                      "that is always allowed.",
+            "change": "Connected assistants can ask for changes. Each one waits for you, unless you have "
+                      "always allowed it.",
         }[mode]
-
-    @staticmethod
-    def _describe_allow(conn, name, change) -> None:
-        from finance_copilot.changes import permissions
-
-        found = get_action(name)
-        if not (found.effect == "write" and found.always and found.tier == "change" and not found.outside):
-            raise ActionError("invalid_input", "That kind of change asks every time.")
-        origin_ = permissions.origin_of(change.actor)
-        if any(p["action"] == name and p["origin"] == origin_ and p["conversation_id"] is None
-               for p in permissions.listed(conn)):
-            raise ActionError("conflict", "That is already allowed.")
-        change.summary = f"Always allow {_who(change)}: {found.summary}"
-        change.consequence = (
-            f"From now on {_who(change)} make this kind of change at once, without asking you, when it touches "
-            "one payee and one person, group, rule, category or account at most. You can remove this in Settings.")
 
     @staticmethod
     def _describe_revoke(conn, which, change) -> None:
@@ -853,7 +829,7 @@ class SetAssistantAccess:
             found = next((p for p in there if p["id"] == which), None)
             if found is None:
                 raise ActionError("not_found", "There is no permission with that id. list_permissions has them.")
-            change.summary = f"Stop always allowing {_who_of(found['origin'])}: {found['summary']}"
+            change.summary = f"Stop always allowing {_who_of(found['origin'])}: {found['summary']}, for {found['covers']}"
         change.consequence = "Those changes wait for your approval again."
 
     @staticmethod
@@ -864,9 +840,6 @@ class SetAssistantAccess:
             _as_approved(conn, SetAssistantAccess, inp, change)
             if inp.mode is not None:
                 access.set_mode(conn, inp.mode)  # a token is made only from off, refused above
-            elif inp.allow is not None:
-                with write_transaction(conn):
-                    permissions.grant(conn, inp.allow, permissions.origin_of(change.actor), None)
             elif inp.revoke == "all":
                 permissions.revoke_all(conn)
             else:

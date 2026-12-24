@@ -27,7 +27,7 @@ class _Category(BaseModel):
 
 
 @action(name="create_category", effect="write", summary="Add a category",
-        tier="change", destructive=False, idempotent=True, always=True)
+        tier="change", destructive=False, idempotent=True)
 class CreateCategory:
     class Input(ActionInput):
         name: str = Field(description="The new category's name")
@@ -43,7 +43,7 @@ class CreateCategory:
 
 
 @action(name="create_subcategory", effect="write", summary="Add a subcategory under a category",
-        tier="change", destructive=False, idempotent=True, always=True)
+        tier="change", destructive=False, idempotent=True)
 class CreateSubcategory:
     class Input(ActionInput):
         parent_id: str = Field(description="A category's id, from list_categories")

@@ -182,18 +182,18 @@ describe('always allow', () => {
   })
 
   it('says what it will cover, and sends it', async () => {
-    served = detail({ can_always: true })
+    served = detail({ can_always: true, always_covers: 'Zepto' })
     show()
     await approve()
-    expect(button('Always allow')).toHaveAccessibleDescription(
-      /Always allow covers: Categorise transactions\. For any payee, one at a time, for every connected assistant.*remove it in Settings/)
+    expect(button('Always allow for Zepto')).toHaveAccessibleDescription(
+      /Always allow covers: Categorise transactions, for Zepto only, whatever the new value is\. It is for every connected assistant\. Anything else still asks.*remove it in Settings/)
     expect(screen.queryByRole('button', { name: 'Allow in this conversation' })).toBeNull()
-    await userEvent.click(button('Always allow'))
+    await userEvent.click(button('Always allow for Zepto'))
     expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: true, without: [], remember: 'always' })
   })
 
   it('offers this conversation for the chat', async () => {
-    served = detail({ can_always: true, origin: 'chat', actor: 'Assistant', conversation_id: 'v1' })
+    served = detail({ can_always: true, always_covers: 'Zepto', origin: 'chat', actor: 'Assistant', conversation_id: 'v1' })
     show()
     await approve()
     await userEvent.click(button('Allow in this conversation'))
@@ -398,12 +398,12 @@ describe('once answered', () => {
   })
 
   it('keeps the ticks still, and Always allow shut with nothing ticked', async () => {
-    served = detail({ can_always: true })
+    served = detail({ can_always: true, always_covers: 'Zepto' })
     mockApi.post.mockImplementation(() => new Promise(() => {}))
     show()
     await approve()
     for (const box of screen.getAllByRole('checkbox')) await userEvent.click(box)
-    expect(button('Always allow')).toBeDisabled()
+    expect(button('Always allow for Zepto')).toBeDisabled()
     await userEvent.click(screen.getAllByRole('checkbox')[0])
     await userEvent.click(button('Approve 1 of 3'))
     for (const box of screen.getAllByRole('checkbox')) expect(box).toBeDisabled()
@@ -446,15 +446,15 @@ describe('once answered', () => {
   })
 
   it('says it is always allowed, and after Undo that it still is', async () => {
-    served = detail({ can_always: true })
+    served = detail({ can_always: true, always_covers: 'Zepto' })
     show()
     await approve()
-    await userEvent.click(button('Always allow'))
-    expect(await screen.findByText('Done. This is always allowed from now on.')).toBeInTheDocument()
+    await userEvent.click(button('Always allow for Zepto'))
+    expect(await screen.findByText('Done. This is always allowed from now on for Zepto.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'See it in Settings' })).toHaveAttribute('href', '#/settings/assistant')
     mockApi.post.mockResolvedValue({ restored: 3, transactions: [], left: [] })
     await userEvent.click(button('Undo'))
-    expect(await screen.findByText('Undone. This is still always allowed.')).toBeInTheDocument()
+    expect(await screen.findByText('Undone. This is still always allowed for Zepto.')).toBeInTheDocument()
   })
 
   it('does not guess when no answer comes and nothing can be read, and asks again', async () => {
@@ -510,7 +510,7 @@ describe('layout and words', () => {
   })
 
   it('sticks its buttons only in a tall enough dialog, and nothing else', async () => {
-    served = detail({ can_always: true })
+    served = detail({ can_always: true, always_covers: 'Zepto' })
     show()
     const foot = (await approve()).closest('[data-foot]')
     expect(foot.className).toContain('[@media(min-height:30rem)]:in-[dialog]:sticky')

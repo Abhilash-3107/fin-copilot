@@ -205,6 +205,8 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
     """What a waiting change says about itself, beside what it would write."""
     found = _action(row["action"])
     ids = {tid for e in entries for tid in e.transaction_ids()}
+    subjects = permissions.subjects_of(conn, row["action"], entries) \
+        if permissions.origin_of(row["actor"]) != "ui" else None
     return {
         "request": _whole_request(conn, row, entries),
         "relabels": bool(json.loads(row["remember_json"] or "{}").get("relabels")),
@@ -213,11 +215,11 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
         "conversation_id": row["conversation_id"],
         "expires_at": row["expires_at"],
         "tier": found.tier if found else None,
-        # The kind of change, in the action's words: what Always allow would cover.
+        # The kind of change, in the action's words. Always allow would cover it for `always_covers`.
         "kind": found.summary if found else None,
         "consequence": row["consequence"],
-        "can_always": permissions.origin_of(row["actor"]) != "ui"
-        and permissions.fits(conn, row["action"], entries),
+        "can_always": subjects is not None,
+        "always_covers": permissions.covers_words(conn, subjects) if subjects else None,
         "can_leave_out": bool(found and found.can_leave_out and _parts(entries, ids) > 1),
     }
 
