@@ -202,7 +202,10 @@ test.describe('J13 external agent', () => {
     await asked(agent, 'set_category', { transaction_ids: [SWIGGY[0]], category: 'Travel' })
     const dialog = await review(page)
     await expect(dialog).toContainText('Always allow covers: Categorise transactions, for Swiggy only, whatever the new value is.')
-    await answer(page, dialog.getByRole('button', { name: 'Always allow for Swiggy' }))
+    const always = dialog.getByRole('button', { name: 'Always allow for Swiggy' })
+    // Whom it is for is never cut off, on a phone either.
+    expect(await always.locator('span').evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true)
+    await answer(page, always)
     await expect(ending(dialog)).toHaveText('Done. This is always allowed from now on for Swiggy.')
     await close(dialog)
 
