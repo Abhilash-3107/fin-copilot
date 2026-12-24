@@ -22,6 +22,7 @@ from starlette.background import BackgroundTask
 from finance_copilot.api.deps import get_db
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection, write_transaction
+from finance_copilot.db.queries.app_settings import ACCESS_KEYS
 from finance_copilot.db.restore_points import (
     FOLDER,
     UPLOAD_PREFIX,
@@ -173,9 +174,9 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
     the current one (`keep` names points that must outlive it).
 
     The swap uses SQLite's backup API into the live file rather than a file rename,
-    which is safe with WAL and with other connections open. Copies carry no API key, so
-    the current one is kept; everything else (model config, review threshold) comes
-    from the copy.
+    which is safe with WAL and with other connections open. Copies carry no API key and no
+    access for assistants, so the current ones are kept (a file that does hold access
+    does not count); everything else (model config, review threshold) comes from the copy.
     """
     from finance_copilot.db.lifecycle import reconcile_database
 
@@ -185,6 +186,9 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         try:
             _refuse_while_job_running(live)
             key_row = live.execute("SELECT value FROM app_settings WHERE key = 'llm_api_key'").fetchone()
+            access_rows = live.execute(
+                "SELECT key, value FROM app_settings WHERE key IN (?, ?)", ACCESS_KEYS
+            ).fetchall()
             point = create_restore_point(live, reason="restore", label=label, keep=keep)
             # The copy below needs the lock this transaction holds, so it is given up here
             # and taken again by the copy's first step.
@@ -195,6 +199,10 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         with closing(sqlite3.connect(source_path)) as source:
             source.backup(live)
         forget_marker(live)
+        live.execute("DELETE FROM app_settings WHERE key IN (?, ?)", ACCESS_KEYS)
+        live.executemany(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?)", [tuple(r) for r in access_rows]
+        )
         if key_row:
             live.execute(
                 "INSERT INTO app_settings (key, value) VALUES ('llm_api_key', ?) "

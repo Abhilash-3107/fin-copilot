@@ -29,6 +29,7 @@ from pathlib import Path
 
 from finance_copilot import app_version
 from finance_copilot.config import settings
+from finance_copilot.db.queries.app_settings import ACCESS_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,8 @@ def folder() -> Path:
 
 
 def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
-    """Copy the ledger `conn` is on into the (empty) file at `path`, without the API key:
+    """Copy the ledger `conn` is on into the (empty) file at `path`, without the API key
+    and without who may connect:
     as last committed for a ledger in a file, and as `conn` sees it for one in memory.
 
     For a file, SQLite's online backup is consistent while other connections write. It cannot read
@@ -91,6 +93,7 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
     with closing(sqlite3.connect(path)) as copy:
         copy.execute("PRAGMA journal_mode=DELETE")
         copy.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")
+        copy.execute("DELETE FROM app_settings WHERE key IN (?, ?)", ACCESS_KEYS)
         copy.commit()
         copy.execute("VACUUM")
 
