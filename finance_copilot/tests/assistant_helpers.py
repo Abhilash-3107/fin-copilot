@@ -60,9 +60,10 @@ def serve(host="127.0.0.1", **config):
         sock.close()
 
 
-def raw(port, method="POST", path="/mcp", headers=(), body=None, host=None, to="127.0.0.1"):
+def raw(port, method="POST", path="/mcp", headers=(), body=None, host=None, to="127.0.0.1", hold_body=False):
     """One request with exactly these headers (pairs, so one can be sent twice).
-    Returns (status, headers, text)."""
+    Returns (status, headers, text). With `hold_body` the body is announced and never sent:
+    only what is answered from the headers alone gets an answer."""
     payload = b"" if body is None else json.dumps(body).encode()
     conn = http.client.HTTPConnection(to, port, timeout=20)
     try:
@@ -72,7 +73,7 @@ def raw(port, method="POST", path="/mcp", headers=(), body=None, host=None, to="
         for name, value in headers:
             conn.putheader(name, value)
         conn.putheader("Content-Length", str(len(payload)))
-        conn.endheaders(payload)
+        conn.endheaders(None if hold_body else payload)
         response = conn.getresponse()
         return response.status, dict(response.getheaders()), response.read().decode()
     finally:
