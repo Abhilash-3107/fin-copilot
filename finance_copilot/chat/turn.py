@@ -18,7 +18,7 @@ from dataclasses import asdict, replace
 from finance_copilot import clock
 from finance_copilot.actions import ActionError
 from finance_copilot.chat import asked as changed
-from finance_copilot.chat import cancel, shown, store, tools
+from finance_copilot.chat import cancel, measure, shown, store, tools
 from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.fit import Fitted, facts_only
 from finance_copilot.chat.loop import compact_json, run_turn
@@ -33,6 +33,7 @@ from finance_copilot.chat.types import (
     TurnDone,
 )
 from finance_copilot.db.connection import get_connection
+from finance_copilot.db.queries.app_settings import get_dev_mode
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,7 @@ class Turn:
         self.since = store.generation()
         self.memory = False
         self.replaces: list[str] = []  # the answer being asked for again
+        self.trace: measure.Trace | None = None  # what the answer used, in developer mode
 
     def _emit(self, event: str, data: dict) -> None:
         if event in ("done", "error"):
@@ -228,7 +230,7 @@ class Turn:
                 sent = history(system, turns, self.question)
                 conn.rollback()  # no read is held while the model is asked
                 # Cut to the window as it is sent: after the names are in.
-                provider = Fitted(self.provider)
+                provider = Fitted(measure.Measured(self.provider, self.trace) if self.trace else self.provider)
                 if self.hide:
                     provider = Hidden(provider, names)
 
@@ -245,6 +247,8 @@ class Turn:
                 step = None
                 try:
                     for event in events:
+                        if self.trace:
+                            self.trace.saw(event)
                         # What a tool has done is kept, stopped or not: it is done.
                         if self.cancel.event.is_set() and not isinstance(event, ToolFinished):
                             break
@@ -317,7 +321,7 @@ class Turn:
             conn, text=text, turn=[asdict(m) for m in added], stopped=STOPPED[stopped] if stopped else None,
             shown={"figures": figures, "blocks": shown.blocks(made, figures),
                    "steps": [{"label": s["label"], "failed": s.get("failed", False)} for s in steps]},
-            names=names.entries if self.hide else None,
+            names=names.entries if self.hide else None, trace=self.trace and self.trace.dump(),
         )
         if stored is None:
             # Nobody would see what this turn asked for.
@@ -327,10 +331,11 @@ class Turn:
             why = "replaced" if self.since != store.generation() else "failed"
             self._emit("error", {"message": STOPPED[why], "can_retry": False})
         elif failure in ("unreachable", "rejected", "failed"):
-            self._emit("error", {"message": STOPPED[failure], "can_retry": True})
+            trace = measure.kept(stored[0], get_dev_mode(conn))
+            self._emit("error", {"message": STOPPED[failure], "can_retry": True, **trace})
         else:
             row, title = stored
-            self._emit("done", {"message": message(row), "title": title})
+            self._emit("done", {"message": {**message(row), **measure.kept(row, get_dev_mode(conn))}, "title": title})
 
     def _store(self, conn: sqlite3.Connection, **answer):
         # A short write is refused while a restore or a change of access has its turn, and
@@ -403,6 +408,8 @@ def begin(
     turn = Turn(conversation_id, question, provider, hide)
     _claim(turn)
     try:
+        if get_dev_mode(conn):  # once: a switch made while it answers counts from the next
+            turn.trace = measure.Trace(hidden=hide)
         if not save:
             store.keep_off_disk(conn, conversation_id)
         turn.memory = store.in_memory(conversation_id)

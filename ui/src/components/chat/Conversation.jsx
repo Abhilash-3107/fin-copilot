@@ -6,6 +6,7 @@ import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { cx } from '../ui/cx.js'
 import AnswerText from './AnswerText.jsx'
+import { ConversationTrace } from './AnswerTrace.jsx'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
@@ -216,6 +217,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   } else {
     body = (
       <>
+        <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} column={column} />
         <div
           ref={stayAtEnd}
           onScroll={onScroll}

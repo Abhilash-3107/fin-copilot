@@ -345,6 +345,8 @@ export default function Settings() {
                               Show how each transaction was categorised - the similar ones it was compared
                               with, the scores, the model&apos;s explanation, and a summary of recent runs
                               here. This is always recorded, so turning it on also explains earlier ones.
+                              Ask AI then shows tokens, tools and what was sent for each answer. These are
+                              recorded only while this is on, and kept with the conversation.
                             </p>
                           </div>
                           <Switch

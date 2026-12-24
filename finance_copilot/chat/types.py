@@ -44,6 +44,9 @@ class Message:
 class Usage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    # Part of the input and of the output. None: the provider did not say.
+    cached_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,14 @@ class ToolFinished:
 
 
 @dataclass(frozen=True)
+class ToolRefused:
+    """A call the loop would not run, and why."""
+
+    call: ToolCall
+    reason: str
+
+
+@dataclass(frozen=True)
 class TurnDone:
     """Always the last event of a turn. `messages` are the ones the turn added after the
     user's, to append to the history."""
@@ -99,4 +110,4 @@ class TurnDone:
     usage: Usage = field(default_factory=Usage)
 
 
-TurnEvent = TextDelta | ToolStarted | ToolFinished | TurnDone
+TurnEvent = TextDelta | ToolStarted | ToolFinished | ToolRefused | TurnDone

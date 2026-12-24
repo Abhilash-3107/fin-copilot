@@ -128,8 +128,12 @@ class OpenAIProvider:
                     break
                 chunk = common.decode_line(data)
                 common.stream_error(chunk, headers)
-                if found := chunk.get("usage"):
-                    usage = Usage(found.get("prompt_tokens"), found.get("completion_tokens"))
+                if (found := chunk.get("usage")) and isinstance(found, dict):
+                    prompt, completion = (
+                        d if isinstance(d := found.get(key), dict) else {}
+                        for key in ("prompt_tokens_details", "completion_tokens_details"))
+                    usage = common.usage(found.get("prompt_tokens"), found.get("completion_tokens"),
+                                         prompt.get("cached_tokens"), completion.get("reasoning_tokens"))
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
                     if content := delta.get("content"):

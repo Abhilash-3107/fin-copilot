@@ -20,6 +20,7 @@ from finance_copilot.chat.types import (
     Tool,
     ToolCall,
     ToolFinished,
+    ToolRefused,
     ToolStarted,
     TurnDone,
     TurnEvent,
@@ -145,6 +146,8 @@ def run_turn(
             yield done(reply.text)
             return
         if rounds == max_rounds:
+            for call in reply.tool_calls:
+                yield ToolRefused(call, f"Not run: at most {max_rounds} rounds of tools are run for an answer.")
             # Calls that will not run are left out: a history with them would not be answered.
             if reply.text:
                 added.append(Message("assistant", reply.text))
@@ -160,10 +163,12 @@ def run_turn(
             if waiting:
                 later = {"error": _AFTER_WAITING}
                 added.append(Message("tool", compact_json(later), tool_call_id=call.id, tool_name=call.name))
+                yield ToolRefused(call, later["error"])
                 continue
             if number >= MAX_CALLS:
                 refused = {"error": f"Not run: at most {MAX_CALLS} calls are run at a time."}
                 added.append(Message("tool", compact_json(refused), tool_call_id=call.id, tool_name=call.name))
+                yield ToolRefused(call, refused["error"])
                 continue
             if stopped is None and time.monotonic() >= deadline:
                 stopped = "out_of_time"
@@ -178,6 +183,7 @@ def run_turn(
                     stopped = "bad_tool_calls"
             else:
                 result = {"error": "Not run: the turn ended first."}
+                yield ToolRefused(call, result["error"])
             added.append(Message("tool", compact_json(result), tool_call_id=call.id, tool_name=call.name))
         if waiting:
             stopped = "waiting"

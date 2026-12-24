@@ -7,7 +7,7 @@ import time
 from collections.abc import Iterator
 
 from finance_copilot.chat.providers import common, constrained
-from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, Usage
+from finance_copilot.chat.types import Message, Reply, TextDelta, Tool
 from finance_copilot.config import settings
 from finance_copilot.pipeline import llm
 
@@ -66,6 +66,12 @@ class OllamaProvider:
             return True
         return bool(about.get("remote_host") or about.get("remote_model"))
 
+    def as_sent(self, messages: list[Message], tools: list[Tool]) -> list[dict]:
+        """`messages` as the last request carried them."""
+        if self.constrained:
+            return constrained.messages_for(messages, tools)
+        return [_wire(m) for m in messages]
+
     def _uses_grammar(self, deadline: float) -> bool:
         if self.constrained is None:
             self.constrained = "tools" not in (self._show(deadline).get("capabilities") or [])
@@ -83,11 +89,11 @@ class OllamaProvider:
             "options": {"num_ctx": self.context_tokens, "temperature": 0, "seed": 42},
         }
         if grammar:
-            payload["messages"] = constrained.messages_for(messages, tools)
+            payload["messages"] = self.as_sent(messages, tools)
             payload["format"] = constrained.schema_for(tools)
             payload["options"]["num_predict"] = _MAX_ANSWER_TOKENS
         else:
-            payload["messages"] = [_wire(m) for m in messages]
+            payload["messages"] = self.as_sent(messages, tools)
             payload["tools"] = [
                 {"type": "function",
                  "function": {"name": t.name, "description": t.description, "parameters": t.schema}}
@@ -127,7 +133,10 @@ class OllamaProvider:
         if not last:
             raise llm.LLMUnavailableError("the answer was cut off before it ended")
 
-        prompt_tokens = last.get("prompt_eval_count")
+        # Newer versions say how many of the prompt's tokens came from their cache.
+        usage = common.usage(
+            last.get("prompt_eval_count"), last.get("eval_count"), last.get("prompt_eval_cached_count"))
+        prompt_tokens = usage.prompt_tokens
         if prompt_tokens and prompt_tokens >= self.context_tokens - 64:
             # Ollama drops the front of a prompt that does not fit, and says nothing.
             logger.warning("chat | the prompt filled num_ctx=%d and was likely cut", self.context_tokens)
@@ -139,5 +148,5 @@ class OllamaProvider:
         if last.get("done_reason") == "length" and answer and not calls:
             answer += common.CUT_OFF
             yield TextDelta(common.CUT_OFF)
-        yield Reply(answer, tuple(calls), Usage(prompt_tokens, last.get("eval_count")))
+        yield Reply(answer, tuple(calls), usage)
 

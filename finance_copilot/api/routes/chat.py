@@ -16,8 +16,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from finance_copilot.actions import ActionError
 from finance_copilot.api.deps import get_db
-from finance_copilot.chat import asked, check, store, turn
+from finance_copilot.chat import asked, check, measure, store, turn
 from finance_copilot.chat.providers import current_provider
+from finance_copilot.db.queries.app_settings import get_dev_mode
 
 router = APIRouter()
 
@@ -74,7 +75,9 @@ def _found(conn: sqlite3.Connection, conversation_id: str) -> tuple[dict, list[d
 
 def _shown(conn: sqlite3.Connection, conversation_id: str) -> dict:
     conversation, messages = _found(conn, conversation_id)
-    return {**{k: conversation[k] for k in ("id", "title", "mode")}, "messages": [turn.message(m) for m in messages],
+    dev = get_dev_mode(conn)
+    return {**{k: conversation[k] for k in ("id", "title", "mode")},
+            "messages": [{**turn.message(m), **measure.kept(m, dev)} for m in messages],
             "running": turn.running(conversation_id), "go_on": asked.to_go_on_from(conn, messages)}
 
 
