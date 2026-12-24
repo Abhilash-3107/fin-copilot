@@ -81,7 +81,7 @@ class Record:
 
 _EDITED = "edited since"
 _USED = "used since"
-_CONFLICT = "conflicts with a later change"
+_CONFLICT = "it conflicts with a later change"
 _NOTHING = "so there is nothing to undo."
 # Why a unit is left (`left[].why`) -> what is said when that is the one reason for all of them.
 _REFUSALS = {
@@ -169,8 +169,11 @@ def undo(conn: sqlite3.Connection, change_id: str) -> Undone:
                 done = own(conn, record)
         else:
             done = _restore(conn, record, whole=getattr(found.handler, "whole", False))
+        # What stayed is kept with the change, so the list can still say so later.
+        remember = {**record.remember, "left": done.left} if done.left else record.remember
         conn.execute(
-            "UPDATE change_sets SET status = 'reverted', reverted_at = datetime('now') WHERE id = ?", (change_id,))
+            "UPDATE change_sets SET status = 'reverted', reverted_at = datetime('now'), remember_json = ? "
+            "WHERE id = ?", (json.dumps(remember, ensure_ascii=False) if remember else None, change_id))
     _after_undo(conn, found, done)
     return done
 
