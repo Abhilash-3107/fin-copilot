@@ -457,6 +457,7 @@ def _startup(tmp) -> None:
     for thread in threading.enumerate():
         if thread.name == "embedding-refresh":
             thread.join(timeout=30)
+            assert not thread.is_alive(), "the embedding refresh of start-up did not end"
 
 
 def _holding(tmp) -> dict[str, list[str]]:

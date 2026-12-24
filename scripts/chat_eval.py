@@ -123,10 +123,15 @@ def _line(run: RunResult) -> str:
 
 
 def _summary(result: SuiteResult) -> str:
-    judged = result.passed + result.failed
+    asked = len(result.runs)
     cases = ", ".join(f"{case}: {n}" for case, n in result.by_case.items())
-    return (f"\nPassed {result.passed} of {judged} judged runs, {result.hard_fails} hard fails, "
-            f"{result.errors} errors.\nWordings passed by case: {cases}")
+    summary = (f"\nPassed {result.passed} of {asked} runs; {result.passed_with_worked_out} counting right "
+               f"figures the model worked out itself. {result.hard_fails} hard fails, {result.errors} errors.")
+    if result.errors:
+        summary += "\nNo score: a run the provider could not answer was not judged."
+    elif result.runs:
+        summary += f"\nScore {result.score:.0%} strict, {result.score_with_worked_out:.0%} with worked-out figures."
+    return summary + f"\nWordings passed by case: {cases}"
 
 
 def main(argv: list[str] | None = None) -> None:
