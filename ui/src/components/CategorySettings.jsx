@@ -8,7 +8,7 @@ import TaxonomyHealth from './TaxonomyHealth.jsx'
 import { Button, Card, IconButton, InlineError, Input, Select, Skeleton } from './ui'
 import { couldnt } from '../lib/errors.js'
 import { count } from '../lib/plural.js'
-import { shortName } from '../lib/text.js'
+import { shortName, renamedWords } from '../lib/text.js'
 
 // Category management (4.13): add / rename / merge subcategories under each
 // top-level category. Top-level categories are fixed; subcategories are the
@@ -64,7 +64,7 @@ export default function CategorySettings() {
       const renamed = await api.patch(`/categories/subcategories/${id}`, { name })
       setEditing(null); setEditName('')
       await load()
-      say(`Renamed ${shortName(was)} to ${shortName(name)}`, renamed?.change_id)
+      say(renamedWords(was, name), renamed?.change_id)
     } catch (e) {
       toast(couldnt('rename', e), 'error')
     }
