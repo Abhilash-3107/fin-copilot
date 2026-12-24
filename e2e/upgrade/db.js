@@ -102,6 +102,20 @@ if tables["statement_bin"] is not None:
         )
     ]
 
+# What the app has learned: the answer counts behind its confidence, every column as stored, and
+# how many transactions have a matching vector (read from the vector table's own list of rows,
+# which needs no extension).
+def table(name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (name,)).fetchone() is not None
+feedback = []
+if table("feedback_stats"):
+    cursor = conn.execute("SELECT * FROM feedback_stats ORDER BY source, category")
+    names = [d[0] for d in cursor.description]
+    feedback = [dict(zip(names, row)) for row in cursor]
+vectors = 0
+if table("vec_items_rowids"):
+    vectors = conn.execute("SELECT COUNT(*) FROM vec_items_rowids WHERE id IN (SELECT id FROM transactions)").fetchone()[0]
+
 # The lock, tried on a copy in memory: one write per thing a closed month protects, and two that
 # must still go through. The answer is "written", the message it was refused with, or "no row"
 # when the ledger has nothing to try it on.
@@ -150,7 +164,7 @@ def attempts(month):
     return out
 
 lock = {row["id"]: attempts(row["id"]) for row in closed}
-print(json.dumps({"changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema}, sort_keys=True))
+print(json.dumps({"changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema, "feedbackStats": feedback, "matchingVectors": vectors}, sort_keys=True))
 `
 
 /** @param {string} dataDir the folder that holds finance.db; the server using it must be stopped */
@@ -159,4 +173,10 @@ export function storedColumns(dataDir) {
     encoding: 'utf8',
   })
   return JSON.parse(out)
+}
+
+/** The facts an undone delete has to bring back that the API does not show. */
+export function learned(dataDir) {
+  const { feedbackStats, matchingVectors } = storedColumns(dataDir)
+  return { feedbackStats, matchingVectors }
 }
