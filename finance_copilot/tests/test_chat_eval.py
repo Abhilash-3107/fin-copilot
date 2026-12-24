@@ -96,8 +96,8 @@ def test_it_writes_everything_and_prints_a_table(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(chat_eval, "_provider", lambda args: Provider())
     monkeypatch.setattr(chat_eval, "run_suite", run_suite)
     chat_eval.main(["--name", "arm a", "--provider", "ollama", "--model", "m", "--constrained", "--reads-only",
-                    "--cases", "1,5", "--out", str(tmp_path / "out")])
-    assert asked["cases"] == [1, 5] and asked["reads_only"] and asked["wordings"] == "scored"
+                    "--cases", "1,5", "--hide-amounts", "--out", str(tmp_path / "out")])
+    assert asked["cases"] == [1, 5] and asked["reads_only"] and asked["hide_amounts"] and asked["wordings"] == "scored"
     assert (asked["call_timeout_s"], asked["turn_timeout_s"]) == (600, 1800)
     (written,) = (tmp_path / "out").iterdir()
     data = json.loads(written.read_text())

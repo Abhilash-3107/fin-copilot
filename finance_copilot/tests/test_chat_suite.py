@@ -619,3 +619,17 @@ def test_the_first_wordings_are_still_there_to_compare():
     assert scored.runs[0].question == "total food spend in march"
     assert len({r.question for r in [*first.runs, *scored.runs]}) == 48
     assert first.to_dict()["wording_set"] == "first"
+
+
+def test_a_right_answer_with_amounts_hidden_passes():
+    """What the model is given holds names only; the judge reads the filled answer."""
+    def names_the_amount(messages):
+        rows = json.loads(messages[-1].content)["rows"]
+        spent = next(r["spent"] for r in rows if r["category"] == "Food & Dining")
+        assert spent.startswith("AMOUNT_")
+        return say(f"You spent {spent} on food in March.")
+
+    model = Scripted(overview(MARCH), names_the_amount)
+    result = run_suite(model, cases=[1], hide_amounts=True)
+    assert [(r.passed, r.reason) for r in result.runs] == [(True, "")] * 3
+    assert result.hide_amounts and "\u20b98,054" in result.runs[0].answer
