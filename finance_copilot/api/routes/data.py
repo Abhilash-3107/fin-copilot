@@ -23,7 +23,9 @@ from finance_copilot.api.deps import get_db
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
+    ACCESS_KEYS,
     FOLDER,
+    SECRET_KEYS,
     UPLOAD_PREFIX,
     changes_lost,
     clear_traces,
@@ -33,6 +35,7 @@ from finance_copilot.db.restore_points import (
     list_restore_points,
     note_pending_cleanup,
     restore_point_path,
+    strip_copy,
     write_copy,
 )
 
@@ -55,6 +58,7 @@ _WIPE_ORDER = (
     "statement_bin",
     "change_log",
     "change_sets",
+    "assistant_permissions",
     "transaction_links",
     "transfer_unpaired",
     "transaction_group_members",
@@ -173,18 +177,24 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
     the current one (`keep` names points that must outlive it).
 
     The swap uses SQLite's backup API into the live file rather than a file rename,
-    which is safe with WAL and with other connections open. Copies carry no API key, so
-    the current one is kept; everything else (model config, review threshold) comes
+    which is safe with WAL and with other connections open. The API key, who may connect
+    and what they may do without asking stay as they are now. Access and permissions are
+    taken out of the source first (a hand-made copy can hold them), so an old one is never
+    live, not even for a moment. Everything else (model config, review threshold) comes
     from the copy.
     """
     from finance_copilot.db.lifecycle import reconcile_database
 
     _validate_backup(str(source_path))
-    with closing(get_connection(settings.db_path)) as live:
+    with closing(get_connection(settings.db_path)) as live, _stripped(source_path) as stripped:
         live.execute("BEGIN IMMEDIATE")
         try:
             _refuse_while_job_running(live)
-            key_row = live.execute("SELECT value FROM app_settings WHERE key = 'llm_api_key'").fetchone()
+            kept = live.execute(
+                f"SELECT key, value FROM app_settings WHERE key IN ({','.join('?' * len(SECRET_KEYS))})",
+                SECRET_KEYS,
+            ).fetchall()
+            granted = [dict(r) for r in live.execute("SELECT * FROM assistant_permissions")]
             point = create_restore_point(live, reason="restore", label=label, keep=keep)
             # The copy below needs the lock this transaction holds, so it is given up here
             # and taken again by the copy's first step.
@@ -192,23 +202,53 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         except BaseException:
             live.rollback()
             raise
-        with closing(sqlite3.connect(source_path)) as source:
+        with closing(sqlite3.connect(stripped)) as source:
             source.backup(live)
         forget_marker(live)
-        if key_row:
-            live.execute(
-                "INSERT INTO app_settings (key, value) VALUES ('llm_api_key', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key_row[0],),
-            )
+        live.executemany(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [tuple(row) for row in kept],
+        )
         live.commit()
         reconcile_database(live, after_restore=True)
+        for row in granted:  # after the migrations: an older copy has no such table before
+            live.execute(
+                f"INSERT INTO assistant_permissions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                list(row.values()),
+            )
+        live.commit()
         counts = {
             table: live.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             for table in ("statements", "transactions", "annotations")
         }
     # safety_copy: where the replaced ledger went, for the message the page shows.
     return {**counts, "safety_copy": f"{FOLDER}/{point['id']}.db", "restore_point": point}
+
+
+@contextmanager
+def _stripped(source_path: str | Path) -> Iterator[str]:
+    """A temporary copy of a ledger file that holds no access, permissions or changes
+    waiting. A key a hand-made copy carries stays: the live one, if any, replaces it."""
+    fd, path = tempfile.mkstemp(suffix=".db", prefix=UPLOAD_PREFIX, dir=Path(settings.db_path).resolve().parent)
+    os.close(fd)
+    try:
+        with closing(sqlite3.connect(source_path)) as source, closing(sqlite3.connect(path)) as copy:
+            source.backup(copy)
+            copy.execute("PRAGMA journal_mode=DELETE")
+            strip_copy(copy, ACCESS_KEYS)
+            copy.commit()
+        yield path
+    finally:
+        _remove_database(path)
+
+
+def _remove_database(path: str) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            os.unlink(path + suffix)
+        except FileNotFoundError:
+            pass
 
 
 @router.post("/restore")
@@ -228,11 +268,7 @@ def restore_database(file: UploadFile):
                     out.write(chunk)
             return _replace_ledger(upload_path, label="Before restoring a backup")
         finally:
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                try:
-                    os.unlink(upload_path + suffix)
-                except FileNotFoundError:
-                    pass
+            _remove_database(upload_path)
 
 
 @router.get("/restore-points")

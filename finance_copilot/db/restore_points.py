@@ -11,7 +11,8 @@ does not run (the API answers 409 with the reason, api/errors.py).
 A point is one file, restore-points/<UTC time>.db next to the ledger. What it was
 taken for travels inside it, in a small `restore_point` table, so a file is never
 separated from its description; `forget_marker` drops that table once the file has
-become the live ledger. A copy never holds the model's API key.
+become the live ledger. A copy never holds the model's API key, nothing that says who may
+connect or what they may do without asking, and no change that was not made.
 
 Points share the ledger's disk: they undo a wrong action, not a lost disk.
 """
@@ -51,6 +52,28 @@ _CLEANUP_WAIT_MS = 500
 _OLD_COPY_RE = re.compile(r"pre-restore-\d{8}-\d{6}\.db(-wal|-shm|-journal)?")
 _lock = threading.Lock()
 
+# Who may connect (assistant/access.py writes these) and the API key. Like the permissions,
+# they are the running install's and never come from a copy: an old one must not bring back
+# access that was taken away.
+ACCESS_KEYS = ("assistant_mode", "assistant_token_hash")
+SECRET_KEYS = ("llm_api_key", *ACCESS_KEYS)
+
+
+def strip_copy(copy: sqlite3.Connection, keys: Collection[str] = SECRET_KEYS) -> None:
+    """Take out of a copy what only the live ledger may hold: the settings in `keys`, the
+    permissions and the changes that were not made. An older copy may lack the tables. The caller
+    commits."""
+    tables = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    copy.execute(f"DELETE FROM app_settings WHERE key IN ({','.join('?' * len(keys))})", list(keys))
+    if "assistant_permissions" in tables:
+        copy.execute("DELETE FROM assistant_permissions")
+    if "change_sets" in tables:
+        # Only what happened: what waits must not be asked again, and a change being made
+        # as the copy is taken would read there as one that never finished.
+        unmade = "status NOT IN ('applied', 'reverted')"
+        copy.execute(f"DELETE FROM change_log WHERE change_set_id IN (SELECT id FROM change_sets WHERE {unmade})")
+        copy.execute(f"DELETE FROM change_sets WHERE {unmade}")
+
 
 class RestorePointError(Exception):
     """No restore point could be saved, so the action it was for must not run. The
@@ -66,7 +89,8 @@ def folder() -> Path:
 
 
 def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
-    """Copy the ledger `conn` is on into the (empty) file at `path`, without the API key:
+    """Copy the ledger `conn` is on into the (empty) file at `path`, without what
+    `strip_copy` takes out:
     as last committed for a ledger in a file, and as `conn` sees it for one in memory.
 
     For a file, SQLite's online backup is consistent while other connections write. It cannot read
@@ -90,7 +114,7 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
                 copy.executescript("\n".join(lines))
     with closing(sqlite3.connect(path)) as copy:
         copy.execute("PRAGMA journal_mode=DELETE")
-        copy.execute("DELETE FROM app_settings WHERE key = 'llm_api_key'")
+        strip_copy(copy)
         copy.commit()
         copy.execute("VACUUM")
 
