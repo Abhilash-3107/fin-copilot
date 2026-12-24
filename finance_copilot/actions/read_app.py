@@ -90,6 +90,7 @@ class GetChange:
                 "not_found",
                 "There is no such change. The record of one that ended without being made is removed after a day.",
             ) from None
+        found["summary"] = found["request"] or found["summary"]  # an instruction while it waits
         return GetChange.Output(
             facts=ChangeFacts(**found, next=_NEXT[found["status"]]), rows=[], link="#/settings/changes")
 
@@ -139,7 +140,7 @@ class GetJob:
 
 
 class SettingsFacts(BaseModel):
-    confidence_threshold: float = Field(description="Guesses less sure than this wait to be checked, 0 to 1")
+    confidence_percent: int = Field(description="Guesses less sure than this wait to be checked, in whole percents")
     developer_mode: bool
     model_provider: str
     model: str
@@ -168,7 +169,7 @@ class GetSettings:
         address = cfg[_ADDRESS_KEY[provider]] if provider in _ADDRESS_KEY else ""
         return GetSettings.Output(
             facts=SettingsFacts(
-                confidence_threshold=get_confidence_threshold(conn), developer_mode=get_dev_mode(conn),
+                confidence_percent=round(get_confidence_threshold(conn) * 100), developer_mode=get_dev_mode(conn),
                 model_provider=provider, model=model.replace(key, "...") if key else model,
                 model_address=shown_address(address, key), model_key_saved=bool(key),
                 matching_provider=cfg["embedding_provider"], assistant_access=access.get_mode(conn)),

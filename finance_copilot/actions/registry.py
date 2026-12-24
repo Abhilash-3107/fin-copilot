@@ -241,19 +241,33 @@ def clean_text(text: str, limit: int | None = NAME_LENGTH) -> str:
 _SENTENCE = re.compile(r"[.!?\u2026]\s|[:\uff1a\u3002\uff01\uff1f]")
 
 
+# Every mark that could pass for the end of a quoted name.
+_QUOTES = re.compile('["\u00ab\u00bb\u02ba\u02ee\u201c\u201d\u201e\u201f\u2033\u2036\u3003\u301d\u301e\u301f\uff02]')
+
+
+def quoted(text: str) -> str:
+    """`text` in quotes, with nothing inside that could close them."""
+    said = _QUOTES.sub("'", text)
+    return f'"{said}"'
+
+
 def in_summary(name: str | None) -> str:
     """A name as a summary says it: cleaned, and in quotes when it could read as part of
-    the sentence around it."""
+    the sentence around it: it holds the end of a sentence, a comma or a quote mark, or it
+    is more than four words."""
     name = clean_text(name or "")
-    if _SENTENCE.search(name):
-        said = re.sub('["\u201c\u201d]', "'", name)
-        return f'"{said}"'
+    if _SENTENCE.search(name) or "," in name or _QUOTES.search(name) or len(name.split()) > 4:
+        return quoted(name)
     return name
 
 
 def _with_masked_text(method: Callable) -> Callable:
     def masked(conn, inp, change):
         out = method(conn, inp, change)
+        # An action that names a file says so: the person must see which one, digits and
+        # all, and it has checked that nothing in the path is hidden.
+        if change.verbatim:
+            return out
         # Whatever an action put together, the whole of it is cleaned once more.
         change.summary = clean_text(change.summary, SUMMARY_LENGTH)
         change.consequence = clean_text(change.consequence, None)

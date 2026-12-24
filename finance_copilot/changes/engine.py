@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import ulid
+from fastapi import HTTPException
 from pydantic import BaseModel
 
 from finance_copilot.actions import ActionError, get_action, parse_input
@@ -93,6 +94,7 @@ class Change:
         self.transactions: int | None = None
         self.remember: dict = {}
         self.consequence = ""
+        self.verbatim = False  # the words are shown as written, long numbers and all
         self.quiet = False
         self.left_out: frozenset[str] = frozenset()
 
@@ -635,28 +637,37 @@ def _perform(conn, found: Action, inp: BaseModel, change: Change, row: sqlite3.R
         if conn.in_transaction:
             conn.commit()
     except Exception as error:
-        logger.exception("change %s (%s) did not finish", change_id, found.name)
+        if isinstance(error, (ActionError, MonthConflict, HTTPException)):  # a refusal, in words
+            said = getattr(error, "message", None) or getattr(error, "detail", None)
+            logger.warning("change %s (%s) was not made: %s", change_id, found.name, said)
+        else:
+            logger.exception("change %s (%s) did not finish", change_id, found.name)
+        moved = getattr(error, "code", None) == "stale"
         conn.rollback()
         said = getattr(error, "message", None) or getattr(error, "detail", None)
         if said is None and isinstance(error, RestorePointError):
             said = str(error)
         failure = said if isinstance(said, str) else _HALF_DONE
-    _record_outcome(conn, found, change, row, by, out, failure)
+    ended = "stale" if failure and moved else "cancelled" if failure else "applied"
+    _record_outcome(conn, found, change, row, by, out, failure, ended)
     if failure:
         raise ActionError("conflict", failure)
     return Decided(change_id, "applied", out)
 
 
-def _record_outcome(conn, found: Action, change: Change, row: sqlite3.Row, by: str, out, failure) -> None:
-    status = "cancelled" if failure else "applied"
+def _record_outcome(
+    conn, found: Action, change: Change, row: sqlite3.Row, by: str, out, failure, status: str,
+) -> None:
     with write_transaction(conn):
         if conn.execute("SELECT 1 FROM change_sets WHERE id = ?", (change.id,)).fetchone() is None:
             # The action replaced or emptied the ledger. What happened is written again,
-            # with nothing of what the ledger held.
+            # with nothing of what the ledger held but what the action itself answered.
             conn.execute(
                 "INSERT INTO change_sets (id, action, input_json, summary, actor, status, decided_at, "
-                "conversation_id, decided_by, error) VALUES (?, ?, '{}', ?, ?, ?, datetime('now'), ?, ?, ?)",
-                (change.id, found.name, found.summary, change.actor, status, row["conversation_id"], by, failure))
+                "conversation_id, decided_by, error, result_json) "
+                "VALUES (?, ?, '{}', ?, ?, ?, datetime('now'), ?, ?, ?, ?)",
+                (change.id, found.name, found.summary, change.actor, status, row["conversation_id"], by, failure,
+                 None if out is None else _result(out)))
             return
         conn.execute(
             "UPDATE change_sets SET status = ?, decided_at = datetime('now'), error = ?, result_json = ?, "
