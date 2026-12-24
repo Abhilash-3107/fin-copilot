@@ -89,8 +89,11 @@ def every_call(conn) -> list[tuple[str, dict]]:
     inputs = {
         "summarise_payments": {"group_by": "category"}, "get_payment": {"id": payment},
         "get_person": {"id": "demo_p03"}, "get_group": {"id": "g_open"}, "get_month_status": {"month": "2026-10"},
+        "show": {"view": "check"},
     }
-    return [(a.name, inputs.get(a.name, {})) for a in actions() if a.effect == "read"]
+    # These two need something to have happened first (test_agent_tools.py).
+    later = {"get_change", "get_job"}
+    return [(a.name, inputs.get(a.name, {})) for a in actions() if a.effect == "read" and a.name not in later]
 
 
 class TestRegistry:
@@ -138,6 +141,23 @@ class TestRegistry:
             "update_person": ("write", ["name", "person_id", "relationship", "upi"]),
             "update_policy": ("write", ["category", "enabled", "max_amount", "policy_id", "subcategory"]),
             "update_rule": ("write", ["category", "enabled", "merchant", "pattern", "rule_id", "subcategory"]),
+            "add_statement": ("write", ["asked_as", "inode", "modified_ns", "path", "size"]),
+            "clear_memory": ("write", []),
+            "create_backup": ("write", []),
+            "delete_all_data": ("write", []),
+            "rebuild_memory": ("write", []),
+            "restore_backup": ("write", ["id"]),
+            "set_assistant_access": ("write", ["allow", "mode", "revoke"]),
+            "set_model": ("write", ["embedding_provider", "llm_base_url", "llm_model", "llm_provider",
+                                    "local_llm_model", "ollama_model", "ollama_url"]),
+            "start_sorting": ("write", ["month", "statement_id"]),
+            "update_settings": ("write", ["confidence_threshold", "developer_mode"]),
+            "get_change": ("read", ["id"]),
+            "get_job": ("read", ["id"]),
+            "get_settings": ("read", []),
+            "list_permissions": ("read", []),
+            "list_restore_points": ("read", []),
+            "show": ("read", ["filter", "view"]),
             "get_group": ("read", ["id", "limit"]),
             "get_month_status": ("read", ["month"]),
             "get_overview": ("read", ["account", "period"]),

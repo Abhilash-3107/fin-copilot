@@ -150,7 +150,7 @@ def create_restore_point(
             if partial is not None:
                 _remove(partial)
             raise RestorePointError(
-                f"No restore point could be saved, so nothing was changed ({e}). "
+                f"No restore point could be saved, so nothing was changed ({getattr(e, 'strerror', None) or e}). "
                 "Check that the disk has free space, then try again."
             ) from e
         _prune(keep)
@@ -301,14 +301,24 @@ def finish_pending_cleanup(conn: sqlite3.Connection) -> None:
 def _prune(keep: Collection[str] = ()) -> None:
     """The last KEEP_LAST stay, none older than KEEP_DAYS, but never fewer than
     KEEP_AT_LEAST. Runs under the lock, so no other thread is writing a .partial."""
-    oldest = (_now() - timedelta(days=KEEP_DAYS)).strftime(_ID_FORMAT)
     for position, path in enumerate(_paths()):
-        within_limits = position < KEEP_LAST and path.stem >= oldest
-        if position >= KEEP_AT_LEAST and not within_limits and path.stem not in keep:
+        if _past_limits(position, path) and path.stem not in keep:
             _remove(path)
     if folder().is_dir():
         for leftover in folder().glob(f"*{_PARTIAL}*"):
             _remove(leftover)
+
+
+def _past_limits(position: int, path: Path) -> bool:
+    """Is the point in this place, counted from the newest, one too many?"""
+    oldest = (_now() - timedelta(days=KEEP_DAYS)).strftime(_ID_FORMAT)
+    within_limits = position < KEEP_LAST and path.stem >= oldest
+    return position >= KEEP_AT_LEAST and not within_limits
+
+
+def would_push_out() -> int:
+    """How many of the saved points saving one more would remove."""
+    return sum(_past_limits(position, path) for position, path in enumerate(_paths(), start=1))
 
 
 def _remove(path: Path) -> None:
