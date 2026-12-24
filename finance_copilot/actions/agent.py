@@ -14,6 +14,7 @@ words as a name that does not exist.
 from __future__ import annotations
 
 import errno
+import json
 import logging
 import sqlite3
 from collections.abc import Collection
@@ -118,8 +119,8 @@ def call(
         found = actions.get_action(name)
         if found.effect == "read":
             with asking_as(origin):
-                data = validate(found.agent_input_model, arguments)
-                return actions.run(conn, name, data).model_dump(mode="json", by_alias=True)
+                data = _arguments(found, arguments)
+                return _whole(actions.run(conn, name, data).model_dump(mode="json", by_alias=True))
         return _write(conn, found, arguments, actor, conversation_id)
     except Exception as error:
         if conn.in_transaction:
@@ -127,8 +128,68 @@ def call(
         raise _told(error, name) from None
 
 
+def _arguments(found: actions.Action, arguments) -> BaseModel:
+    """The arguments, read with two slips in mind that small models make: an object or a
+    list sent as JSON text is read as what it is, and a field put beside the object it
+    belongs in is told where it goes."""
+    schema = schema_of(found.agent_input_model)
+    defs = schema.get("$defs", {})
+    given = _unpacked(arguments, schema, defs)
+    try:
+        return validate(found.agent_input_model, given)
+    except ActionError as error:
+        fields = schema.get("properties", {})
+        inside = {
+            name: outer for outer, part in reversed(fields.items())
+            for kind in _kinds(part, defs) for name in kind.get("properties", {})}
+        hints = [
+            f'"{name}" belongs inside "{inside[name]}": {{"{inside[name]}": {{"{name}": ...}}}}'
+            for name in given or {} if name in inside and name not in fields]
+        if hints:
+            raise ActionError(error.code, "; ".join([error.message, *hints])) from None
+        raise
+
+
+def _kinds(schema: dict, defs: dict) -> list[dict]:
+    """The schemas a value may follow, with references looked up."""
+    if "$ref" in schema:
+        return _kinds(defs[schema["$ref"].rsplit("/", 1)[-1]], defs)
+    if "anyOf" in schema:
+        return [kind for part in schema["anyOf"] for kind in _kinds(part, defs)]
+    return [schema]
+
+
+def _unpacked(value: Any, schema: dict, defs: dict) -> Any:
+    """`value` with JSON text read where only an object or a list can stand. Where text may
+    stand it stays as it is, and so does what cannot be read."""
+    kinds = _kinds(schema, defs)
+    if isinstance(value, str) and not any(k.get("type") == "string" for k in kinds):
+        try:
+            read = json.loads(value)
+        except (ValueError, RecursionError):
+            return value
+        wanted = {dict: "object", list: "array"}.get(type(read))
+        if wanted is None or not any(k.get("type") == wanted for k in kinds):
+            return value
+        value = read
+    if isinstance(value, dict):
+        fields = {name: part for kind in kinds for name, part in kind.get("properties", {}).items()}
+        return {k: _unpacked(v, fields[k], defs) if k in fields else v for k, v in value.items()}
+    return value
+
+
+def _whole(value: Any) -> Any:
+    """An answer with whole numbers written without decimals: a small model read 3196.0 as
+    31,960."""
+    if isinstance(value, dict):
+        return {k: _whole(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_whole(v) for v in value]
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: str | None) -> dict:
-    data = validate(found.agent_input_model, arguments)
+    data = _arguments(found, arguments)
     from_agent = getattr(found.handler, "from_agent", None)
     if from_agent is not None:
         data = from_agent(conn, data)
