@@ -300,7 +300,7 @@ class Turn:
             conn, text=text, turn=[asdict(m) for m in added], stopped=STOPPED[stopped] if stopped else None,
             shown={"figures": figures, "blocks": shown.blocks(made, figures),
                    "steps": [{"label": s["label"], "failed": s.get("failed", False)} for s in steps]},
-            names=names.entries if self.hide else None, trace=self.trace and self.trace.data(),
+            names=names.entries if self.hide else None, trace=self.trace and self.trace.dump(),
         )
         if stored is None:
             # Nobody would see what this turn asked for.
