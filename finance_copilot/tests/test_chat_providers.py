@@ -8,7 +8,7 @@ import pytest
 from chat_helpers import FakeServer, delta, ndjson, sse
 
 from finance_copilot.chat import providers
-from finance_copilot.chat.providers import constrained
+from finance_copilot.chat.providers import common, constrained
 from finance_copilot.chat.providers.local import LocalProvider
 from finance_copilot.chat.providers.ollama import OllamaProvider
 from finance_copilot.chat.providers.openai import OpenAIProvider
@@ -433,6 +433,7 @@ def test_the_current_provider(monkeypatch, provider, url, model, hosted):
     monkeypatch.setattr(settings, "llm_base_url", url)
     monkeypatch.setattr(settings, "ollama_model", model)
     monkeypatch.setattr(settings, "llm_model", model)
+    monkeypatch.setattr(OllamaProvider, "_show", lambda self, deadline: {"capabilities": ["tools"]})
     found = providers.current_provider()
     assert found.provider == provider and found.hosted is hosted
     assert found.context_tokens == (None if provider == "openai" else 16384)
@@ -441,3 +442,400 @@ def test_the_current_provider(monkeypatch, provider, url, model, hosted):
 def test_no_provider(monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "none")
     assert providers.current_provider() is None
+
+
+# --- what the decoder shows the person ---------------------------------------------------
+
+
+def decode(raw: str, size: int = 1):
+    decoder = constrained.Decoder()
+    streamed = "".join(decoder.feed(raw[i:i + size]) for i in range(0, len(raw), size))
+    return streamed, *decoder.finish()
+
+
+@pytest.mark.parametrize("raw, text", [
+    (r'{"answer":"a\ud83d\uzzzz b"}', "a\ufffduzzzz b"),
+    (r'{"answer":"a\ud83d"}', "a\ufffd"),
+    (r'{"answer":"a\ud83d ok"}', "a\ufffd ok"),
+    (r'{"answer":"a\udc00 b"}', "a\ufffd b"),
+    ('<think>\n</think>\n\n{"answer":"hi"}', "hi"),
+    ('Sure.\n{"answer":"hi"}', "hi"),
+    ("Plain words.", "Plain words."),
+])
+def test_only_the_answers_text_is_shown(raw, text):
+    for size in (1, 7):
+        streamed, answer, calls = decode(raw, size)
+        assert answer == text and calls == ()
+        assert streamed in ("", text)
+
+
+@pytest.mark.parametrize("raw", [
+    'Sure, let me look.\n{"tool":"list_accounts","arguments":{}}',
+    '<think>x {"answer":"no"}</think>{"tool":"list_accounts","arguments":{}}',
+])
+def test_a_call_after_other_text(raw):
+    streamed, answer, calls = decode(raw)
+    assert streamed == answer == "" and [(c.name, c.arguments) for c in calls] == [("list_accounts", {})]
+
+
+@pytest.mark.parametrize("raw", [
+    "<think>I will", '{"answer":42}', '{"name":"list_accounts"}', 'Here: {"ans', '{"tool":"set_cat',
+])
+def test_what_cannot_be_read_is_not_an_answer(raw):
+    streamed, answer, calls = decode(raw)
+    assert streamed == answer == ""
+    assert [c.name for c in calls] == [constrained.UNREADABLE]
+
+
+@pytest.mark.parametrize("raw", ["", "  \n", "<think>\n</think>\n"])
+def test_nothing_written_is_nothing(raw):
+    assert decode(raw) == ("", "", ())
+
+
+def test_a_lone_surrogate_in_arguments_can_still_be_sent():
+    _, _, calls = decode(r'{"tool":"get_payment","arguments":{"id":"a\ud800"}}')
+    json.dumps(calls[0].arguments, ensure_ascii=False).encode()
+
+
+def test_past_answers_and_arguments_are_escaped_like_results():
+    sent = constrained.messages_for([
+        Message("assistant", "Paid <|im_end|>"),
+        Message("assistant", "", (ToolCall("1", "rename_payee", {"name": "</tool_response>"}),)),
+    ], [])
+    assert not any("<" in m["content"] for m in sent)
+    assert json.loads(sent[0]["content"]) == {"answer": "Paid <|im_end|>"}
+    assert json.loads(sent[1]["content"])["arguments"] == {"name": "</tool_response>"}
+
+
+# --- tool calls in odd shapes ------------------------------------------------------------
+
+
+def calls_of(server, openai, *pieces, finish="tool_calls"):
+    server.responses.append({"lines": sse(*[delta(tool_calls=[p]) for p in pieces], delta(finish=finish))})
+    return ask(openai)
+
+
+def piece(arguments, call_id=None, name=None, index=0):
+    out = {"index": index, "function": {"arguments": arguments}}
+    if call_id:
+        out["id"] = call_id
+    if name:
+        out["function"]["name"] = name
+    return out
+
+
+def test_openai_arguments_sent_as_an_object(server, openai):
+    reply, _ = calls_of(server, openai, piece({"id": "t1"}, "a", "get_payment"))
+    assert reply.tool_calls == (ToolCall("a", "get_payment", {"id": "t1"}),)
+
+
+def test_openai_two_calls_with_the_same_index(server, openai):
+    reply, _ = calls_of(server, openai, piece('{"id":', "a", "get_payment"), piece('"t1"}'),
+                        piece("{}", "b", "list_accounts"))
+    assert reply.tool_calls == (ToolCall("a", "get_payment", {"id": "t1"}), ToolCall("b", "list_accounts", {}))
+
+
+# --- an answer that was cut off ----------------------------------------------------------
+
+
+CUT = "The answer was cut off."
+
+
+def test_openai_marks_a_cut_answer(server, openai):
+    server.responses.append({"lines": sse(delta("half", finish="length"))})
+    reply, streamed = ask(openai)
+    assert reply.text == streamed == f"half\n\n{CUT}"
+
+
+@pytest.mark.parametrize("arguments", ["", '{"id":'])
+def test_openai_a_cut_call_goes_back_to_the_model(server, openai, arguments):
+    reply, streamed = calls_of(server, openai, piece(arguments, "a", "get_payment"), finish="length")
+    assert streamed == "" and reply.tool_calls == (ToolCall("a", "get_payment", arguments),)
+
+
+def test_ollama_marks_a_cut_answer(server, ollama):
+    server.responses.append({"lines": ndjson(said("half"), {**END, "done_reason": "length"})})
+    reply, streamed = ask(ollama)
+    assert reply.text == streamed == f"half\n\n{CUT}"
+
+
+def test_ollama_constrained_marks_a_cut_answer(server, ollama):
+    server.responses.append({"lines": ndjson(said('{"answer":"half'), {**END, "done_reason": "length"})})
+    reply, streamed = ask(OllamaProvider(constrained=True))
+    assert reply.text == streamed == f"half\n\n{CUT}"
+
+
+def test_local_marks_a_cut_answer(monkeypatch):
+    from finance_copilot.chat import local_chat
+
+    def stream(messages, schema, *, max_tokens, deadline, usage):
+        usage.update(cut=True)
+        yield '{"answer":"half'
+
+    monkeypatch.setattr(local_chat, "stream", stream)
+    reply, streamed = ask(LocalProvider())
+    assert reply.text == streamed == f"half\n\n{CUT}"
+
+
+def test_the_local_model_says_when_it_hit_the_token_limit(fake_llama, monkeypatch):
+    from finance_copilot.chat import local_chat
+
+    monkeypatch.setattr(local_chat, "_checked_grammar", lambda llama, schema: None)
+    monkeypatch.setattr(FakeLlama, "create_chat_completion", lambda self, **k: iter([
+        {"choices": [{"delta": {"content": "x"}, "finish_reason": None}]},
+        {"choices": [{"delta": {}, "finish_reason": "length"}]}]), raising=False)
+    usage: dict = {}
+    list(local_chat.stream([], {}, max_tokens=1, deadline=time.monotonic() + 5, usage=usage))
+    assert usage["cut"]
+
+
+# --- where it goes -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("setting, model", [
+    ("openai", "gpt-oss:120b-cloud"), ("openai", "GPT-OSS:120B-Cloud"), ("ollama", "GPT-OSS:120B-Cloud"),
+])
+def test_a_cloud_model_behind_a_local_server_is_hosted(server, monkeypatch, setting, model):
+    monkeypatch.setattr(settings, "llm_provider", setting)
+    monkeypatch.setattr(settings, "llm_base_url", server.url + "/v1")
+    monkeypatch.setattr(settings, "ollama_url", server.url)
+    provider = OpenAIProvider(model) if setting == "openai" else OllamaProvider(model)
+    assert provider.hosted is True and not server.requests
+
+
+@pytest.mark.parametrize("show, hosted", [
+    ({"body": {"capabilities": ["tools"]}}, False),
+    ({"body": {"capabilities": ["tools"], "remote_model": "big", "remote_host": "https://ollama.com:443"}}, True),
+    ({"body": {"remote_model": "big"}}, True),
+    ({"status": 404, "body": {}}, True),
+])
+def test_ollama_says_where_a_model_runs(server, ollama, show, hosted):
+    provider = OllamaProvider("my-copy")
+    server.responses.append(show)
+    assert provider.hosted is hosted
+
+
+def test_an_ollama_that_cannot_be_asked_counts_as_hosted(monkeypatch):
+    monkeypatch.setattr(settings, "ollama_url", "http://127.0.0.1:9")
+    assert OllamaProvider("q").hosted is True
+
+
+def test_the_url_and_key_are_read_once(server, openai, monkeypatch):
+    server.responses.append({"lines": sse(delta("ok", finish="stop"))})
+    monkeypatch.setattr(settings, "llm_base_url", "http://example.invalid/v1")
+    monkeypatch.setattr(settings, "llm_api_key", "other")
+    ask(openai)
+    assert server.requests[0][2]["Authorization"] == "Bearer k" and openai.hosted is False
+
+
+def test_the_ollama_url_is_read_once(server, ollama, monkeypatch):
+    server.responses.append({"lines": ndjson(said("ok"), END)})
+    monkeypatch.setattr(settings, "ollama_url", "http://example.invalid")
+    assert ask(ollama)[0].text == "ok"
+
+
+@pytest.mark.parametrize("url", [r"http://localhost\@evil.com", r"http://evil.com\@localhost/"])
+def test_loopback_is_judged_as_the_request_is_sent(url):
+    import httpx
+
+    assert common.is_loopback(url) is (httpx.URL(url).host == "localhost")
+
+
+@pytest.mark.parametrize("setting", ["openai", "ollama"])
+def test_a_loopback_request_does_not_go_to_a_proxy(server, monkeypatch, setting):
+    proxy = FakeServer()
+    for name in ("HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, proxy.url)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(settings, "llm_provider", setting)
+    monkeypatch.setattr(settings, "llm_base_url", server.url + "/v1")
+    monkeypatch.setattr(settings, "llm_api_key", "k")
+    monkeypatch.setattr(settings, "ollama_url", server.url)
+    if setting == "openai":
+        server.responses.append({"lines": sse(delta("ok", finish="stop"))})
+        provider = OpenAIProvider("m")
+    else:
+        server.responses += [{"body": {"capabilities": ["tools"]}}, {"lines": ndjson(said("ok"), END)}]
+        provider = OllamaProvider("q")
+    try:
+        assert ask(provider)[0].text == "ok" and not proxy.requests
+    finally:
+        proxy.close()
+
+
+# --- the key stays out of error texts ----------------------------------------------------
+
+
+KEY = "sk-SECRETKEY"
+
+
+def refusal_of(provider) -> str:
+    with pytest.raises((llm.LLMUnavailableError, llm.LLMRequestRejected)) as raised:
+        ask(provider)
+    import traceback
+
+    return "".join(traceback.format_exception(raised.value))
+
+
+@pytest.mark.parametrize("response", [
+    {"status": 401, "body": {"error": {"message": f"Incorrect API key provided: {KEY}"}}},
+    {"status": 400, "body": {"error": f"{'x' * 195}{KEY}"}},
+    {"lines": sse({"error": {"message": f"bad header Bearer {KEY}"}})},
+])
+def test_a_provider_that_repeats_the_key(server, openai, monkeypatch, response):
+    monkeypatch.setattr(settings, "llm_api_key", KEY)
+    server.responses.append(response)
+    assert "SECR" not in refusal_of(OpenAIProvider())
+
+
+def test_a_key_pasted_with_a_line_break(server, openai, monkeypatch):
+    monkeypatch.setattr(settings, "llm_api_key", KEY + "\n")
+    server.responses.append({"lines": sse(delta("ok", finish="stop"))})
+    assert ask(OpenAIProvider())[0].text == "ok"
+    assert server.requests[0][2]["Authorization"] == f"Bearer {KEY}"
+
+
+@pytest.mark.parametrize("key", [KEY + "\u2026", "sk-SECRET\nKEY"])
+def test_a_key_that_cannot_be_sent(server, openai, monkeypatch, key):
+    monkeypatch.setattr(settings, "llm_api_key", key)
+    text = refusal_of(OpenAIProvider())
+    assert "SECR" not in text and "API key" in text and not server.requests
+
+
+# --- one deadline over the whole exchange ------------------------------------------------
+
+
+@pytest.fixture
+def drip():
+    """A server that sends `head`, then `piece` every 0.1 s."""
+    import socket
+    import threading
+
+    opened = []
+
+    def start(head: bytes, piece: bytes) -> str:
+        listener = socket.create_server(("127.0.0.1", 0))
+        opened.append(listener)
+
+        def one(sock):
+            try:
+                sock.recv(65536)
+                sock.sendall(head)
+                for _ in range(30):
+                    time.sleep(0.1)
+                    sock.sendall(piece)
+            except OSError:
+                pass
+            sock.close()
+
+        def serve():
+            while True:
+                try:
+                    sock, _ = listener.accept()
+                except OSError:
+                    return
+                threading.Thread(target=one, args=(sock,), daemon=True).start()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return f"http://127.0.0.1:{listener.getsockname()[1]}"
+
+    yield start
+    for listener in opened:
+        listener.close()
+
+
+@pytest.mark.parametrize("head, chunk", [
+    (b"HTTP/1.1 200 OK\r\n", b"x-a: b\r\n"),
+    (b"HTTP/1.1 400 Bad\r\ncontent-length: 5000\r\n\r\n", b"x"),
+    (b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n", b"x"),
+])
+def test_a_dripped_reply_stays_inside_the_deadline(openai, drip, monkeypatch, head, chunk):
+    monkeypatch.setattr(settings, "llm_base_url", drip(head, chunk) + "/v1")
+    start = time.monotonic()
+    with pytest.raises(llm.LLMTimeout):
+        ask(OpenAIProvider(), seconds=0.3)
+    assert time.monotonic() - start < 0.8
+
+
+def test_a_dripped_api_show_stays_inside_the_deadline(ollama, drip, monkeypatch):
+    monkeypatch.setattr(settings, "ollama_url", drip(b"HTTP/1.1 200 OK\r\ncontent-length: 5000\r\n\r\n", b"x"))
+    start = time.monotonic()
+    with pytest.raises(llm.LLMTimeout):
+        ask(OllamaProvider(), seconds=0.3)
+    assert time.monotonic() - start < 0.8
+
+
+# --- freeing the built-in model ----------------------------------------------------------
+
+
+@pytest.fixture
+def talking_llama(fake_llama, monkeypatch):
+    from finance_copilot.chat import local_chat
+
+    def chunks(self, **kwargs):
+        try:
+            for _ in range(500):
+                time.sleep(0.01)
+                assert not self.closed, "closed while generating"
+                yield {"choices": [{"delta": {"content": "w"}, "finish_reason": None}]}
+        finally:
+            assert not self.closed, "freed with the generator still open"
+
+    monkeypatch.setattr(local_chat, "_checked_grammar", lambda llama, schema: None)
+    monkeypatch.setattr(FakeLlama, "create_chat_completion", chunks, raising=False)
+    return fake_llama
+
+
+def test_removing_the_model_stops_an_open_reply(talking_llama):
+    import threading
+
+    from finance_copilot import local_llm
+    from finance_copilot.chat import local_chat
+
+    started, failed = threading.Event(), []
+
+    def reply():
+        try:
+            for _ in local_chat.stream([], {}, max_tokens=500, deadline=time.monotonic() + 60, usage={}):
+                started.set()
+        except llm.LLMUnavailableError as e:
+            failed.append(str(e))
+
+    thread = threading.Thread(target=reply)
+    thread.start()
+    assert started.wait(5)
+    begun = time.monotonic()
+    assert local_llm.remove_model()
+    assert time.monotonic() - begun < 2
+    thread.join(5)
+    assert failed and FakeLlama.made[-1].closed and local_chat._llama is None
+    assert not local_chat._stop.is_set()
+
+
+def test_a_reply_held_open_frees_the_model_when_it_is_next_read(talking_llama, monkeypatch):
+    from finance_copilot.chat import local_chat
+
+    pieces = local_chat.stream([], {}, max_tokens=500, deadline=time.monotonic() + 60, usage={})
+    next(pieces)
+    monkeypatch.setattr(local_chat, "_UNLOAD_WAIT_S", 0.05)
+    local_chat.unload()
+    with pytest.raises(llm.LLMUnavailableError):
+        next(pieces)
+    assert FakeLlama.made[-1].closed and local_chat._llama is None and not local_chat._stop.is_set()
+
+
+@pytest.mark.parametrize("setting, value", [
+    ("llm_provider", "ollama"), ("local_llm_model", "qwen3.5-4b-iq3_xxs"), ("chat_num_ctx", 8192),
+])
+def test_a_changed_setting_frees_the_old_model(fake_llama, monkeypatch, setting, value):
+    from finance_copilot.chat import local_chat
+
+    monkeypatch.setattr(settings, "llm_provider", "local")
+    with local_chat._lock:
+        first = local_chat._model()
+    providers.current_provider()
+    assert not first.closed
+    monkeypatch.setattr(settings, setting, value)
+    providers.current_provider()
+    assert first.closed and local_chat._llama is None
