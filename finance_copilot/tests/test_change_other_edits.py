@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from finance_copilot import changes
 from finance_copilot.actions import actions
 from finance_copilot.config import settings
+from finance_copilot.db.queries.statement_bin import list_bin
 from finance_copilot.pipeline.pairing import pair_transfers_locked
 
 FOOD_CAFE, FOOD_RESTAURANTS = "cat_food_cafe", "cat_food_restaurants"
@@ -433,8 +434,8 @@ def _add_statement(client, conn):
 
 
 def _delete_and_put_back(client, conn):
-    _call(client, "DELETE", "/api/statements/s2")
-    _call(client, "POST", "/api/statements/bin/s2/put-back")
+    deleted = _call(client, "DELETE", "/api/statements/s2")
+    _call(client, "POST", f"/api/changes/{deleted['change_id']}/undo")
 
 
 def _move_another_and_back(client, conn):
@@ -503,24 +504,16 @@ def test_start_over_and_move_are_not_undone_while_sorting(app):
         _refused(client, change["change_id"], "being categorised right now")
 
 
-def test_putting_a_statement_back_is_the_undo_of_its_delete(app, monkeypatch):
+def test_a_deleted_statement_is_listed_until_the_bin_drops_it_and_put_back_once(app):
     client, conn = app
     deleted = _call(client, "DELETE", "/api/statements/s1")
     listed = client.get("/api/changes").json()[0]
     assert listed["summary"].startswith("Deleted ") and listed["transactions"] == 4
-    assert listed["undo_until"] == client.get("/api/statements/bin").json()[0]["kept_until"]
-    back = _call(client, "POST", "/api/statements/bin/s1/put-back")
-    assert (back["put_back"], back["payments"], back["change_id"]) == ("s1", 4, deleted["change_id"])
+    assert listed["undo_until"] == list_bin(conn)[0]["kept_until"]
+    assert _undo(client, deleted["change_id"]).status_code == 200
     assert client.get("/api/changes").json()[0]["status"] == "reverted"
-    assert client.post("/api/statements/bin/s1/put-back").status_code == 404
-
-
-def test_a_statement_deleted_before_the_list_was_cleared_can_still_be_put_back(app):
-    client, conn = app
-    _call(client, "DELETE", "/api/statements/s1")
-    conn.execute("DELETE FROM change_sets")
-    conn.commit()
-    assert _call(client, "POST", "/api/statements/bin/s1/put-back")["change_id"] is None
+    assert _undo(client, deleted["change_id"]).status_code == 409
+    assert list_bin(conn) == []
 
 
 def test_undoing_a_delete_queues_the_sort_that_was_waiting(app, monkeypatch):
