@@ -24,8 +24,12 @@ const detail = (extra = {}) => ({
 const refusal = (status, message) => Object.assign(new Error(message), { status })
 
 let served
+// A second passes between one look at the clock and the next, so each button has been seen.
+let clock = 0
 beforeEach(() => {
+  vi.restoreAllMocks()
   vi.clearAllMocks()
+  vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1000))
   localStorage.clear()
   served = detail()
   mockApi.get.mockImplementation(() => Promise.resolve(served))
@@ -58,6 +62,14 @@ describe('what an approval shows', () => {
     expect(mockApi.get).toHaveBeenCalledWith('/changes/c1')
   })
 
+  it('says nothing has changed, and nothing of categorising when a category is only taken away', async () => {
+    served = detail({ rows: [row('t1', 'Swiggy', { facts: [{ fact: 'Category', kind: 'text', before: 'Food', after: null }] })] })
+    show()
+    await approve()
+    expect(screen.getByText('. Nothing has changed yet.')).toBeInTheDocument()
+    expect(screen.queryByText(/categorise similar/)).toBeNull()
+  })
+
   it('shows five rows, and the rest on "See all"', async () => {
     served = detail({ rows: Array.from({ length: 14 }, (_, i) => row(`t${i}`, 'Swiggy')) })
     show()
@@ -83,6 +95,12 @@ describe('what an approval shows', () => {
     expect(said.compareDocumentPosition(await approve()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByText(/categorise similar/)).toBeNull()
+  })
+
+  it('says a restore point is saved when a heavy change says nothing itself', async () => {
+    served = detail({ tier: 'heavy', rows: [], can_leave_out: false })
+    show()
+    expect(await screen.findByText('A restore point is saved before this is done.')).toBeInTheDocument()
   })
 
   it('hides amounts, in the sentences too', async () => {
@@ -181,6 +199,14 @@ describe('nothing approves by accident', () => {
     expect(document.body).toHaveFocus()
   })
 
+  it('answers nothing for a tap that lands as the buttons arrive', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(5000)
+    show()
+    fireEvent.click(await approve())
+    fireEvent.click(button('Decline'))
+    expect(mockApi.post).not.toHaveBeenCalled()
+  })
+
   it('sends one answer for a double click', async () => {
     let answer
     mockApi.post.mockImplementation(() => new Promise(resolve => { answer = resolve }))
@@ -264,6 +290,23 @@ describe('how it ends', () => {
     mockApi.get.mockRejectedValue(refusal(404, 'There is no such change.'))
     show()
     expect(await screen.findByText('This request is no longer here.')).toBeInTheDocument()
+  })
+
+  it('still names who asked once it has ended, and never says "proposed"', async () => {
+    served = detail({ status: 'stale', actor: undefined, asked_by: 'Codex', rows: [] })
+    mockApi.post.mockResolvedValue({})
+    show()
+    expect(await screen.findByText('Asked by Codex')).toBeInTheDocument()
+  })
+
+  it('keeps its own words over the server\'s "proposed"', async () => {
+    mockApi.post.mockImplementation(() => {
+      served = { ...served, status: 'stale' }
+      return Promise.reject(refusal(409, 'The transactions have changed since this was proposed. Ask for it again.'))
+    })
+    show()
+    await userEvent.click(await approve())
+    expect(await screen.findByText(/What it would change is different now/)).toBeInTheDocument()
   })
 
   it('offers Retry when it could not be read', async () => {
