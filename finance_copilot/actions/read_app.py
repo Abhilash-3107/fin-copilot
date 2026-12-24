@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.filters import Text, TransactionFilter, ledger_link
 from finance_copilot.actions.registry import FACT_LENGTH, ActionInput, action, clean_text
-from finance_copilot.actions.results import Result, capped
+from finance_copilot.actions.results import Result, UtcTime, capped
 from finance_copilot.assistant import access
 from finance_copilot.db.queries.app_settings import (
     get_confidence_threshold,
@@ -53,6 +53,8 @@ _NEXT = {
     "declined": "The person declined it. Do not ask again unless they tell you to.",
     "lapsed": "Nobody answered in time, so it lapsed. Ask again only if it is still wanted.",
     "stale": "What it would change had changed, so nothing was written. Look again, then ask again.",
+    "partly": "It was made, except for the transactions in left_out, which the person took out. Do not ask for "
+              "those again unless they tell you to.",
     "failed": "It did not go through. Read the reason and check how things stand before asking again.",
 }
 
@@ -64,6 +66,7 @@ class ChangeFacts(BaseModel):
     consequence: str | None
     reason: str | None = Field(description="Why it was not made")
     result: dict | None = Field(description="What the change answered, such as the id of what it made")
+    left_out: list[str] = Field(description="Transactions the person took out before approving")
     next: str = Field(description="What to do now")
 
 
@@ -91,8 +94,10 @@ class GetChange:
                 "There is no such change. The record of one that ended without being made is removed after a day.",
             ) from None
         found["summary"] = found["request"] or found["summary"]  # an instruction while it waits
+        status = found["status"]
         return GetChange.Output(
-            facts=ChangeFacts(**found, next=_NEXT[found["status"]]), rows=[], link="#/settings/changes")
+            facts=ChangeFacts(**found, next=_NEXT["partly" if status == "applied" and found["left_out"] else status]),
+            rows=[], link="#/settings/changes" if status in ("applied", "undone") else None)
 
 
 # --- jobs --------------------------------------------------------------------------------
@@ -185,7 +190,7 @@ class Count(BaseModel):
 
 class RestorePointRow(BaseModel):
     id: str
-    saved_at: str = Field(description="UTC")
+    saved_at: UtcTime
     label: str
     statements: int
     transactions: int
@@ -214,8 +219,8 @@ class PermissionRow(BaseModel):
     action: str
     summary: str
     asked_by: Literal["assistants", "chat"]
-    created_at: str
-    last_used_at: str | None
+    created_at: UtcTime
+    last_used_at: UtcTime | None
 
 
 @action(name="list_permissions", effect="read", summary="The kinds of change that are made without asking")

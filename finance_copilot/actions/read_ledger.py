@@ -15,6 +15,7 @@ from finance_copilot.actions.results import (
     Limit,
     MoneyFacts,
     Result,
+    UtcTime,
     capped,
     direction_of,
 )
@@ -267,7 +268,7 @@ Step = Literal["statements", "uncategorised", "month_over"]
 class MonthFacts(MoneyFacts):
     month: str
     state: Literal["open", "ready", "closed"] = Field(description="ready: every step is done and it can be closed")
-    closed_at: str | None
+    closed_at: UtcTime | None
     steps_left: list[Step]
     unsorted: int = Field(description="Transactions with no category yet")
     unsorted_total: float
