@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react'
 import ChangeRow from './ChangeRows.jsx'
 import { Button, InlineError, Input, Skeleton } from './ui'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
+import { useToast } from '../contexts/ToastContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { api } from '../lib/api.js'
 import { askedBy, said } from '../lib/assistant.js'
@@ -12,28 +13,41 @@ import { useUndo } from '../lib/undo.js'
 import { announceDecided, useOnUndone } from '../lib/undone.js'
 
 const FIRST = 5
+// How often it asks again when an answer got none and nothing could be read.
+const CHECK_MS = 2000
 // A button can arrive under a finger that is still tapping "Review": nothing is answered
 // until it has been on screen long enough to be seen.
 export const SEEN_MS = 500
-const LABELS = new Set(['Category', 'Subcategory'])
 
 const isPast = time => time != null && parseStoredTime(time).getTime() <= Date.now()
 
-// How a request that is no longer waiting reads. `reason` is the server's own, when it
-// refused an answer given here.
-function endedWords({ status, answered, undone, reason }) {
-  if (undone) return 'Undone.'
-  if (answered === 'applied') return 'Done.'
+// What an answer asked to be remembered, and how to say it.
+const REMEMBERED = { always: 'always allowed', conversation: 'allowed in this conversation' }
+
+// How a request that is no longer waiting reads. `reason` is the server's own.
+function endedWords({ status, answered, remembered, undone, reason }) {
+  if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered]}.` : 'Undone.'
+  if (answered === 'applied') {
+    if (!remembered) return 'Done.'
+    return `Done. This is ${remembered === 'always' ? 'always allowed from now on' : 'allowed from now on in this conversation'}.`
+  }
   if (answered === 'cancelled') return 'Declined. Nothing was changed.'
   switch (status) {
     case 'applied': return 'Already approved.'
     case 'reverted': return 'Approved, and undone since.'
     case 'expired': return 'This request lapsed. Nothing was changed.'
-    // The server's own word for "asked" is not one the app uses.
-    case 'stale': return (reason && !/propos/i.test(reason) && reason) || 'What it would change is different now, so nothing was changed. Ask for it again.'
+    case 'stale': return reason || 'What it would change is different now, so nothing was changed. Ask for it again.'
     case 'cancelled': return reason || 'This request was declined or could not be done.'
     default: return 'This request is no longer here.'
   }
+}
+
+// The words and Undo left behind when the answer arrives with nothing on screen to say it.
+function lateMessage(toast, undo, { id, ...ended }) {
+  const offer = ended.status === 'applied' && ended.canUndo
+  toast(endedWords(ended), ended.answered ? 'success' : 'info', offer
+    ? { action: { label: 'Undo', onClick: () => undo([id]), changes: [id] } }
+    : { duration: 0 })
 }
 
 /**
@@ -43,18 +57,22 @@ function endedWords({ status, answered, undone, reason }) {
  * - change: anything with the request's `id`. Another id starts over.
  * - onDecided({ id, status }): called once an answer given here has ended the request.
  * - onSuggest(text): when given, offers "Suggest something else". It answers nothing.
+ * - onSending(bool): an answer is on its way, or has come.
+ *
+ * Gone from the screen before the answer arrives, it says how it ended in a toast.
  *
  * No key approves. Inside a <dialog> the keyboard starts on Decline; elsewhere it is left
  * where it is.
  */
-export default function ApprovalPrompt({ change, onDecided, onSuggest }) {
-  return <Prompt key={change.id} id={change.id} onDecided={onDecided} onSuggest={onSuggest} />
+export default function ApprovalPrompt({ change, ...props }) {
+  return <Prompt key={change.id} id={change.id} {...props} />
 }
 
-function Prompt({ id, onDecided, onSuggest }) {
+function Prompt({ id, onDecided, onSuggest, onSending }) {
   const { hidden } = usePrivacy()
   const { waiting, refresh } = useApprovals()
   const undo = useUndo()
+  const toast = useToast()
   const [detail, setDetail] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [without, setWithout] = useState(() => new Set())
@@ -64,18 +82,28 @@ function Prompt({ id, onDecided, onSuggest }) {
   const sending = useRef(false)
   const [refusal, setRefusal] = useState(null)
   const [answered, setAnswered] = useState(null)
-  const [reason, setReason] = useState(null)
+  const [remembered, setRemembered] = useState(null)
+  // No answer came back and nothing can be read: it is asked until something can.
+  const [lost, setLost] = useState(false)
   const [undone, setUndone] = useState(false)
   const [, setNow] = useState(0)
   const root = useRef(null)
   const decline = useRef(null)
   const ending = useRef(null)
   const hadFocus = useRef(false)
-  const coverId = useId()
+  const uid = useId()
+  const coverId = `${uid}-covers`
+  // A second click of a double click lands on whatever moved under the pointer.
+  const doubled = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
-  // The rows of an ended request are dropped by the server: the ones shown stay.
+  // The rows of an ended request are dropped by the server, and its wording as a request:
+  // the ones shown stay.
   const take = useCallback(data => {
-    setDetail(old => (old && !data.rows?.length ? { ...data, rows: old.rows } : data))
+    setDetail(old => (old
+      ? { ...data, request: data.request ?? old.request, rows: data.rows?.length ? data.rows : old.rows }
+      : data))
   }, [])
   const fetchDetail = useCallback(() => api.get(`/changes/${id}`), [id])
 
@@ -136,40 +164,77 @@ function Prompt({ id, onDecided, onSuggest }) {
   const rows = detail?.rows ?? []
   const ids = rows.map(r => r.transaction_id).filter(Boolean)
 
+  // It ended, whether by the answer given here or some other way.
+  function settled(status) {
+    seen.current = false
+    // A no changes nothing, so only what waits is asked for again.
+    if (status === 'cancelled') refresh()
+    else announceDecided(ids)
+    onDecided?.({ id, status })
+  }
+
+  // Whether it still waits is for the server to say.
+  const readNow = () => fetchDetail().catch(error => (error.status === 404 ? { status: 'gone', rows: [] } : null))
+
   async function answer(key, approve, remember) {
-    if (sending.current || performance.now() - shownAt.current < SEEN_MS) return
+    if (sending.current || lost || performance.now() - shownAt.current < SEEN_MS) return
     sending.current = true
     setBusy(key)
     setRefusal(null)
+    onSending?.(true)
     hadFocus.current = root.current.contains(document.activeElement)
     try {
       const body = { approve, without: approve ? [...without] : [], ...(remember && { remember }) }
       const done = await api.post(`/changes/${id}/decide`, body)
       setAnswered(done.status)
-      take(await fetchDetail().catch(() => ({ ...detail, status: done.status, can_undo: false })))
-      announceDecided(ids)
-      refresh()
-      onDecided?.({ id, status: done.status })
+      setRemembered(remember ?? null)
+      const now = await fetchDetail().catch(() => ({ ...detail, status: done.status, can_undo: false }))
+      take(now)
+      settled(done.status)
+      if (!alive.current) {
+        lateMessage(toast, undo, { id, status: done.status, answered: done.status, remembered: remember, canUndo: now.can_undo, reason: now.reason })
+      }
     } catch (e) {
-      // Whether it still waits is for the server to say.
-      const now = await fetchDetail().catch(error => (error.status === 404 ? { status: 'gone', rows: [] } : null))
+      const unheard = !e.status || e.status >= 500
+      const now = await readNow()
       if (now && now.status !== 'pending') {
-        setReason(e.status === 409 ? e.message : null)
         take(now)
-        announceDecided(ids)
-        refresh()
-        onDecided?.({ id, status: now.status })
+        settled(now.status)
+        if (!alive.current) lateMessage(toast, undo, { id, status: now.status, canUndo: now.can_undo, reason: now.reason })
       } else {
-        setRefusal(e.status && e.status < 500 ? e.message : couldnt('do that', e))
+        const words = e.status && e.status < 500 ? e.message : couldnt('do that', e)
+        if (!alive.current) toast(words, 'error', { duration: 0 })
+        else if (!now && unheard) setLost(true)
+        else setRefusal(words)
       }
     } finally {
       sending.current = false
       setBusy(null)
+      onSending?.(false)
     }
   }
 
+  const check = useRef(null)
+  check.current = async () => {
+    const now = await readNow()
+    if (!now || !alive.current) return
+    setLost(false)
+    if (now.status === 'pending') {
+      setRefusal('No answer came back. It is still waiting.')
+    } else {
+      take(now)
+      settled(now.status)
+    }
+  }
+  useEffect(() => {
+    if (!lost) return undefined
+    const timer = setInterval(() => check.current(), CHECK_MS)
+    return () => clearInterval(timer)
+  }, [lost])
+
   // The rows that go together tick and untick as one.
   function toggle(row) {
+    if (doubled.current) return
     const group = [row.transaction_id, ...(row.together ?? [])]
     setWithout(old => {
       const next = new Set(old)
@@ -196,35 +261,29 @@ function Prompt({ id, onDecided, onSuggest }) {
   const shown = all ? rows : rows.slice(0, FIRST)
   const kept = ids.filter(each => !without.has(each)).length
   const tickable = pending && detail.can_leave_out
-  // A category given, not one taken away with its transaction or its pair.
-  const relabels = rows.some(r => r.transaction_id && r.facts.some(f => LABELS.has(f.fact) && f.after != null))
   const heavy = detail.tier === 'heavy'
-  // A heavy change that says nothing of its own still says how it is taken back.
-  const consequence = detail.consequence || (heavy && pending ? 'A restore point is saved before this is done.' : null)
+  const consequence = detail.consequence
+  // Done, it reads as the list of changes says it; until then, and if it never was, as asked.
+  const sentence = status === 'applied' || status === 'reverted' ? detail.summary : detail.request ?? detail.summary
   // A request that has ended names its asker as the list of changes does.
   const who = detail.actor ?? detail.asked_by
   const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
-  const waits = name => ({ loading: busy === name, 'aria-disabled': busy && busy !== name ? true : undefined })
+  const waits = name => ({ loading: busy === name, 'aria-disabled': lost || (busy && busy !== name) ? true : undefined })
+  const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
   return (
-    <div ref={root} onKeyDownCapture={held}>
-      {who && (
-        <p className="text-sm text-muted">
-          <span>Asked by {askedBy(who)}</span>
-          {/* The sentence below is in the past tense, as the list of changes says it. */}
-          {pending && <span>. Nothing has changed yet.</span>}
-        </p>
-      )}
-      {detail.summary && (
-        <p dir="auto" className="mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]">{said(detail.summary, hidden)}</p>
+    <div ref={root} onKeyDownCapture={held} onClickCapture={event => { doubled.current = event.detail > 1 }}>
+      {who && <p id={`${uid}-who`} className="text-sm text-muted">Asked by {askedBy(who)}</p>}
+      {sentence && (
+        <p id={`${uid}-what`} dir="auto" className="mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]">{said(sentence, hidden)}</p>
       )}
       {consequence && (
         <div className="mt-3 flex items-start gap-2 rounded-control border border-warning p-3">
           <AlertTriangle size={16} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
-          <p dir="auto" className="min-w-0 text-base text-ink [overflow-wrap:anywhere]">{said(consequence, hidden)}</p>
+          <p id={`${uid}-means`} dir="auto" className="min-w-0 text-base text-ink [overflow-wrap:anywhere]">{said(consequence, hidden)}</p>
         </div>
       )}
-      {pending && relabels && (
+      {pending && detail.relabels && (
         <p className="mt-2 text-sm text-muted">Finance Copilot may categorise similar transactions again because of this.</p>
       )}
       {rows.length > 0 && (
@@ -236,7 +295,7 @@ function Prompt({ id, onDecided, onSuggest }) {
               hidden={hidden}
               select={tickable && row.transaction_id ? {
                 checked: !without.has(row.transaction_id),
-                disabled: Boolean(busy),
+                disabled: Boolean(busy) || lost,
                 onChange: () => toggle(row),
               } : undefined}
             />
@@ -244,27 +303,32 @@ function Prompt({ id, onDecided, onSuggest }) {
         </ul>
       )}
       {rows.length > FIRST && (
-        <Button size="sm" variant="ghost" className="-ml-3 mt-1" aria-expanded={all} onClick={() => setAll(!all)}>
+        <Button size="sm" variant="ghost" className="-ml-3 mb-1 mt-1" aria-expanded={all} onClick={() => { if (!doubled.current) setAll(!all) }}>
           {all ? 'Show fewer' : `See all ${rows.length}`}
         </Button>
       )}
 
-      {/* In a dialog it stays at the foot while the rows scroll under it. */}
-      <div className="sticky bottom-0 mt-3 border-t border-rule bg-surface pt-3 in-[dialog]:-bottom-5 in-[dialog]:-mb-5 in-[dialog]:pb-5">
+      {pending && detail.can_always && (
+        <p id={coverId} className="mt-3 text-sm text-muted">
+          Always allow covers: {detail.kind ?? 'this kind of change'}. For any payee, one at a time, for{' '}
+          {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
+          You can remove it in Settings, under Assistant.
+          {conversation && ' Allow in this conversation covers the same, here only.'}
+        </p>
+      )}
+
+      {/* In a dialog with the height for it, the buttons stay at the foot while the rest scrolls. */}
+      <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
         {pending ? (
           <>
-            {refusal && <p role="alert" className="mb-2 text-sm text-negative">{refusal}</p>}
-            {detail.can_always && (
-              <p id={coverId} className="mb-3 text-sm text-muted">
-                Always allow covers this kind of change, one payee or thing at a time, for{' '}
-                {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
-                You can remove it in Settings, under Assistant.
-                {conversation && ' Allow in this conversation covers the same, here only.'}
+            {(lost || refusal) && (
+              <p role="alert" className="mb-2 text-sm text-negative">
+                {lost ? 'No answer came back, so it may or may not have been done. Checking again.' : refusal}
               </p>
             )}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {onSuggest && <Suggest onSuggest={onSuggest} />}
-              <Button ref={decline} data-autofocus className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
+              <Button ref={decline} data-autofocus aria-describedby={described} className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
               {conversation && (
                 <Button className="max-sm:flex-1" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
                   Allow in this conversation
@@ -277,7 +341,8 @@ function Prompt({ id, onDecided, onSuggest }) {
               )}
               <Button
                 variant={heavy ? 'danger' : 'primary'}
-                className="max-sm:flex-1"
+                // One width however many are left, so no other button moves under the pointer.
+                className={tickable ? 'max-sm:flex-1 sm:min-w-44' : 'max-sm:flex-1'}
                 disabled={ids.length > 0 && kept === 0}
                 {...waits('approve')}
                 onClick={() => answer('approve', true)}
@@ -289,11 +354,14 @@ function Prompt({ id, onDecided, onSuggest }) {
         ) : (
           <div className="flex min-h-11 flex-wrap items-center gap-3">
             <p ref={ending} tabIndex={-1} role="status" className="min-w-0 rounded-control text-base text-ink [overflow-wrap:anywhere]">
-              {said(endedWords({ status, answered, undone, reason }), hidden)}
+              {said(endedWords({ status, answered, remembered, undone, reason: detail.reason }), hidden)}
             </p>
             {!undone && status === 'applied' && detail.can_undo && (
               // The second click of a double click on Approve must not land here as Undo.
               <Button size="sm" onClick={event => { if (event.detail < 2) undo([id]) }}>Undo</Button>
+            )}
+            {remembered && answered === 'applied' && (
+              <a href="#/settings/assistant" className="rounded-control text-sm text-ink underline underline-offset-2">See it in Settings</a>
             )}
           </div>
         )}

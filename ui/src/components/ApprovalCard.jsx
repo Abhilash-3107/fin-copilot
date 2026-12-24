@@ -7,6 +7,7 @@ import { said } from '../lib/assistant.js'
 
 // The toast stack and the page leave this much room, so the card covers neither.
 const SPACE = '--approval-space'
+const STAYS_MS = 10000
 
 /**
  * Says over any screen that something waits for the person, and opens it. It never takes
@@ -21,6 +22,21 @@ export default function ApprovalCard({ floating = false }) {
   const [reviewing, setReviewing] = useState(null)
   // Where the keyboard goes after the person collapses or opens the card.
   const next = useRef(null)
+  // While an answer is on its way the dialog stays, but not for ever.
+  const [sending, setSending] = useState(false)
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    setWaited(false)
+    if (!sending) return undefined
+    const timer = setTimeout(() => setWaited(true), STAYS_MS)
+    return () => clearTimeout(timer)
+  }, [sending])
+  const stays = sending && !waited
+  function close() {
+    if (stays) return
+    setSending(false)
+    setReviewing(null)
+  }
   const small = useRef(null)
   const review = useRef(null)
   const count = waiting.length
@@ -59,7 +75,15 @@ export default function ApprovalCard({ floating = false }) {
   }, [reviewing])
 
   const who = first?.actor
-  const summary = first ? said(first.summary, hidden) : ''
+  const summary = first ? said(first.request ?? first.summary, hidden) : ''
+
+  // The prompt's link to Settings leaves the screen under its dialog.
+  useEffect(() => {
+    if (!reviewing) return undefined
+    const leave = () => setReviewing(null)
+    window.addEventListener('hashchange', leave)
+    return () => window.removeEventListener('hashchange', leave)
+  }, [reviewing])
 
   return (
     <>
@@ -108,8 +132,8 @@ export default function ApprovalCard({ floating = false }) {
           </div>
         </section>
       ))}
-      <Dialog open={reviewing != null} title="Waiting for you" size="lg" danger onClose={() => setReviewing(null)}>
-        {reviewing != null && <ApprovalPrompt change={{ id: reviewing }} />}
+      <Dialog open={reviewing != null} title="Waiting for you" size="lg" closable={!stays} onClose={close}>
+        {reviewing != null && <ApprovalPrompt change={{ id: reviewing }} onSending={setSending} />}
       </Dialog>
     </>
   )
