@@ -22,18 +22,24 @@ from collections import Counter
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import ulid
 from pydantic import BaseModel
 
 from finance_copilot.actions import ActionError, get_action, parse_input
-from finance_copilot.actions.registry import Action
+from finance_copilot.actions.registry import SUMMARY_LENGTH, Action, clean_text, in_summary
+from finance_copilot.actions.write_common import payee_of
 from finance_copilot.changes import permissions, store
-from finance_copilot.changes.recorder import Row, held, key_json, recording
+from finance_copilot.changes.recorder import Row, held, key_json, read_row, recording
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
 from finance_copilot.db.connection import write_transaction
 from finance_copilot.db.queries.months import MonthConflict
-from finance_copilot.db.restore_points import RestorePointError, create_restore_point
+from finance_copilot.db.restore_points import (
+    RestorePointError,
+    create_restore_point,
+    list_restore_points,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +245,7 @@ def _proposed_ids(entries: list[store.Entry]) -> set[str]:
 def apply_now(conn: sqlite3.Connection, name: str, data=None, actor: str = "ui") -> tuple[BaseModel, str | None]:
     """Make a change in one transaction: (the action's Output, the change's id). The id is
     None when nothing changed, and then nothing is stored. Raises ActionError."""
+    _check_actor(actor)
     found = _writer(name)
     if found.outside:
         raise TypeError(f"{name} can only be proposed and approved")
@@ -269,6 +276,12 @@ def _follow_up(conn, found: Action, inp: BaseModel, out: BaseModel, change: Chan
             conn.rollback()
 
 
+def _check_actor(actor: str) -> None:
+    """Who asks decides what permissions, limits and records apply, so it is never guessed."""
+    if actor not in ("ui", "chat") and not (actor.startswith("mcp:") and actor[len("mcp:"):].strip()):
+        raise ActionError("invalid_input", "A change is asked for by the app, the chat or a named assistant.")
+
+
 # --- propose ---------------------------------------------------------------------------
 
 
@@ -284,6 +297,7 @@ def propose(
 
 def _propose(conn, found: Action, data, actor: str, conversation_id: str | None, *, use_permission: bool):
     """(Output, id, covered): `covered` when a permission will approve it."""
+    _check_actor(actor)
     inp = parse_input(found, data)
     change = Change(actor, proposing=True)
     origin = permissions.origin_of(actor)
@@ -291,11 +305,14 @@ def _propose(conn, found: Action, data, actor: str, conversation_id: str | None,
         store.prune(conn)
         conn.execute("SAVEPOINT fc_propose")
         out = rows = None
-        if found.outside:
-            with held(conn):
-                found.handler.describe(conn, inp, change)
-        else:
-            out, rows = _try(conn, found, inp, change, watch=True)
+        try:
+            if found.outside:
+                with held(conn):
+                    found.handler.describe(conn, inp, change)
+            else:
+                out, rows = _try(conn, found, inp, change, watch=True)
+        except MonthConflict as error:
+            raise ActionError("conflict", error.detail) from error
         conn.execute("ROLLBACK TO fc_propose")
         conn.execute("RELEASE fc_propose")
         if rows is not None and not rows and _recorded(found):
@@ -380,14 +397,18 @@ def _decide(
 ) -> Decided:
     if remember is not None and not approve:
         raise ActionError("invalid_input", "Only an approval can be remembered.")
+    claimed: list[str] = []
     try:
-        return _decide_and_run(conn, change_id, approve, by=by, without=without, remember=remember)
+        return _decide_and_run(
+            conn, change_id, approve, by=by, without=without, remember=remember, claimed=claimed)
     finally:
-        _RUNNING.discard(change_id)  # an outside action's record says how it ended
+        # Only the call that claimed it: a second click must not end the first one's claim.
+        _RUNNING.difference_update(claimed)  # an outside action's record says how it ended
 
 
 def _decide_and_run(
     conn, change_id: str, approve: bool, *, by: str, without: frozenset[str], remember: str | None,
+    claimed: list[str],
 ) -> Decided:
     out = found = inp = change = None
     conflict = None
@@ -416,7 +437,7 @@ def _decide_and_run(
                     raise ActionError("invalid_input", said)
             proposed = store.entries_of(conn, change_id)
             if without:
-                inp = _narrowed(found, inp, proposed, without)
+                inp = _narrowed(conn, found, inp, proposed, without)
                 change.left_out = without
             if by == "permission" and not permissions.covers(
                     conn, found.name, origin, row["conversation_id"], proposed):
@@ -424,6 +445,7 @@ def _decide_and_run(
             if found.outside:
                 # The claim: nobody else runs it, and if this process dies it reads as unfinished.
                 _RUNNING.add(change_id)
+                claimed.append(change_id)
                 conn.execute("UPDATE change_sets SET error = ? WHERE id = ?", (_INTERRUPTED, change_id))
                 _close(conn, change_id, "cancelled", by)
             else:
@@ -460,12 +482,21 @@ def _why_not(row: sqlite3.Row) -> str:
     return _NOT_PENDING[row["status"]]
 
 
-def _narrowed(found: Action, inp: BaseModel, proposed: list[store.Entry], without: frozenset[str]) -> BaseModel:
+def _narrowed(conn, found: Action, inp: BaseModel, proposed: list[store.Entry], without: frozenset[str]) -> BaseModel:
     if not found.can_leave_out:
         raise ActionError("invalid_input", "This change is all or nothing: approve it or decline it.")
     ids = _proposed_ids(proposed)
     if without - ids:
         raise ActionError("invalid_input", "Only transactions this change would touch can be left out.")
+    for group in store.tied(proposed):
+        if group & without and group - without:
+            names = [
+                in_summary(payee_of(conn, tid)) if read_row(conn, "transactions", {"id": tid}) else "a deleted one"
+                for tid in sorted(group)]
+            raise ActionError(
+                "invalid_input",
+                f"{' and '.join(names)} are the two sides of one transfer: leave both in or both out.",
+                transactions=sorted(group))
     if ids <= without:
         raise ActionError("invalid_input", "Leave at least one transaction in, or decline the change.")
     return found.handler.leave_out(inp, set(without))
@@ -494,7 +525,7 @@ def _apply_pending(
         conn.execute("ROLLBACK TO fc_decide")
         conn.execute("RELEASE fc_decide")
         store.drop_rows(conn, change.id)
-        said = why or _NOT_PENDING["stale"]
+        said = clean_text(why, SUMMARY_LENGTH) if why else _NOT_PENDING["stale"]
         conn.execute("UPDATE change_sets SET error = ? WHERE id = ?", (said, change.id))
         return "stale", None, said
     if remember is not None:
@@ -524,12 +555,24 @@ def _save_point(conn: sqlite3.Connection, found: Action, change: Change, summary
         return
     if found.tier == "heavy":
         create_restore_point(conn, reason="heavy", label=f"Before: {summary}", change_id=change.id)
-    elif change.actor != "ui" and conn.execute(
-        "SELECT 1 FROM change_sets WHERE status IN ('applied', 'reverted') AND actor != 'ui' AND id != ? "
-        "AND date(decided_at, 'localtime') = date('now', 'localtime') LIMIT 1", (change.id,)
-    ).fetchone() is None:
+    elif change.actor != "ui" and not _saved_today(conn, change.id):
         create_restore_point(
             conn, reason="assistant_day", label="Before the first change by an assistant that day")
+
+
+def _saved_today(conn: sqlite3.Connection, change_id: str) -> bool:
+    """Is there already a way back to before today's first assistant change? Another such
+    change was made today, or the point was saved for one that then did not happen."""
+    if conn.execute(
+        "SELECT 1 FROM change_sets WHERE status IN ('applied', 'reverted') AND actor != 'ui' AND id != ? "
+        "AND date(decided_at, 'localtime') = date('now', 'localtime') LIMIT 1", (change_id,)
+    ).fetchone() is not None:
+        return True
+    today = datetime.now().astimezone().date()
+    return any(
+        point["reason"] == "assistant_day"
+        and datetime.fromisoformat(point["created_at"]).replace(tzinfo=timezone.utc).astimezone().date() == today
+        for point in list_restore_points())
 
 
 def _perform(conn, found: Action, inp: BaseModel, change: Change, row: sqlite3.Row, by: str) -> Decided:

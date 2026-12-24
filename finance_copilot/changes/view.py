@@ -9,7 +9,7 @@ import json
 import sqlite3
 
 from finance_copilot.actions import ActionError, get_action
-from finance_copilot.actions.registry import Action, mask_numbers
+from finance_copilot.actions.registry import FACT_LENGTH, Action, clean_text
 from finance_copilot.changes import engine, permissions, restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
@@ -52,7 +52,7 @@ _PRESENCE = {
 
 def _who(actor: str) -> str:
     if actor.startswith("mcp:"):
-        return actor[len("mcp:"):]
+        return clean_text(actor[len("mcp:"):])
     return {"chat": "Assistant", "ui": "You"}.get(actor, actor)
 
 
@@ -110,8 +110,7 @@ def get_change(conn: sqlite3.Connection, change_id: str) -> dict:
     limit = DETAIL_ROWS
     if row["status"] == "pending":
         item.update(_request(conn, row, entries), undo_until=None)
-        if item["can_leave_out"]:
-            limit = len(rows)
+        limit = len(rows)  # what waits for a yes is shown whole
     return {**item, "rows": rows[:limit], "more": max(len(rows) - limit, 0)}
 
 
@@ -135,8 +134,14 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
         "consequence": row["consequence"],
         "can_always": permissions.origin_of(row["actor"]) != "ui"
         and permissions.fits(conn, row["action"], entries),
-        "can_leave_out": bool(found and found.can_leave_out and len(ids) > 1),
+        "can_leave_out": bool(found and found.can_leave_out and _parts(entries, ids) > 1),
     }
+
+
+def _parts(entries: list[Entry], ids: set[str]) -> int:
+    """In how many parts the transactions can be left out."""
+    together = store.tied(entries)
+    return len(together) + len(ids - set().union(*together))
 
 
 def waiting(
@@ -198,7 +203,7 @@ def _transactions(conn: sqlite3.Connection, entries: list[Entry]) -> dict[str, d
         if row is not None:
             found.append(dict(row))
     return {
-        r["id"]: {"transaction_id": r["id"], "date": r.get("txn_date"), "name": mask_numbers(r["payee"] or ""),
+        r["id"]: {"transaction_id": r["id"], "date": r.get("txn_date"), "name": clean_text(r["payee"] or ""),
                   "amount": r.get("amount"), "direction": r.get("debit_credit")}
         for r in with_payee(conn, found)
     }
@@ -215,7 +220,7 @@ def _missing(tid: str) -> dict:
 
 def _row_name(conn: sqlite3.Connection, entry: Entry) -> str:
     """What a row that is not about a transaction is called."""
-    return mask_numbers(_thing_name(conn, entry))
+    return clean_text(_thing_name(conn, entry))
 
 
 def _thing_name(conn: sqlite3.Connection, entry: Entry) -> str:
@@ -258,6 +263,7 @@ def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
     entries = [e for e in entries if e.table not in ("feedback_stats", "import_layouts")]
     about = _transactions(conn, entries)
     words = _Words(conn, entries, about)
+    tied = store.tied(entries)
     rows: dict = {}
     for entry in entries:
         ids = entry.transaction_ids()
@@ -268,7 +274,8 @@ def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
                 head = about.get(key, _missing(key)) if ids else {
                     "transaction_id": None, "date": None, "name": _row_name(conn, entry), "amount": None,
                     "direction": None}
-                row = rows[key] = {**head, "again": True, "facts": []}
+                together = next((g for g in tied if key in g), set())
+                row = rows[key] = {**head, "again": True, "together": sorted(together - {key}), "facts": []}
             row["again"] = row["again"] and entry.followed
             row["facts"] += words.facts(entry, key)
     # The person's own first: a long list is cut, and those are what they look for.
@@ -324,7 +331,7 @@ class _Words:
             if was != now:
                 kind = _KINDS.get(column, "text")
                 if kind == "text":
-                    was, now = (mask_numbers(v) if isinstance(v, str) else v for v in (was, now))
+                    was, now = (clean_text(v, FACT_LENGTH) if isinstance(v, str) else v for v in (was, now))
                 found.append({"fact": word, "kind": kind, "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
         if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
