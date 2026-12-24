@@ -63,7 +63,8 @@ export default function TaxonomyHealth({ health, categories, onChanged }) {
       const { moved, change_id: change } = await api.post('/categories/tidy-up/orphans', {
         category_id: o.category_id, name: o.subcategory, target_id: target,
       })
-      say(`Moved ${count(moved, 'transaction')}`, change, { type: 'info' })
+      const into = categories.find(c => c.id === target)?.name
+      say(`Moved ${count(moved, 'transaction')} to "${shortName(into)}"`, change, { type: 'info' })
       await onChanged()
     } catch (e) {
       toast(couldnt('move', e), 'error')
