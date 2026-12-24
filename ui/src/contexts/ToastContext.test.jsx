@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { PrivacyProvider } from './PrivacyContext.jsx'
 import { ToastProvider, reloadWithToast, useToast } from './ToastContext.jsx'
+import { announceUndone } from '../lib/undone.js'
 
 function Caller({ message }) {
   const toast = useToast()
@@ -272,5 +273,71 @@ describe('toasts that are done with', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('a message that has to be read', () => {
+  function Raiser() {
+    const toast = useToast()
+    let n = 0
+    return (
+      <>
+        <button onClick={() => toast('Left as it is: Swiggy.', 'info', { duration: 0 })}>stay</button>
+        <button onClick={() => toast(`Saved ${++n}`, 'success', { action: { label: 'Undo', onClick() {} } })}>save</button>
+        <button onClick={() => toast.clear()}>clear</button>
+      </>
+    )
+  }
+  const press = name => fireEvent.click(screen.getByRole('button', { name }))
+  const show = () => render(<PrivacyProvider><ToastProvider><Raiser /></ToastProvider></PrivacyProvider>)
+
+  it('is not pushed out by later messages, nor taken away by a clear', () => {
+    show()
+    press('stay')
+    press('save')
+    press('save')
+    press('save')
+    expect(screen.getByText('Left as it is: Swiggy.')).toBeInTheDocument()
+    press('clear')
+    expect(screen.getByText('Left as it is: Swiggy.')).toBeInTheDocument()
+  })
+
+  it('says what each Undo belongs to', () => {
+    show()
+    press('save')
+    press('save')
+    const [first, second] = screen.getAllByRole('button', { name: 'Undo' })
+    expect(first).toHaveAccessibleDescription('Saved 1')
+    expect(second).toHaveAccessibleDescription('Saved 2')
+  })
+
+  it('gives the keyboard back to where it was once its Undo is pressed', () => {
+    show()
+    const save = screen.getByRole('button', { name: 'save' })
+    press('save')
+    save.focus()
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    act(() => undo.focus())
+    fireEvent.click(undo)
+    expect(document.activeElement).toBe(save)
+  })
+})
+
+describe('a change that has been undone', () => {
+  function Two() {
+    const toast = useToast()
+    return (
+      <button onClick={() => {
+        toast('Saved one', 'success', { action: { label: 'Undo', onClick: () => {}, changes: ['a'] } })
+        toast('Saved two', 'success', { action: { label: 'Undo', onClick: () => {}, changes: ['b'] } })
+      }}>save</button>
+    )
+  }
+  it('takes away the message that offered to undo it, and no other', () => {
+    render(<PrivacyProvider><ToastProvider><Two /></ToastProvider></PrivacyProvider>)
+    fireEvent.click(screen.getByText('save'))
+    act(() => announceUndone({ ids: ['a'], transactions: [] }))
+    expect(screen.queryByText('Saved one')).toBeNull()
+    expect(screen.getByText('Saved two')).toBeInTheDocument()
   })
 })

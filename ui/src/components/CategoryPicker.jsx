@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
+import { UNDONE_EVENT } from '../lib/undone.js'
 import { Field, Select } from './ui'
 
 // Module-level cache - avoids refetching on every panel open within a session
@@ -9,6 +10,8 @@ let _cache = null
 export function resetCategoryPickerCache() {
   _cache = null
 }
+// An undo can take a category, or its old name, back.
+window.addEventListener(UNDONE_EVENT, resetCategoryPickerCache)
 
 export default function CategoryPicker({ category, subcategory, onChange }) {
   const [tree, setTree] = useState(_cache ?? [])

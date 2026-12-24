@@ -194,7 +194,8 @@ class MoveStatement:
                 if already_there == len(_ids(conn, statement_id)) and not change.proposing:
                     # Nothing of it will be left, so this move deletes the statement.
                     create_restore_point(
-                        conn, reason="move_statement", label=f"Before moving {account_label} - {span}")
+                        conn, reason="move_statement", label=f"Before moving {account_label} - {span}",
+                        change_id=change.record_id)
                 # What the user did to the duplicates goes onto the account's own
                 # copies first; the same step then deletes them.
                 carried_over, not_carried = merge_duplicate_payments(conn, duplicates)
@@ -368,7 +369,8 @@ class DeleteStatement:
         point = None
         if not change.proposing:
             point = create_restore_point(
-                conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}")
+                conn, reason="delete_statement", label=f"Before deleting {account_label} - {span}",
+                change_id=change.record_id)
         move_to_bin(conn, inp.statement_id, account_label=account_label, span=span)
         change.summary = f"Deleted {account_label} ({span}), {count(len(txn_ids), 'transaction')}"
         change.transactions = len(txn_ids)

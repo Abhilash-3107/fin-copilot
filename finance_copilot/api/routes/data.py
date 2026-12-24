@@ -25,6 +25,7 @@ from finance_copilot.db.connection import get_connection, write_transaction
 from finance_copilot.db.restore_points import (
     FOLDER,
     UPLOAD_PREFIX,
+    changes_lost,
     clear_traces,
     create_restore_point,
     delete_saved_copies,
@@ -238,6 +239,17 @@ def restore_database(file: UploadFile):
 def get_restore_points():
     """The copies of the ledger saved before actions that cannot be undone, newest first."""
     return list_restore_points()
+
+
+@router.get("/restore-points/{point_id}/lost")
+def lost_by_going_back(point_id: str, conn: sqlite3.Connection = Depends(get_db)):
+    """`changes`: how many of the person's changes going back to the point would take away,
+    null when that cannot be known. Asked for one point, when the person wants to go back:
+    it reads the whole copy's log."""
+    path = restore_point_path(point_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="That restore point isn't there any more.")
+    return {"changes": changes_lost(conn, path)}
 
 
 @router.post("/restore-points/{point_id}/restore")

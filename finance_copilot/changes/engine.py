@@ -42,6 +42,9 @@ class Change:
         self.actor = actor
         self.proposing = proposing
         self.id: str | None = None
+        # The id the change is stored under if it changes anything: an action that saves a
+        # restore point writes it on the copy.
+        self.record_id = str(ulid.ULID())
         self.summary = ""
         self.transactions: int | None = None
         self.remember: dict = {}
@@ -105,7 +108,7 @@ def _try(conn: sqlite3.Connection, found: Action, inp: BaseModel, change: Change
 
 
 def _store(conn, found: Action, inp: BaseModel, change: Change, rows: list[Row] | None, status: str) -> str:
-    change_id = str(ulid.ULID())
+    change_id = change.record_id
     pending = status == "pending"
     conn.execute(
         "INSERT INTO change_sets (id, action, input_json, summary, actor, status, decided_at, expires_at, "

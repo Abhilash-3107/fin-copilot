@@ -130,11 +130,12 @@ def _payees(conn: sqlite3.Connection, transaction_ids: list[str]) -> list[str]:
 
 
 def _name(conn: sqlite3.Connection, transaction_id: str) -> str:
-    return next(iter(_payees(conn, [transaction_id])), "") or count(1, 'transaction')
+    return next(iter(_payees(conn, [transaction_id])), "") or "a transaction"
 
 
 def _who(conn: sqlite3.Connection, transaction_ids: list[str]) -> str:
-    """"3 transactions to Blue Tokai" ("from" for money in). Without the name when they
+    """"3 transactions to Blue Tokai" ("from" for money in), "a transaction to ..." for
+    one. Without the name when they
     are not one payee's, or some went out and some came in."""
     # Keys first: naming each of hundreds of transactions to find they differ is waste.
     keys, directions, direction = conn.execute(
@@ -144,7 +145,9 @@ def _who(conn: sqlite3.Connection, transaction_ids: list[str]) -> str:
     names = set(_payees(conn, transaction_ids)) if keys == 1 and directions == 1 else set()
     name = names.pop() if len(names) == 1 else ""
     preposition = "from" if direction == "credit" else "to"
-    return count(len(transaction_ids), 'transaction') + (f" {preposition} {name}" if name else "")
+    n = len(transaction_ids)
+    what = "a transaction" if n == 1 else count(n, 'transaction')
+    return what + (f" {preposition} {name}" if name else "")
 
 
 def _pair_name(category: str, subcategory: str | None) -> str:

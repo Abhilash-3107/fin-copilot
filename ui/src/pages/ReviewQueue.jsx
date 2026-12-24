@@ -23,8 +23,11 @@ import { isDialogOpen } from '../lib/useDialog.js'
 import { TEACH_ME_KEYS } from '../lib/shortcuts.js'
 import { couldnt } from '../lib/errors.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
-import { canStillUndo } from '../lib/undoWindow.js'
+import { undoChanges, undoWords, useChangeMessage } from '../lib/undo.js'
+import { UNDONE_EVENT, useOnUndone } from '../lib/undone.js'
+import { NOT_AGAIN } from '../lib/words.js'
 import { checkGroups, isRealCategory, sameAnswer } from '../lib/checkGroups.js'
+import { shortName } from '../lib/text.js'
 
 // Module-level category cache
 let _catCache = null
@@ -93,8 +96,6 @@ const POLICY_DEFAULT_MAX = 500
 // real category either).
 const NO_COUNTS = { unsorted: 0, guesses: 0, set_aside: 0, set_aside_unsorted: 0 }
 
-const UNDO_URL = '/annotations/review-queue/undo'
-
 // What this visit did, under the finish when something is still set aside.
 function statsLine(stats) {
   return [
@@ -127,7 +128,7 @@ function isTyping(target) {
 function sortedMessage(group, category, subcategory, alsoSorted) {
   const where = labelOf({ category, subcategory })
   const base = group.length > 1
-    ? `Categorised as ${where}, and ${group.length - 1} more from ${groupName(group[0])}`
+    ? `Categorised as ${where}, and ${group.length - 1} more from ${shortName(groupName(group[0]))}`
     : `Categorised as ${where}`
   if (!alsoSorted) return base
   return `${base}. ${count(alsoSorted, 'similar transaction')} ${alsoSorted === 1 ? 'was' : 'were'} categorised too.`
@@ -146,8 +147,12 @@ function focusHeading() {
   h1.focus({ preventScroll: true })
 }
 
+// An undo can take a category, or its old name, back.
+window.addEventListener(UNDONE_EVENT, () => { _catCache = null })
+
 export default function ReviewQueue() {
   const toast = useToast()
+  const say = useChangeMessage()
   const navigate = useNavigate()
   // A transfer question asked in another month, to open on (This month's way here).
   const [params, setParams] = useSearchParams()
@@ -214,9 +219,13 @@ export default function ReviewQueue() {
   // toast's Undo button and the Z key must see the current stack, not the one
   // from the render they were made in.
   const undoRef = useRef([])
+  // The changes the latest message of Check offers to undo.
+  const saidRef = useRef([])
+  // What the server said was waiting, last time it was asked.
+  const servedRef = useRef(new Set())
   const [undoCount, setUndoCount] = useState(0)
-  // Skipped payments whose undo token has not come back yet: Change answer waits for it.
-  const [awaitingToken, setAwaitingToken] = useState(() => new Set())
+  // Skipped payments whose change has not come back yet: Change answer waits for it.
+  const [awaitingChange, setAwaitingChange] = useState(() => new Set())
   const devMode = useDevMode()
   const [propagate, setPropagate] = useState(null) // {annotationId, label, items}
   const [applying, setApplying] = useState(false)
@@ -264,6 +273,7 @@ export default function ReviewQueue() {
         api.get('/transactions?limit=1'),
       ])
       const front = first ? new Set(first) : null
+      servedRef.current = new Set(data.map(it => it.transaction_id))
       setQueue(front ? [...data.filter(it => front.has(it.transaction_id)), ...data.filter(it => !front.has(it.transaction_id))] : data)
       setCounts({ ...NO_COUNTS, ...nextCounts })
       setHasTransactions(!Array.isArray(anyTxn) || anyTxn.length > 0)
@@ -327,7 +337,7 @@ export default function ReviewQueue() {
 
       api.get('/policies')
         .then(ps => setHasPolicy(Array.isArray(ps) && ps.some(p => p.enabled)))
-        .catch(e => note('your policies', e)),
+        .catch(e => note('your rules for small payments', e)),
 
       // Only the "N payees" line on This month reads these; a failure just drops the line.
       api.get('/annotations/learned-rules')
@@ -337,6 +347,14 @@ export default function ReviewQueue() {
     setSideFailures(failures)
   }, [])
   useEffect(() => { loadSide() }, [loadSide])
+
+  // An undo asked for elsewhere (a category just added, a policy, a message from another
+  // screen) changes what this page holds. Its own undo reads the list itself.
+  useOnUndone(() => {
+    api.get('/categories').then(data => { _catCache = data; setTree(data) }).catch(() => {})
+    api.get('/policies').then(ps => setHasPolicy(Array.isArray(ps) && ps.some(p => p.enabled))).catch(() => {})
+    if (!savingRef.current) refresh()
+  })
 
   // The counts (set aside, still waiting) follow the server after every answer
   // and skip, never a local tally that an answer to a skipped card could leave stale.
@@ -491,10 +509,24 @@ export default function ReviewQueue() {
     setUndoCount(undoRef.current.length)
   }
 
-  // The toast that follows an answer: what happened, and a way to take it back.
-  function announce(message, res) {
+  // An answer and the similar payments it was applied to are one step for Z.
+  function stepOf(entry) {
+    if (!entry) return []
+    const stack = undoRef.current
+    const answer = (entry.and && stack.find(e => e.changes.includes(entry.and))) || entry
+    return stack.filter(e => e === answer || e === entry || (e.and && answer.changes.includes(e.and)))
+  }
+
+  // The toast that follows an answer: what happened, and a way to take back that and only
+  // that, whatever has been answered since.
+  function announce(message, res, { changes = [res?.change_id].filter(Boolean), type } = {}) {
     if (!mountedRef.current) return
-    toast(message, 'success', { key: 'check', ...(res.undo_token && { action: { label: 'Undo', onClick: undoLast } }) })
+    saidRef.current = changes
+    const own = () => {
+      const mine = undoRef.current.filter(e => e.changes.some(c => changes.includes(c)))
+      return mine.length ? mine : [{ changes, ids: [] }]
+    }
+    say(message, changes, { key: 'check', type, onUndo: () => undoEntries(own, null) })
   }
 
   // After an answer, cards ahead follow the server: the answered group leaves,
@@ -553,17 +585,17 @@ export default function ReviewQueue() {
       setPolicySuggestion(null)
       const reloadError = await refresh()
       if (reloadError) {
-        toast(`Policy saved. ${couldnt('reload the list', reloadError)}`, 'error')
+        toast(`Added the rule for small payments to people. ${couldnt('reload the list', reloadError)}`, 'error')
         return
       }
-      toast(
-        res.resolved
-          ? `Policy saved. It categorised ${count(res.resolved, 'waiting transaction')}.`
-          : 'Policy saved. New small payments to people will be categorised on their own.',
-        'success',
-      )
+      const saved = res.resolved
+        ? `Added the rule for small payments to people. It categorised ${count(res.resolved, 'waiting transaction')}.`
+        : 'Added the rule for small payments to people. New ones will be categorised on their own.'
+      say(res.reevaluation_failed ? `${saved} ${NOT_AGAIN}` : saved, res.change_id, {
+        type: res.reevaluation_failed ? 'info' : 'success',
+      })
     } catch (e) {
-      toast(couldnt('save the policy', e), 'error', STAY)
+      toast(couldnt('save the rule', e), 'error', STAY)
     }
   }
 
@@ -576,14 +608,14 @@ export default function ReviewQueue() {
     // Persist the snooze so the skip sticks across sessions (4.15), then take
     // the set-aside count from the server. The card has already left the list;
     // if the write fails it goes back.
-    setAwaitingToken(a => new Set(a).add(item.transaction_id))
-    const arrived = () => setAwaitingToken(a => { const n = new Set(a); n.delete(item.transaction_id); return n })
+    setAwaitingChange(a => new Set(a).add(item.transaction_id))
+    const arrived = () => setAwaitingChange(a => { const n = new Set(a); n.delete(item.transaction_id); return n })
     writesRef.current = writesRef.current
       .then(() => api.post('/annotations/review-queue/skip', { transaction_id: item.transaction_id }))
       .then(res => {
-        if (res?.undo_token) pushUndo({ tokens: [res.undo_token], ids: [item.transaction_id] })
+        if (res?.change_id) pushUndo({ changes: [res.change_id], ids: [item.transaction_id] })
         arrived()
-        if (mountedRef.current) announceLater(res)
+        announceLater([res?.change_id].filter(Boolean), payeeName(item))
       })
       .catch(e => {
         arrived()
@@ -595,8 +627,8 @@ export default function ReviewQueue() {
       .then(syncCounts)
   }
 
-  function announceLater(res) {
-    toast('Set aside for later', 'info', { key: 'check', ...(res?.undo_token && { action: { label: 'Undo', onClick: undoLast } }) })
+  function announceLater(changes, name) {
+    announce(`Set ${shortName(name)} aside for later`, null, { changes, type: 'info' })
   }
 
   // A payee set aside from the list: each of its transactions, taken back by one Undo.
@@ -609,13 +641,13 @@ export default function ReviewQueue() {
     setQueue(q => q.filter(it => !ids.includes(it.transaction_id)))
     writesRef.current = writesRef.current
       .then(async () => {
-        const tokens = []
+        const changes = []
         for (const id of ids) {
           const res = await api.post('/annotations/review-queue/skip', { transaction_id: id })
-          if (res?.undo_token) tokens.push(res.undo_token)
+          if (res?.change_id) changes.push(res.change_id)
         }
-        if (tokens.length) pushUndo({ tokens, ids })
-        if (mountedRef.current) announceLater({ undo_token: tokens[0] })
+        if (changes.length) pushUndo({ changes, ids })
+        announceLater(changes, groupName(group.items[0]))
       })
       .catch(e => {
         toast(couldnt('set that aside', e), 'error', STAY)
@@ -626,58 +658,57 @@ export default function ReviewQueue() {
       .then(syncCounts)
   }
 
-  // Take back the latest step on the server. A step is one answer, or an answer
-  // and the similar payments it was applied to (undone last to first). The card
-  // (or cards) come back first, exactly as they were; the progress tally forgets
-  // them. When a part is refused the step is final, and the message says what
-  // was and was not undone instead of "Undone".
+  // Take back the latest step: Z, and Undo last. A step is one answer, or an answer and the
+  // similar payments it was applied to (undone last to first).
   async function undoLast() {
-    await undoEntry(() => undoRef.current.at(-1), null)
+    await undoEntries(() => stepOf(undoRef.current.at(-1)), null)
   }
 
-  // Take back one answer: the latest (Z), or the one the user went back to and wants to change.
-  // `pick` is read once every write in flight has landed. `show` is the payment to show afterwards:
-  // the one being changed, or null for the front of the queue.
-  async function undoEntry(pick, show) {
+  // Take back these answers. The card (or cards) come back first, exactly as they were; the
+  // progress tally forgets them. What could not be put back stays answered, and the message
+  // says what stayed. They are done with either way. `pick` is read once every write in
+  // flight has landed. `show` is the payment to show afterwards: the one being changed, or
+  // null for the front of the queue.
+  async function undoEntries(pick, show) {
     if (!beginSave()) return
     try {
       await writesRef.current
-      const entry = pick()
-      if (!entry) return
-      let undone = 0
-      let refusal = null
-      for (const token of [...entry.tokens].reverse()) {
-        try {
-          await api.post(UNDO_URL, { token })
-          undone += 1
-        } catch (e) {
-          // Too old, or the payments changed since: this answer is final now.
-          const names = e.body?.code === 'undo_changed'
-            ? [...new Set((e.body.changed ?? []).map(id => namesRef.current.get(id)).filter(Boolean))] : []
-          refusal = names.length ? `Nothing was undone: ${joinWords(names)} changed since.` : e.message
-          break
-        }
-      }
-      undoRef.current = undoRef.current.filter(e => e !== entry)
+      const entries = pick()
+      if (!entries.length) return
+      const changes = entries.flatMap(e => e.changes)
+      const ids = [...new Set(entries.flatMap(e => e.ids))]
+      const outcome = await undoChanges(changes)
+      const { message, type, stays } = undoWords(outcome)
+      undoRef.current = undoRef.current.filter(e => !entries.includes(e))
       setUndoCount(undoRef.current.length)
-      if (undone === 0) {
-        toast(refusal, 'error', STAY)
+      if (!outcome.undone.length) {
+        // The message offering it has nothing left to offer, and what is on screen may be
+        // behind the ledger.
+        if (saidRef.current.some(c => changes.includes(c))) toast.clear?.('check')
+        toast(message, 'error', STAY)
+        await refresh()
+        // Undone already, somewhere else: it is waiting again, so it is not answered.
+        const waits = new Set(ids.filter(id => servedRef.current.has(id)))
+        if (waits.size) {
+          setOutcomes(o => without(o, [...waits]))
+          setDone(d => d.filter(x => !waits.has(x.item.transaction_id)))
+        }
         return
       }
-      setOutcomes(o => without(o, entry.ids))
-      const back = new Set(entry.ids)
-      setDone(d => d.filter(x => !back.has(x.item.transaction_id)))
+      const kept = new Set(outcome.left.map(item => item.transaction_id))
+      const back = ids.filter(id => !kept.has(id))
+      const came = new Set(back)
+      setOutcomes(o => without(o, back))
+      setDone(d => d.filter(x => !came.has(x.item.transaction_id)))
       setViewId(show)
       setPropagate(null)
       // On the list the keyboard goes to the row of what came back.
-      if (show == null) listFocusRef.current = { id: entry.ids[0] }
-      const reloadError = await refresh({ first: entry.ids })
-      if (refusal) toast(`Only part of that was undone - ${refusal.replace('Nothing was undone: ', '')}`, 'error', STAY)
-      else if (reloadError) toast(`Undone. ${couldnt('reload the list', reloadError)}`, 'error')
+      if (show == null) listFocusRef.current = { id: back[0] ?? ids[0] }
+      const reloadError = await refresh({ first: back })
+      const unread = reloadError ? ` ${couldnt('reload the list', reloadError)}` : ''
+      if (stays) toast(`${message}${unread}`, type, STAY)
+      else if (unread) toast(`Undone.${unread}`, 'error')
       else toast('Undone', 'info', { key: 'check' })
-      // Taken back from the toast after the last answer had led to This month: what is
-      // waiting again is here.
-      if (!mountedRef.current) navigate('/check')
     } finally {
       endSave()
     }
@@ -686,16 +717,16 @@ export default function ReviewQueue() {
   // Change the answer of the payment on screen, which was answered earlier in this session.
   function changeAnswer() {
     const id = current.transaction_id
-    return undoEntry(() => undoRef.current.find(e => e.ids.includes(id)), id)
+    return undoEntries(() => stepOf(undoRef.current.find(e => e.ids.includes(id))), id)
   }
 
   async function restoreSnoozed() {
     try {
-      const { restored } = await api.post('/annotations/review-queue/unsnooze', {})
+      const { restored, change_id: change } = await api.post('/annotations/review-queue/unsnooze', {})
       // They are back in play, so they no longer count as skipped this session.
       setOutcomes(o => Object.fromEntries(Object.entries(o).filter(([, outcome]) => outcome !== 'skipped')))
       await refresh()
-      toast(`Brought back ${count(restored, 'transaction')}`, 'info')
+      say(`Brought back ${count(restored, 'transaction')}`, change, { type: 'info' })
     } catch (e) {
       toast(couldnt('bring them back', e), 'error', STAY)
     }
@@ -713,7 +744,7 @@ export default function ReviewQueue() {
         : await api.post(`/annotations/${current.annotation_id}/confirm`, { category: current.category })
       record(group, () => 'confirmed', label)
       moveOnFrom(new Set(group.map(it => it.transaction_id)))
-      if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: group.map(it => it.transaction_id) })
+      if (res.change_id) pushUndo({ changes: [res.change_id], ids: group.map(it => it.transaction_id) })
       const alsoSorted = settle(group, res.reevaluated)
       announce(sortedMessage(group, label.category, label.subcategory, alsoSorted), res)
       notePersonalLabel(group, label.category, label.subcategory)
@@ -745,7 +776,7 @@ export default function ReviewQueue() {
         items: items.map(it => ({ transaction_id: it.transaction_id, category: it.category, subcategory: it.subcategory || null })),
       })
       record(items, () => 'confirmed')
-      if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: items.map(it => it.transaction_id) })
+      if (res.change_id) pushUndo({ changes: [res.change_id], ids: items.map(it => it.transaction_id) })
       settle(items, res.reevaluated)
       const again = res.reevaluated?.length ?? 0
       let message = `Confirmed ${count(items.length, 'transaction')}`
@@ -781,7 +812,7 @@ export default function ReviewQueue() {
       })
       record([current], () => 'paired', { text: `${res.transfer.text}. Paired, so neither counts as spending or income.` })
       moveOnFrom(new Set([current.transaction_id, partnerId]))
-      if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: [current.transaction_id, partnerId] })
+      if (res.change_id) pushUndo({ changes: [res.change_id], ids: [current.transaction_id, partnerId] })
       settle([current, { transaction_id: partnerId }], [])
       announce(`${res.transfer.text}. Paired, so neither counts as spending or income.`, res)
       syncCounts()
@@ -818,7 +849,7 @@ export default function ReviewQueue() {
       const res = await api.post('/annotations/bulk-label', { transaction_ids: group.map(it => it.transaction_id), label })
       record(group, answeredAs, label)
       moveOnFrom(new Set(group.map(it => it.transaction_id)))
-      if (res.undo_token) pushUndo({ tokens: [res.undo_token], ids: group.map(it => it.transaction_id) })
+      if (res.change_id) pushUndo({ changes: [res.change_id], ids: group.map(it => it.transaction_id) })
       const alsoSorted = settle(group, res.reevaluated)
       announce(sortedMessage(group, label.category, label.subcategory, alsoSorted), res)
       notePersonalLabel(group, label.category, label.subcategory)
@@ -833,7 +864,7 @@ export default function ReviewQueue() {
         const fixable = similar.filter(s => s.differs)
         if (fixable.length > 0) {
           setPropagate({
-            answerToken: res.undo_token ?? null,
+            answerChange: res.change_id ?? null,
             annotationId: current.annotation_id,
             label: labelOf({ category: label.category, subcategory: label.subcategory }),
             items: fixable,
@@ -869,6 +900,7 @@ export default function ReviewQueue() {
       setTree(next)
       const parentName = parentId ? next.find(c => c.id === parentId)?.name : created.name
       choose({ category: parentName, subcategory: parentId ? created.name : '' })
+      say(`Added the category "${shortName(created.name)}"`, created.change_id, { onlyIfChanged: true })
       return created
     } catch (e) {
       toast(couldnt(`add "${name}"`, e), 'error', STAY)
@@ -970,8 +1002,8 @@ export default function ReviewQueue() {
         .catch(() => 0)
       : Promise.resolve(0)
     learned.then(newRules => {
-      const last = undoRef.current.at(-1)
-      if (!stale) navigate('/month', { state: { checked: { count: answeredCount, tokens: last?.tokens ?? [], newRules, remembered: remembers } } })
+      const tokens = stepOf(undoRef.current.at(-1)).flatMap(e => e.changes)
+      if (!stale) navigate('/month', { state: { checked: { count: answeredCount, tokens, newRules, remembered: remembers } } })
     })
     return () => { stale = true }
   }, [finished, answeredCount, remembers, navigate])
@@ -1000,23 +1032,10 @@ export default function ReviewQueue() {
       const res = await api.post(`/annotations/${propagate.annotationId}/apply-to-similar`, {
         transaction_ids: transactionIds,
       })
-      // Z undoes the answer and these together: one step, not two.
-      if (res.undo_token) {
-        const last = undoRef.current.at(-1)
-        if (propagate.answerToken && last?.tokens.includes(propagate.answerToken)) {
-          undoRef.current = [...undoRef.current.slice(0, -1), {
-            ...last, tokens: [...last.tokens, res.undo_token], ids: [...new Set([...last.ids, ...transactionIds])],
-          }]
-          setUndoCount(undoRef.current.length)
-        } else {
-          pushUndo({ tokens: [res.undo_token], ids: [...transactionIds] })
-        }
-      }
-      toast(
-        `Fixed ${count(res.applied, 'similar transaction')}`,
-        'success',
-        { key: 'check', ...(res.undo_token && { action: { label: 'Undo', onClick: undoLast } }) },
-      )
+      // Z undoes the answer and these together: one step, not two. Its own message takes
+      // back only these.
+      if (res.change_id) pushUndo({ changes: [res.change_id], ids: [...transactionIds], and: propagate.answerChange })
+      announce(`Fixed ${count(res.applied, 'similar transaction')}`, res)
       // Applied rows are now human-labeled - drop any still ahead in the queue.
       const appliedSet = new Set(transactionIds)
       setQueue(q => q.filter(it => !appliedSet.has(it.transaction_id)))
@@ -1150,9 +1169,7 @@ export default function ReviewQueue() {
   const groupSize = looking ? 0 : groupFromHere().length
   const answerIndex = looking ? undoRef.current.findIndex(e => e.ids.includes(current.transaction_id)) : -1
   const answerEntry = answerIndex >= 0 ? undoRef.current[answerIndex] : null
-  const retain = counts.undo_retain_days != null
-    ? { days: counts.undo_retain_days, answers: counts.undo_retain_answers } : null
-  const changePending = !!looking && !answerEntry && awaitingToken.has(current.transaction_id)
+  const changePending = !!looking && !answerEntry && awaitingChange.has(current.transaction_id)
   const answered = looking && {
     text: looking.outcome === 'skipped'
       ? 'You set this aside for later.'
@@ -1291,7 +1308,7 @@ export default function ReviewQueue() {
                 onPrevious={canGoBack ? () => go(-1) : null}
                 onNext={canGoAhead ? () => go(1) : null}
                 answered={answered || null}
-                canChange={canStillUndo(undoRef.current, answerIndex, Date.now(), retain)}
+                canChange={!!answerEntry}
                 changePending={changePending}
                 reopens={answerEntry && looking.outcome !== 'paired' ? answerEntry.ids.length - 1 : 0}
                 onChangeAnswer={changeAnswer}

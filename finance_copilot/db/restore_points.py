@@ -96,13 +96,15 @@ def write_copy(conn: sqlite3.Connection, path: str | Path) -> None:
 
 
 def create_restore_point(
-    conn: sqlite3.Connection, *, reason: str, label: str, keep: Collection[str] = ()
+    conn: sqlite3.Connection, *, reason: str, label: str, keep: Collection[str] = (),
+    change_id: str | None = None,
 ) -> dict:
     """Save the ledger `conn` is on, as last committed, and return the point (see list_restore_points).
 
     `reason` is a short code for the action ("delete_statement"), `label` the words a
-    person reads ("Before deleting Kotak ··8074 - Oct 2026"). `keep` names points the
-    clean-up afterwards must not remove (the one about to be restored)."""
+    person reads ("Before deleting Kotak ··8074 - Oct 2026"). `change_id` is the change the point
+    is saved for, when it is one. `keep` names points the clean-up
+    afterwards must not remove (the one about to be restored)."""
     with _lock:
         partial = None
         try:
@@ -115,7 +117,7 @@ def create_restore_point(
             os.close(os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             write_copy(conn, partial)
             with closing(sqlite3.connect(partial)) as copy:
-                _write_marker(copy, when, reason, label)
+                _write_marker(copy, when, reason, label, change_id)
             # Only a finished copy gets the name that makes it a restore point.
             os.replace(partial, path)
             point = _read(path)
@@ -131,15 +133,17 @@ def create_restore_point(
     return point
 
 
-def _write_marker(copy: sqlite3.Connection, when: datetime, reason: str, label: str) -> None:
+def _write_marker(
+    copy: sqlite3.Connection, when: datetime, reason: str, label: str, change_id: str | None
+) -> None:
     copy.execute(
         "CREATE TABLE restore_point (created_at TEXT, reason TEXT, label TEXT, app_version TEXT, "
-        "statements INTEGER, payments INTEGER)"
+        "statements INTEGER, payments INTEGER, change_id TEXT)"
     )
     copy.execute(
         "INSERT INTO restore_point VALUES (?, ?, ?, ?, "
-        "(SELECT COUNT(*) FROM statements), (SELECT COUNT(*) FROM transactions))",
-        (when.strftime("%Y-%m-%d %H:%M:%S"), reason, label, app_version()),
+        "(SELECT COUNT(*) FROM statements), (SELECT COUNT(*) FROM transactions), ?)",
+        (when.strftime("%Y-%m-%d %H:%M:%S"), reason, label, app_version(), change_id),
     )
     copy.commit()
 
@@ -179,6 +183,33 @@ def restore_point_path(point_id: str) -> Path | None:
     """The file of a point, None when there is no such point."""
     path = folder() / f"{point_id}.db"
     return path if _ID_RE.fullmatch(point_id) and path.is_file() else None
+
+
+_MADE = "SELECT id, status FROM change_sets WHERE status IN ('applied', 'reverted')"
+
+
+def changes_lost(conn: sqlite3.Connection, path: Path) -> int | None:
+    """How many of the person's changes going back to the point at `path` would take away
+    from the ledger `conn` is on: those made since, and those undone since, which would be
+    made again. The change the point was saved for is not one of them. None when it cannot
+    be known: the copy is from before changes were kept, or the ledger's list was cleared
+    since. A cleared list shows by a change it should hold and does not, so with none to
+    look for there is no telling. The copy is only read."""
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as copy:
+        copy.row_factory = sqlite3.Row
+        if copy.execute("SELECT 1 FROM sqlite_master WHERE name = 'change_sets'").fetchone() is None:
+            return None
+        then = {r["id"]: r["status"] for r in copy.execute(_MADE)}
+        saved_for = dict(copy.execute("SELECT * FROM restore_point").fetchone()).get("change_id")
+    now = {r[0]: r[1] for r in conn.execute(_MADE)}
+    held = then.keys() | ({saved_for} if saved_for else set())
+    if not held or held - now.keys():
+        return None
+    return sum(
+        1 for change_id, status in now.items()
+        if change_id != saved_for and status != then.get(change_id)
+        and "applied" in (status, then.get(change_id))
+    )
 
 
 def prune_restore_points() -> None:

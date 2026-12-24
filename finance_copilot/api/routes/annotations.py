@@ -12,8 +12,6 @@ import ulid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from finance_copilot import changes
-from finance_copilot.actions import ActionError
 from finance_copilot.actions.write_common import after_response
 from finance_copilot.actions.write_labels import CHANGED_ELSEWHERE
 from finance_copilot.api.deps import get_db
@@ -453,10 +451,10 @@ class ConfirmRequest(BaseModel):
 
 
 def _answered(out, change_id: str | None) -> dict:
-    """What every answer in Check says about itself. `undo_token` is the change's id."""
+    """What every answer in Check says about itself."""
     return {
         "reevaluated": out.reevaluated, "reevaluation_failed": out.reevaluation_failed,
-        "undo_token": change_id, "change_id": change_id,
+        "change_id": change_id,
     }
 
 
@@ -504,8 +502,8 @@ def bulk_label(body: BulkLabelRequest, conn: sqlite3.Connection = Depends(get_db
     as no model guess was involved; if a sorting run annotated it a moment ago,
     it is corrected like any other member. So the review queue answers every
     card through here, one payment or many. Then the new labels re-decide the
-    machine labels they could change. The response carries an undo_token for
-    POST /review-queue/undo."""
+    machine labels they could change. The change_id is what POST /changes/{id}/undo
+    takes back."""
     values = body.label.model_dump(exclude_unset=True)
     values.setdefault("subcategory", None)
     out, change_id = apply_now(
@@ -532,7 +530,7 @@ def confirm_guesses(body: ConfirmGuessesRequest, conn: sqlite3.Connection = Depe
 
     409 `guesses_changed` names the ids that are no longer a guess with the label sent,
     and 409 `month_closed` refuses a closed month; either way nothing is written. The one
-    undo_token takes back all of it through POST /review-queue/undo. A payment linked to
+    change_id takes back all of it. A payment linked to
     one in a closed month can be confirmed (its category stays, so no figure moves),
     though relabelling it is refused."""
     out, change_id = apply_now(conn, "confirm_guess", {"items": [i.model_dump() for i in body.items]})
@@ -655,12 +653,12 @@ def apply_to_similar(
     Each target is treated as a human decision (the user explicitly selected it):
     feedback is recorded against the target's machine source, source flips to
     manual (original_source preserved by update_annotation), confidence 1.0.
-    The response carries an undo_token for POST /review-queue/undo.
+    The change_id is what POST /changes/{id}/undo takes back.
     """
     with after_response(background_tasks.add_task):
         out, change_id = apply_now(
             conn, "apply_to_similar", {"annotation_id": annotation_id, "transaction_ids": body.transaction_ids})
-    return {"applied": out.applied, "skipped": out.skipped, "undo_token": change_id, "change_id": change_id}
+    return {"applied": out.applied, "skipped": out.skipped, "change_id": change_id}
 
 
 @router.get("/run-summary")
@@ -807,39 +805,9 @@ class SkipRequest(BaseModel):
 def skip_review_item(body: SkipRequest, conn: sqlite3.Connection = Depends(get_db)):
     """Snooze one payment out of the review queue - a skip that persists across
     sessions instead of silently reappearing (4.15). Keyed by transaction so a
-    payment with no annotation can be set aside too. Returns an undo_token."""
+    payment with no annotation can be set aside too."""
     _, change_id = apply_now(conn, "skip_item", {"transaction_id": body.transaction_id})
-    return {"snoozed": True, "undo_token": change_id, "change_id": change_id}
-
-
-class UndoRequest(BaseModel):
-    token: str
-
-
-@router.post("/review-queue/undo", status_code=200)
-def undo_review_answer(body: UndoRequest, conn: sqlite3.Connection = Depends(get_db)):
-    """Take back one answer: the one undo, under the name Check calls it by. What is still
-    as the answer left it goes back (`restored`); what was edited since stays and is named
-    (`left`). Then the labels made since that rested on the answer are decided again
-    (`reevaluated`; `reevaluation_failed` when that could not run). 409 when nothing can be
-    put back (`undo_changed` with the `changed` ids), the answer was already undone or is
-    too old, or a month of it is closed."""
-    try:
-        done = changes.undo(conn, body.token)
-    except ActionError as e:
-        if e.code == "not_found":
-            raise ActionError("conflict", "That answer can no longer be undone.") from e
-        if "left" in e.extra:
-            e.extra.update(
-                code="undo_changed",
-                changed=[item["transaction_id"] for item in e.extra["left"] if item["transaction_id"]])
-        raise
-    return {
-        "restored": done.transactions,
-        "left": done.left,
-        "reevaluated": done.extra.get("reevaluated", []),
-        "reevaluation_failed": done.extra.get("reevaluation_failed", False),
-    }
+    return {"snoozed": True, "change_id": change_id}
 
 
 def _as_response(row: dict) -> dict:

@@ -68,7 +68,7 @@ def test_each_keeps_its_own_label_and_one_undo_restores_everything(client, conn)
     before = _state(conn)
     resp = confirm(client, *items)
     assert resp.status_code == 200, resp.text
-    assert resp.json()["updated"] == 4 and resp.json()["undo_token"]
+    assert resp.json()["updated"] == 4 and resp.json()["change_id"]
     got = {r["transaction_id"]: dict(r) for r in conn.execute("SELECT * FROM annotations")}
     assert {(k, v["category"], v["subcategory"], v["source"], v["confidence"]) for k, v in got.items()} == {
         ("t0", "Food & Dining", None, "manual", 1.0), ("t1", "Food & Dining", None, "manual", 1.0),
@@ -77,7 +77,7 @@ def test_each_keeps_its_own_label_and_one_undo_restores_everything(client, conn)
     assert conn.execute("SELECT COUNT(*) FROM transactions WHERE review_snoozed_at IS NOT NULL").fetchone()[0] == 0
     assert sum(r[2] for r in _state(conn)["feedback"]) == 4
 
-    assert _undo(client, resp.json()["undo_token"]).status_code == 200
+    assert _undo(client, resp.json()["change_id"]).status_code == 200
     assert _state(conn) == before
 
 
@@ -110,7 +110,7 @@ def test_a_payment_that_is_gone_is_named_as_changed(client, conn):
 def test_a_closed_month_is_refused_as_elsewhere(client, conn, monkeypatch):
     monkeypatch.setenv("FC_TODAY", "2026-07-05")
     items = guesses(conn)
-    token = confirm(client, items[0]).json()["undo_token"]
+    token = confirm(client, items[0]).json()["change_id"]
     assert client.post("/api/months/2026-06/close").status_code == 200
     before = _state(conn)
     resp = confirm(client, *items[1:])
@@ -139,7 +139,7 @@ def test_it_does_what_confirming_one_at_a_time_does(client, conn):
     together = confirm(client, *[item(f"t{n}", "Food & Dining") for n in range(3)])
     assert together.status_code == 200 and [c["transaction_id"] for c in together.json()["reevaluated"]] == ["t9"]
     after_together = _comparable(conn)
-    assert _undo(client, together.json()["undo_token"]).status_code == 200
+    assert _undo(client, together.json()["change_id"]).status_code == 200
     assert conn.execute("SELECT category, source FROM annotations WHERE transaction_id = 't9'").fetchone()[0] == "Shopping"
     for n in range(3):
         assert client.post(f"/api/annotations/a_t{n}/confirm", json={"category": "Food & Dining"}).status_code == 200
@@ -155,7 +155,7 @@ def test_bulk_label_undo_restores_guesses_exactly(client, conn, category):
     resp = client.post("/api/annotations/bulk-label", json={
         "transaction_ids": ["t0", "t1", "t2", "t3"], "label": {"category": category}})
     assert resp.status_code == 200
-    assert _undo(client, resp.json()["undo_token"]).status_code == 200
+    assert _undo(client, resp.json()["change_id"]).status_code == 200
     assert _state(conn) == before
 
 
@@ -191,7 +191,7 @@ def test_a_failure_after_the_answer_still_hands_over_its_undo(client, conn, how,
         resp = one_answer(client, conn, how)
     assert resp.status_code == 200, resp.text
     assert resp.json()["reevaluation_failed"] is True and resp.json()["reevaluated"] == []
-    assert _undo(client, resp.json()["undo_token"]).status_code == 200
+    assert _undo(client, resp.json()["change_id"]).status_code == 200
     assert _state(conn) == before
 
 
@@ -239,7 +239,7 @@ def test_another_connection_holding_the_write_lock_afterwards(client, tmp_path):
     other.rollback()
     assert resp.status_code == 200, resp.text
     assert resp.json()["reevaluation_failed"] is True
-    assert _undo(client, resp.json()["undo_token"]).status_code == 200
+    assert _undo(client, resp.json()["change_id"]).status_code == 200
     assert _state(conn) == before
 
 
@@ -296,7 +296,7 @@ def test_confirmed_payments_are_embedded_so_each_ones_neighbours_are_searched(cl
     with patch("finance_copilot.actions.write_labels.embed_transactions", side_effect=embed):
         resp = confirm(client, item("a", "Food & Dining"), item("b", "Transport"))
     assert sorted(r["transaction_id"] for r in resp.json()["reevaluated"]) == ["a_near", "b_near"]
-    assert _undo(client, resp.json()["undo_token"]).status_code == 200
+    assert _undo(client, resp.json()["change_id"]).status_code == 200
     assert _state(conn) == before
 
 
@@ -319,7 +319,7 @@ def test_a_label_the_wrong_rule_made_since_is_decided_again(client, conn):
     _pay(conn, "new", "CHAI WALA", day=20)
     rescore_review_queue(conn)
     assert source_of(conn, "new")["source"] == "learned_rule" and source_of(conn, "new")["confidence"] >= 0.85
-    resp = _undo(client, answer["undo_token"])
+    resp = _undo(client, answer["change_id"])
     assert resp.status_code == 200 and [r["transaction_id"] for r in resp.json()["reevaluated"]] == ["new"]
     assert resp.json()["reevaluation_failed"] is False
     assert source_of(conn, "new")["confidence"] < 0.85
@@ -343,7 +343,7 @@ def rested_on(conn, txn, donor, category, *, below_floor=False):
 def test_an_undo_leaves_what_the_answer_did_not_teach(client, conn):
     three_guesses(conn)
     later(conn, "older", "Food & Dining", "learned_rule", day=10, at="-1 day")
-    token = one_answer(client, conn, "together").json()["undo_token"]
+    token = one_answer(client, conn, "together").json()["change_id"]
     later(conn, "taught", "Food & Dining", "rag_prompted")
     rested_on(conn, "taught", "t0", "Food & Dining")
     later(conn, "mine", "Food & Dining", "manual", day=21)
@@ -367,7 +367,7 @@ def test_a_label_the_persons_other_answers_still_support_stays(client, conn):
     for n in range(3):
         _pay(conn, f"own{n}", "CHAI WALA", "Food & Dining", day=n + 5, source="manual", confidence=1.0)
     three_guesses(conn)
-    token = one_answer(client, conn, "together").json()["undo_token"]
+    token = one_answer(client, conn, "together").json()["change_id"]
     later(conn, "new", "Food & Dining", "learned_rule")
     conn.execute("UPDATE annotations SET merchant = 'As it was' WHERE transaction_id = 'new'")
     conn.commit()
@@ -378,7 +378,7 @@ def test_a_label_the_persons_other_answers_still_support_stays(client, conn):
 def test_a_failure_after_an_undo_says_so(client, conn):
     items = guesses(conn)
     before = _state(conn)
-    token = confirm(client, *items).json()["undo_token"]
+    token = confirm(client, *items).json()["change_id"]
     with patch("finance_copilot.actions.write_labels.reevaluate_after_undo",
                side_effect=sqlite3.OperationalError("database is locked")):
         resp = _undo(client, token)
@@ -388,15 +388,15 @@ def test_a_failure_after_an_undo_says_so(client, conn):
 
 def test_an_undo_names_what_it_left(client, conn):
     items = guesses(conn)
-    token = confirm(client, *items).json()["undo_token"]
+    token = confirm(client, *items).json()["change_id"]
     conn.execute("UPDATE annotations SET category = 'Travel' WHERE transaction_id = 't2'")
     conn.commit()
     resp = _undo(client, token)
     assert resp.status_code == 200, resp.text
     assert [i["transaction_id"] for i in resp.json()["left"]] == ["t2"]
-    assert sorted(resp.json()["restored"]) == ["t0", "t1", "t3"]
+    assert sorted(resp.json()["transactions"]) == ["t0", "t1", "t3"]
     assert source_of(conn, "t2")["category"] == "Travel" and source_of(conn, "t0")["source"] == "llm"
-    assert _undo(client, "nope").json() == {"detail": "That answer can no longer be undone.", "code": "conflict"}
+    assert _undo(client, "nope").json() == {"detail": "There is no such change.", "code": "not_found"}
 
 
 def test_a_payment_linked_to_a_closed_month_can_be_confirmed_but_not_relabelled(client, conn, monkeypatch):
@@ -421,7 +421,7 @@ def test_a_payment_linked_to_a_closed_month_can_be_confirmed_but_not_relabelled(
 def test_a_label_with_no_recorded_evidence_is_left_alone(client, conn):
     """One confirmation teaches no rule, so nothing shows these labels rested on it."""
     _pay(conn, "t0", "CHAI WALA", "Food & Dining")
-    token = confirm(client, item("t0", "Food & Dining")).json()["undo_token"]
+    token = confirm(client, item("t0", "Food & Dining")).json()["change_id"]
     later(conn, "prompted", "Food & Dining", "rag_prompted")
     later(conn, "direct", "Food & Dining", "rag_direct", day=21)
     later(conn, "plain", "Food & Dining", "llm", day=22)
@@ -432,7 +432,7 @@ def test_a_label_with_no_recorded_evidence_is_left_alone(client, conn):
 
 def test_a_rules_label_in_the_other_direction_is_left_alone(client, conn):
     three_guesses(conn)
-    token = one_answer(client, conn, "together").json()["undo_token"]
+    token = one_answer(client, conn, "together").json()["change_id"]
     later(conn, "credit", "Food & Dining", "learned_rule")
     conn.execute("UPDATE transactions SET debit_credit = 'credit' WHERE id = 'credit'")
     conn.commit()
@@ -449,7 +449,7 @@ def test_a_retrieval_label_is_decided_again_when_an_undone_payment_supported_it(
     client, conn, donor, category, below_floor, decided
 ):
     _pay(conn, "t0", "CHAI WALA", "Food & Dining")
-    token = confirm(client, item("t0", "Food & Dining")).json()["undo_token"]
+    token = confirm(client, item("t0", "Food & Dining")).json()["change_id"]
     later(conn, "other", "Food & Dining", "rag_prompted", payee="ANOTHER NAME")
     rested_on(conn, "other", donor, category, below_floor=below_floor)
     changed = [r["transaction_id"] for r in _undo(client, token).json()["reevaluated"]]
@@ -468,7 +468,7 @@ def test_a_neighbour_labelled_from_the_answer_is_decided_again(client, conn):
     ensure_vec_dimension(conn)
     _pay(conn, "a", "BEAN THERE A", "Food & Dining")
     upsert_embedding(conn, "a", _vec(0.0), current_embedding_model(), "h")
-    token = confirm(client, item("a", "Food & Dining")).json()["undo_token"]
+    token = confirm(client, item("a", "Food & Dining")).json()["change_id"]
     _pay(conn, "b", "BEAN THERE B", day=20)
     upsert_embedding(conn, "b", _vec(0.0), current_embedding_model(), "h")
     conn.commit()
@@ -503,7 +503,7 @@ def overlapping(client, conn, answers):
     for ids, category in answers:
         for txn in ids:
             arrive(txn, category, len(arrived))
-        tokens.append(confirm(client, *[item(t, category) for t in ids]).json()["undo_token"])
+        tokens.append(confirm(client, *[item(t, category) for t in ids]).json()["change_id"])
     return arrived, tokens
 
 
@@ -547,14 +547,14 @@ def test_a_retrieval_label_made_before_the_answer_did_not_rest_on_it(client, con
     _pay(conn, "t0", "CHAI WALA", "Food & Dining")
     later(conn, "older", "Food & Dining", "rag_prompted", payee="ANOTHER NAME", at="-1 day")
     rested_on(conn, "older", "t0", "Food & Dining")
-    token = confirm(client, item("t0", "Food & Dining")).json()["undo_token"]
+    token = confirm(client, item("t0", "Food & Dining")).json()["change_id"]
     assert _undo(client, token).json()["reevaluated"] == []
 
 
 def test_an_earlier_undo_does_not_step_over_a_later_answer_about_the_same_payment(client, conn):
     arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
     later_answer = client.post("/api/annotations/bulk-label", json={
-        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
+        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["change_id"]
     resp = _undo(client, tokens[0])
     assert resp.status_code == 200 and [i["transaction_id"] for i in resp.json()["left"]] == ["r"]
     assert (source_of(conn, "r")["category"], source_of(conn, "r")["source"]) == ("Travel", "manual")
@@ -566,12 +566,12 @@ def test_an_earlier_undo_does_not_step_over_a_later_answer_about_the_same_paymen
 def test_a_later_answer_undone_first_lets_the_earlier_one_go_back_whole(client, conn):
     arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
     later_answer = client.post("/api/annotations/bulk-label", json={
-        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
+        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["change_id"]
     undo_all(client, conn, arrived, [*tokens, later_answer], (1, 0))
 
 
 def test_both_undone_the_earlier_first_ends_where_it_started(client, conn):
     arrived, tokens = overlapping(client, conn, [(["t0", "t1", "t2"], "Shopping")])
     later_answer = client.post("/api/annotations/bulk-label", json={
-        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["undo_token"]
+        "transaction_ids": ["r"], "label": {"category": "Travel"}}).json()["change_id"]
     undo_all(client, conn, arrived, [*tokens, later_answer], (0, 1))

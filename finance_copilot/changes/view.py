@@ -9,6 +9,7 @@ import json
 import sqlite3
 
 from finance_copilot.actions import ActionError
+from finance_copilot.actions.registry import mask_numbers
 from finance_copilot.changes import restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
@@ -40,9 +41,9 @@ _FACTS = {
     "accounts": {"name": "Name"},
     "statements": {"account_id": "Account"},
 }
-# Rows whose presence is the fact.
 # What a fact holds, so the page knows what Hide amounts covers; "text" for the rest.
 _KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"}
+# Rows whose presence is the fact.
 _PRESENCE = {
     "transaction_links": "Linked", "transfer_unpaired": "Kept apart", "month_closes": "Closed",
     "learned_rule_suppressions": "Remembered payee forgotten", "taxonomy_dismissals": "Lookalike dismissed",
@@ -58,7 +59,23 @@ def _item(conn: sqlite3.Connection, record: restore.Record) -> dict:
         "transactions": record.transactions,
         "can_undo": restore.can_undo(conn, record),
         "undo_until": restore.undo_until(conn, record),
+        "again_others": _again_others(conn, record.id),
+        # What an undo could not put back: [{transaction_id, name, why}].
+        "left": record.remember.get("left", []) if record.status == "reverted" else [],
     }
+
+
+def _again_others(conn: sqlite3.Connection, change_id: str) -> int:
+    """How many transactions the change altered only because the app decided them again."""
+    if conn.execute(
+        "SELECT 1 FROM change_log WHERE change_set_id = ? AND followed = 1 LIMIT 1", (change_id,)
+    ).fetchone() is None:
+        return 0
+    own: set[str] = set()
+    again: set[str] = set()
+    for entry in store.entries_of(conn, change_id):
+        (again if entry.followed else own).update(entry.transaction_ids())
+    return len(again - own)
 
 
 def list_changes(conn: sqlite3.Connection, before: str | None = None, limit: int = 50) -> list[dict]:
@@ -98,7 +115,7 @@ def _transactions(conn: sqlite3.Connection, entries: list[Entry]) -> dict[str, d
         if row is not None:
             found.append(dict(row))
     return {
-        r["id"]: {"transaction_id": r["id"], "date": r.get("txn_date"), "name": r["payee"],
+        r["id"]: {"transaction_id": r["id"], "date": r.get("txn_date"), "name": mask_numbers(r["payee"] or ""),
                   "amount": r.get("amount"), "direction": r.get("debit_credit")}
         for r in with_payee(conn, found)
     }
@@ -110,6 +127,10 @@ def _missing(tid: str) -> dict:
 
 def _row_name(conn: sqlite3.Connection, entry: Entry) -> str:
     """What a row that is not about a transaction is called."""
+    return mask_numbers(_thing_name(conn, entry))
+
+
+def _thing_name(conn: sqlite3.Connection, entry: Entry) -> str:
     row = read_row(conn, entry.table, entry.key) or entry.before or entry.full_after or {}
     if entry.table == "month_closes":
         return month_label(entry.key["month"])
@@ -162,7 +183,8 @@ def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
                 row = rows[key] = {**head, "again": True, "facts": []}
             row["again"] = row["again"] and entry.followed
             row["facts"] += words.facts(entry, key)
-    return list(rows.values())
+    # The person's own first: a long list is cut, and those are what they look for.
+    return sorted(rows.values(), key=lambda row: row["again"])
 
 
 class _Words:
@@ -208,9 +230,14 @@ class _Words:
         for column, word in _FACTS.get(entry.table, {}).items():
             if before is not None and after is not None and column not in entry.after:
                 continue
+            if column == "enabled" and before is None:
+                continue  # a new rule is on: that it was added says so
             was, now = self.value(column, (before or {}).get(column)), self.value(column, (after or {}).get(column))
             if was != now:
-                found.append({"fact": word, "kind": _KINDS.get(column, "text"), "before": was, "after": now})
+                kind = _KINDS.get(column, "text")
+                if kind == "text":
+                    was, now = (mask_numbers(v) if isinstance(v, str) else v for v in (was, now))
+                found.append({"fact": word, "kind": kind, "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
         if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
                 and after["source"] not in MACHINE_SOURCES:

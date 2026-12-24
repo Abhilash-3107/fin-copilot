@@ -2,8 +2,8 @@
 
 Pairing by itself is the pipeline's job (pipeline/pairing.py, after a statement
 lands). These routes are the user's decisions: choosing a candidate Teach Me
-offered, and Unpair. Both return an undo token for POST /annotations/review-queue/undo,
-which restores the link, the two annotations and the recorded unpairings exactly.
+offered, and Unpair. Both return a change_id whose undo
+(POST /changes/{id}/undo) restores the link, the two annotations and the recorded unpairings exactly.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def pair(body: PairBody, conn: sqlite3.Connection = Depends(get_db)):
     transfer = with_transfer(conn, [{"id": body.transaction_id}])[0]["transfer"]
     return {
         "transaction_ids": out.transaction_ids, "transfer": transfer,
-        "undo_token": change_id, "change_id": change_id,
+        "change_id": change_id,
     }
 
 
@@ -50,4 +50,4 @@ def unpair_payment(body: UnpairBody, conn: sqlite3.Connection = Depends(get_db))
     again. `unpaired` is the two payments, `to_sort` the ones that went back to To sort,
     and `account_labels` says which account each of the two is in (for the toast)."""
     out, change_id = apply_now(conn, "unpair_movements", body.model_dump())
-    return {**out.model_dump(), "undo_token": change_id, "change_id": change_id}
+    return {**out.model_dump(), "change_id": change_id}
