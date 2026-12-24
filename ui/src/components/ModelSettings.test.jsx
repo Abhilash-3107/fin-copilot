@@ -130,8 +130,8 @@ describe('ModelSettings', () => {
 
     it('offers three plain choices, with no add-on or address in them', async () => {
       await open({ llm_provider: 'none' })
-      expect(labels(main())).toEqual(['Frontier model', 'On this computer', 'None'])
-      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama|OpenAI/)
+      expect(labels(main())).toEqual(['Use your own API key', 'On this computer', 'None'])
+      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama/)
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
 
@@ -156,11 +156,11 @@ describe('ModelSettings', () => {
       expect(screen.getByRole('textbox', { name: 'Ollama address' })).toHaveValue('http://box.local:11434')
     })
 
-    it('keeps the choice made inside when going to a frontier model and back', async () => {
+    it('keeps the choice made inside when going to an API key and back', async () => {
       await open({ llm_provider: 'local' })
       await screen.findByText(/Model ready/)
-      fireEvent.click(within(main()).getByRole('radio', { name: /^Frontier model/ }))
-      expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument()
+      fireEvent.click(within(main()).getByRole('radio', { name: /^Use your own API key/ }))
+      expect(screen.getByRole('group', { name: 'Provider' })).toBeInTheDocument()
       expect(screen.queryByRole('group', { name: 'On this computer' })).not.toBeInTheDocument()
       fireEvent.click(within(main()).getByRole('radio', { name: /^On this computer/ }))
       expect(within(inside()).getByRole('radio', { name: /^Built-in download/ })).toBeChecked()
@@ -168,7 +168,7 @@ describe('ModelSettings', () => {
     })
   })
 
-  describe('online', () => {
+  describe('your own API key', () => {
     const LUNA = { ...CONFIG, llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna', llm_api_key_set: true }
     const open = async cfg => {
       serve({ cfg })
@@ -179,69 +179,89 @@ describe('ModelSettings', () => {
     const pick = name => fireEvent.click(screen.getByRole('radio', { name }))
     const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-
     const model = () => screen.getByRole('combobox', { name: 'Model' })
     const pickModel = value => fireEvent.change(model(), { target: { value } })
+    const sent = body => waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining(body)))
 
-    it('shows the saved model in the list, and says who gets the details', async () => {
-      await open(LUNA)
-      expect(screen.getByRole('radio', { name: /^Frontier model/ })).toBeChecked()
-      expect(model()).toHaveDisplayValue('GPT-6 Luna')
-      expect(within(model()).getByRole('group', { name: 'OpenAI' })).toBeInTheDocument()
-      expect(screen.getByRole('status')).toHaveTextContent('Categorising uses GPT-6 Luna from OpenAI')
-      expect(screen.getByLabelText('OpenAI API key')).toHaveAccessibleDescription(/A key is saved/)
-      expect(screen.queryByLabelText('Address of the service')).not.toBeInTheDocument()
-    })
-
-    it('needs only a key for a listed model, and asks for it', async () => {
+    it('asks a new user whose key they have, and picks none for them', async () => {
       await open(CONFIG)
-      pick(/^Frontier model/)
-      expect(model()).toHaveDisplayValue('GPT-6 Luna')
+      pick(/^Use your own API key/)
+      const providers = within(screen.getByRole('group', { name: 'Provider' })).getAllByRole('radio')
+      expect(providers.map(r => r.closest('label').textContent)).toEqual(['Claude', 'OpenAI', 'Other'])
+      providers.forEach(r => expect(r).not.toBeChecked())
+      expect(screen.queryByLabelText('API key')).not.toBeInTheDocument()
       save()
-      expect(await screen.findByText('Enter your OpenAI API key.')).toBeInTheDocument()
+      expect(await screen.findByText('Choose whose key you have.')).toBeInTheDocument()
       expect(mockApi.put).not.toHaveBeenCalled()
-      type('OpenAI API key', 'sk-mine')
-      // The same company takes the same key.
-      pickModel('gpt-6.3-astra')
-      expect(screen.getByLabelText('OpenAI API key')).toHaveValue('sk-mine')
-      save()
-      await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({
-        llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6.3-astra', llm_api_key: 'sk-mine' })))
     })
 
-    it('starts another model empty, keeps what is typed, and never carries a key over', async () => {
+    it('needs only a key for Claude, and starts it on Haiku', async () => {
+      await open(CONFIG)
+      pick(/^Use your own API key/)
+      pick('Claude')
+      expect(model()).toHaveDisplayValue('Claude Haiku 5.5')
+      expect(within(model()).queryByText(/GPT/)).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('https://api.anthropic.com/v1')
+      expect(screen.getByText('Transaction details are sent to Anthropic.')).toBeInTheDocument()
+      save()
+      expect(await screen.findByText('Enter your Anthropic API key.')).toBeInTheDocument()
+      expect(mockApi.put).not.toHaveBeenCalled()
+      type('API key', 'sk-ant-mine')
+      save()
+      await sent({ llm_provider: 'openai', llm_base_url: 'https://api.anthropic.com/v1', llm_model: 'claude-haiku-5-5', llm_api_key: 'sk-ant-mine' })
+    })
+
+    it('opens on the saved service, model and endpoint', async () => {
       await open(LUNA)
-      type('OpenAI API key', 'sk-openai')
-      pickModel('another')
-      expect(screen.getByLabelText('Address of the service')).toHaveValue('')
-      expect(screen.getByLabelText('API key')).toHaveValue('')
-      expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/belongs to another service/)
-      save()
-      expect(await screen.findByText('Enter the address of the service.')).toBeInTheDocument()
-      expect(mockApi.put).not.toHaveBeenCalled()
-      type('Address of the service', 'https://openrouter.ai/api/v1')
-      pickModel('gpt-6-luna')
-      pickModel('another')
-      expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
-      pick(/^None/)
-      pick(/^Frontier model/)
-      expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
+      expect(screen.getByRole('radio', { name: 'OpenAI' })).toBeChecked()
+      expect(model()).toHaveDisplayValue('GPT-6 Luna')
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('https://api.openai.com/v1')
+      expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/A key is saved/)
+      expect(screen.getByRole('status')).toHaveTextContent('Categorising uses GPT-6 Luna from OpenAI')
     })
 
-    it('shows a saved model that is not listed with its address and name', async () => {
-      await open({ ...LUNA, llm_base_url: 'https://openrouter.ai/api/v1', llm_model: 'some/model' })
-      expect(model()).toHaveDisplayValue('Another model…')
-      expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
+    it('takes a model that is not in the list by its name', async () => {
+      await open(LUNA)
+      pickModel('typed')
+      save()
+      expect(await screen.findByText('Enter the name of the model.')).toBeInTheDocument()
+      type('Model name', 'gpt-7')
+      save()
+      await sent({ llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-7' })
+    })
+
+    it('says who gets the details when the endpoint is changed, and that the key stays behind', async () => {
+      await open(LUNA)
+      type('Endpoint', 'https://proxy.example.com/v1')
+      expect(screen.getByText('Transaction details are sent to the service at this endpoint.')).toBeInTheDocument()
+      expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/belongs to another service/)
+    })
+
+    it('keeps what is typed for each provider, but never carries a key over', async () => {
+      await open(LUNA)
+      type('API key', 'sk-openai')
+      pick('Other')
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('')
+      expect(screen.getByLabelText('API key')).toHaveValue('')
+      expect(screen.queryByRole('combobox', { name: 'Model' })).not.toBeInTheDocument()
+      type('Endpoint', 'https://openrouter.ai/api/v1')
+      type('Model name', 'some/model')
+      pick('Claude')
+      expect(screen.getByLabelText('API key')).toHaveValue('')
+      pick('Other')
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('https://openrouter.ai/api/v1')
+      pick(/^None/)
+      pick(/^Use your own API key/)
+      expect(screen.getByRole('radio', { name: 'Other' })).toBeChecked()
       expect(screen.getByLabelText('Model name')).toHaveValue('some/model')
     })
 
-    it('leaves the saved service alone when turning AI off by way of another model', async () => {
+    it('leaves the saved service alone when turning AI off by way of another one', async () => {
       await open(LUNA)
-      pickModel('another')
+      pick('Claude')
       pick(/^None/)
       save()
-      await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({
-        llm_provider: 'none', llm_base_url: LUNA.llm_base_url, llm_model: 'gpt-6-luna' })))
+      await sent({ llm_provider: 'none', llm_base_url: LUNA.llm_base_url, llm_model: 'gpt-6-luna' })
     })
   })
 
@@ -268,7 +288,7 @@ describe('ModelSettings', () => {
     it('does not claim a hosted model is reachable before it is tested', async () => {
       serve({ cfg: { ...CONFIG, llm_provider: 'openai', llm_model: 'gpt-4o-mini', llm_base_url: 'https://api.example.com/v1' }, health: { ollama: 'ok' } })
       render(<ModelSettings />)
-      expect(await screen.findByRole('status')).toHaveTextContent('Use Test connection to check that it is reachable')
+      expect(await screen.findByRole('status')).toHaveTextContent('Use Test connection to check that it works')
     })
   })
 

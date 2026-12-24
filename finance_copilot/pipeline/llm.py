@@ -62,7 +62,7 @@ class LLMTimeout(LLMRequestRejected):
 
 # Statuses worth another try: the provider is busy, restarting or loading a
 # model.
-_RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+_RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 # Statuses about this request rather than the provider's setup. Anything else
 # (401/403/404, 3xx) means every request will fail the same way.
 _REQUEST_REJECTED_STATUS = frozenset({400, 413, 422})
@@ -198,6 +198,65 @@ def _post_chat(
 _REFUSED_SETTINGS: dict[tuple[str, str], set[str]] = {}
 
 
+# Claude's own API (docs: platform.claude.com, Messages API). Its OpenAI-style endpoint is
+# for trying models out: it ignores the effort setting and refuses our schema.
+_CLAUDE_HOST = "api.anthropic.com"
+_CLAUDE_VERSION = "2026-10-21"
+# The cap covers the model's thinking as well as its answer, so it is wider than the
+# answer needs. Effort, not this, is what keeps a call short.
+_CLAUDE_MAX_TOKENS = 4096
+
+
+def _is_claude() -> bool:
+    """Is the online service Claude's own? The address decides which request it takes."""
+    if settings.llm_provider != "openai":
+        return False
+    return (urlparse(settings.llm_base_url).hostname or "").lower() == _CLAUDE_HOST
+
+
+def _service_headers() -> dict:
+    """The headers that carry the key to the online service."""
+    key = settings.llm_api_key
+    if _is_claude():
+        return {"anthropic-version": _CLAUDE_VERSION, **({"x-api-key": key} if key else {})}
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def _claude_schema(schema: dict) -> dict:
+    """The response schema in the form Claude accepts: closed, every field required and no
+    number limits. What it cannot say, AnnotationResponse still checks on the answer."""
+
+    def plain(node):
+        if isinstance(node, list):
+            return [plain(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        return {k: plain(v) for k, v in node.items() if k not in ("minimum", "maximum", "default")}
+
+    # Each property by itself, so that a field named like a keyword is never dropped.
+    properties = {name: plain(prop) for name, prop in schema["properties"].items()}
+    properties["confidence"]["description"] = "From 0.0 to 1.0."
+    return {
+        "type": "object", "properties": properties,
+        "required": list(properties), "additionalProperties": False,
+    }
+
+
+def _claude_payload(messages: list[dict], schema: dict) -> dict:
+    effort = settings.llm_reasoning_effort
+    return {
+        "model": settings.llm_model,
+        "max_tokens": _CLAUDE_MAX_TOKENS,
+        "system": "\n\n".join(m["content"] for m in messages if m["role"] == "system"),
+        "messages": [m for m in messages if m["role"] != "system"],
+        "output_config": {
+            "format": {"type": "json_schema", "schema": _claude_schema(schema)},
+            # "none" is OpenAI's word; Claude's lowest is "low".
+            "effort": effort if effort and effort != "none" else "low",
+        },
+    }
+
+
 def _apply_setting_fix(payload: dict, setting: str) -> bool:
     """Rewrite `payload` without the refused `setting`. False when there is no
     known fix, or it is applied already."""
@@ -209,6 +268,9 @@ def _apply_setting_fix(payload: dict, setting: str) -> bool:
         return True
     if setting == "reasoning_effort" and "reasoning_effort" in payload:
         del payload["reasoning_effort"]  # not a reasoning model
+        return True
+    if setting == "effort" and "effort" in payload.get("output_config", {}):
+        del payload["output_config"]["effort"]  # an older Claude model
         return True
     return False
 
@@ -222,9 +284,14 @@ def _learn_refused_setting(url: str, payload: dict, response: httpx.Response, lo
     except ValueError:
         return False
     err = body.get("error") if isinstance(body, dict) else None
-    if not isinstance(err, dict) or err.get("code") not in ("unsupported_parameter", "unsupported_value"):
+    if not isinstance(err, dict):
         return False
-    setting = err.get("param")
+    if _is_claude():  # names the setting only in its message
+        setting = "effort" if "effort" in str(err.get("message")) else None
+    elif err.get("code") in ("unsupported_parameter", "unsupported_value"):
+        setting = err.get("param")
+    else:
+        return False
     if not isinstance(setting, str) or not _apply_setting_fix(payload, setting):
         return False
     model = str(payload.get("model"))
@@ -554,8 +621,13 @@ def _build_provider_request(
                 "Refusing to send the API key over cleartext http to a remote host. "
                 "Use https, or a localhost endpoint. Set llm_base_url accordingly."
             )
-        url = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
-        headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
+        base, headers = settings.llm_base_url.rstrip("/"), _service_headers()
+        if _is_claude():
+            url, payload = f"{base}/messages", _claude_payload(messages, schema)
+            for setting in _REFUSED_SETTINGS.get((url, settings.llm_model), ()):
+                _apply_setting_fix(payload, setting)
+            return url, headers, payload
+        url = f"{base}/chat/completions"
         payload = {
             "model": settings.llm_model,
             "temperature": 0,
@@ -614,11 +686,17 @@ def _build_provider_request(
 
 
 def _extract_content(data: dict) -> str:
-    """Pull the assistant text out of an Ollama or OpenAI-shaped chat response.
+    """Pull the assistant text out of an Ollama, OpenAI or Claude-shaped chat response.
 
     Any other shape (null message, a JSON list, non-text content) raises
     KeyError, which the caller handles as a bad answer for this row.
     """
+    if isinstance(data, dict) and isinstance(data.get("content"), list):
+        # Claude: a list of blocks, of which only the text ones are the answer.
+        return "".join(
+            str(block.get("text", "")) for block in data["content"]
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
     try:
         message = data["choices"][0]["message"] if "choices" in data else data["message"]
         content = message["content"]
@@ -667,6 +745,7 @@ def _call_llm(
         payload.get("model"), user_prompt,
     )
 
+    asked = payload["messages"]
     deadline = time.monotonic() + call_budget_s()
     for attempt in range(max_retries + 1):
         if attempt and time.monotonic() >= deadline:
@@ -752,8 +831,8 @@ def _call_llm(
         # the identical payload deterministically fails identically. Feed the bad
         # output and the requirement back instead (one-shot self-repair).
         if attempt < max_retries:
-            payload["messages"] = payload["messages"][:2] + [
-                {"role": "assistant", "content": content},
+            payload["messages"] = asked + [
+                {"role": "assistant", "content": content or "{}"},  # Claude refuses an empty turn
                 {
                     "role": "user",
                     "content": "Your previous response was not valid JSON for the schema. "
@@ -813,6 +892,20 @@ def _unreachable_detail(provider: str, error: Exception) -> str:
     return f"Couldn't reach the model at {url}: {cause}."
 
 
+def _sample_problem() -> str | None:
+    """Why the configured model cannot categorise, None when it can. Asks it about a made-up
+    transaction: a key and an address can be right while the model refuses the request."""
+    sample = {
+        "id": "sample", "raw_description": "COFFEE SHOP", "upi_meta": None,
+        "amount": 100, "debit_credit": "debit", "txn_date": "2026-01-15",
+    }
+    try:
+        found = annotate_transaction_llm(sample, ["Food & Dining", "Shopping", "Transport"], max_retries=0)
+    except (LLMUnavailableError, LLMRequestRejected) as e:
+        return f"{e}."
+    return None if found else "its answer was not in the form the app needs."
+
+
 def test_connection(timeout: float = 10.0) -> dict:
     """Probe the configured LLM provider with a trivial request.
 
@@ -840,14 +933,14 @@ def test_connection(timeout: float = 10.0) -> dict:
                     "detail": "This endpoint is cleartext http on a remote host, so the "
                     "API key would be sent unencrypted. Use https or a localhost endpoint.",
                 }
-            headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
-            resp = httpx.get(f"{base}/models", headers=headers, timeout=timeout)
+            resp = httpx.get(f"{base}/models", headers=_service_headers(), timeout=timeout)
             resp.raise_for_status()
             data = resp.json()
             models = [m.get("id") for m in data.get("data", []) if m.get("id")]
-            detail = f"Connected. {len(models)} model(s) available."
-            if settings.llm_model and models and settings.llm_model not in models:
-                detail += f" Warning: '{settings.llm_model}' not in the list."
+            if problem := _sample_problem():
+                detail = f"Connected, but {settings.llm_model or 'the model'} could not categorise a sample transaction: {problem}"
+                return {"ok": False, "detail": detail, "models": models[:50]}
+            detail = f"Connected. {settings.llm_model} categorised a sample transaction."
             return {"ok": True, "detail": detail, "models": models[:50]}
 
         # ollama
