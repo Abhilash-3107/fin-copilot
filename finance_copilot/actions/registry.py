@@ -42,6 +42,10 @@ set, do nothing outside the database. See actions/write_transactions.py.
 
 Optional, on the same class (all static methods or class attributes):
 
+  AgentInput, from_agent(conn, inp)  what an assistant gives instead of Input, and how it
+                                     becomes one (actions/agent.py). Every argument of
+                                     either that an assistant sees has a description.
+
   follow_up(conn, inp, out, change)  work after the commit (embedding, deciding others
                                      again). Writes that belong to the change go inside
                                      `with write_transaction(conn), change.extend(conn):`.
@@ -138,12 +142,22 @@ class Action:
         return self.handler.Output
 
     @property
+    def agent_input_model(self) -> type[BaseModel]:
+        """What an assistant gives: `AgentInput` when the action's own Input is made for a
+        screen, and then `from_agent(conn, inp)` turns it into one, fixing ids then."""
+        return getattr(self.handler, "AgentInput", self.handler.Input)
+
+    @property
     def input_schema(self) -> dict[str, Any]:
-        return _untitled(self.input_model.model_json_schema())
+        return schema_of(self.input_model)
 
     @property
     def output_schema(self) -> dict[str, Any]:
         return _untitled(self.output_model.model_json_schema(mode="serialization"))
+
+
+def schema_of(model: type[BaseModel]) -> dict[str, Any]:
+    return _untitled(model.model_json_schema())
 
 
 def _untitled(schema: Any) -> Any:
@@ -227,19 +241,33 @@ def clean_text(text: str, limit: int | None = NAME_LENGTH) -> str:
 _SENTENCE = re.compile(r"[.!?\u2026]\s|[:\uff1a\u3002\uff01\uff1f]")
 
 
+# Every mark that could pass for the end of a quoted name.
+_QUOTES = re.compile('["\u00ab\u00bb\u02ba\u02ee\u201c\u201d\u201e\u201f\u2033\u2036\u3003\u301d\u301e\u301f\uff02]')
+
+
+def quoted(text: str) -> str:
+    """`text` in quotes, with nothing inside that could close them."""
+    said = _QUOTES.sub("'", text)
+    return f'"{said}"'
+
+
 def in_summary(name: str | None) -> str:
     """A name as a summary says it: cleaned, and in quotes when it could read as part of
-    the sentence around it."""
+    the sentence around it: it holds the end of a sentence, a comma or a quote mark, or it
+    is more than four words."""
     name = clean_text(name or "")
-    if _SENTENCE.search(name):
-        said = re.sub('["\u201c\u201d]', "'", name)
-        return f'"{said}"'
+    if _SENTENCE.search(name) or "," in name or _QUOTES.search(name) or len(name.split()) > 4:
+        return quoted(name)
     return name
 
 
 def _with_masked_text(method: Callable) -> Callable:
     def masked(conn, inp, change):
         out = method(conn, inp, change)
+        # An action that names a file says so: the person must see which one, digits and
+        # all, and it has checked that nothing in the path is hidden.
+        if change.verbatim:
+            return out
         # Whatever an action put together, the whole of it is cleaned once more.
         change.summary = clean_text(change.summary, SUMMARY_LENGTH)
         change.consequence = clean_text(change.consequence, None)
@@ -295,10 +323,14 @@ def get_action(name: str) -> Action:
 
 def parse_input(found: Action, data: BaseModel | dict | None) -> BaseModel:
     """`data` as the action's Input, or an ActionError naming each argument that is wrong."""
-    if isinstance(data, found.input_model):
+    return validate(found.input_model, data)
+
+
+def validate(model: type[BaseModel], data: BaseModel | dict | None) -> BaseModel:
+    if isinstance(data, model):
         return data
     try:
-        return found.input_model.model_validate(data or {})
+        return model.model_validate(data or {})
     except ValidationError as e:
         problems = "; ".join(
             f"{'.'.join(str(part) for part in err['loc']) or 'input'}: {err['msg'].removeprefix('Value error, ')}"

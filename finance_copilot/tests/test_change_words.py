@@ -45,12 +45,15 @@ def put(*ids, category="Shopping", **values):
 # --- the request is an instruction -------------------------------------------------------
 
 
-def _first_words() -> set[str]:
+def _first_words(only: str | None = None) -> set[str]:
     """The first word of every summary an action can write, read off the code. A summary
     written some way this cannot read fails the test."""
     found: set[str] = set()
     for path in Path(actions_package.__file__).parent.glob("*.py"):
         if path.name == "registry.py":  # it cleans the summaries, and writes none
+            continue
+        # The changes outside the ledger are written as requests to begin with (below).
+        if path.name != only if only else path.name == "write_outside.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         functions = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
@@ -95,6 +98,12 @@ def test_every_summary_an_action_writes_has_its_instruction():
     for found in actions():
         if found.effect == "write":
             assert view.as_request(found.summary) == found.summary, found.name
+
+
+def test_an_outside_change_is_written_as_an_instruction():
+    words = _first_words("write_outside.py") - {"Added"}  # what add_statement says once it has
+    assert {"Delete", "Save", "Go"} <= words
+    assert {w for w in words if view.as_request(w) != w} == set()
 
 
 @pytest.mark.parametrize("summary,request_", [

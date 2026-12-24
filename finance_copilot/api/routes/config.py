@@ -16,12 +16,9 @@ from finance_copilot.db.queries.app_settings import (
     set_dev_mode,
     set_llm_config,
 )
+from finance_copilot.model_config import choice_problem
 
 router = APIRouter()
-
-_VALID_PROVIDERS = {"ollama", "openai", "local", "none"}
-_VALID_EMBEDDING_PROVIDERS = {"ollama", "local", "none"}
-
 
 class ConfigPatch(BaseModel):
     dev_mode: bool | None = None
@@ -83,30 +80,8 @@ def get_llm(conn: sqlite3.Connection = Depends(get_db)):
 def update_llm(body: LlmConfigPatch, conn: sqlite3.Connection = Depends(get_db)):
     """Persist BYOM/LLM config and apply it to the live pipeline."""
     values = body.model_dump(exclude_none=True)
-    provider = values.get("llm_provider")
-    if provider is not None and provider not in _VALID_PROVIDERS:
-        raise HTTPException(status_code=422, detail=f"Pick one of: {', '.join(sorted(_VALID_PROVIDERS))}.")
-    embed_provider = values.get("embedding_provider")
-    if embed_provider is not None and embed_provider not in _VALID_EMBEDDING_PROVIDERS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Pick one of: {', '.join(sorted(_VALID_EMBEDDING_PROVIDERS))}.",
-        )
-    # Only a switch to "local" is refused. A user who chose it on another Python
-    # still has it stored, and the form re-sends every field, so refusing the
-    # unchanged value would block saving any other setting.
-    if embed_provider == "local" and settings.embedding_provider != "local":
-        from finance_copilot.pipeline.embed import local_embeddings_installed
-
-        if not local_embeddings_installed():
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "The built-in matcher isn't available on this Python version. "
-                    "Use Ollama, or run Finance Copilot with Python 3.14: "
-                    "uvx --python 3.14 finance-copilot"
-                ),
-            )
+    if problem := choice_problem(values):
+        raise HTTPException(status_code=422, detail=problem)
     # Surface whether this save moved the vector space, so the UI can offer the
     # re-embed job (provider switch = full re-embed; single vector space).
     from finance_copilot.config import current_embedding_model
