@@ -50,7 +50,8 @@ Optional, on the same class (all static methods or class attributes):
                                      Machine decisions it writes go inside
                                      `with write_transaction(conn), changes.carrying(conn):`.
   whole = True                       undo everything or nothing.
-  check_undo(conn, record)           raise ActionError to refuse an undo.
+  check_undo(conn, record)           raise ActionError to refuse an undo. `record.remember`
+                                     is what apply or follow_up put in `change.remember`.
   recorded = False                   no rows are logged; then `undo` is required.
   undo(conn, record) -> Undone       instead of the generic undo, inside its transaction.
   undo_until(conn, record)           until when (UTC text), None when it cannot be undone.

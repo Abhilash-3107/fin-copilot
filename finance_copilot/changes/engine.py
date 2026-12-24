@@ -32,7 +32,9 @@ _NOT_PENDING = {
 
 class Change:
     """What an action is handed. It sets `summary` (one sentence for the list of changes)
-    and may set `transactions` when the change's rows do not say how many it touched.
+    and may set `transactions` when the change's rows do not say how many it touched, and
+    put in `remember` (plain JSON) what its check_undo needs to know about how it left
+    things: stored with the change, in its transaction, and dropped for a proposal.
     `proposing` is true while the change is only being tried out, to be rolled back: do
     nothing outside the database then."""
 
@@ -42,6 +44,7 @@ class Change:
         self.id: str | None = None
         self.summary = ""
         self.transactions: int | None = None
+        self.remember: dict = {}
 
     @contextmanager
     def extend(self, conn: sqlite3.Connection) -> Iterator[None]:
@@ -55,11 +58,15 @@ class Change:
             yield
         store.merge_rows(conn, self.id, record.rows)
         conn.execute(
-            "UPDATE change_sets SET summary = ?, transactions = ? WHERE id = ?",
+            "UPDATE change_sets SET summary = ?, transactions = ?, remember_json = ? WHERE id = ?",
             (self.summary,
              self.transactions if self.transactions is not None else store.count_transactions(conn, self.id),
-             self.id),
+             _remembered(self), self.id),
         )
+
+
+def _remembered(change: Change) -> str | None:
+    return json.dumps(change.remember, ensure_ascii=False) if change.remember else None
 
 
 @contextmanager
@@ -102,11 +109,11 @@ def _store(conn, found: Action, inp: BaseModel, change: Change, rows: list[Row] 
     pending = status == "pending"
     conn.execute(
         "INSERT INTO change_sets (id, action, input_json, summary, actor, status, decided_at, expires_at, "
-        "fingerprint) VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? THEN NULL ELSE datetime('now') END, "
-        f"CASE WHEN ? THEN datetime('now', '+{store.PENDING_HOURS} hours') END, ?)",
+        "fingerprint, remember_json) VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? THEN NULL ELSE datetime('now') END, "
+        f"CASE WHEN ? THEN datetime('now', '+{store.PENDING_HOURS} hours') END, ?, ?)",
         (change_id, found.name, json.dumps(inp.model_dump(mode="json", by_alias=True), ensure_ascii=False),
          change.summary or found.summary, change.actor, status, pending, pending,
-         _fingerprint(rows) if pending else None),
+         _fingerprint(rows) if pending else None, None if pending else _remembered(change)),
     )
     store.add_rows(conn, change_id, rows or [])
     _count(conn, change_id, change)
@@ -232,6 +239,8 @@ def _apply_pending(conn, found: Action, inp: BaseModel, change: Change, fingerpr
     conn.execute("RELEASE fc_decide")
     store.drop_rows(conn, change.id)
     store.add_rows(conn, change.id, rows or [])
-    conn.execute("UPDATE change_sets SET summary = ? WHERE id = ?", (change.summary or found.summary, change.id))
+    conn.execute(
+        "UPDATE change_sets SET summary = ?, remember_json = ? WHERE id = ?",
+        (change.summary or found.summary, _remembered(change), change.id))
     _count(conn, change.id, change)
     return "applied", out

@@ -445,7 +445,7 @@ def test_facts_say_what_kind_they_are():
          "VALUES ('q', 'small_personal_payment', 500, ?)", (category_id(conn, "Shopping"),))))
     found = {f["fact"]: f["kind"] for r in changes.get_change(conn, change)["rows"] for f in r["facts"]}
     assert (found["Amount"], found["Date"], found["Note"], found["Up to"]) == ("money", "date", "text", "money")
-    assert [r["name"] for r in changes.get_change(conn, change)["rows"]][-1] == "The rule for small transactions"
+    assert [r["name"] for r in changes.get_change(conn, change)["rows"]][-1] == "The rule for small payments to people"
 
 
 def test_a_moved_statement_shows_both_accounts_even_one_that_is_gone():

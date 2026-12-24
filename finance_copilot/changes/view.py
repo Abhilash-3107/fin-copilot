@@ -123,7 +123,7 @@ def _row_name(conn: sqlite3.Connection, entry: Entry) -> str:
     if entry.table == "user_rules":
         return f"Rule for {row.get('pattern')}"
     if entry.table == "review_policies":
-        return "The rule for small transactions"
+        return "The rule for small payments to people"
     if entry.table == "taxonomy_dismissals":
         return "Categories"
     if entry.table == "import_layouts":
