@@ -62,7 +62,7 @@ class ChangeFacts(BaseModel):
     status: Literal["waiting", "applied", "undone", "declined", "lapsed", "stale", "failed"]
     summary: str
     consequence: str | None
-    reason: str | None = Field(description="Why it is stale or failed")
+    reason: str | None = Field(description="Why it was not made")
     result: dict | None = Field(description="What the change answered, such as the id of what it made")
     next: str = Field(description="What to do now")
 

@@ -577,7 +577,7 @@ class UpdateSettings:
         if inp.confidence_threshold is not None and inp.confidence_threshold != now:
             said.append(f"check guesses less sure than {inp.confidence_threshold:.0%} (now {now:.0%})")
             means.append("More guesses wait for you to check." if inp.confidence_threshold > now
-                         else "Fewer guesses wait for you: less sure ones count as sorted.")
+                         else "Fewer guesses wait for you: less sure ones count as categorised.")
         dev = get_dev_mode(conn)
         if inp.developer_mode is not None and inp.developer_mode != dev:
             said.append(f"switch developer mode {'on' if inp.developer_mode else 'off'}")
