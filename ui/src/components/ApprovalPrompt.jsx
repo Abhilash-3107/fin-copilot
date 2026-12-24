@@ -12,6 +12,9 @@ import { useUndo } from '../lib/undo.js'
 import { announceDecided, useOnUndone } from '../lib/undone.js'
 
 const FIRST = 5
+// A button can arrive under a finger that is still tapping "Review": nothing is answered
+// until it has been on screen long enough to be seen.
+export const SEEN_MS = 500
 const LABELS = new Set(['Category', 'Subcategory'])
 
 const isPast = time => time != null && parseStoredTime(time).getTime() <= Date.now()
@@ -26,7 +29,8 @@ function endedWords({ status, answered, undone, reason }) {
     case 'applied': return 'Already approved.'
     case 'reverted': return 'Approved, and undone since.'
     case 'expired': return 'This request lapsed. Nothing was changed.'
-    case 'stale': return reason || 'What it would change is different now, so nothing was changed. Ask for it again.'
+    // The server's own word for "asked" is not one the app uses.
+    case 'stale': return (reason && !/propos/i.test(reason) && reason) || 'What it would change is different now, so nothing was changed. Ask for it again.'
     case 'cancelled': return reason || 'This request was declined or could not be done.'
     default: return 'This request is no longer here.'
   }
@@ -110,6 +114,9 @@ function Prompt({ id, onDecided, onSuggest }) {
   const status = detail?.status === 'pending' && isPast(detail.expires_at) ? 'expired' : detail?.status
   const pending = status === 'pending'
 
+  const shownAt = useRef(0)
+  useEffect(() => { if (pending) shownAt.current = performance.now() }, [pending])
+
   // In a dialog the keyboard starts on Decline, once there is one.
   useEffect(() => {
     const dialog = root.current?.closest('dialog')
@@ -130,7 +137,7 @@ function Prompt({ id, onDecided, onSuggest }) {
   const ids = rows.map(r => r.transaction_id).filter(Boolean)
 
   async function answer(key, approve, remember) {
-    if (sending.current) return
+    if (sending.current || performance.now() - shownAt.current < SEEN_MS) return
     sending.current = true
     setBusy(key)
     setRefusal(null)
@@ -189,21 +196,32 @@ function Prompt({ id, onDecided, onSuggest }) {
   const shown = all ? rows : rows.slice(0, FIRST)
   const kept = ids.filter(each => !without.has(each)).length
   const tickable = pending && detail.can_leave_out
-  const relabels = rows.some(r => r.transaction_id && r.facts.some(f => LABELS.has(f.fact)))
+  // A category given, not one taken away with its transaction or its pair.
+  const relabels = rows.some(r => r.transaction_id && r.facts.some(f => LABELS.has(f.fact) && f.after != null))
   const heavy = detail.tier === 'heavy'
+  // A heavy change that says nothing of its own still says how it is taken back.
+  const consequence = detail.consequence || (heavy && pending ? 'A restore point is saved before this is done.' : null)
+  // A request that has ended names its asker as the list of changes does.
+  const who = detail.actor ?? detail.asked_by
   const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
   const waits = name => ({ loading: busy === name, 'aria-disabled': busy && busy !== name ? true : undefined })
 
   return (
     <div ref={root} onKeyDownCapture={held}>
-      {detail.actor && <p className="text-sm text-muted">Asked by {askedBy(detail.actor)}</p>}
+      {who && (
+        <p className="text-sm text-muted">
+          <span>Asked by {askedBy(who)}</span>
+          {/* The sentence below is in the past tense, as the list of changes says it. */}
+          {pending && <span>. Nothing has changed yet.</span>}
+        </p>
+      )}
       {detail.summary && (
         <p dir="auto" className="mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]">{said(detail.summary, hidden)}</p>
       )}
-      {detail.consequence && (
+      {consequence && (
         <div className="mt-3 flex items-start gap-2 rounded-control border border-warning p-3">
           <AlertTriangle size={16} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
-          <p dir="auto" className="min-w-0 text-base text-ink [overflow-wrap:anywhere]">{said(detail.consequence, hidden)}</p>
+          <p dir="auto" className="min-w-0 text-base text-ink [overflow-wrap:anywhere]">{said(consequence, hidden)}</p>
         </div>
       )}
       {pending && relabels && (
@@ -241,23 +259,25 @@ function Prompt({ id, onDecided, onSuggest }) {
                 Always allow covers this kind of change, one payee or thing at a time, for{' '}
                 {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
                 You can remove it in Settings, under Assistant.
+                {conversation && ' Allow in this conversation covers the same, here only.'}
               </p>
             )}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {onSuggest && <Suggest onSuggest={onSuggest} />}
-              <Button ref={decline} data-autofocus {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
+              <Button ref={decline} data-autofocus className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
               {conversation && (
-                <Button aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
+                <Button className="max-sm:flex-1" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
                   Allow in this conversation
                 </Button>
               )}
               {detail.can_always && (
-                <Button aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+                <Button className="max-sm:flex-1" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
                   Always allow
                 </Button>
               )}
               <Button
                 variant={heavy ? 'danger' : 'primary'}
+                className="max-sm:flex-1"
                 disabled={ids.length > 0 && kept === 0}
                 {...waits('approve')}
                 onClick={() => answer('approve', true)}

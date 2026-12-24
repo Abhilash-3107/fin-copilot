@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import Amount, { maskRupees } from './Amount.jsx'
+import Amount, { formatRupees, maskRupees } from './Amount.jsx'
 import { Checkbox } from './ui'
 import { formatDate } from '../lib/dates.js'
 
@@ -24,7 +24,7 @@ export default function ChangeRow({ row, hidden, linked = false, select }) {
   const there = linked && row.transaction_id && row.amount != null
   const box = select && (
     <Checkbox
-      aria-label={[name, row.date && formatDate(row.date)].filter(Boolean).join(', ')}
+      aria-label={[name, row.date && formatDate(row.date), !hidden && row.amount != null && formatRupees(row.amount, { debitCredit: row.direction })].filter(Boolean).join(', ')}
       checked={select.checked}
       disabled={select.disabled}
       onChange={select.onChange}
@@ -36,7 +36,7 @@ export default function ChangeRow({ row, hidden, linked = false, select }) {
       {box}
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3 max-nav:flex-col max-nav:gap-0">
-          <p className="min-w-0 break-words text-ink [overflow-wrap:anywhere]">
+          <p className="min-w-0 max-w-full break-words text-ink [overflow-wrap:anywhere]">
             {there
               ? <Link to={`/transactions?txn=${encodeURIComponent(row.transaction_id)}`} className="rounded-control underline underline-offset-2 hover:text-muted"><bdi>{name}</bdi></Link>
               : <bdi>{name}</bdi>}
