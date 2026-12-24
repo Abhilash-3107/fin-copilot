@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
+import { render, screen, within, waitFor, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const { mockApi, toast } = vi.hoisted(() => ({ mockApi: { get: vi.fn(), post: vi.fn() }, toast: vi.fn() }))
@@ -76,12 +76,32 @@ describe('what an approval shows', () => {
     expect(screen.queryByText(/categorise similar/)).toBeNull()
   })
 
-  it('says a row goes, or is new', async () => {
-    served = detail({ rows: [row('t1', 'Swiggy', { removed: true, facts: [] }), row(null, 'Goa', { added: true, amount: null, facts: [] })] })
+  const goingAndNew = () => [row('t1', 'Swiggy', { removed: true, facts: [] }), row(null, 'Goa', { added: true, amount: null, facts: [] })]
+
+  it('says what will happen to a row while it waits, and what did once applied', async () => {
+    served = detail({ rows: goingAndNew() })
     show()
-    const [gone, made] = await screen.findAllByRole('listitem')
-    expect(gone).toHaveTextContent('Deleted')
-    expect(made).toHaveTextContent('New')
+    let [gone, made] = await screen.findAllByRole('listitem')
+    expect(gone).toHaveTextContent('Will be deleted')
+    expect(made).toHaveTextContent('Will be added')
+    mockApi.post.mockImplementation(() => {
+      served = { ...served, status: 'applied', rows: [] }
+      return Promise.resolve({ id: 'c1', status: 'applied' })
+    })
+    await userEvent.click(await approve())
+    await screen.findByText('Done.')
+    ;[gone, made] = screen.getAllByRole('listitem')
+    expect(within(gone).getByText('Deleted')).toBeInTheDocument()
+    expect(within(made).getByText('New')).toBeInTheDocument()
+  })
+
+  it('says neither of a row that was declined', async () => {
+    served = detail({ rows: goingAndNew() })
+    show()
+    await approve()
+    await userEvent.click(button('Decline'))
+    await screen.findByText('Declined. Nothing was changed.')
+    for (const item of screen.getAllByRole('listitem')) expect(item).not.toHaveTextContent(/Deleted|New|Will be/)
   })
 
   it('shows five rows, and the rest on "See all"', async () => {

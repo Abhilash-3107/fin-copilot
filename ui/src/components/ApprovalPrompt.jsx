@@ -263,6 +263,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
   const tickable = pending && detail.can_leave_out
   const heavy = detail.tier === 'heavy'
   const consequence = detail.consequence
+  const fate = pending ? 'waiting' : status === 'applied' || status === 'reverted' ? 'done' : null
   // Done, it reads as the list of changes says it; until then, and if it never was, as asked.
   const sentence = status === 'applied' || status === 'reverted' ? detail.summary : detail.request ?? detail.summary
   // A request that has ended names its asker as the list of changes does.
@@ -293,6 +294,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
               key={row.transaction_id ?? `${row.name}-${i}`}
               row={row}
               hidden={hidden}
+              fate={fate}
               select={tickable && row.transaction_id ? {
                 checked: !without.has(row.transaction_id),
                 disabled: Boolean(busy) || lost,
