@@ -111,7 +111,7 @@ class TestRegistry:
             "rename_transaction": ("write", ["name", "transaction_id"]),
             "add_person": ("write", ["name", "relationship", "upi"]),
             "add_to_group": ("write", ["group_id", "people", "role", "transaction_id", "txn_type"]),
-            "apply_rule": ("write", ["rule_id"]),
+            "apply_rule": ("write", ["rule_id", "skip_transaction_ids"]),
             "clear_statement_labels": ("write", ["statement_id"]),
             "close_month": ("write", ["month"]),
             "create_category": ("write", ["name"]),

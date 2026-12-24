@@ -47,7 +47,8 @@ class _Person(BaseModel):
     person_id: str
 
 
-@action(name="add_person", effect="write", summary="Add a person")
+@action(name="add_person", effect="write", summary="Add a person",
+        tier="change", destructive=False, idempotent=True, always=True)
 class AddPerson:
     class Input(ActionInput):
         name: str
@@ -64,7 +65,8 @@ class AddPerson:
         return _Person(person_id=person["id"])
 
 
-@action(name="update_person", effect="write", summary="Change a person's name, match or relationship")
+@action(name="update_person", effect="write", summary="Change a person's name, match or relationship",
+        tier="change", destructive=False, idempotent=True, always=True)
 class UpdatePerson:
     class Input(PatchInput):
         person_id: str
@@ -93,7 +95,8 @@ class UpdatePerson:
         return _Person(person_id=inp.person_id)
 
 
-@action(name="delete_person", effect="write", summary="Delete a person; groups keep the name")
+@action(name="delete_person", effect="write", summary="Delete a person; groups keep the name",
+        tier="change", destructive=True, idempotent=True, always=True)
 class DeletePerson:
     class Input(ActionInput):
         person_id: str

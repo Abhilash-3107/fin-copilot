@@ -1,8 +1,9 @@
-"""The list of changes, one change in words, undo, and deciding a proposed one."""
+"""The list of changes, what waits for approval, one change in words, undo and deciding."""
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import asdict
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from finance_copilot import changes
 from finance_copilot.actions.write_common import after_response
 from finance_copilot.api.deps import get_db
+from finance_copilot.api.own_page import require_own_page
 
 router = APIRouter()
 
@@ -24,6 +26,16 @@ def list_changes(
     conn: sqlite3.Connection = Depends(get_db),
 ):
     return changes.list_changes(conn, before=before, limit=limit)
+
+
+@router.get("/waiting")
+def waiting_changes(
+    origin: Literal["mcp", "chat"] | None = None,
+    conversation_id: str | None = None,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """The changes waiting for approval, oldest first."""
+    return changes.waiting(conn, origin=origin, conversation_id=conversation_id)
 
 
 @router.get("/{change_id}")
@@ -46,9 +58,14 @@ def undo_change(change_id: str, background_tasks: BackgroundTasks, conn: sqlite3
 
 class Decision(BaseModel):
     approve: bool
+    without: list[str] = []  # transactions to leave as they are
+    remember: Literal["conversation", "always"] | None = None
 
 
-@router.post("/{change_id}/decide")
-def decide_change(change_id: str, body: Decision, conn: sqlite3.Connection = Depends(get_db)):
-    decided = changes.decide(conn, change_id, body.approve)
+@router.post("/{change_id}/decide", dependencies=[Depends(require_own_page)])
+def decide_change(
+    change_id: str, body: Decision, background_tasks: BackgroundTasks, conn: sqlite3.Connection = Depends(get_db)
+):
+    with after_response(background_tasks.add_task):
+        decided = changes.decide(conn, change_id, body.approve, without=body.without, remember=body.remember)
     return {"id": decided.change_id, "status": decided.status}
