@@ -1,4 +1,5 @@
 """Stopping a turn closes the model call, for all three adapters."""
+# ruff: noqa: F811  (fixtures taken from test_chat_providers)
 from __future__ import annotations
 
 import sys
@@ -8,7 +9,15 @@ import types
 
 import pytest
 from chat_helpers import delta, ndjson, sse
-from test_chat_providers import MESSAGES, TOOLS, FakeLlama, fake_llama, ollama, openai, server  # noqa: F401
+from test_chat_providers import (  # noqa: F401
+    MESSAGES,
+    TOOLS,
+    FakeLlama,
+    fake_llama,
+    ollama,
+    openai,
+    server,
+)
 
 from finance_copilot.chat import cancel, local_chat
 from finance_copilot.chat.providers.local import LocalProvider
