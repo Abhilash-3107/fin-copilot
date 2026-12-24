@@ -14,7 +14,7 @@ from contextlib import nullcontext
 import httpx
 
 from finance_copilot.chat import cancel
-from finance_copilot.chat.types import ToolCall
+from finance_copilot.chat.types import ToolCall, Usage
 from finance_copilot.config import settings
 from finance_copilot.pipeline import llm
 
@@ -82,7 +82,28 @@ def arguments_of(raw: str) -> dict | str:
 
 
 def tool_call(number: int, name: str, arguments: dict | str, call_id: str | None = None) -> ToolCall:
-    return ToolCall(call_id or f"call_{time.monotonic_ns()}_{number}", _sendable(name), _sendable(arguments))
+    arguments = _sendable(arguments)
+    if isinstance(arguments, dict):
+        try:
+            json.dumps(arguments, allow_nan=False)
+        except ValueError:
+            # NaN and Infinity are no JSON: kept as text, the call is refused as not complete.
+            arguments = json.dumps(arguments, ensure_ascii=False)
+    return ToolCall(call_id or f"call_{time.monotonic_ns()}_{number}", _sendable(name), arguments)
+
+
+def usage(prompt, completion, cached=None, reasoning=None) -> Usage:
+    """What a provider counted. Anything that is no count, or a part larger than its whole,
+    is unknown: no provider's mistake is shown as a number or costs the answer."""
+    def count(value) -> int | None:
+        return value if type(value) is int and value >= 0 else None
+
+    def part(value, whole: int | None) -> int | None:
+        value = count(value)
+        return None if value is not None and whole is not None and value > whole else value
+
+    prompt, completion = count(prompt), count(completion)
+    return Usage(prompt, completion, part(cached, prompt), part(reasoning, completion))
 
 
 def _error_detail(response: httpx.Response, key: str) -> str:

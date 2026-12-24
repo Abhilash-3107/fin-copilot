@@ -665,6 +665,29 @@ def test_the_local_model_says_when_it_hit_the_token_limit(fake_llama, monkeypatc
     assert usage["cut"]
 
 
+@pytest.mark.parametrize("given, kept", [
+    ((100, 5, 90, 3), (100, 5, 90, 3)),
+    ((100, 5, 900, 6), (100, 5, None, None)),  # more cached than went in, more reasoned than came out
+    ((-5, -1, -1, -1), (None, None, None, None)),
+    (("900", True, 9.5, 1.0), (None, None, None, None)),
+    ((0, 0, 0, 0), (0, 0, 0, 0)),
+])
+def test_a_count_is_a_whole_number_or_unknown(given, kept):
+    assert common.usage(*given) == Usage(*kept)
+
+
+def test_the_built_in_models_counts_reach_the_reply(monkeypatch):
+    from finance_copilot.chat import local_chat
+
+    def stream(messages, schema, *, max_tokens, deadline, usage):
+        usage.update(prompt_tokens=800, completion_tokens=9, cached_tokens=700)
+        yield '{"answer":"x"}'
+
+    monkeypatch.setattr(local_chat, "stream", stream)
+    reply, _ = ask(LocalProvider())
+    assert reply.usage == Usage(800, 9, 700, None)
+
+
 class CachingLlama(FakeLlama):
     """Keeps what it read, as llama-cpp does, and decodes only what comes after."""
 
@@ -679,15 +702,19 @@ class CachingLlama(FakeLlama):
 
     def create_chat_completion(self, **kwargs):
         def chunks():
-            for start in (self.reused, self.reused + 512, 1000):  # the prompt, then what is written
+            for start in (self.reused, self.reused + 512):  # the prompt
                 self._ctx.decode(self._batch(start))
-            self.n_tokens = 1001
+            self.n_tokens = 1000
+            yield {"choices": [{"delta": {"content": "x"}, "finish_reason": None}]}
+            for start in (1000, 1001):  # what is written, two pieces held back as one
+                self._ctx.decode(self._batch(start))
+            self.n_tokens = 1003
             yield {"choices": [{"delta": {"content": "x"}, "finish_reason": None}]}
 
         return chunks()
 
 
-@pytest.mark.parametrize("reused, cached", [(0, 0), (900, 900), (1000, 1000)])
+@pytest.mark.parametrize("reused, cached", [(0, 0), (900, 900), (1005, 1000)])
 def test_the_built_in_model_counts_what_it_did_not_read_again(fake_llama, monkeypatch, reused, cached):
     from finance_copilot.chat import local_chat
 

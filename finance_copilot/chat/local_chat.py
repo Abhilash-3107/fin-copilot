@@ -167,6 +167,7 @@ def stream(
             raise LLMUnavailableError(_STOPPED)
         llama = _model()
         written = 0
+        read = None  # what the context holds at the first piece: the prompt
         starts = _stop_between_batches(llama)
         try:
             grammar = _checked_grammar(llama, schema)
@@ -181,6 +182,8 @@ def stream(
                 if choice.get("finish_reason") == "length":
                     usage["cut"] = True
                 if content := choice["delta"].get("content"):
+                    if read is None:
+                        read = llama.n_tokens
                     written += 1
                     yield content
         except (LLMRequestRejected, LLMUnavailableError):  # LLMTimeout is a rejection too
@@ -189,7 +192,8 @@ def stream(
             # llama-cpp raises plain errors, e.g. for a prompt over the context window.
             raise LLMRequestRejected(f"local model failed: {type(e).__name__}: {e}") from e
         # One token to a piece; the context holds the prompt and what was written.
-        read = max(0, llama.n_tokens - written)
+        if read is None:  # nothing was written
+            read = llama.n_tokens
         usage.update(prompt_tokens=read, completion_tokens=written,
                      cached_tokens=min(starts[0], read) if starts else None)
     finally:
