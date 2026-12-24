@@ -45,6 +45,8 @@ def facts_only(message: Message) -> Message:
         result = json.loads(message.content)
     except ValueError:
         return message
+    if "change_id" in result:  # what became of a change is all of its result
+        return message
     return replace(message, content=compact_json({k: result[k] for k in ("facts", "error") if k in result}))
 
 

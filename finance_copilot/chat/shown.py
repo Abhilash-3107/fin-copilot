@@ -7,6 +7,7 @@ import logging
 import re
 
 from finance_copilot.chat.figures import figures, unsupported
+from finance_copilot.chat.tools import CHANGES
 from finance_copilot.db.queries.insights import NON_SPEND_CATEGORIES
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,9 @@ def step_label(name: str, arguments, result: dict | None = None) -> str:
     if name == "summarise_payments":
         by = _GROUPED.get(str(args.get("group_by")))
         return f"Added up your transactions{about}{when}" + (f", by {by}" if by else "")
+    if name in CHANGES:
+        done = (result or {}).get("status")
+        return {"applied": "Made a change", "unchanged": "Found nothing to change"}.get(done, "Prepared a change")
     if name == "get_month_status":
         return f"Checked how {period or 'the month'} stands"
     return {
@@ -204,8 +208,12 @@ _TOTALS = ("summarise_payments", "get_overview", "get_sort_queue", "list_people"
 
 
 def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict]) -> list[dict]:
-    """The rows of the last read that has any, unless the answer is only one figure from an
+    """The changes asked for, if any: each waits, or was made at once. Otherwise the rows of the last read that has any, unless the answer is only one figure from an
     overview. `calls` are this turn's (name, arguments, result) that did not fail."""
+    asked = [{"kind": "change", "id": result["change_id"], "at_once": result["status"] == "applied"}
+             for name, _, result in calls if name in CHANGES and result["change_id"]]
+    if asked:
+        return asked
     for name, arguments, result in reversed(calls):
         if name not in _PAYMENTS + _TOTALS or not result.get("rows"):
             continue

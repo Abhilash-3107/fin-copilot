@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from finance_copilot.actions import ActionError
 from finance_copilot.api.deps import get_db
-from finance_copilot.chat import check, store, turn
+from finance_copilot.chat import asked, check, store, turn
 from finance_copilot.chat.providers import current_provider
 
 router = APIRouter()
@@ -73,7 +74,8 @@ def _found(conn: sqlite3.Connection, conversation_id: str) -> tuple[dict, list[d
 
 def _shown(conn: sqlite3.Connection, conversation_id: str) -> dict:
     conversation, messages = _found(conn, conversation_id)
-    return {**{k: conversation[k] for k in ("id", "title", "mode")}, "messages": [turn.message(m) for m in messages]}
+    return {**{k: conversation[k] for k in ("id", "title", "mode")}, "messages": [turn.message(m) for m in messages],
+            "running": turn.running(conversation_id)}
 
 
 @router.get("/conversations")
@@ -88,9 +90,15 @@ def new_conversation(body: Mode, conn: sqlite3.Connection = Depends(get_db)):
 
 def _delete(conn: sqlite3.Connection, conversation_id: str | None = None) -> dict:
     try:
-        return {"deleted": store.delete(conn, conversation_id)}
+        # What it allowed and asked for goes first: if that cannot be, nothing is deleted.
+        asked.drop(conn, conversation_id)
+        deleted = store.delete(conn, conversation_id)
+        asked.drop(conn, conversation_id)  # what a turn still ending asked for meanwhile
     except sqlite3.OperationalError:
         raise HTTPException(status_code=409, detail=_BUSY) from None
+    except ActionError as e:
+        raise HTTPException(status_code=409, detail=e.message) from None
+    return {"deleted": deleted}
 
 
 @router.delete("/conversations")
@@ -119,10 +127,11 @@ def delete_conversation(conversation_id: str, conn: sqlite3.Connection = Depends
 
 
 class Question(BaseModel):
-    """A question, or `retry`: the last one asked again."""
+    """A question, or `retry`: the last one asked again, or `after`: a change approved."""
 
     text: str | None = Field(None, min_length=1, max_length=4000)
     retry: bool = False
+    after: str | None = Field(None, min_length=1, max_length=64)
 
     @field_validator("text")
     @classmethod
@@ -132,9 +141,9 @@ class Question(BaseModel):
         return text
 
     @model_validator(mode="after")
-    def _one_of_the_two(self) -> Question:
-        if (self.text is None) == (not self.retry):
-            raise ValueError("Send a question, or ask for the last one again.")
+    def _one_of_the_three(self) -> Question:
+        if sum((self.text is not None, self.retry, self.after is not None)) != 1:
+            raise ValueError("Send a question, ask for the last one again, or go on after a change.")
         return self
 
 
@@ -154,7 +163,7 @@ def ask(conversation_id: str, body: Question, request: Request, conn: sqlite3.Co
             raise HTTPException(status_code=409, detail=f"Agree to send your questions to {host} first.")
         started = turn.begin(
             conn, conversation_id, body.text, provider, save=check.save(conn),
-            hide=hosted and check.hide_amounts(conn))
+            hide=hosted and check.hide_amounts(conn), after=body.after)
     except turn.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
     except store.Replaced:

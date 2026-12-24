@@ -17,6 +17,8 @@ _MAX_NAME = 60
 # What the chat adds to the conduct every assistant is told.
 _ALSO = ("Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly. "
          "If no tool can answer, say so. Ask when the question is unclear.")
+_ONLY_ANSWERS = ('The person has set this conversation to "Only answers": you cannot change anything. If they ask '
+                 'for a change, say they can switch to "Asks before changes" below the message box.')
 
 
 def clean_name(name: str) -> str:
@@ -25,7 +27,9 @@ def clean_name(name: str) -> str:
     return clean_text(str(name).replace("<", "").replace(">", ""), _MAX_NAME)
 
 
-def system_prompt(conn: sqlite3.Connection, today: date, hide: Callable[[str], str] = str) -> str:
+def system_prompt(
+    conn: sqlite3.Connection, today: date, hide: Callable[[str], str] = str, *, answers_only: bool = False,
+) -> str:
     """`hide` is given each name the person or a bank wrote, as it is put in."""
     def named(name: str) -> str:
         return hide(clean_name(name))
@@ -54,5 +58,5 @@ def system_prompt(conn: sqlite3.Connection, today: date, hide: Callable[[str], s
         below = ", ".join(named(c["name"]) for c in tree if c["parent_id"] == top["id"])
         lines.append(f"- {named(top['name'])}" + (f": {below}" if below else ""))
     parts.append("Categories and their subcategories:\n" + "\n".join(lines))
-    parts.append(f"{CONDUCT} {_ALSO}")
+    parts.append(f"{CONDUCT} {_ALSO}" + (f" {_ONLY_ANSWERS}" if answers_only else ""))
     return "\n\n".join(parts)

@@ -95,7 +95,7 @@ class TurnDone:
 
     text: str
     messages: tuple[Message, ...]
-    stopped: Literal["answered", "too_many_steps", "bad_tool_calls", "out_of_time"] = "answered"
+    stopped: Literal["answered", "waiting", "too_many_steps", "bad_tool_calls", "out_of_time"] = "answered"
     usage: Usage = field(default_factory=Usage)
 
 
