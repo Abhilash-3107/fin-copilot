@@ -227,6 +227,14 @@ def _restore(conn: sqlite3.Connection, record: Record, *, whole: bool) -> Undone
     closed = [e for unit, members in pending.items() if why[unit].month_closed for e in members]
     if closed:
         raise _closed_refusal(conn, closed)
+    # Rows this change removed that cannot go back only because their transaction is in the
+    # bin would be lost for good if the rest went back: this waits until it is back.
+    if _in_the_bin(conn, [
+        tid for members in pending.values() for e in members if e.after is None for tid in e.transaction_ids()
+    ]):
+        raise ActionError(
+            "conflict", "Some of this is in a statement you deleted. Put the statement back first, then undo this.",
+            left=[item for unit, members in pending.items() for item in _left(conn, members, why[unit].why)])
     done.left = [item for unit, members in pending.items() for item in _left(conn, members, why[unit].why)]
     if pending and whole:
         raise ActionError(
@@ -254,6 +262,14 @@ def _restore(conn: sqlite3.Connection, record: Record, *, whole: bool) -> Undone
     done.restored = len(done.transactions) + len(others)
     done.taught = _taught(restored + handed)
     return done
+
+
+def _in_the_bin(conn: sqlite3.Connection, transaction_ids: list[str]) -> bool:
+    return bool(transaction_ids) and conn.execute(
+        "SELECT 1 FROM statement_bin b, json_each(b.contents, '$.transactions') t "
+        "WHERE json_extract(t.value, '$.id') IN (SELECT value FROM json_each(?)) LIMIT 1",
+        (json.dumps(transaction_ids),),
+    ).fetchone() is not None
 
 
 def _units(conn: sqlite3.Connection, entries: list[Entry]) -> dict:
