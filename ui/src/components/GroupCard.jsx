@@ -14,6 +14,7 @@ import TagInput from './TagInput.jsx'
 import { Button, Card, IconButton, InlineError, Input, Pill, SearchInput, Select, Skeleton } from './ui'
 import { cx } from './ui/cx.js'
 import { couldnt } from '../lib/errors.js'
+import { shortName } from '../lib/text.js'
 
 const TXN_TYPES = ['split', 'reimbursement', 'refund', 'transfer', 'event']
 const TYPE_HELP = 'Matters for payments you made. split / event / blank = shared cost, divided with you · transfer / refund = money you sent them, owed back in full · reimbursement = repaying something they covered, no effect. Money you received always counts as paid back.'
@@ -67,7 +68,7 @@ function AddTransactionSearch({ existingIds, onAdd }) {
             <button
               key={r.id}
               type="button"
-              onClick={async () => { await onAdd(r.id); setQuery(''); setResults([]); setOpen(false) }}
+              onClick={async () => { await onAdd(r.id, r.payee); setQuery(''); setResults([]); setOpen(false) }}
               className="flex w-full items-center gap-2 border-b border-rule px-3 py-2 text-left transition-colors duration-fast last:border-b-0 hover:bg-hover"
             >
               <span className="num whitespace-nowrap text-sm text-muted">{dayjs(r.txn_date).format('DD MMM YY')}</span>
@@ -252,7 +253,7 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
     try {
       const person = await api.post('/people', { name })
       setPeople(prev => [...prev, person])
-      say(`Added ${person.name} to People`, person.change_id, { onlyIfChanged: true })
+      say(`Added ${shortName(person.name)} to People`, person.change_id, { onlyIfChanged: true })
       return person
     } catch (e) {
       toast(couldnt(`add ${name}`, e), 'error')
@@ -303,7 +304,7 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
       const updated = await api.patch(`/groups/${group.id}`, { name, note, labels: draft.labels })
       onUpdate?.(updated)
       setEditing(false)
-      say('Group saved', updated?.change_id, { onlyIfChanged: true })
+      say(`Saved ${shortName(updated?.name ?? name)}`, updated?.change_id, { onlyIfChanged: true })
     } catch (e) {
       // Shown in the form beside the field that caused it, e.g. a name already taken.
       setSaveError(e.message)
@@ -320,12 +321,14 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
     else if (e.key === 'Enter' && !e.defaultPrevented && !e.target.closest('button')) { e.preventDefault(); saveEdit() }
   }
 
+  const memberName = txnId => shortName(detail?.members?.find(m => m.transaction_id === txnId)?.payee) || 'it'
+
   async function updateMember(txnId, patch) {
     setActionError('')
     try {
       const changed = await api.patch(`/groups/${group.id}/members/${txnId}`, patch)
       await reload()
-      say('Saved', changed?.change_id, { onlyIfChanged: true })
+      say(`Saved ${memberName(txnId)}`, changed?.change_id, { onlyIfChanged: true })
     } catch (e) {
       setActionError(couldnt('update it', e))
     }
@@ -333,21 +336,22 @@ export default function GroupCard({ group, onDelete, onUpdate, defaultOpen = fal
 
   async function removeMember(txnId) {
     setActionError('')
+    const who = memberName(txnId)
     try {
       const removed = await api.delete(`/groups/${group.id}/members/${txnId}`)
       await reload()
-      say('Removed from the group', removed?.change_id, { type: 'info', onlyIfChanged: true })
+      say(`Removed ${who} from the group`, removed?.change_id, { type: 'info', onlyIfChanged: true })
     } catch (e) {
       setActionError(couldnt('remove it from the group', e))
     }
   }
 
-  async function addMember(txnId) {
+  async function addMember(txnId, payee) {
     setActionError('')
     try {
       const added = await api.post(`/groups/${group.id}/members`, { transaction_id: txnId })
       await reload()
-      say('Added to group', added?.change_id)
+      say(`Added ${shortName(payee) || 'it'} to the group`, added?.change_id)
     } catch (e) {
       setActionError(couldnt('add it to the group', e))
     }

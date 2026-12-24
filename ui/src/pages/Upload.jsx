@@ -25,6 +25,7 @@ import { couldnt } from '../lib/errors.js'
 import { deleteDescription } from '../lib/statementDelete.js'
 import { txnFilterPath } from '../lib/txnLink.js'
 import { UNDATED, monthsWithStatements } from '../lib/statementMonths.js'
+import { shortName } from '../lib/text.js'
 
 // A link inside a sentence: underlined, so it does not lean on colour to be found.
 const LINK = 'rounded-control text-ink underline underline-offset-2 hover:text-muted'
@@ -155,7 +156,7 @@ export default function Upload() {
       const files = chosen?.statements ?? []
       const at = files.findIndex(s => s.id === deleteTarget.id)
       focusAfterDelete.current = { gone: deleteTarget.id, next: (files[at + 1] ?? files[at - 1])?.id }
-      say(`Deleted ${deleteTarget.account_label} - ${statementSpan(deleteTarget)}`, gone?.change_id, { type: 'info' })
+      say(`Deleted ${shortName(deleteTarget.account_label)} - ${statementSpan(deleteTarget)}`, gone?.change_id, { type: 'info' })
       setDeleteTarget(null)
       refresh()
       refreshDemoData()
@@ -168,7 +169,7 @@ export default function Upload() {
     if (!resetTarget) return
     try {
       const cleared = await api.delete(`/statements/${resetTarget.id}/data`)
-      say(`Started over with ${resetTarget.account_label} - ${statementSpan(resetTarget)}`, cleared?.change_id, { type: 'info' })
+      say(`Started over with ${shortName(resetTarget.account_label)} - ${statementSpan(resetTarget)}`, cleared?.change_id, { type: 'info' })
       setResetTarget(null)
       loadStatements()
       refreshDemoData()
@@ -200,7 +201,7 @@ export default function Upload() {
   async function nameAccount(accountId, name) {
     try {
       const named = await api.patch(`/accounts/${accountId}`, { name })
-      say('Account named', named?.change_id, { onlyIfChanged: true })
+      say(`Account named ${shortName(name)}`, named?.change_id, { onlyIfChanged: true })
       await refresh()
       return true
     } catch (e) {

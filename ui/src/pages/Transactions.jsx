@@ -24,6 +24,7 @@ import { useLoad } from '../lib/useLoad.js'
 import { useOnUndone } from '../lib/undone.js'
 import { useChangeMessage } from '../lib/undo.js'
 import { closedMessage, monthName, monthOf, monthTitle } from '../lib/months.js'
+import { shortName } from '../lib/text.js'
 
 const PAGE_SIZE = 500
 
@@ -692,7 +693,7 @@ export default function Transactions() {
       const ids = [txn.id, ...(res.reevaluated ?? []).map(r => r.transaction_id)]
       closePanel()
       await refreshPayments(ids)
-      say(`Confirmed as ${annotation.category}`, res.change_id, { done: 'Back to a best guess' })
+      say(`Confirmed ${shortName(txn.payee || txn.raw_description)} as ${annotation.category}`, res.change_id, { done: 'Back to a best guess' })
     } catch (e) {
       // 409: the category changed under the panel. Show what it is now.
       if (e.status === 409) await refreshPayments([txn.id])

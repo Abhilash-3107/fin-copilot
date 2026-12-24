@@ -21,6 +21,7 @@ import { statementSpan } from '../lib/dates.js'
 import { monthName } from '../lib/months.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
+import { shortName } from '../lib/text.js'
 
 // Adding statements, the first two of the three steps: choose or drop the files, which are
 // sent one by one, watch each transaction get its category, and land on the month.
@@ -220,7 +221,7 @@ export default function AddStatements() {
   async function nameAccount(accountId, name) {
     try {
       const named = await api.patch(`/accounts/${accountId}`, { name })
-      say('Account named', named?.change_id, { onlyIfChanged: true })
+      say(`Account named ${shortName(name)}`, named?.change_id, { onlyIfChanged: true })
       await loadAccounts()
       reloadLedger()
       return true

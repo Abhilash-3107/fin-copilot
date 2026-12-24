@@ -575,7 +575,7 @@ describe('answering and undoing', () => {
     key('s')
     await heading('UBER')
     await act(async () => {})
-    expect(lastToast()[0]).toBe('Set aside for later')
+    expect(lastToast()[0]).toBe('Set SWIGGY aside for later')
     expect(lastToast()[2].action.label).toBe('Undo')
 
     mockApi.post.mockResolvedValue({ restored: [100] })

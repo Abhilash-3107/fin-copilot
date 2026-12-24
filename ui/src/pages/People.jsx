@@ -16,6 +16,7 @@ import {
 import { useMediaQuery } from '../lib/useMediaQuery.js'
 import { useLoad } from '../lib/useLoad.js'
 import { couldnt } from '../lib/errors.js'
+import { shortName } from '../lib/text.js'
 
 // Curated relationship choices. Family ones (dad/mom/…) make this person's
 // transfers land in Transfers › Family instead of the generic Peer Transfer;
@@ -225,7 +226,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
       setNewRel('')
       onCloseAdd()
       reload()
-      say('Person added', made?.change_id)
+      say(`Added ${shortName(made?.name ?? newName.trim())}`, made?.change_id)
     } catch (e) {
       // Shown in the dialog beside the fields that caused it, e.g. a duplicate.
       setCreateError(e.message)
@@ -267,7 +268,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
       focusAfterDelete.current = { gone: deleteTarget.id, next }
       // Their name stays on the group payments they were tagged on, so the list is asked again.
       reload()
-      say(`Deleted "${deleteTarget.name}"`, removed?.change_id, { type: 'info' })
+      say(`Deleted "${shortName(deleteTarget.name)}"`, removed?.change_id, { type: 'info' })
       setDeleteTarget(null)
       // Beside the list the neighbour is shown; over it, the dialog just closes.
       setChosenId(wide ? next ?? null : null)
@@ -280,7 +281,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     try {
       const updated = await api.patch(`/people/${p.id}`, { upi })
       setPeople(ps => ps.map(x => x.id === p.id ? { ...updated, stats: x.stats, balance: x.balance, balance_by_group: x.balance_by_group } : x))
-      say('Saved', updated.change_id)
+      say(`Saved ${shortName(p.name)}`, updated.change_id)
     } catch (e) {
       toast(couldnt('save', e), 'error')
     }
@@ -292,7 +293,7 @@ function PeopleList({ onSubtitle, addOpen, onCloseAdd }) {
     try {
       const updated = await api.patch(`/people/${p.id}`, { relationship: val })
       setPeople(ps => ps.map(x => x.id === p.id ? { ...updated, stats: x.stats, balance: x.balance, balance_by_group: x.balance_by_group } : x))
-      say('Saved', updated.change_id, { onlyIfChanged: true })
+      say(`Saved ${shortName(p.name)}`, updated.change_id, { onlyIfChanged: true })
     } catch (e) {
       toast(couldnt('save', e), 'error')
     }

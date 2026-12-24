@@ -1220,7 +1220,7 @@ describe('Transactions best guesses', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.queryByText(', best guess')).not.toBeInTheDocument())
     const [message, , options] = toastSpy.mock.calls.at(-1)
-    expect(message).toBe('Confirmed as Health')
+    expect(message).toBe('Confirmed Mystery as Health')
     await act(async () => { await options.action.onClick() })
     expect(mockApi.post).toHaveBeenCalledWith('/changes/u1/undo')
     expect(await screen.findByText(', best guess')).toBeInTheDocument()

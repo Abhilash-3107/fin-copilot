@@ -13,6 +13,7 @@ import { cx } from './ui/cx.js'
 import { useLoad } from '../lib/useLoad.js'
 import { useBusyId } from '../lib/useBusyId.js'
 import { couldnt } from '../lib/errors.js'
+import { shortName } from '../lib/text.js'
 
 const EMPTY = { pattern: '', category: '', subcategory: '', merchant: '' }
 
@@ -124,7 +125,7 @@ export default function UserRules() {
     try {
       const updated = await api.patch(`/rules/${rule.id}`, { enabled: !rule.enabled })
       setRules(rs => rs.map(r => (r.id === rule.id ? updated : r)))
-      say(`Rule for "${rule.pattern}" switched ${updated.enabled ? 'on' : 'off'}`, updated.change_id, { onlyIfChanged: true })
+      say(`Rule for "${shortName(rule.pattern)}" switched ${updated.enabled ? 'on' : 'off'}`, updated.change_id, { onlyIfChanged: true })
     } catch (err) {
       toast(couldnt('update rule', err), 'error')
     }
@@ -149,7 +150,7 @@ export default function UserRules() {
       const at = rules.findIndex(r => r.id === rule.id)
       focusAfterRemove.current = { id: (rules[at + 1] ?? rules[at - 1])?.id }
       setRules(rs => rs.filter(r => r.id !== rule.id))
-      say(`Removed "${rule.pattern}". Transactions it already categorised keep their category.`, removed?.change_id, { type: 'info' })
+      say(`Removed "${shortName(rule.pattern)}". Transactions it already categorised keep their category.`, removed?.change_id, { type: 'info' })
     } catch (err) {
       toast(couldnt('remove rule', err), 'error')
     }

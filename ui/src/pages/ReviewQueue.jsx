@@ -27,6 +27,7 @@ import { undoChanges, undoWords, useChangeMessage } from '../lib/undo.js'
 import { UNDONE_EVENT, useOnUndone } from '../lib/undone.js'
 import { NOT_AGAIN } from '../lib/words.js'
 import { checkGroups, isRealCategory, sameAnswer } from '../lib/checkGroups.js'
+import { shortName } from '../lib/text.js'
 
 // Module-level category cache
 let _catCache = null
@@ -127,7 +128,7 @@ function isTyping(target) {
 function sortedMessage(group, category, subcategory, alsoSorted) {
   const where = labelOf({ category, subcategory })
   const base = group.length > 1
-    ? `Categorised as ${where}, and ${group.length - 1} more from ${groupName(group[0])}`
+    ? `Categorised as ${where}, and ${group.length - 1} more from ${shortName(groupName(group[0]))}`
     : `Categorised as ${where}`
   if (!alsoSorted) return base
   return `${base}. ${count(alsoSorted, 'similar transaction')} ${alsoSorted === 1 ? 'was' : 'were'} categorised too.`
@@ -614,7 +615,7 @@ export default function ReviewQueue() {
       .then(res => {
         if (res?.change_id) pushUndo({ changes: [res.change_id], ids: [item.transaction_id] })
         arrived()
-        announceLater([res?.change_id].filter(Boolean))
+        announceLater([res?.change_id].filter(Boolean), payeeName(item))
       })
       .catch(e => {
         arrived()
@@ -626,8 +627,8 @@ export default function ReviewQueue() {
       .then(syncCounts)
   }
 
-  function announceLater(changes) {
-    announce('Set aside for later', null, { changes, type: 'info' })
+  function announceLater(changes, name) {
+    announce(`Set ${shortName(name)} aside for later`, null, { changes, type: 'info' })
   }
 
   // A payee set aside from the list: each of its transactions, taken back by one Undo.
@@ -646,7 +647,7 @@ export default function ReviewQueue() {
           if (res?.change_id) changes.push(res.change_id)
         }
         if (changes.length) pushUndo({ changes, ids })
-        announceLater(changes)
+        announceLater(changes, groupName(group.items[0]))
       })
       .catch(e => {
         toast(couldnt('set that aside', e), 'error', STAY)
@@ -899,7 +900,7 @@ export default function ReviewQueue() {
       setTree(next)
       const parentName = parentId ? next.find(c => c.id === parentId)?.name : created.name
       choose({ category: parentName, subcategory: parentId ? created.name : '' })
-      say(`Added the category "${created.name}"`, created.change_id, { onlyIfChanged: true })
+      say(`Added the category "${shortName(created.name)}"`, created.change_id, { onlyIfChanged: true })
       return created
     } catch (e) {
       toast(couldnt(`add "${name}"`, e), 'error', STAY)
