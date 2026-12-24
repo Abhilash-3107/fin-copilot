@@ -43,14 +43,19 @@ class CloseMonth:
         return _Month(month=inp.month)
 
 
-def _own(found: dict | None):
-    def strip(value):
-        if isinstance(value, dict):
-            return {k: strip(v) for k, v in value.items() if k not in _COMPARED}
-        return [strip(v) for v in value] if isinstance(value, list) else value
+def _agree(old, new) -> bool:
+    """Do two figures say the same? Only the keys both have are compared, at every level:
+    a snapshot written by another version is not refused for its shape."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return all(_agree(old[k], new[k]) for k in old.keys() & new.keys() if k not in _COMPARED)
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) == len(new) and all(map(_agree, old, new))
+    return old == new
 
+
+def _own(found: dict | None) -> dict | None:
     # Through JSON, as the snapshot went.
-    return None if found is None else strip(json.loads(json.dumps({k: found[k] for k in _OWN_FIGURES})))
+    return None if found is None else json.loads(json.dumps({k: found[k] for k in _OWN_FIGURES if k in found}))
 
 
 @action(name="reopen_month", effect="write", summary="Reopen a closed month")
@@ -76,7 +81,7 @@ class ReopenMonth:
             return  # closed again since: the undo itself finds nothing to put back
         snapshot = next(
             json.loads(e.before["summary"]) for e in store.entries_of(conn, record.id) if e.table == "month_closes")
-        unchanged = _own(figures(conn, month)) == _own(snapshot["figures"])
+        unchanged = _agree(_own(snapshot["figures"]), _own(figures(conn, month)))
         if not unchanged or month_state(conn, month)["state"] != "ready":
             name = month_label(month)
             raise ActionError(

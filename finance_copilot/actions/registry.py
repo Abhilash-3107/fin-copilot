@@ -57,6 +57,7 @@ Optional, on the same class (all static methods or class attributes):
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -65,6 +66,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from finance_copilot.actions.errors import ActionError
+from finance_copilot.db.queries.accounts import MASK
 
 Effect = Literal["read", "write"]
 
@@ -118,6 +120,20 @@ def _untitled(schema: Any) -> Any:
 
 _registry: dict[str, Action] = {}
 
+# Nine digits or more in a row can be an account number (a printed line, a name the user
+# typed). A change's summary is kept for a year, so only the last four stay, written as
+# the app writes an account number.
+_LONG_NUMBER = re.compile(r"\d{5,}(\d{4})")
+
+
+def _with_masked_summary(apply: Callable) -> Callable:
+    def masked(conn, inp, change):
+        out = apply(conn, inp, change)
+        change.summary = _LONG_NUMBER.sub(f"{MASK}\\1", change.summary)
+        return out
+
+    return masked
+
 
 def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]:
     """Register the decorated class as the action `name`."""
@@ -134,6 +150,8 @@ def action(*, name: str, effect: Effect, summary: str) -> Callable[[type], type]
                 raise TypeError(f"action {name!r} ({effect}) needs {method}()")
         if not getattr(handler, "recorded", True) and not callable(getattr(handler, "undo", None)):
             raise TypeError(f"action {name!r} records nothing, so it needs its own undo()")
+        if effect == "write":
+            handler.apply = staticmethod(_with_masked_summary(handler.apply))
         _registry[name] = Action(name=name, summary=summary, effect=effect, handler=handler)
         return handler
 

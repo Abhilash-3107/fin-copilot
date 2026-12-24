@@ -6,6 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from finance_copilot.actions.write_common import still_there
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.accounts import get_account, list_accounts
@@ -41,4 +42,4 @@ def patch_account(
 ):
     """Name an account. A blank name clears it, back to the bank and last digits."""
     _, change_id = apply_now(conn, "rename_account", {"account_id": account_id, "name": body.name})
-    return {**get_account(conn, account_id), "change_id": change_id}
+    return {**still_there(get_account(conn, account_id), "Account"), "change_id": change_id}
