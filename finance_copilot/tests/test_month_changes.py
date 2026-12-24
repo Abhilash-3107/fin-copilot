@@ -622,8 +622,16 @@ def test_a_charge_that_began_long_after_a_hole_is_new(conn):
     account(conn)
     without(conn, "a", "2026-04", "2026-05", "2026-06")
     pay(conn, "2026-01-02", 1, "shop")
-    monthly(conn, "gym", 1500, "2026-08", "2026-10")
+    monthly(conn, "gym", 1500, "2026-08", "2026-10", day=6)  # 36 days into the stretch
     assert new_names(conn) == {"gym"}
+
+
+@pytest.mark.parametrize("day, reported", [(5, False), (6, True)])
+def test_new_waits_36_days_of_an_unbroken_stretch(conn, day, reported):
+    account(conn)
+    without(conn, "a", "2026-06")  # the stretch starts on 1 July: 5 Aug is its 35th day on
+    monthly(conn, "gym", 1500, "2026-08", "2026-10", day=day)
+    assert new_names(conn) == ({"gym"} if reported else set())
 
 
 def test_each_accounts_own_holes_count(conn):
@@ -637,6 +645,78 @@ def test_each_accounts_own_holes_count(conn):
     monthly(conn, "club", 900, "2026-03", "2026-10", acct="b")
     monthly(conn, "gym", 1500, "2026-05", "2026-10", acct="b")
     assert new_names(conn) == {"net", "gym"}
+
+
+# --- after the second review --------------------------------------------------------------
+
+USD_SUBSCRIPTION = {
+    "creeping": [1662.10, 1671.45, 1688.20, 1679.90, 1702.60, 1690.30, 1711.80, 1725.40, 1718.00, 1741.20],
+    "two near months": [1662.10, 1671.45, 1668.20, 1679.90, 1702.60, 1720.30, 1711.80, 1725.40, 1738.00, 1741.20],
+}
+
+
+@pytest.mark.parametrize("rates", USD_SUBSCRIPTION)
+def test_an_amount_that_follows_an_exchange_rate_says_nothing(conn, rates):
+    account(conn)
+    for month, amount in zip(months("2026-01", "2026-10"), USD_SUBSCRIPTION[rates], strict=True):
+        pay(conn, f"{month}-11", amount, "openai", category="Subscriptions")
+    assert every_month_closed(conn) == []
+
+
+def test_three_months_at_an_exchange_rate_have_no_price(conn):
+    account(conn)
+    for month, amount in (("07", 1687.52), ("08", 1683.07), ("09", 1715.87)):
+        pay(conn, f"2026-{month}-11", amount, "openai", category="Subscriptions")
+    assert of_type(month_changes(conn, "2026-09"), "price") == []
+
+
+def rent(conn, *dates, amount=28000):
+    for day in dates:
+        pay(conn, day, amount, "landlord", category="Rent & Housing")
+
+
+def test_a_rise_in_a_rent_paid_around_the_months_end_is_not_a_new_commitment(conn):
+    account(conn)
+    rent(conn, "2026-01-30", "2026-02-27", "2026-03-30", "2026-04-30")
+    rent(conn, "2026-06-01", "2026-06-30", "2026-07-30", "2026-08-31", "2026-09-30", "2026-10-30", amount=30800)
+    assert every_month_closed(conn) == []
+
+
+def test_a_rent_paid_early_at_a_new_amount_is_not_missing(conn):
+    account(conn)
+    rent(conn, "2026-02-02", "2026-03-02", "2026-04-01", "2026-05-01", "2026-06-01", "2026-07-01", "2026-08-03")
+    rent(conn, "2026-08-31", "2026-10-01", amount=30800)
+    assert every_month_closed(conn) == []
+
+
+def test_a_sip_next_charged_32_days_into_the_statements_is_not_new(conn):
+    account(conn)
+    for day in ("2026-02-02", "2026-03-02", "2026-04-01", "2026-05-01", "2026-06-01"):
+        pay(conn, day, 5000, "mf sip", category="Investments")
+    assert every_month_closed(conn) == [("2026-07", "not_paid", "mf sip", 5000)]
+
+
+def test_a_shop_visited_on_no_particular_day_is_never_not_paid(conn):
+    account(conn)
+    for month, day in zip(months("2026-01", "2026-08"), (8, 11, 6, 14, 3, 2, 20, 2), strict=True):
+        pay(conn, f"{month}-{day:02d}", 400, "salon")
+    assert every_month_closed(conn) == []
+
+
+def test_a_second_plan_needs_every_earlier_amount_charged_again(conn):
+    account(conn)
+    monthly(conn, "tel", 900, "2026-01", "2026-10")
+    pay(conn, "2026-05-20", 700, "tel")
+    monthly(conn, "tel", 1000, "2026-06", "2026-10", day=12)
+    assert new_names(conn) == set()
+
+
+@pytest.mark.parametrize("earlier, reported", [("2026-04-26", False), ("2026-04-25", True)])
+def test_a_charge_45_days_before_the_first_one_counts_against_new(conn, earlier, reported):
+    account(conn)
+    pay(conn, earlier, 900, "club")
+    monthly(conn, "club", 1000, "2026-06", "2026-10", day=10)
+    assert new_names(conn) == ({"club"} if reported else set())
 
 
 # --- possibly paid twice ------------------------------------------------------------------
@@ -1047,7 +1127,27 @@ TUITION FEE
 COURT FEE
 BIL/ONL/0001/SCHOOL/LATE PAYMENT FEE
 NEFT DR-HDFC0001-CHARGES
-张伟 ATM FEE""".splitlines()
+张伟 ATM FEE
+NEFT/N278261234567890/MAINTENANCE CHARGES
+IMPS/P2A/523412345678/XXXXXXX1234/CA FEES
+UPI-9876543210-523412345678-MONTHLY MAINTENANCE CHARGES
+RTGS/261004123456/REGISTRATION CHARGES
+INTERNATIONAL MOBILE CHARGES
+INTERNATIONAL MEMBERSHIP FEE
+CHQ PAID FEES""".splitlines()
+
+
+FEES += """IMPS CHRG 523412345678
+DAILY OVERDRAFT FEE
+ARRANGED OVERDRAFT USAGE FEE
+OVERDRAFT PROTECTION TRANSFER FEE
+CHARGE FOR LESS THAN MIN BALANCE
+CHARGES FOR LOW BALANCE
+INSUFFICIENT FUND CHARGES
+CHEQUE BOOK CHARGES 25 LEAVES
+SMS CHARGES FOR QUARTER ENDING 30-09-2026
+FOREIGN EXCHANGE RATE ADJUSTMENT FEE
+.ATM INQ FEE""".splitlines()
 
 
 @pytest.mark.parametrize("line", FEES)
