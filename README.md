@@ -16,7 +16,7 @@ No account, no cloud, no data leaving your computer.
 > On Python 3.15 the app runs with built-in embeddings off, because their runtime has no 3.15 build yet. For the full experience run `uvx --python 3.14 finance-copilot`.
 
 Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, a monthly close, expense groups, people tracking, and insights.
-Add AI when you want it: open Settings › Categorising and choose [Ollama](https://ollama.com), the built-in download or any OpenAI-compatible service.
+Add AI when you want it: open Settings › Categorising and choose GPT-6 Luna or any OpenAI-compatible service with your own key, [Ollama](https://ollama.com), or the built-in download.
 
 ## Highlights
 

@@ -128,10 +128,10 @@ describe('ModelSettings', () => {
       await screen.findByRole('heading', { name: 'Which AI does the categorising' })
     }
 
-    it('offers three plain choices, with no add-on or address in them', async () => {
+    it('offers four plain choices, with no add-on or address in them', async () => {
       await open({ llm_provider: 'none' })
-      expect(labels(main())).toEqual(['On this computer', 'Online service', 'None'])
-      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama|OpenAI/)
+      expect(labels(main())).toEqual(['GPT-6 Luna', 'Another online service', 'On this computer', 'None'])
+      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama/)
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
 
@@ -156,15 +156,75 @@ describe('ModelSettings', () => {
       expect(screen.getByRole('textbox', { name: 'Ollama address' })).toHaveValue('http://box.local:11434')
     })
 
-    it('keeps the choice made inside when going to Online service and back', async () => {
+    it('keeps the choice made inside when going to another service and back', async () => {
       await open({ llm_provider: 'local' })
       await screen.findByText(/Model ready/)
-      fireEvent.click(within(main()).getByRole('radio', { name: /^Online service/ }))
+      fireEvent.click(within(main()).getByRole('radio', { name: /^Another online service/ }))
       expect(screen.getByRole('textbox', { name: 'Address of the service' })).toBeInTheDocument()
       expect(screen.queryByRole('group', { name: 'On this computer' })).not.toBeInTheDocument()
       fireEvent.click(within(main()).getByRole('radio', { name: /^On this computer/ }))
       expect(within(inside()).getByRole('radio', { name: /^Built-in download/ })).toBeChecked()
       await screen.findByText(/Model ready/)
+    })
+  })
+
+  describe('online', () => {
+    const LUNA = { ...CONFIG, llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna', llm_api_key_set: true }
+    const open = async cfg => {
+      serve({ cfg })
+      mockApi.put.mockResolvedValue(LUNA)
+      render(<ModelSettings />)
+      await screen.findByRole('heading', { name: 'Which AI does the categorising' })
+    }
+    const pick = name => fireEvent.click(screen.getByRole('radio', { name }))
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+    it('shows a saved GPT-6 Luna as chosen, and says who gets the details', async () => {
+      await open(LUNA)
+      const luna = screen.getByRole('radio', { name: /^GPT-6 Luna/ })
+      expect(luna).toBeChecked()
+      expect(luna.closest('label')).toHaveTextContent('Transaction details are sent to OpenAI')
+      expect(screen.getByRole('status')).toHaveTextContent('Categorising uses GPT-6 Luna from OpenAI')
+      expect(screen.getByLabelText('OpenAI API key')).toHaveAccessibleDescription(/A key is saved/)
+      expect(screen.queryByLabelText('Address of the service')).not.toBeInTheDocument()
+    })
+
+    it('needs only a key for GPT-6 Luna, and asks for it', async () => {
+      await open(CONFIG)
+      pick(/^GPT-6 Luna/)
+      save()
+      expect(await screen.findByText('Enter your OpenAI API key.')).toBeInTheDocument()
+      expect(mockApi.put).not.toHaveBeenCalled()
+      type('OpenAI API key', 'sk-mine')
+      save()
+      await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({
+        llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna', llm_api_key: 'sk-mine' })))
+    })
+
+    it('starts another service empty, keeps what is typed, and never carries a key over', async () => {
+      await open(LUNA)
+      type('OpenAI API key', 'sk-openai')
+      pick(/^Another online service/)
+      expect(screen.getByLabelText('Address of the service')).toHaveValue('')
+      expect(screen.getByLabelText('API key')).toHaveValue('')
+      expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/belongs to another service/)
+      save()
+      expect(await screen.findByText('Enter the address of the service.')).toBeInTheDocument()
+      expect(mockApi.put).not.toHaveBeenCalled()
+      type('Address of the service', 'https://openrouter.ai/api/v1')
+      pick(/^GPT-6 Luna/)
+      pick(/^Another online service/)
+      expect(screen.getByLabelText('Address of the service')).toHaveValue('https://openrouter.ai/api/v1')
+    })
+
+    it('leaves the saved service alone when turning AI off by way of another one', async () => {
+      await open(LUNA)
+      pick(/^Another online service/)
+      pick(/^None/)
+      save()
+      await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining({
+        llm_provider: 'none', llm_base_url: LUNA.llm_base_url, llm_model: 'gpt-6-luna' })))
     })
   })
 
