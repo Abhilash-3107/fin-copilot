@@ -7,6 +7,7 @@ vi.mock('../contexts/LedgerContext.jsx', () => ({ useLedger: () => ({ error: nul
 vi.mock('../contexts/AnnotationJobContext.jsx', () => ({ useAnnotationJob: () => ({ job: null }) }))
 vi.mock('./Sidebar.jsx', () => ({ default: () => <p>side menu</p> }))
 vi.mock('./BottomBar.jsx', () => ({ default: () => <p>bottom bar</p> }))
+vi.mock('./ApprovalCard.jsx', () => ({ default: () => null }))
 vi.mock('./CommandPalette.jsx', () => ({ default: () => null }))
 vi.mock('./ShortcutSheet.jsx', () => ({ default: () => null }))
 vi.mock('./DemoBanner.jsx', () => ({ default: () => null }))

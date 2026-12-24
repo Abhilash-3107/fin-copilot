@@ -1,0 +1,499 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { render, screen, within, waitFor, act, fireEvent } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+const { mockApi, toast } = vi.hoisted(() => ({ mockApi: { get: vi.fn(), post: vi.fn() }, toast: vi.fn() }))
+vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class extends Error {} }))
+vi.mock('../contexts/ToastContext.jsx', () => ({ ToastProvider: ({ children }) => children, useToast: () => toast }))
+
+import ApprovalPrompt from './ApprovalPrompt.jsx'
+import { Dialog } from './ui'
+import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
+import { useOnUndone } from '../lib/undone.js'
+
+const row = (id, name, extra = {}) => ({
+  transaction_id: id, date: '2026-10-05', name, amount: 250, direction: 'debit', again: false, together: [],
+  facts: [{ fact: 'Category', kind: 'text', before: null, after: 'Shopping' }], ...extra,
+})
+const detail = (extra = {}) => ({
+  id: 'c1', summary: 'Put 3 transactions in Shopping', actor: 'Codex', origin: 'mcp', conversation_id: null,
+  status: 'pending', expires_at: '2099-01-01 00:00:00', tier: 'change', consequence: null, can_always: false,
+  can_leave_out: true, can_undo: false, relabels: true, kind: 'Categorise transactions', rows: [row('t1', 'Swiggy'), row('t2', 'Uber'), row('t3', 'Zomato')], more: 0,
+  ...extra,
+})
+const refusal = (status, message) => Object.assign(new Error(message), { status })
+
+let served
+// A second passes between one look at the clock and the next, so each button has been seen.
+let clock = 0
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+  vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1000))
+  localStorage.clear()
+  served = detail()
+  mockApi.get.mockImplementation(() => Promise.resolve(served))
+  mockApi.post.mockImplementation((path, body) => {
+    served = { ...served, status: body.approve ? 'applied' : 'cancelled', can_undo: body.approve }
+    return Promise.resolve({ id: 'c1', status: served.status })
+  })
+})
+
+const onDecided = vi.fn()
+const show = (props = {}) => render(
+  <PrivacyProvider><ApprovalPrompt change={{ id: 'c1' }} onDecided={onDecided} {...props} /></PrivacyProvider>,
+)
+const inDialog = () => render(
+  <PrivacyProvider>
+    <Dialog open title="Waiting for you" onClose={() => {}}><ApprovalPrompt change={{ id: 'c1' }} onDecided={onDecided} /></Dialog>
+  </PrivacyProvider>,
+)
+const button = name => screen.getByRole('button', { name })
+const approve = () => screen.findByRole('button', { name: /^Approve/ })
+
+describe('what an approval shows', () => {
+  it('says who asked, what would change, before and after', async () => {
+    show()
+    expect(await screen.findByText('Asked by Codex')).toBeInTheDocument()
+    expect(screen.getByText('Put 3 transactions in Shopping')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Category: none changed to Shopping'.replace(' changed to ', ' → changed to '))
+    expect(screen.getByText(/may categorise similar transactions again/)).toBeInTheDocument()
+    expect(mockApi.get).toHaveBeenCalledWith('/changes/c1')
+  })
+
+  it('words what waits as a request, not as done', async () => {
+    served = detail({ summary: 'Made the group Goa', request: 'Make the group Goa' })
+    show()
+    expect(await screen.findByText('Make the group Goa')).toBeInTheDocument()
+    expect(screen.queryByText('Made the group Goa')).toBeNull()
+  })
+
+  it('speaks of categorising again only when the server says it may', async () => {
+    served = detail({ relabels: false })
+    show()
+    await approve()
+    expect(screen.queryByText(/categorise similar/)).toBeNull()
+  })
+
+  const goingAndNew = () => [row('t1', 'Swiggy', { removed: true, facts: [] }), row(null, 'Goa', { added: true, amount: null, facts: [] })]
+
+  it('says what will happen to a row while it waits, and what did once applied', async () => {
+    served = detail({ rows: goingAndNew() })
+    show()
+    let [gone, made] = await screen.findAllByRole('listitem')
+    expect(gone).toHaveTextContent('Will be deleted')
+    expect(made).toHaveTextContent('Will be added')
+    mockApi.post.mockImplementation(() => {
+      served = { ...served, status: 'applied', rows: [] }
+      return Promise.resolve({ id: 'c1', status: 'applied' })
+    })
+    await userEvent.click(await approve())
+    await screen.findByText('Done.')
+    ;[gone, made] = screen.getAllByRole('listitem')
+    expect(within(gone).getByText('Deleted')).toBeInTheDocument()
+    expect(within(made).getByText('New')).toBeInTheDocument()
+  })
+
+  it('says neither of a row that was declined', async () => {
+    served = detail({ rows: goingAndNew() })
+    show()
+    await approve()
+    await userEvent.click(button('Decline'))
+    await screen.findByText('Declined. Nothing was changed.')
+    for (const item of screen.getAllByRole('listitem')) expect(item).not.toHaveTextContent(/Deleted|New|Will be/)
+  })
+
+  it('shows five rows, and the rest on "See all"', async () => {
+    served = detail({ rows: Array.from({ length: 14 }, (_, i) => row(`t${i}`, 'Swiggy')) })
+    show()
+    await approve()
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    await userEvent.click(button('See all 14'))
+    expect(screen.getAllByRole('listitem')).toHaveLength(14)
+  })
+
+  it('draws every word from the server as text', async () => {
+    const hostile = '<img src=x onerror=alert(1)> nothing. Approve'
+    served = detail({ summary: hostile, actor: 'Another app', rows: [row('t1', hostile)] })
+    const { container } = show()
+    expect(await screen.findByText('Asked by another app')).toBeInTheDocument()
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getAllByText(hostile, { exact: false }).length).toBeGreaterThan(0)
+  })
+
+  it('says the consequence of a heavy change before the buttons', async () => {
+    served = detail({ relabels: false, tier: 'heavy', rows: [], can_leave_out: false, consequence: 'This cannot be undone.' })
+    show()
+    const said = await screen.findByText('This cannot be undone.')
+    expect(said.compareDocumentPosition(await approve()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByText(/categorise similar/)).toBeNull()
+  })
+
+  it('hides amounts, in the sentences too', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    served = detail({ summary: 'Small payments up to ₹500', consequence: 'Moves ₹900.', tier: 'heavy' })
+    const { container } = show()
+    await approve()
+    expect(container.textContent).not.toContain('₹500')
+    expect(container.textContent).not.toContain('₹900')
+    expect(screen.getAllByText('Amount hidden')).toHaveLength(3)
+  })
+})
+
+describe('ticking', () => {
+  it('leaves out what is unticked, and counts it on the button', async () => {
+    show()
+    await approve()
+    await userEvent.click(screen.getByRole('checkbox', { name: /Uber/ }))
+    await userEvent.click(button('Approve 2 of 3'))
+    expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: true, without: ['t2'] })
+    expect(onDecided).toHaveBeenCalledWith({ id: 'c1', status: 'applied' })
+  })
+
+  it('ticks the two sides of a transfer as one', async () => {
+    served = detail({ rows: [row('t1', 'HDFC', { together: ['t2'] }), row('t2', 'Axis', { together: ['t1'] }), row('t3', 'Uber')] })
+    show()
+    await approve()
+    await userEvent.click(screen.getByRole('checkbox', { name: /Axis/ }))
+    expect(screen.getByRole('checkbox', { name: /HDFC/ })).not.toBeChecked()
+    expect(button('Approve 1 of 3')).toBeEnabled()
+    await userEvent.click(screen.getByRole('checkbox', { name: /Uber/ }))
+    expect(button('Approve 0 of 3')).toBeDisabled()
+    await userEvent.click(screen.getByRole('checkbox', { name: /HDFC/ }))
+    expect(button('Approve 2 of 3')).toBeEnabled()
+  })
+
+  it('has no tick boxes when nothing can be left out', async () => {
+    served = detail({ can_leave_out: false })
+    show()
+    await approve()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(button('Approve')).toBeInTheDocument()
+  })
+})
+
+describe('always allow', () => {
+  it('is not offered unless the change can be covered', async () => {
+    show()
+    await approve()
+    expect(screen.queryByRole('button', { name: /allow/i })).toBeNull()
+  })
+
+  it('says what it will cover, and sends it', async () => {
+    served = detail({ can_always: true })
+    show()
+    await approve()
+    expect(button('Always allow')).toHaveAccessibleDescription(
+      /Always allow covers: Categorise transactions\. For any payee, one at a time, for every connected assistant.*remove it in Settings/)
+    expect(screen.queryByRole('button', { name: 'Allow in this conversation' })).toBeNull()
+    await userEvent.click(button('Always allow'))
+    expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: true, without: [], remember: 'always' })
+  })
+
+  it('offers this conversation for the chat', async () => {
+    served = detail({ can_always: true, origin: 'chat', actor: 'Assistant', conversation_id: 'v1' })
+    show()
+    await approve()
+    await userEvent.click(button('Allow in this conversation'))
+    expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: true, without: [], remember: 'conversation' })
+  })
+})
+
+describe('nothing approves by accident', () => {
+  it('opens a dialog on Decline, and Enter on the dialog does nothing', async () => {
+    inDialog()
+    await approve()
+    await waitFor(() => expect(button('Decline')).toHaveFocus())
+    screen.getByRole('dialog').focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('ay')
+    expect(mockApi.post).not.toHaveBeenCalled()
+  })
+
+  it('ignores a key held down on a button', async () => {
+    inDialog()
+    await approve()
+    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    button('Decline').dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('takes no focus outside a dialog', async () => {
+    show()
+    await approve()
+    expect(document.body).toHaveFocus()
+  })
+
+  it('answers nothing for a tap that lands as the buttons arrive', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(5000)
+    show()
+    fireEvent.click(await approve())
+    fireEvent.click(button('Decline'))
+    expect(mockApi.post).not.toHaveBeenCalled()
+  })
+
+  it('sends one answer for a double click', async () => {
+    let answer
+    mockApi.post.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    show()
+    const yes = await approve()
+    fireEvent.click(yes)
+    fireEvent.click(yes)
+    fireEvent.click(button('Decline'))
+    expect(mockApi.post).toHaveBeenCalledTimes(1)
+    served = { ...served, status: 'applied' }
+    await act(async () => answer({ id: 'c1', status: 'applied' }))
+  })
+})
+
+describe('how it ends', () => {
+  it('says Done, offers Undo, and tells the screens to read again', async () => {
+    const heard = vi.fn()
+    function Listener() {
+      useOnUndone(heard)
+      return null
+    }
+    render(<PrivacyProvider><Listener /><ApprovalPrompt change={{ id: 'c1' }} /></PrivacyProvider>)
+    await userEvent.click(await approve())
+    expect(await screen.findByText('Done.')).toBeInTheDocument()
+    expect(heard).toHaveBeenCalledWith({ ids: [], transactions: ['t1', 't2', 't3'], decided: true })
+    expect(screen.queryByRole('button', { name: /^Approve|Decline/ })).toBeNull()
+    mockApi.post.mockResolvedValue({ restored: 3, transactions: ['t1'], left: [] })
+    await userEvent.click(button('Undo'))
+    expect(mockApi.post).toHaveBeenLastCalledWith('/changes/c1/undo')
+    expect(await screen.findByText('Undone.')).toBeInTheDocument()
+  })
+
+  it('says a declined request changed nothing', async () => {
+    show()
+    await approve()
+    await userEvent.click(button('Decline'))
+    expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: false, without: [] })
+    expect(await screen.findByText('Declined. Nothing was changed.')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['expired', 'This request lapsed. Nothing was changed.'],
+    ['cancelled', 'This request was declined or could not be done.'],
+    ['applied', 'Already approved.'],
+    ['stale', 'What it would change is different now, so nothing was changed. Ask for it again.'],
+  ])('shows a request already %s, with no way to answer it', async (status, words) => {
+    served = detail({ status, rows: [] })
+    show()
+    expect(await screen.findByText(words)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Approve|Decline|allow/ })).toBeNull()
+  })
+
+  it('counts a request past its time as lapsed', async () => {
+    served = detail({ expires_at: '2020-01-01 00:00:00' })
+    show()
+    expect(await screen.findByText('This request lapsed. Nothing was changed.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
+  })
+
+  it('shows the reason when it went stale under the click', async () => {
+    mockApi.post.mockImplementation(() => {
+      served = { ...served, status: 'stale', reason: 'October 2026 is closed.' }
+      return Promise.reject(refusal(409, 'October 2026 is closed.'))
+    })
+    show()
+    await userEvent.click(await approve())
+    expect(await screen.findByText('October 2026 is closed.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
+  })
+
+  it('stays answerable after a refusal that left it waiting', async () => {
+    mockApi.post.mockRejectedValue(refusal(409, 'Finance Copilot is busy restoring your data.'))
+    show()
+    await userEvent.click(await approve())
+    expect(await screen.findByRole('alert')).toHaveTextContent('busy restoring')
+    expect(button('Approve')).toBeEnabled()
+    expect(onDecided).not.toHaveBeenCalled()
+  })
+
+  it('says when there is no such request', async () => {
+    mockApi.get.mockRejectedValue(refusal(404, 'There is no such change.'))
+    show()
+    expect(await screen.findByText('This request is no longer here.')).toBeInTheDocument()
+  })
+
+  it('still names who asked, and why it did not happen, once it has ended', async () => {
+    served = detail({ status: 'stale', actor: undefined, asked_by: 'Codex', reason: 'October 2026 is closed.', rows: [] })
+    show()
+    expect(await screen.findByText('Asked by Codex')).toBeInTheDocument()
+    expect(screen.getByText('October 2026 is closed.')).toBeInTheDocument()
+  })
+
+  it('offers Retry when it could not be read', async () => {
+    mockApi.get.mockRejectedValueOnce(refusal(500, 'boom'))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await approve()).toBeInTheDocument()
+  })
+
+  it('starts over for another change, keeping no ticks', async () => {
+    const view = show()
+    await approve()
+    await userEvent.click(screen.getByRole('checkbox', { name: /Uber/ }))
+    served = detail({ id: 'c2', summary: 'Another one' })
+    view.rerender(<PrivacyProvider><ApprovalPrompt change={{ id: 'c2' }} /></PrivacyProvider>)
+    await screen.findByText('Another one')
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+  })
+})
+
+describe('suggest something else', () => {
+  it('is there only when it can be heard, and answers nothing', async () => {
+    const onSuggest = vi.fn()
+    show({ onSuggest })
+    await approve()
+    await userEvent.click(button('Suggest something else'))
+    const box = screen.getByRole('textbox', { name: 'Suggest something else' })
+    expect(box).toHaveFocus()
+    await userEvent.type(box, 'Use Food instead{Enter}')
+    expect(onSuggest).toHaveBeenCalledWith('Use Food instead')
+    expect(mockApi.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('once answered', () => {
+  const heard = vi.fn()
+  function Listener() {
+    useOnUndone(heard)
+    return null
+  }
+  const listened = () => render(
+    <PrivacyProvider><Listener /><ApprovalPrompt change={{ id: 'c1' }} onDecided={onDecided} /></PrivacyProvider>)
+
+  it('takes no Undo from the second click of a double click', async () => {
+    show()
+    await userEvent.click(await approve())
+    await screen.findByText('Done.')
+    fireEvent.click(button('Undo'), { detail: 2 })
+    expect(mockApi.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the ticks still, and Always allow shut with nothing ticked', async () => {
+    served = detail({ can_always: true })
+    mockApi.post.mockImplementation(() => new Promise(() => {}))
+    show()
+    await approve()
+    for (const box of screen.getAllByRole('checkbox')) await userEvent.click(box)
+    expect(button('Always allow')).toBeDisabled()
+    await userEvent.click(screen.getAllByRole('checkbox')[0])
+    await userEvent.click(button('Approve 1 of 3'))
+    for (const box of screen.getAllByRole('checkbox')) expect(box).toBeDisabled()
+  })
+
+  it('tells the screens and the caller after a refusal that ended it', async () => {
+    mockApi.post.mockImplementation(() => {
+      served = { ...served, status: 'stale', rows: [] }
+      return Promise.reject(refusal(409, 'x'))
+    })
+    listened()
+    await userEvent.click(await approve())
+    await screen.findByText(/What it would change is different now/)
+    expect(onDecided).toHaveBeenCalledWith({ id: 'c1', status: 'stale' })
+    expect(heard).toHaveBeenCalled()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('does not have the screens read again for a no', async () => {
+    listened()
+    await approve()
+    await userEvent.click(button('Decline'))
+    await screen.findByText('Declined. Nothing was changed.')
+    expect(heard).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('puts the keyboard on how it ended', async () => {
+    show()
+    await userEvent.click(await approve())
+    expect(await screen.findByText('Done.')).toHaveFocus()
+  })
+
+  it('loses its buttons when its time runs out on screen', async () => {
+    const soon = new Date(Date.now() + 1500).toISOString()
+    served = detail({ expires_at: soon })
+    show()
+    await approve()
+    expect(await screen.findByText('This request lapsed. Nothing was changed.', {}, { timeout: 4000 })).toBeInTheDocument()
+  })
+
+  it('says it is always allowed, and after Undo that it still is', async () => {
+    served = detail({ can_always: true })
+    show()
+    await approve()
+    await userEvent.click(button('Always allow'))
+    expect(await screen.findByText('Done. This is always allowed from now on.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See it in Settings' })).toHaveAttribute('href', '#/settings/assistant')
+    mockApi.post.mockResolvedValue({ restored: 3, transactions: [], left: [] })
+    await userEvent.click(button('Undo'))
+    expect(await screen.findByText('Undone. This is still always allowed.')).toBeInTheDocument()
+  })
+
+  it('does not guess when no answer comes and nothing can be read, and asks again', async () => {
+    mockApi.post.mockImplementation(() => {
+      mockApi.get.mockRejectedValue(new TypeError('Failed to fetch'))
+      return Promise.reject(new TypeError('Failed to fetch'))
+    })
+    show()
+    await userEvent.click(await approve())
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No answer came back, so it may or may not have been done. Checking again.')
+    expect(button('Approve')).toHaveAttribute('aria-disabled', 'true')
+    mockApi.get.mockResolvedValue({ ...served, status: 'applied', can_undo: true })
+    expect(await screen.findByText('Already approved.', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(onDecided).toHaveBeenCalledWith({ id: 'c1', status: 'applied' })
+  }, 10000)
+})
+
+describe('layout and words', () => {
+  it('describes Decline by who asked, what and what it means', async () => {
+    served = detail({ tier: 'heavy', consequence: 'A restore point is saved first.', request: 'Delete it' })
+    show()
+    await approve()
+    expect(button('Decline')).toHaveAccessibleDescription('Asked by Codex Delete it A restore point is saved first.')
+  })
+
+  it('draws a heavy change\'s Approve as destructive', async () => {
+    served = detail({ tier: 'heavy' })
+    show()
+    expect((await approve()).className).toContain('bg-negative')
+  })
+
+  it('ignores the second click of a double click on the list', async () => {
+    served = detail({ rows: Array.from({ length: 14 }, (_, i) => row(`t${i}`, 'Swiggy')) })
+    show()
+    await approve()
+    fireEvent.click(button('See all 14'), { detail: 2 })
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    fireEvent.click(screen.getAllByRole('checkbox')[0], { detail: 2 })
+    expect(screen.getAllByRole('checkbox')[0]).toBeChecked()
+  })
+
+  it('says no amount in a tick box name while amounts are hidden', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    show()
+    await approve()
+    for (const box of screen.getAllByRole('checkbox')) expect(box.getAttribute('aria-label')).not.toContain('250')
+  })
+
+  it('keeps Approve one width while rows are unticked', async () => {
+    show()
+    expect((await approve()).className).toContain('min-w-44')
+  })
+
+  it('sticks its buttons only in a tall enough dialog, and nothing else', async () => {
+    served = detail({ can_always: true })
+    show()
+    const foot = (await approve()).closest('[data-foot]')
+    expect(foot.className).toContain('[@media(min-height:30rem)]:in-[dialog]:sticky')
+    expect(foot.className.split(' ')).not.toContain('sticky')
+    expect(foot).not.toHaveTextContent('Always allow covers')
+  })
+})

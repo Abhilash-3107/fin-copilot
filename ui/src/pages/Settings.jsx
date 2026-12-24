@@ -11,6 +11,7 @@ import DataSettings from '../components/DataSettings.jsx'
 import CategorySettings from '../components/CategorySettings.jsx'
 import UserRules from '../components/UserRules.jsx'
 import ReviewPolicies from '../components/ReviewPolicies.jsx'
+import AssistantSettings from '../components/AssistantSettings.jsx'
 import ChangesSettings from '../components/ChangesSettings.jsx'
 import {
   Button, Card, DataTable, EmptyState, IconButton, InlineError, Page, PageHeader, Skeleton, Switch,
@@ -370,6 +371,8 @@ export default function Settings() {
                   <RememberedPayees />
                 </div>
               )}
+
+              {view === 'assistant' && <AssistantSettings />}
 
               {view === 'changes' && <ChangesSettings />}
 

@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { render, screen, within, waitFor, act } from '@testing-library/react'
 
 const { mockApi } = vi.hoisted(() => ({ mockApi: { get: vi.fn() } }))
 vi.mock('../lib/api.js', () => ({ api: mockApi, ApiError: class ApiError extends Error {} }))
 
+import { useLayoutEffect } from 'react'
 import { LedgerProvider } from '../contexts/LedgerContext.jsx'
-import { PeriodProvider } from '../contexts/PeriodContext.jsx'
+import { PeriodProvider, usePeriod } from '../contexts/PeriodContext.jsx'
 import { MonthStatesProvider } from '../contexts/MonthStatesContext.jsx'
 import PeriodPicker from './PeriodPicker.jsx'
 
@@ -68,5 +69,22 @@ describe('PeriodPicker with closed months', () => {
     )
     const picker = await screen.findByRole('combobox', { name: 'Period' })
     await waitFor(() => expect(within(picker).getAllByRole('option').map(o => o.textContent)).toEqual(['All time', 'Oct 2026', 'Sep 2026 (closed)']))
+  })
+
+  it('keeps a choice made as the months arrive, before the default is set', async () => {
+    // A layout effect chooses between the months reaching the screen and the default being
+    // applied, which is where a quick click lands.
+    function Chooses() {
+      const { months, setMonth } = usePeriod()
+      useLayoutEffect(() => { if (months.length) setMonth('all') }, [months.length, setMonth])
+      return null
+    }
+    render(
+      <LedgerProvider><PeriodProvider><PeriodPicker /><Chooses /></PeriodProvider></LedgerProvider>
+    )
+    const picker = await screen.findByRole('combobox', { name: 'Period' })
+    await waitFor(() => expect(within(picker).getAllByRole('option')).toHaveLength(3))
+    await act(async () => {})
+    expect(picker).toHaveValue('all')
   })
 })
