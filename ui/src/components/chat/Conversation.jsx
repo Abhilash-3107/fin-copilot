@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { Button, InlineError, Skeleton } from '../ui'
 import { dotDigits } from '../Amount.jsx'
-import { useChat } from '../../contexts/ChatContext.jsx'
+import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { cx } from '../ui/cx.js'
 import AnswerText from './AnswerText.jsx'
@@ -23,6 +23,10 @@ export const examples = mode => [...QUESTIONS, mode === 'answer' ? 'Who gets pai
 
 // How near the end still counts as being there.
 const AT_END = 40
+
+// The change that waits in the last answer, once its request has loaded.
+const waitingCard = log => log.firstElementChild?.lastElementChild
+  ?.querySelector('[data-change-card] [data-autofocus]')?.closest('[data-change-card]')
 
 // The answer being written, or what became of it.
 function Turn({ turn, said, onRetry }) {
@@ -89,7 +93,7 @@ function Examples({ onPick, wide, mode }) {
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
 export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
-  const { status, threads, send, retry, open, reload, setOnScreen } = useChat()
+  const { status, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
   const drawn = Boolean(thread?.loaded && !thread.loadError)
   useEffect(() => {
@@ -109,16 +113,21 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       consent={Boolean(status?.consent_needed)}
       send={send}
       retry={retry}
+      goOn={goOn}
       refresh={reload}
       reload={() => open(threadKey)}
     />
   )
 }
 
-function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent, send, retry, refresh, reload }) {
+function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent, send, retry, goOn, refresh, reload }) {
   const box = useRef(null)
   const scroll = useRef(null)
   const atEnd = useRef(true)
+  // Where this put the log, to tell its own scrolling from the person's.
+  const put = useRef(null)
+  // Whether the person has scrolled since the last question.
+  const moved = useRef(false)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
   const { messages, turn } = thread
@@ -132,27 +141,45 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
     if (focusRequest) box.current?.focus()
   }, [focusRequest, consent, thread.uid, started])
 
+  // Kept at the end. A change that waits there and does not fit is shown from its top, so
+  // what is approved is read first; its buttons stay at the foot.
+  const follow = useCallback(el => {
+    const card = waitingCard(el)
+    if (!atEnd.current || (card && moved.current)) return
+    const top = card && card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8
+    // The browser stops it at the end.
+    el.scrollTop = card ? Math.max(0, Math.min(el.scrollHeight - el.clientHeight, top)) : el.scrollHeight
+    put.current = el.scrollTop
+  }, [])
+
   // A new question, or another conversation, is shown from its end.
-  useLayoutEffect(() => { atEnd.current = true }, [asked, thread.uid])
+  useLayoutEffect(() => { atEnd.current = true; moved.current = false }, [asked, thread.uid])
   useLayoutEffect(() => {
-    const el = scroll.current
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight
-  }, [messages, turn, thread.uid])
+    if (scroll.current) follow(scroll.current)
+  }, [messages, turn, thread.uid, follow])
 
   // The room changes under it too: a banner arriving, the box growing, a font loading.
   const stayAtEnd = useCallback(el => {
     scroll.current = el
     if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight })
+    const observer = new ResizeObserver(() => follow(el))
     observer.observe(el)
     observer.observe(el.firstElementChild)
     observers.current?.disconnect()
     observers.current = observer
-  }, [])
+  }, [follow])
   useEffect(() => () => observers.current?.disconnect(), [])
 
   function onScroll(event) {
     const el = event.currentTarget
+    if (put.current != null && Math.abs(el.scrollTop - put.current) <= 1) return
+    // Content that got shorter: the browser brought the log back to its new end.
+    if (put.current > el.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) {
+      put.current = el.scrollTop
+      return
+    }
+    put.current = null
+    moved.current = true
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
   }
 
@@ -193,7 +220,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
           ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
-          className={cx('relative min-h-0 flex-1 overflow-y-auto pb-6 pt-2', gutter)}
+          className={cx('relative min-h-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
         >
           <div className={cx('flex flex-col gap-6', column)}>
             {!started && !consent && (
@@ -217,6 +244,12 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-muted">This question was not answered.</p>
                 <Button size="sm" onClick={() => { retry(threadKey); box.current?.focus() }}>Try again</Button>
+              </div>
+            )}
+            {!turn && !thread.running && thread.goOn && thread.goOn === askedLast(thread) && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="text-muted">The change above was approved.</p>
+                <Button size="sm" onClick={() => { goOn(threadKey, thread.goOn); box.current?.focus() }}>Continue</Button>
               </div>
             )}
             {turn && (

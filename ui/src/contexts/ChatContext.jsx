@@ -29,10 +29,11 @@ const ChatContext = createContext(NONE)
 
 export const isDraft = key => key.startsWith('draft-')
 
-// `running`: the server says a turn is being run here, which may be another tab's.
+// `running`: the server says a turn is being run here, which may be another tab's. `goOn`:
+// the change it can be gone on from, one approved somewhere else.
 const empty = uid => ({
   uid, title: '', mode: lastMode(), messages: [], loaded: true, loadError: null, turn: null, input: '', waiting: null,
-  running: false,
+  running: false, goOn: null,
 })
 
 // `stored`: the server has kept the question, so asking again needs no words. A turn that
@@ -87,7 +88,10 @@ function keptAs(thread, found) {
     return thread
   }
   const running = Boolean(found.running)
-  return { ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn }
+  return {
+    ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn,
+    goOn: found.go_on ?? null,
+  }
 }
 
 export function ChatProvider({ children }) {
@@ -112,7 +116,7 @@ export function ChatProvider({ children }) {
   const modeSaves = useRef(new Map())
   // The conversation now drawn, so that its changes are not also said by the card.
   const [onScreen, setOnScreen] = useState(null)
-  const { refresh: refreshApprovals = () => {} } = useApprovals()
+  const { waiting: asking = [], refresh: refreshApprovals = () => {} } = useApprovals()
   const toast = useToast()
 
   const write = useCallback(change => {
@@ -216,7 +220,7 @@ export function ChatProvider({ children }) {
     const last = found.messages.at(-1)
     if (question !== null && last?.role === 'user' && !(now.turn.stored && last.text === question)) {
       put(id, {
-        ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null,
+        ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
         input: together(now.input, question),
       })
     } else {
@@ -230,6 +234,7 @@ export function ChatProvider({ children }) {
       const found = await fetched(id)
       update(id, t => ({
         loaded: true, title: found.title, mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
+        goOn: found.go_on ?? null,
       }))
     } catch (e) {
       update(id, () => ({ loadError: e }))
@@ -252,6 +257,16 @@ export function ChatProvider({ children }) {
     window.addEventListener('focus', back)
     return () => window.removeEventListener('focus', back)
   }, [reload])
+
+  // A request that stops waiting may have been approved in the card or in another tab: the
+  // conversation on the screen is read again, to offer to go on from it.
+  const askingBefore = useRef(asking)
+  useEffect(() => {
+    const now = new Set(asking.map(w => w.id))
+    const gone = askingBefore.current.some(w => !now.has(w.id))
+    askingBefore.current = asking
+    if (gone) reload(current.current)
+  }, [asking, reload])
 
   const newChat = useCallback(() => {
     const now = current.current
@@ -320,7 +335,7 @@ export function ChatProvider({ children }) {
           }))
         } else if (event === 'done') {
           const title = data.title || question
-          update(id, t => ({ title, turn: null, running: false, messages: [...t.messages, data.message] }))
+          update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
           listed(id, title)
           const changes = changesOf(data.message)
           if (changes.length) refreshApprovals()
@@ -377,7 +392,7 @@ export function ChatProvider({ children }) {
     }
     const id = `local-${++counter.current}`
     update(key, t => ({
-      input: rest, waiting: null, running: false, messages: [...t.messages, said(id, 'user', question)],
+      input: rest, waiting: null, running: false, goOn: null, messages: [...t.messages, said(id, 'user', question)],
       turn: starting(question),
     }))
     run(key, question)
@@ -388,7 +403,7 @@ export function ChatProvider({ children }) {
   const goOn = useCallback((key, id) => {
     const thread = held.current.get(key)
     if (!thread || thread.turn?.running || thread.running || askedLast(thread) !== id) return
-    update(key, () => ({ turn: starting(null, { after: id }) }))
+    update(key, () => ({ goOn: null, turn: starting(null, { after: id }) }))
     run(key, null, { after: id })
   }, [run, update])
 
@@ -471,15 +486,18 @@ export function ChatProvider({ children }) {
 
   const remove = useCallback(async id => {
     await api.delete(`/chat/conversations/${encodeURIComponent(id)}`)
+    // What waited there is declined: read before it leaves the screen, so the card says nothing of it.
+    await refreshApprovals()
     setConversations(list => list.filter(c => c.id !== id))
     forget([id])
-  }, [forget])
+  }, [forget, refreshApprovals])
 
   const removeAll = useCallback(async () => {
     await api.delete('/chat/conversations')
+    await refreshApprovals()
     setConversations([])
     forget([...held.current.keys()])
-  }, [forget])
+  }, [forget, refreshApprovals])
 
   const openPanel = useCallback(() => {
     const at = document.activeElement
