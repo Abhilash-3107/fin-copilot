@@ -1,14 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <style>
-    .ink { stroke: #141414; }
-    .hue { stroke: #1d5fbf; }
+    .tile { fill: #1c6b45; }
+    .mark { fill: none; stroke: #ffffff; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
     @media (prefers-color-scheme: dark) {
-      .ink { stroke: #f2f2f3; }
-      .hue { stroke: #5b9bf0; }
+      .tile { fill: #7ccf9f; }
+      .mark { stroke: #0b1f14; }
     }
   </style>
-  <g stroke-width="1.8" stroke-linecap="round">
-    <path class="ink" d="M3 5h16M3 10h11"/>
-    <path class="hue" d="M3 15.2h16M3 18.6h16"/>
-  </g>
+  <rect class="tile" width="32" height="32" rx="8"/>
+  <path class="mark" d="M11 24V8H22M11 16H19"/>
 </svg>

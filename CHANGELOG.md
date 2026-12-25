@@ -62,6 +62,11 @@ You can turn saving off in Settings > Assistant, and delete them all there.
 With developer mode on, each answer shows how many tokens it used, which tools ran and what was sent to the model.
 That is kept with the conversation, and nothing extra is kept when it is off.
 
+### Also
+
+- The browser tab has a new icon, a letter F in the app's green, for light and dark.
+  The colour some browsers give the bar around the page now matches the app's background.
+
 ### Before you upgrade
 
 The upgrade adds three tables for conversations and model checks.
