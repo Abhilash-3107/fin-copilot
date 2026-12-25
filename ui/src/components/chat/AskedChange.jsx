@@ -7,20 +7,17 @@ import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
 import { cx } from '../ui/cx.js'
 
-// The buttons stay in reach at the foot of the log or the pane (both end 24px below their
-// content) while the rows scroll under them, where the window has the height for it.
+// Decline and Approve stay in reach at the foot of the log or the pane (both end 24px below
+// their content) while the rest scrolls under them, where the window has the height for it.
 const FOOT = cx(
   '[@media(min-height:30rem)]:[&_[data-foot]]:sticky [&_[data-foot]]:-bottom-6 [&_[data-foot]]:z-10',
   '[&_[data-foot]]:-mb-4 [&_[data-foot]]:bg-surface [&_[data-foot]]:pb-4 [&_[data-foot]]:pt-2',
 )
-// In a narrow column the answers stand one under another at full width, not ragged, and the
-// two short ones, Decline and Approve, share the last line.
+// In a narrow column the wider answers stand one under another at full width, and Decline
+// and Approve share the last line.
 const NARROW = cx(
-  '@max-md:[&_[data-foot]_.justify-end>button]:w-full @max-md:[&_[data-foot]_.justify-end>button]:max-w-none',
-  '@max-md:[&_[data-foot]_.justify-end>[data-autofocus]]:order-1 @max-md:[&_[data-foot]_.justify-end>[data-autofocus]]:w-auto!',
-  '@max-md:[&_[data-foot]_.justify-end>[data-autofocus]]:flex-1',
-  '@max-md:[&_[data-foot]_.justify-end>button:last-child]:order-2 @max-md:[&_[data-foot]_.justify-end>button:last-child]:w-auto!',
-  '@max-md:[&_[data-foot]_.justify-end>button:last-child]:flex-1',
+  '@max-md:[&_[data-wider]>button]:w-full @max-md:[&_[data-wider]>button]:max-w-none',
+  '@max-md:[&_[data-foot]_.justify-end>button]:flex-1',
 )
 
 // A change asked for in a conversation, with the person's answer. Approved here, the
