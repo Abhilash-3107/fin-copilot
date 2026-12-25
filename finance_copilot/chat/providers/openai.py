@@ -100,6 +100,10 @@ class OpenAIProvider:
             "stream_options": {"include_usage": True},
             "messages": [_wire(m) for m in messages],
         }
+        # Claude answers the chat through its OpenAI-style endpoint, which takes tools and
+        # streams, but refuses a temperature. Sorting asks its own API (pipeline/llm.py).
+        if llm._is_claude():
+            del payload["temperature"], payload["seed"]
         if tools:
             payload["tools"] = [
                 {"type": "function",
