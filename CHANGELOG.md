@@ -42,9 +42,10 @@ Everything else works as before.
 The app asks you before the first question.
 
 - It is sent your question as you typed it.
-- It is sent what it looks up to answer: the names of your accounts, categories, people and groups, your rules, and the names, dates, notes, tags and bank descriptions of transactions.
-- Amounts and other numbers are replaced with placeholders, and filled in on your computer.
-  A provider that tried could still work some of them out.
+- It is sent what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.
+- Amounts are replaced with placeholders and filled in on your computer.
+  Counts, dates and the share of your income you kept are not.
+  A provider that tried could still work some amounts out.
   You can turn this off, and then they are sent as they are.
   What you type yourself is not changed.
 - It is not sent your statement files or your whole ledger.

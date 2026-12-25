@@ -185,7 +185,7 @@ function Choices({ status }) {
 
   return (
     <>
-      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'It is not sent your figures. They are filled in here, on this computer.', status.hide_amounts, 'hide_amounts')}
+      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, 'hide_amounts')}
       {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, 'save')}
       <div className="border-t border-rule pt-4">
         <Button onClick={() => { setRefused(null); setAsking(true) }}>Delete all conversations</Button>
