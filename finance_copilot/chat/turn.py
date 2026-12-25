@@ -23,6 +23,7 @@ from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.fit import Fitted, facts_only
 from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.prompt import system_prompt
+from finance_copilot.chat.providers import common
 from finance_copilot.chat.types import (
     ChatProvider,
     Message,
@@ -124,7 +125,10 @@ def _answers_only(conn: sqlite3.Connection, conversation_id: str) -> bool:
 
 
 def _stored(message: dict) -> Message:
-    calls = tuple(ToolCall(**c) for c in message.get("tool_calls") or ())
+    calls = tuple(
+        ToolCall(**{**c, "arguments": common.carried(c["arguments"])})
+        if isinstance(c.get("arguments"), dict) else ToolCall(**c)
+        for c in message.get("tool_calls") or ())
     return Message(**{**message, "tool_calls": calls})
 
 
@@ -135,7 +139,7 @@ def past_turns(messages: list[dict]) -> list[list[Message]]:
         if row["role"] == "user":
             turns.append([Message("user", row["text"])])
         elif turns:
-            turns[-1] += [_stored(m) for m in json.loads(row["turn_json"] or "[]")]
+            turns[-1] += [_stored(m) for m in common.loads(row["turn_json"] or "[]")]
     # A question nothing came back for is left out: two in a row, some models' templates refuse.
     return [turn for turn in turns if len(turn) > 1]
 

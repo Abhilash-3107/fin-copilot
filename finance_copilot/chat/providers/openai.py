@@ -81,6 +81,11 @@ class OpenAIProvider:
     def complete(
         self, messages: list[Message], tools: list[Tool], *, deadline: float
     ) -> Iterator[TextDelta | Reply]:
+        return common.whole(self._complete(messages, tools, deadline=deadline))
+
+    def _complete(
+        self, messages: list[Message], tools: list[Tool], *, deadline: float
+    ) -> Iterator[TextDelta | Reply]:
         if self._insecure:
             raise llm.LLMUnavailableError(
                 "Refusing to send the API key over cleartext http to a remote host. "
