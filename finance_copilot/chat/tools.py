@@ -14,7 +14,7 @@ from finance_copilot.actions import agent
 from finance_copilot.actions.registry import readable
 from finance_copilot.chat.prompt import clean_name
 from finance_copilot.chat.types import Tool
-from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, MAX_NOTE_LENGTH
+from finance_copilot.db.queries.payee import MAX_NAME_LENGTH
 
 NAMES = (
     # reads
@@ -34,10 +34,11 @@ MAX_ROWS_GIVEN = 40  # more would push the prompt out of a small model's window
 # What a model held to a grammar may write, at most: without a limit a small one can
 # repeat itself until its tokens run out.
 _MAX_ITEMS = {"transaction_ids": 100, "accounts": 30, "categories": 30, "subcategories": 30, "tags": 30}
+# llama.cpp refuses a grammar that nests past 256, and llama-cpp-python writes a string of
+# up to N characters as N nested choices, so no length below may come near that.
 _OTHER_ITEMS, _MAX_TEXT = 10, 200
 _MAX_CATEGORY_ASKED = 60  # in a filter; the prompt cuts a name to this too
-_LONGEST = {("add_note", "note"): MAX_NOTE_LENGTH,
-            ("rename_payee", "name"): MAX_NAME_LENGTH, ("rename_transaction", "name"): MAX_NAME_LENGTH}
+_LONGEST = {("rename_payee", "name"): MAX_NAME_LENGTH, ("rename_transaction", "name"): MAX_NAME_LENGTH}
 
 
 def chat_tools(conn: sqlite3.Connection) -> list[Tool]:

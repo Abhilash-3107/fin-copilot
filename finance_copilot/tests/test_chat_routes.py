@@ -19,6 +19,7 @@ from finance_copilot.chat.suite import SUITE_VERSION
 from finance_copilot.chat.types import Message, ToolCall
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection
+from finance_copilot.db.restore_points import create_restore_point
 from finance_copilot.main import app
 from finance_copilot.pipeline import llm
 
@@ -362,6 +363,22 @@ def test_a_backup_keeps_conversations_and_not_consent(hosted, client):
     assert client.post("/api/data/restore", files={"file": ("b.db", backup)}).status_code == 200
     assert len(client.get("/api/chat/conversations").json()) == 1
     assert saved("SELECT * FROM app_settings WHERE key = 'chat_consent'") == []
+
+
+def test_a_restore_point_brings_back_the_conversations_it_held(model, client):
+    passed()
+    model.responses += [answer("first"), answer("second")]
+    kept = new(client)
+    ask(client, kept, "asked before the point")
+    conn = get_connection()
+    point = create_restore_point(conn, reason="test", label="Before a test")
+    conn.close()
+    client.delete(f"/api/chat/conversations/{kept}")
+    ask(client, new(client), "asked after the point")
+    assert client.post(f"/api/data/restore-points/{point['id']}/restore").status_code == 200
+    assert [c["id"] for c in client.get("/api/chat/conversations").json()] == [kept]
+    said = client.get(f"/api/chat/conversations/{kept}").json()["messages"]
+    assert [m["text"] for m in said] == ["asked before the point", "first"]
 
 
 # --- history -----------------------------------------------------------------------------

@@ -319,3 +319,12 @@ export async function openEveryTotal(page) {
   await expect(totals.first()).toBeVisible()
   while ((await totals.count()) > 0) await totals.first().click()
 }
+
+/** Press an answer to a request for a change. The buttons ignore presses for half a second after they appear. */
+export async function answer(page, button) {
+  await expect(button).toBeVisible()
+  // Both clocks: the page's own, which the harness pins, and the real one.
+  await page.clock.runFor(600)
+  await page.waitForTimeout(600)
+  await button.click()
+}
