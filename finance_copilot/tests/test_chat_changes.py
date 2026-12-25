@@ -728,7 +728,7 @@ def test_a_name_that_stands_for_nothing_is_refused_however_often(client, hosted,
 
 
 def test_permissions_of_conversations_that_are_gone_are_dropped_at_start(client, script):  # noqa: F811
-    from finance_copilot.chat import store
+    from finance_copilot.chat import asked, store
     from finance_copilot.db.lifecycle import reconcile_database
 
     one, two, _ = payments()
@@ -739,6 +739,10 @@ def test_permissions_of_conversations_that_are_gone_are_dropped_at_start(client,
     assert client.put("/api/chat/settings", json={"save": True}).status_code == 200
     kept = new(client)
     decide(client, the_change(told(client, kept, text="Note it")), remember="conversation")
+    conn = get_connection()
+    asked.drop_orphaned(conn)  # while the conversation that is only in memory is still there
+    conn.close()
+    assert {p["conversation_id"] for p in client.get("/api/assistant/permissions").json()} == {unsaved, kept}
     store.ledger_replaced()  # as a restart would: what was in memory is gone
     conn = get_connection()
     reconcile_database(conn)

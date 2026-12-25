@@ -110,6 +110,16 @@ describe('a change from chat', () => {
     expect(card()).not.toBeNull()
   })
 
+  it('says nothing of unticking where nothing can be left out', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Move both to Home{Enter}')
+    server.changes.ch1 = change('ch1', { can_leave_out: false })
+    await server.turns.at(-1).done({ id: 'a-ch1', text: '', blocks: [block('ch1')] })
+    expect(await within(pane()).findByText('Put 2 transactions in Home')).toBeInTheDocument()
+    expect(within(pane()).queryByText('Untick anything you want to leave as it is.')).toBeNull()
+  })
+
   it('goes on after Approve, with what was unticked left to the server', async () => {
     const server = chatServer()
     await app()
@@ -300,6 +310,21 @@ describe('a change decided somewhere else', () => {
     })
     expect(await within(log()).findByText('From the other tab.', {}, { timeout: 4000 })).toBeInTheDocument()
     expect(within(log()).queryByText('This conversation is still answering.')).toBeNull()
+  })
+
+  it('is found when the request stops waiting, with the window never left', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const server = chatServer()
+      await app()
+      await asked(server)
+      server.changes.ch1 = { ...server.changes.ch1, status: 'applied', can_undo: true }
+      server.stored.c1 = kept(server, { go_on: 'ch1' })
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(await within(log()).findByRole('button', { name: 'Continue' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('is not gone on from while another tab is answering', async () => {

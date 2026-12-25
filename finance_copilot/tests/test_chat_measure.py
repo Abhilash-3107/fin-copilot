@@ -238,6 +238,23 @@ def test_a_stopped_answer_keeps_what_was_recorded(client, scripted):  # noqa: F8
     assert [s.get("ended", s["kind"]) for s in message["trace"]["steps"]] == ["tools", "tool", "stopped"]
 
 
+def test_a_tool_that_finished_after_stop_was_pressed_is_recorded_as_run(client, scripted, monkeypatch):  # noqa: F811
+    from finance_copilot.chat import tools
+    dev(client)
+    conversation = new(client)
+    run = tools.run
+
+    def stopped_meanwhile(*args, **kwargs):
+        turn.stop(conversation)
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(tools, "run", stopped_meanwhile)
+    scripted.steps = [asks(call("list_accounts"))]
+    message = told(client, conversation, text="Which accounts?")
+    [used] = [s for s in message["trace"]["steps"] if s["kind"] == "tool"]
+    assert used["ran"] is True
+
+
 def test_both_parts_of_an_approved_change_are_recorded(client, scripted):  # noqa: F811
     dev(client)
     one, two, _ = payments()
