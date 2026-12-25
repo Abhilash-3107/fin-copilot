@@ -88,8 +88,9 @@ def test_a_later_answer_from_the_person_clears_the_marker(conn, decided_again):
 
 def test_it_does_not_take_back_what_the_person_taught(conn, decided_again):
     changes.apply_now(conn, "set_category", put("t1", "v1"))
-    approve(conn, "set_category", put("t1", "v1", "t3"))
-    assert marks(conn) == {"t1": 0, "v1": 0, "t3": 1}
+    # t1 and v1 are so already and are not written; what changes is two payees.
+    approve(conn, "set_category", put("t1", "v1", "t3", "w1"))
+    assert marks(conn) == {"t1": 0, "v1": 0, "t3": 1, "w1": 1}
 
 
 def test_unticking_down_to_one_payee_still_teaches_nothing(conn, decided_again):

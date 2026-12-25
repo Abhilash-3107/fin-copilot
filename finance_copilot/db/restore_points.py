@@ -56,7 +56,11 @@ _lock = threading.Lock()
 # they are the running install's and never come from a copy: an old one must not bring back
 # access that was taken away.
 ACCESS_KEYS = ("assistant_mode", "assistant_token_hash")
-SECRET_KEYS = ("llm_api_key", *ACCESS_KEYS)
+# And the chat's: which hosts the person agreed to send questions to, whether amounts are
+# hidden from them and whether conversations are saved (chat/check.py). A copy must not turn
+# sending amounts, or writing to disk, back on.
+LOCAL_KEYS = (*ACCESS_KEYS, "chat_consent", "chat_hide_amounts", "chat_save")
+SECRET_KEYS = ("llm_api_key", *LOCAL_KEYS)
 
 
 def strip_copy(copy: sqlite3.Connection, keys: Collection[str] = SECRET_KEYS) -> None:

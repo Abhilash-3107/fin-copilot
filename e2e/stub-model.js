@@ -1,13 +1,16 @@
 // A deterministic stand-in for the model providers the app talks to.
 //
 // Speaks the Ollama endpoints the app calls (/api/chat, /api/embed, /api/tags,
-// /api/ps) and the OpenAI-compatible /v1/chat/completions and
+// /api/ps, /api/show) and the OpenAI-compatible /v1/chat/completions and
 // /v1/models. Chat answers come from a small keyword table keyed on the
 // transaction description, so every AI path gives the same answer on every run.
 // Embeddings are hashed character trigrams, L2-normalised: the same text gives
 // the same vector and similar text gives similar vectors.
 //
-// The app asks for one transaction per chat call and only embeds through
+// Ask AI's calls are the ones that carry tools. They are answered by a script the
+// test gives (`chat.script`), streamed as Ollama streams.
+//
+// The app asks for one transaction per sorting call and only embeds through
 // Ollama, so there is no batched chat shape and no /v1/embeddings here.
 import http from 'node:http'
 
@@ -122,6 +125,45 @@ function lastUserPrompt(messages = []) {
   return users.length ? users[0].content : ''
 }
 
+const CANNOT = () => ({ text: 'I cannot answer that.' })
+
+const parsed = (text) => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+/**
+ * What a chat script is given: the person's last message, what each tool called since then
+ * answered (`turn`), and the same for the whole request (`all`).
+ */
+function asked(body) {
+  const at = body.messages.findLastIndex((m) => m.role === 'user')
+  const results = (messages) => messages.filter((m) => m.role === 'tool')
+    .map((m) => ({ name: m.tool_name, result: parsed(m.content) }))
+  return {
+    question: body.messages[at]?.content ?? '',
+    turn: results(body.messages.slice(at + 1)),
+    all: results(body.messages),
+    messages: body.messages,
+  }
+}
+
+/** One reply as Ollama streams it: the words, then the calls, then the counts. */
+function streamed(res, model, { text = '', calls = [] }) {
+  res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+  const line = (obj) => res.write(`${JSON.stringify({ model, ...obj })}\n`)
+  if (text) line({ message: { role: 'assistant', content: text }, done: false })
+  if (calls.length) {
+    const toolCalls = calls.map(([name, args]) => ({ function: { name, arguments: args } }))
+    line({ message: { role: 'assistant', content: '', tool_calls: toolCalls }, done: false })
+  }
+  line({ message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', prompt_eval_count: 4000, eval_count: 40 })
+  res.end()
+}
+
 /** Start the stub on a free loopback port. */
 export async function startStubModel() {
   const requests = []
@@ -130,6 +172,8 @@ export async function startStubModel() {
   let gate = null
   let openGate = () => {}
   const sureOfUncategorized = []
+  // `script` answers each of Ask AI's calls; `hosted` makes Ollama say the model runs elsewhere.
+  const chat = { script: CANNOT, hosted: false }
   const server = http.createServer(async (req, res) => {
     const path = new URL(req.url, 'http://stub').pathname
     let body = {}
@@ -156,6 +200,12 @@ export async function startStubModel() {
     if (req.method === 'GET' && path === '/v1/models') {
       return send({ data: [{ id: CHAT_MODEL }] })
     }
+    if (req.method === 'POST' && path === '/api/show') {
+      return send({ capabilities: ['completion', 'tools'], ...(chat.hosted && { remote_host: 'https://models.invalid' }) })
+    }
+    if (req.method === 'POST' && path === '/api/chat' && Array.isArray(body.tools)) {
+      return streamed(res, body.model, await chat.script(asked(body)))
+    }
     if (req.method === 'POST' && (path === '/api/chat' || path === '/v1/chat/completions')) await gate
     if (req.method === 'POST' && path === '/api/chat') {
       const content = JSON.stringify(answerFor(lastUserPrompt(body.messages), sureOfUncategorized))
@@ -179,6 +229,9 @@ export async function startStubModel() {
     url: `http://127.0.0.1:${port}`,
     port,
     requests,
+    chat,
+    /** Ask AI's calls so far, the model check's included. */
+    chatRequests: () => requests.filter((r) => r.path === '/api/chat' && Array.isArray(r.body.tools)),
     /** From now on answer "Uncategorized, sure of it" for descriptions matching `pattern`. */
     answerUncategorized: (pattern) => { sureOfUncategorized.push(pattern) },
     /** Make chat answers wait until release(). */

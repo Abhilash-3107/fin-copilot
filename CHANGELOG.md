@@ -1,9 +1,81 @@
 # Changelog
 
-## Unreleased
+## 0.9.0rc1 - 2026-12-25
+
+A release candidate: you can ask about your transactions in your own words, inside the app.
+It is called Ask AI.
+Run it on a copy of your ledger for a few days before 0.9.0.
+
+### Ask AI
+
+Ask where the money went, what repeats, what someone owes you, or for one payment.
+You can also ask it to make a change: a category, a name, a note, a tag, a rule, a subcategory, a group or a pair of transfers.
+It has 25 things it can do, 14 that look things up and 11 that change something.
+It cannot delete anything, add a statement or change your settings.
+
+- A change waits for you.
+  You see it before and after, you can leave transactions out, and you can undo it.
+  "Always allow" skips the question for one kind of small change, for the one payee, person, group or rule you approved.
+- "Only answers", under the message box, keeps a conversation from changing anything.
+- A figure in an answer that the app does not find in your transactions is marked.
+  A model can still be wrong about what a figure means, so check what matters.
+- Text in your statements and notes is not treated as instructions by the app.
+  A model may still follow it, which is why every change waits for you unless you allowed it.
+  An "Always allow" you gave covers such a change too.
+
+### Which models can be used
+
+Ask AI appears once the model you chose in Settings > Categorising has passed a check.
+You start the check in Settings > Assistant.
+It asks 24 questions about made-up transactions, none of yours, and passes at 21 right with no serious mistake.
+An online provider charges a small amount for it.
+
+- GPT-6 Luna passes: 24 of 24 on 25 December 2026, with amounts hidden.
+- Qwen 3.5 4B on your own computer is on the edge.
+  Through Ollama it just passed on the Mac we tested, with 21 of 24.
+  Built into the app it did not, with 19 of 24.
+  It takes about 15 seconds for an answer, and it more often gets a change or a total wrong.
+
+So with a model on your computer, the check may or may not pass for you, and without a pass you will not see Ask AI.
+Everything else works as before.
+
+### What is sent to an online model
+
+The app asks you before the first question.
+
+- It is sent your question as you typed it.
+- It is sent what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.
+- Amounts are replaced with placeholders and filled in on your computer.
+  Counts, dates and the share of your income you kept are not.
+  A provider that tried could still work some amounts out.
+  You can turn this off, and then they are sent as they are.
+  What you type yourself is not changed.
+- It is not sent your statement files or your whole ledger.
+
+With a model on your computer, nothing leaves it.
+
+### Conversations
+
+They are saved in your ledger, so they are in backups and restore points.
+You can turn saving off in Settings > Assistant, and delete them all there.
+"Delete all data" deletes them too.
+
+### Developer mode
+
+With developer mode on, each answer shows how many tokens it used, which tools ran and what was sent to the model.
+That is kept with the conversation, and nothing extra is kept when it is off.
+
+### Also
 
 - The browser tab has a new icon, a letter F in the app's green, for light and dark.
   The colour some browsers give the bar around the page now matches the app's background.
+
+### Before you upgrade
+
+The upgrade adds three tables for conversations and model checks.
+It turns nothing on: no model is checked and nothing is sent until you do it.
+No figure changes.
+As with every upgrade, keep a backup from Settings > Your data.
 
 ## 0.8.0rc1 - 2026-12-24
 

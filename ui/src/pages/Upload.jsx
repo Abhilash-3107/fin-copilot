@@ -469,7 +469,7 @@ export default function Upload() {
           <p className="mt-1 text-sm text-muted">Add a statement to get started.</p>
         </Card>
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,min(24rem,50%))]">
           <Card as="section" aria-labelledby="months-title">
             <CardHeader id="months-title" title="Months you have added" />
             <ul>

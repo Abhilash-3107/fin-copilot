@@ -99,7 +99,10 @@ class AccountRow(BaseModel):
 
 
 class AccountsFacts(MoneyFacts, Count):
-    pass
+    total_balance: float | None = Field(
+        description="What the balances add up to. None when an account has no balance")
+    total_balance_as_of: str | None = Field(description="The oldest date among those balances")
+    without_balance: list[str] = Field(description="The accounts with no known balance")
 
 
 def _gaps(covered: list[tuple[str, str]]) -> list[Stretch]:
@@ -112,8 +115,8 @@ def _gaps(covered: list[tuple[str, str]]) -> list[Stretch]:
 
 @action(
     name="list_accounts", effect="read",
-    summary="Accounts with their latest known balance and its date, the days their statements cover, any gaps, "
-            "and whether the balances add up",
+    summary="Accounts with their latest known balance and its date, the total of those balances, the days "
+            "their statements cover, any gaps, and whether the balances add up",
 )
 class ListAccounts:
     class Input(ActionInput):
@@ -144,7 +147,12 @@ class ListAccounts:
                 covered=[Stretch(start=start, end=end) for start, end in covered], gaps=_gaps(covered),
                 balanced=all(checked) if checked else None,
             ))
-        return ListAccounts.Output(facts=AccountsFacts(count=len(rows)), **capped(rows), link="#/statements")
+        without = [r.name for r in rows if r.balance is None]
+        total = None if without or not rows else round(sum(r.balance for r in rows), 2)
+        facts = AccountsFacts(
+            count=len(rows), total_balance=total, without_balance=without,
+            total_balance_as_of=None if total is None else min(r.balance_as_of for r in rows))
+        return ListAccounts.Output(facts=facts, **capped(rows), link="#/statements")
 
 
 class RulesFacts(BaseModel):

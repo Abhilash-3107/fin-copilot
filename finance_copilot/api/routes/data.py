@@ -20,12 +20,15 @@ from starlette.background import BackgroundTask
 
 from finance_copilot.api.deps import get_db
 from finance_copilot.changes.replacing import one_replacement_at_a_time
+from finance_copilot.chat.asked import drop_orphaned
+from finance_copilot.chat.store import ledger_replaced
 from finance_copilot.config import Settings, settings
 from finance_copilot.db.connection import app_schema, get_connection, write_transaction
 from finance_copilot.db.queries.app_settings import KEY_FIRST, get_llm_config
 from finance_copilot.db.restore_points import (
     ACCESS_KEYS,
     FOLDER,
+    LOCAL_KEYS,
     SECRET_KEYS,
     UPLOAD_PREFIX,
     changes_lost,
@@ -59,6 +62,9 @@ _WIPE_ORDER = (
     "month_events",
     "statement_bin",
     "change_log",
+    "chat_messages",
+    "chat_conversations",
+    "chat_checks",
     "change_sets",
     "assistant_permissions",
     "transaction_links",
@@ -198,6 +204,7 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
         except BaseException:
             live.rollback()
             raise
+        ledger_replaced()  # a chat turn under way writes nothing from here on
         with closing(sqlite3.connect(stripped)) as source:
             source.backup(live)
         forget_marker(live)
@@ -212,6 +219,7 @@ def _replace_ledger(source_path: str | Path, *, label: str, keep: Collection[str
                 list(row.values()),
             )
         live.commit()
+        drop_orphaned(live)  # the permissions kept are of now, the conversations of the copy
         counts = {
             table: live.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             for table in ("statements", "transactions", "annotations")
@@ -249,7 +257,7 @@ def _stripped(source_path: str | Path) -> Iterator[str]:
             source.backup(copy)
             copy.execute("PRAGMA journal_mode=DELETE")
             _keep_only_own_guards(copy)
-            strip_copy(copy, ACCESS_KEYS)
+            strip_copy(copy, LOCAL_KEYS)
             copy.commit()
         yield path
     finally:
@@ -422,6 +430,7 @@ def _wipe_everything(conn: sqlite3.Connection, *, forget_copies: bool) -> dict:
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
     # The wipe is committed: nothing from here may turn the answer into a failure.
+    ledger_replaced()  # conversations kept in memory too; a chat turn under way writes nothing
     # The model settings are gone from the ledger, so from memory too: the key with them.
     defaults = Settings()
     for key in KEY_FIRST:

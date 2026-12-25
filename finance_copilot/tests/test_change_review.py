@@ -444,7 +444,7 @@ def test_facts_say_what_kind_they_are():
         ("INSERT INTO review_policies (id, kind, max_amount, category_id) "
          "VALUES ('q', 'small_personal_payment', 500, ?)", (category_id(conn, "Shopping"),))))
     found = {f["fact"]: f["kind"] for r in changes.get_change(conn, change)["rows"] for f in r["facts"]}
-    assert (found["Amount"], found["Date"], found["Note"], found["Up to"]) == ("money", "date", "text", "money")
+    assert (found["Amount"], found["Date"], found["Note"], found["Up to"]) == ("money", "date", "words", "money")
     assert [r["name"] for r in changes.get_change(conn, change)["rows"]][-1] == "The rule for small payments to people"
 
 

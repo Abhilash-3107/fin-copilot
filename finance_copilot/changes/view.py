@@ -15,10 +15,11 @@ from finance_copilot.changes import engine, permissions, restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
 from finance_copilot.db.queries.accounts import account_label, account_labels, label_for_statement
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.payee import with_payee
-from finance_copilot.pipeline.sources import MACHINE_SOURCES
+from finance_copilot.pipeline.sources import MACHINE_SOURCES, REVIEWABLE_SOURCES, USER_LABEL_SOURCES
 
 DETAIL_ROWS = 100
 _LISTED = "('applied', 'reverted')"
@@ -42,8 +43,11 @@ _FACTS = {
     "accounts": {"name": "Name"},
     "statements": {"account_id": "Account"},
 }
-# What a fact holds, so the page knows what Hide amounts covers; "text" for the rest.
-_KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"}
+# What a fact holds, so the page knows what Hide amounts covers: "words" are a name or free
+# text, where any digit may be an amount; "text" for the rest (match texts, counts, yes and no).
+_KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"} | dict.fromkeys((
+    "display_name", "user_note", "name", "merchant", "tags", "labels", "note", "relationship", "people",
+    "category", "subcategory", "category_id", "subcategory_id", "group_id", "account_id", "role", "txn_type"), "words")
 # What transactions are recognised by. One digit decides which, so it is shown with all of
 # them; a summary, which is kept for a year, still masks.
 _EXACT = frozenset({("people", "upi"), ("user_rules", "pattern")})
@@ -405,6 +409,7 @@ def _worth_reading(row: dict, fact: dict) -> bool:
 class _Words:
     def __init__(self, conn: sqlite3.Connection, entries: list[Entry], about: dict):
         self.about = about
+        self.bar = get_confidence_threshold(conn)
         # Ids to names, from the ledger now and from what the change removed.
         self.names = {
             "category_id": dict(conn.execute("SELECT id, name FROM categories").fetchall()),
@@ -463,15 +468,18 @@ class _Words:
             if was == now and not namesakes:
                 continue
             kind = _KINDS.get(column, "text")
-            if kind == "text":
+            if kind in ("text", "words"):
                 was, now = _shown(was, now, (entry.table, column) in _EXACT)
                 was, now = (None if v == "" else v for v in (was, now))  # nothing is "none", not a blank
                 if namesakes:
                     now = f"{now} (another of the same name)"
             found.append({"fact": word, "kind": kind, "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
-        if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
-                and after["source"] not in MACHINE_SOURCES:
+        # A rule's label is a guess only while Check asks about it (annotations.guess_condition).
+        if entry.table == "annotations" and before and after and after["source"] not in MACHINE_SOURCES and (
+                before["source"] in MACHINE_SOURCES
+                or before["source"] in REVIEWABLE_SOURCES - USER_LABEL_SOURCES
+                and after["source"] != before["source"] and before["confidence"] < self.bar):
             found.append({"fact": "Checked", "kind": "text", "before": "No", "after": "Yes"})
         return found
 
@@ -485,5 +493,7 @@ class _Words:
                 word = "Transfer" if row["link_type"] == "transfer" else "Linked"
         if before is not None and after is not None:
             return []
-        return [{"fact": word, "kind": "text", "before": value if before else None,
+        # A transfer says the other payment's name.
+        kind = "text" if value == "Yes" else "words"
+        return [{"fact": word, "kind": kind, "before": value if before else None,
                  "after": value if after else None}]
