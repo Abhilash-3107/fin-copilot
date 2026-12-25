@@ -8,6 +8,7 @@
 // statements a user adds, sorted, corrected and named by hand), "sample" (the demo ledger
 // and what a user does to it), "closed" (the statements, with a month closed) and "bin" (the
 // statements, with one of them deleted, so it can still be put back after the upgrade).
+// Each ledger also has the previous release's backup restored in the new one, as the last step.
 // FC_UPGRADE_LEDGER=statements, =sample, =closed or =bin runs one of them.
 //
 // Needs network access to PyPI for the previous release. The wheel to test is
@@ -212,6 +213,18 @@ async function snapshot(api, version, ledger) {
   return { facts, figures, copies: { paymentAccounts: accounts, closedMonths } }
 }
 
+/** The ledger as the previous release's Settings > Your data hands it out. */
+async function takeBackup(url) {
+  const res = await fetch(`${url}/api/data/backup`)
+  if (!res.ok) throw new Error(`GET /api/data/backup -> ${res.status}: ${await res.text()}`)
+  return Buffer.from(await res.arrayBuffer())
+}
+
+async function restored(api, backup) {
+  await api.upload('/data/restore', 'backup.db', backup, 'application/octet-stream')
+  return storedFacts(api)
+}
+
 /** One ledger, made on the previous release and opened in the wheel. @returns the problems found */
 async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, today }) {
   // While the previous stable release cannot close a month or delete a statement into the bin,
@@ -234,6 +247,7 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     const { planted, beforeDelete } = await LEDGERS[ledger](makeApi(server.url), { version: from, dataDir })
     const before = await snapshot(makeApi(server.url), from, ledger)
     before.copies.beforeDelete = beforeDelete
+    const backup = await takeBackup(server.url)
     await killTree(server.child)
     server = null
     Object.assign(before.facts, storedColumns(dataDir))
@@ -248,6 +262,7 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
     let startupLog = server.log.all()
     await killTree(server.child)
     server = null
+    after.copies.upgraded = structuredClone(after.facts)
     Object.assign(after.facts, storedColumns(dataDir))
 
     // A delete made on the old release, undone in the new one. It changes the ledger, so it comes
@@ -260,6 +275,13 @@ async function upgradeLedger(ledger, { expected, wheelVersion, currentLaunch, to
       server = null
       Object.assign(after.copies.binUndo.ledger, learned(dataDir))
     }
+
+    // The previous release's backup, restored in the new one. It replaces the ledger, so it is last.
+    server = await startServer(dataDir, null, { launch: currentLaunch, today })
+    after.copies.restored = await restored(makeApi(server.url), backup)
+    startupLog += server.log.all()
+    await killTree(server.child)
+    server = null
 
     // 3. Compare.
     const where = path.join(reportDir, ledger)

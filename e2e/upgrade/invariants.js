@@ -907,6 +907,37 @@ function nobodyIsLetIn(before, after) {
   return problems
 }
 
+/**
+ * Migrations 054 and 055 bring Ask AI in. An upgrade turns none of it on: nothing is asked of a
+ * model, agreed to or recorded, so there is no conversation, no check, no setting and no record
+ * of what was sent.
+ */
+function askAiIsNotTurnedOn(before, after) {
+  const stored = after.facts.askAi
+  if (!stored) return ['what Ask AI stores was not read after the upgrade']
+  const rows = after.facts.schema.tableRows
+  const problems = []
+  for (const [table, what] of [['chat_conversations', 'conversations'], ['chat_messages', 'messages'], ['chat_checks', 'model checks']]) {
+    if (rows[table] === null || rows[table] === undefined) problems.push(`the ${table} table does not exist after the upgrade`)
+    else if (rows[table] > 0) problems.push(`there are ${rows[table]} ${what} after the upgrade`)
+  }
+  if (stored.settings.length > 0) problems.push(`Ask AI has settings after the upgrade: ${stored.settings.join(', ')}`)
+  if (stored.traces > 0) problems.push(`${stored.traces} messages hold a record of what was sent after the upgrade`)
+  return problems
+}
+
+/**
+ * A backup made by the previous release, restored in the new one after everything else was read,
+ * gives the ledger the upgrade gave.
+ */
+function theOldBackupRestores(before, after) {
+  const restored = after.copies.restored
+  if (!restored) return ['the backup of the previous release was not restored']
+  return Object.keys(restored)
+    .filter((key) => !isDeepStrictEqual(restored[key], after.copies.upgraded[key]))
+    .map((key) => `after restoring the previous release's backup, ${key} differs from the upgraded ledger`)
+}
+
 /** The bin keeps a statement this long, and its delete can be undone for as long. */
 const BIN_DAYS = 30
 
@@ -1010,6 +1041,8 @@ export function checkLedgerInvariants(before, after) {
     ...everyExtraRowSaysItsGuess(before, after),
     ...ordersDoNotChange(before, after),
     ...nobodyIsLetIn(before, after),
+    ...askAiIsNotTurnedOn(before, after),
+    ...theOldBackupRestores(before, after),
   ]
 }
 
