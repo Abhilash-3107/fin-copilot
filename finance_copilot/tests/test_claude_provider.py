@@ -3,6 +3,7 @@ asks the model to categorise. The shapes are those of the Messages API docs."""
 from __future__ import annotations
 
 import json
+import time
 from unittest.mock import patch
 
 import httpx
@@ -87,6 +88,28 @@ def test_any_other_address_gets_the_openai_request(monkeypatch, address):
     url, headers, _ = llm._build_provider_request([{"role": "user", "content": "x"}], CATEGORIES)
     assert url == f"{address}/chat/completions"
     assert headers == {"Authorization": "Bearer sk-ant-test"}
+
+
+@pytest.mark.parametrize(("address", "sends"), [
+    ("https://api.anthropic.com/v1", False), ("https://api.openai.com/v1", True)])
+def test_the_chat_sends_claude_no_temperature(monkeypatch, address, sends):
+    from finance_copilot.chat.providers import common
+    from finance_copilot.chat.providers.openai import OpenAIProvider
+    from finance_copilot.chat.types import Message
+
+    monkeypatch.setattr(settings, "llm_base_url", address)
+    asked = []
+
+    def lines(url, payload, headers, **_):
+        asked.append((url, payload))
+        yield 'data: {"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]}'
+        yield "data: [DONE]"
+
+    monkeypatch.setattr(common, "stream_lines", lines)
+    list(OpenAIProvider().complete([Message("user", "Hello")], [], deadline=time.monotonic() + 5))
+    (url, payload), = asked
+    assert url == f"{address}/chat/completions"
+    assert ("temperature" in payload, "seed" in payload) == (sends, sends)
 
 
 class TestConnection:
