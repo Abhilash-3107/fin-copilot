@@ -10,7 +10,7 @@ import { TEMP_PREFIX } from '../global-setup.js'
 import { assistant, PROTOCOLS, send } from '../lib/assistant.js'
 import { killTree, startServer, TODAY } from '../lib/server.js'
 import { storedFacts } from '../lib/snapshot.js'
-import { figureNear, firstRupees, open, openSettingsView, waitForRows } from '../lib/ui.js'
+import { answer, figureNear, firstRupees, open, openSettingsView, waitForRows } from '../lib/ui.js'
 
 // The journey is about who may change what; no model takes part.
 test.use({ modelMode: 'none' })
@@ -65,15 +65,6 @@ async function review(page) {
 
 /** How a request ended. The dialog also holds the toasts, which have a status of their own. */
 const ending = (dialog) => dialog.locator('p[role="status"]')
-
-/** Press an answer. The buttons ignore presses for half a second after they appear. */
-async function answer(page, button) {
-  await expect(button).toBeVisible()
-  // Both clocks: the page's own, which the harness pins, and the real one.
-  await page.clock.runFor(600)
-  await page.waitForTimeout(600)
-  await button.click()
-}
 
 async function close(dialog) {
   await dialog.getByRole('button', { name: 'Close' }).click()
