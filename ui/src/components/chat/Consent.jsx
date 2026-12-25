@@ -30,9 +30,9 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
     <Card as="section" aria-labelledby={titleId} className="text-left">
       <h2 id={titleId} className="text-base font-medium text-ink">Before your first question</h2>
       <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
-        Ask AI uses {status.model} at {status.host}. It is sent your question as you type it,
-        your category and account names, and the names, dates and notes of the transactions it
-        finds.{' '}
+        Ask AI uses {status.model} at {status.host}. It is sent your question as you type it, and
+        what it looks up to answer: the names of your accounts, categories, people and groups, your
+        rules, and the names, dates, notes, tags and bank descriptions of transactions.{' '}
         {status.hide_amounts
           ? 'Numbers in those are replaced before sending and filled in here, though a provider that tried could still work some amounts out.'
           : 'Numbers in those are sent as they are.'}
