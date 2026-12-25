@@ -91,6 +91,13 @@ def get_llm_config(conn: sqlite3.Connection, include_secret: bool = False) -> di
     return cfg
 
 
+def remove_llm_key(conn: sqlite3.Connection) -> None:
+    """Forget the API key, stored and live. Stored as "" so that a key in the environment
+    does not come back. Caller commits."""
+    _set(conn, "llm_api_key", "")
+    settings.llm_api_key = ""
+
+
 def set_llm_config(conn: sqlite3.Connection, values: dict) -> None:
     """Persist LLM config overrides and apply them onto the live settings singleton.
 

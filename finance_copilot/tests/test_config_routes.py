@@ -81,6 +81,24 @@ class TestLlmConfig:
         # Applied onto the live singleton so the pipeline reads it.
         assert settings.llm_provider == "openai"
 
+    def test_the_key_stays_with_the_address_it_was_saved_for(self, client_conn, monkeypatch):
+        client, conn = client_conn
+        monkeypatch.setattr(settings, "llm_api_key", "from-the-environment")
+        first = {"llm_provider": "openai", "llm_base_url": "https://one.example/v1", "llm_api_key": "secret-1"}
+        client.put("/api/config/llm", json=first)
+        assert settings.llm_api_key == "secret-1"
+        # Another path on the same host keeps it.
+        client.put("/api/config/llm", json={"llm_base_url": "https://one.example/v2", "llm_api_key": ""})
+        assert get_llm_config(conn, include_secret=True)["llm_api_key"] == "secret-1"
+        # Another host does not get it, nor the one in the environment.
+        body = client.put("/api/config/llm", json={"llm_base_url": "https://two.example/v1"}).json()
+        assert body["llm_api_key_set"] is False
+        assert get_llm_config(conn, include_secret=True)["llm_api_key"] == ""
+        assert settings.llm_api_key == ""
+        # A key given together with a new address is the new address's.
+        client.put("/api/config/llm", json={"llm_base_url": "https://three.example/v1", "llm_api_key": "secret-3"})
+        assert get_llm_config(conn, include_secret=True)["llm_api_key"] == settings.llm_api_key == "secret-3"
+
     def test_blank_key_keeps_existing(self, client_conn):
         client, conn = client_conn
         client.put("/api/config/llm", json={"llm_provider": "openai", "llm_api_key": "secret-1"})

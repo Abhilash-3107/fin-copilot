@@ -130,8 +130,8 @@ describe('ModelSettings', () => {
 
     it('offers three plain choices, with no add-on or address in them', async () => {
       await open({ llm_provider: 'none' })
-      expect(labels(main())).toEqual(['On this computer', 'Online service', 'None'])
-      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama|OpenAI/)
+      expect(labels(main())).toEqual(['Use your own API key', 'On this computer', 'None'])
+      expect(main()).not.toHaveTextContent(/add-on|URL|Ollama/)
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
 
@@ -156,15 +156,112 @@ describe('ModelSettings', () => {
       expect(screen.getByRole('textbox', { name: 'Ollama address' })).toHaveValue('http://box.local:11434')
     })
 
-    it('keeps the choice made inside when going to Online service and back', async () => {
+    it('keeps the choice made inside when going to an API key and back', async () => {
       await open({ llm_provider: 'local' })
       await screen.findByText(/Model ready/)
-      fireEvent.click(within(main()).getByRole('radio', { name: /^Online service/ }))
-      expect(screen.getByRole('textbox', { name: 'Address of the service' })).toBeInTheDocument()
+      fireEvent.click(within(main()).getByRole('radio', { name: /^Use your own API key/ }))
+      expect(screen.getByRole('group', { name: 'Provider' })).toBeInTheDocument()
       expect(screen.queryByRole('group', { name: 'On this computer' })).not.toBeInTheDocument()
       fireEvent.click(within(main()).getByRole('radio', { name: /^On this computer/ }))
       expect(within(inside()).getByRole('radio', { name: /^Built-in download/ })).toBeChecked()
       await screen.findByText(/Model ready/)
+    })
+  })
+
+  describe('your own API key', () => {
+    const LUNA = { ...CONFIG, llm_provider: 'openai', llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-6-luna', llm_api_key_set: true }
+    const open = async cfg => {
+      serve({ cfg })
+      mockApi.put.mockResolvedValue(LUNA)
+      render(<ModelSettings />)
+      await screen.findByRole('heading', { name: 'Which AI does the categorising' })
+    }
+    const pick = name => fireEvent.click(screen.getByRole('radio', { name }))
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    const model = () => screen.getByRole('combobox', { name: 'Model' })
+    const pickModel = value => fireEvent.change(model(), { target: { value } })
+    const sent = body => waitFor(() => expect(mockApi.put).toHaveBeenCalledWith('/config/llm', expect.objectContaining(body)))
+
+    it('asks a new user whose key they have, and picks none for them', async () => {
+      await open(CONFIG)
+      pick(/^Use your own API key/)
+      const providers = within(screen.getByRole('group', { name: 'Provider' })).getAllByRole('radio')
+      expect(providers.map(r => r.closest('label').textContent)).toEqual(['Claude', 'OpenAI', 'Other'])
+      providers.forEach(r => expect(r).not.toBeChecked())
+      expect(screen.queryByLabelText('API key')).not.toBeInTheDocument()
+      save()
+      expect(await screen.findByText('Choose whose key you have.')).toBeInTheDocument()
+      expect(mockApi.put).not.toHaveBeenCalled()
+    })
+
+    it('needs only a key for Claude, and starts it on Haiku', async () => {
+      await open(CONFIG)
+      pick(/^Use your own API key/)
+      pick('Claude')
+      expect(model()).toHaveDisplayValue('Claude Haiku 5.5')
+      expect(within(model()).queryByText(/GPT/)).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('https://api.anthropic.com/v1')
+      expect(screen.getByText('Transaction details are sent to Anthropic.')).toBeInTheDocument()
+      save()
+      expect(await screen.findByText('Enter your Anthropic API key.')).toBeInTheDocument()
+      expect(mockApi.put).not.toHaveBeenCalled()
+      type('API key', 'sk-ant-mine')
+      save()
+      await sent({ llm_provider: 'openai', llm_base_url: 'https://api.anthropic.com/v1', llm_model: 'claude-haiku-5-5', llm_api_key: 'sk-ant-mine' })
+    })
+
+    it('opens on the saved service, model and endpoint', async () => {
+      await open(LUNA)
+      expect(screen.getByRole('radio', { name: 'OpenAI' })).toBeChecked()
+      expect(model()).toHaveDisplayValue('GPT-6 Luna')
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('https://api.openai.com/v1')
+      expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/A key is saved/)
+      expect(screen.getByRole('status')).toHaveTextContent('Categorising uses GPT-6 Luna from OpenAI')
+    })
+
+    it('takes a model that is not in the list by its name', async () => {
+      await open(LUNA)
+      pickModel('typed')
+      save()
+      expect(await screen.findByText('Enter the name of the model.')).toBeInTheDocument()
+      type('Model name', 'gpt-7')
+      save()
+      await sent({ llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-7' })
+    })
+
+    it('says who gets the details when the endpoint is changed, and that the key stays behind', async () => {
+      await open(LUNA)
+      type('Endpoint', 'https://proxy.example.com/v1')
+      expect(screen.getByText('Transaction details are sent to the service at this endpoint.')).toBeInTheDocument()
+      expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/belongs to another service/)
+    })
+
+    it('keeps what is typed for each provider, but never carries a key over', async () => {
+      await open(LUNA)
+      type('API key', 'sk-openai')
+      pick('Other')
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('')
+      expect(screen.getByLabelText('API key')).toHaveValue('')
+      expect(screen.queryByRole('combobox', { name: 'Model' })).not.toBeInTheDocument()
+      type('Endpoint', 'https://openrouter.ai/api/v1')
+      type('Model name', 'some/model')
+      pick('Claude')
+      expect(screen.getByLabelText('API key')).toHaveValue('')
+      pick('Other')
+      expect(screen.getByLabelText('Endpoint')).toHaveValue('https://openrouter.ai/api/v1')
+      pick(/^None/)
+      pick(/^Use your own API key/)
+      expect(screen.getByRole('radio', { name: 'Other' })).toBeChecked()
+      expect(screen.getByLabelText('Model name')).toHaveValue('some/model')
+    })
+
+    it('leaves the saved service alone when turning AI off by way of another one', async () => {
+      await open(LUNA)
+      pick('Claude')
+      pick(/^None/)
+      save()
+      await sent({ llm_provider: 'none', llm_base_url: LUNA.llm_base_url, llm_model: 'gpt-6-luna' })
     })
   })
 
@@ -191,7 +288,7 @@ describe('ModelSettings', () => {
     it('does not claim a hosted model is reachable before it is tested', async () => {
       serve({ cfg: { ...CONFIG, llm_provider: 'openai', llm_model: 'gpt-4o-mini', llm_base_url: 'https://api.example.com/v1' }, health: { ollama: 'ok' } })
       render(<ModelSettings />)
-      expect(await screen.findByRole('status')).toHaveTextContent('Use Test connection to check that it is reachable')
+      expect(await screen.findByRole('status')).toHaveTextContent('Use Test connection to check that it works')
     })
   })
 

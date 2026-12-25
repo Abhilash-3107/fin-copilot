@@ -2,17 +2,16 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, Plug, ChevronDown } from 'lucide-react'
 import { api } from '../lib/api.js'
 import { useToast } from '../contexts/ToastContext.jsx'
-import { Button, Field, InlineError, Input, Skeleton } from './ui'
+import { Button, Field, InlineError, Input, Select, Skeleton } from './ui'
 import { cx } from './ui/cx.js'
 import { count } from '../lib/plural.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
-// Plain words first. The stored provider is one of four: two of them run on this computer,
-// and which of the two is a choice inside it.
+// Plain words first: where the model runs. Which model it is, is a choice inside that.
 const PROVIDERS = [
+  { id: 'openai', label: 'Use your own API key', hint: 'Connect Claude, OpenAI or another service.' },
   { id: 'computer', label: 'On this computer', hint: 'Private. Nothing leaves your computer.' },
-  { id: 'openai', label: 'Online service', hint: 'Often better at guessing. Transaction details are sent to it.' },
   { id: 'none', label: 'None', hint: 'Only your rules and remembered payees are used.' },
 ]
 const ON_THIS_COMPUTER = [
@@ -20,6 +19,52 @@ const ON_THIS_COMPUTER = [
   { id: 'local', label: 'Built-in download', hint: 'Downloads a model once (about 2.7GB), then works offline in the app.' },
 ]
 const runsHere = provider => ON_THIS_COMPUTER.some(p => p.id === provider)
+// Whose key it is. The rest follows from that: the address, and the models to pick from. The
+// address decides the request that is sent (finance_copilot/pipeline/llm.py), so list a
+// service only once the app has categorised with it. `first` is the model a new user gets.
+const SERVICES = [
+  {
+    id: 'claude',
+    name: 'Claude',
+    company: 'Anthropic',
+    address: 'https://api.anthropic.com/v1',
+    keys: 'https://platform.claude.com/keys/api-keys',
+    keyLooks: 'sk-ant-…',
+    first: 'claude-haiku-5-5',
+    models: [
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
+      { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
+      { id: 'claude-opus-5-6', label: 'Claude Opus 5.6' },
+    ],
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    company: 'OpenAI',
+    address: 'https://api.openai.com/v1',
+    keys: 'https://platform.openai.com/api-keys',
+    keyLooks: 'sk-…',
+    first: 'gpt-6-luna',
+    models: [
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+      { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+    ],
+  },
+  { id: 'other', name: 'Other', models: [] },
+]
+const TYPED = 'typed'
+const serviceById = id => SERVICES.find(s => s.id === id)
+// The service a configuration uses; undefined when none was ever set up.
+const serviceOf = cfg => cfg.llm_base_url
+  ? SERVICES.find(s => s.address && origin(s.address) === origin(cfg.llm_base_url)) ?? serviceById('other')
+  : undefined
+const modelIn = (service, id) => service?.models.find(m => m.id === id)
+// Scheme, host and port. A saved key belongs to them (finance_copilot/model_config.py).
+function origin(address) {
+  try { return new URL(address).origin } catch { return address ?? '' }
+}
 const OLLAMA_ADDRESS = 'http://localhost:11434'
 
 // How transactions are matched with ones you have already categorised. Developer detail,
@@ -184,8 +229,14 @@ function AiStatus({ saved, health, localReady }) {
     text = ok
       ? 'Categorising uses the model on this computer.'
       : "The model on this computer isn't ready yet, so only your rules and remembered payees are categorising."
+  } else if (serviceOf(saved)?.company) {
+    const service = serviceOf(saved)
+    const model = modelIn(service, saved.llm_model)?.label ?? saved.llm_model
+    text = saved.llm_api_key_set
+      ? `Categorising uses ${model} from ${service.company}. Use Test connection to check that it works.`
+      : `${model} needs your ${service.company} API key. Until then, only your rules and remembered payees are categorising.`
   } else {
-    text = `Categorising uses ${saved.llm_model || 'your model'} from an online service. Use Test connection to check that it is reachable.`
+    text = `Categorising uses ${saved.llm_model || 'your model'} from your own service. Use Test connection to check that it works.`
   }
   return (
     <p
@@ -279,6 +330,14 @@ export default function ModelSettings() {
   const [health, setHealth] = useState(null)
   const [localReady, setLocalReady] = useState(null)
   const [advanced, setAdvanced] = useState(false)
+  // Whose key it is (an id in SERVICES), null until one is picked.
+  const [serviceId, setServiceId] = useState(null)
+  // The model's name is typed, not picked from the list.
+  const [typed, setTyped] = useState(false)
+  // The address and model last shown for each service, for going back to it.
+  const drafts = useRef({})
+  // Set by a save that lacked something, so the empty fields say so.
+  const [incomplete, setIncomplete] = useState(false)
   // Which of the two on this computer was last chosen, for going back to it.
   const lastHere = useRef('ollama')
   const [addressOpened, setAddressOpened] = useState(false)
@@ -289,7 +348,13 @@ export default function ModelSettings() {
   const loadConfig = useCallback(() => {
     setLoadError(null)
     api.get('/config/llm')
-      .then(c => { setCfg({ ...c, llm_api_key: '' }); setSaved(c) })
+      .then(c => {
+        setCfg({ ...c, llm_api_key: '' })
+        setSaved(c)
+        const service = serviceOf(c)
+        setServiceId(service?.id ?? null)
+        setTyped(!!service && !modelIn(service, c.llm_model))
+      })
       .catch(setLoadError)
       .finally(() => setLoading(false))
     api.get('/health').then(setHealth).catch(() => {})
@@ -307,9 +372,47 @@ export default function ModelSettings() {
     setResult(null)
   }
 
+  const keepDraft = () => {
+    if (serviceId) drafts.current[serviceId] = { llm_base_url: cfg.llm_base_url, llm_model: cfg.llm_model }
+  }
+
+  function pickService(id) {
+    if (id === serviceId) return
+    keepDraft()
+    const service = serviceById(id)
+    const next = drafts.current[id] ?? { llm_base_url: service.address ?? '', llm_model: service.first ?? '' }
+    // A key typed for one service is not carried to the next.
+    setCfg(c => ({ ...c, ...next, llm_provider: 'openai', llm_api_key: '' }))
+    setServiceId(id)
+    setTyped(!modelIn(service, next.llm_model))
+    setIncomplete(false)
+    setResult(null)
+  }
+
+  function choose(id) {
+    if (id === choice) return
+    if (online) keepDraft()
+    // With no key of one's own in use, the saved service stays as it is, and its key with it.
+    const service = id === 'openai' && drafts.current[serviceId]
+      ? drafts.current[serviceId]
+      : { llm_base_url: saved.llm_base_url, llm_model: saved.llm_model }
+    const llm_provider = id === 'computer' ? lastHere.current : id
+    setCfg(c => ({ ...c, ...service, llm_provider, llm_api_key: '' }))
+    setIncomplete(false)
+    setResult(null)
+  }
+
+  function pickModel(value) {
+    setTyped(value === TYPED)
+    set('llm_model', value === TYPED ? '' : value)
+  }
+
   // Resolves true once the config is persisted; false when the save failed
   // (already toasted), so callers that depend on it can stop.
   async function save() {
+    const lacking = Object.values(errors).some(Boolean)
+    setIncomplete(lacking)
+    if (lacking) return false
     setSaving(true)
     try {
       const payload = {
@@ -366,6 +469,18 @@ export default function ModelSettings() {
     }
   }
 
+  const keySaved = !!saved?.llm_api_key_set && origin(cfg?.llm_base_url) === origin(saved.llm_base_url)
+  const choice = runsHere(cfg?.llm_provider) ? 'computer' : cfg?.llm_provider
+  const online = choice === 'openai'
+  const service = online ? serviceById(serviceId) : undefined
+  const errors = {
+    service: online && !service && 'Choose whose key you have.',
+    key: service?.company && !keySaved && !cfg.llm_api_key && `Enter your ${service.company} API key.`,
+    model: service && !cfg.llm_model?.trim() && 'Enter the name of the model.',
+    address: service && !cfg.llm_base_url?.trim() && 'Enter the endpoint.',
+  }
+  const errorFor = field => (incomplete && errors[field]) || undefined
+
   if (loadError) return <InlineError what="your model settings" error={loadError} onRetry={loadConfig} />
   if (loading || !cfg) return <Skeleton lines={3} />
 
@@ -391,17 +506,99 @@ export default function ModelSettings() {
         <div role="group" aria-labelledby="ai-model-title">
           {PROVIDERS.map(p => {
             const here = p.id === 'computer'
-            const checked = here ? runsHere(provider) : provider === p.id
+            const checked = choice === p.id
             return (
               <Fragment key={p.id}>
                 <ChoiceCard
                   name="provider"
                   checked={checked}
-                  onChange={() => set('llm_provider', here ? lastHere.current : p.id)}
+                  onChange={() => choose(p.id)}
                   title={p.label}
                 >
                   {p.hint}
                 </ChoiceCard>
+                {checked && p.id === 'openai' && (
+                  <div className="border-b border-rule pb-4 pl-7 pt-3">
+                    <div className="max-w-xl space-y-4">
+                      <div>
+                        <div role="group" aria-labelledby="service-title" aria-describedby={errorFor('service') && 'service-error'}>
+                          <p id="service-title" className="mb-1.5 text-sm font-medium text-ink">Provider</p>
+                          <div className="flex flex-wrap gap-2">
+                            {SERVICES.map(s => (
+                              <label
+                                key={s.id}
+                                className={cx(
+                                  'inline-flex min-h-9 cursor-pointer items-center rounded-control border px-4 text-base transition-colors duration-base pointer-coarse:min-h-11',
+                                  'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
+                                  serviceId === s.id ? 'border-accent bg-active font-medium text-ink' : 'border-border text-ink hover:bg-hover',
+                                )}
+                              >
+                                <input type="radio" name="service" checked={serviceId === s.id} onChange={() => pickService(s.id)} className="sr-only" />
+                                {s.name}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        {errorFor('service') && <p id="service-error" className="mt-1.5 text-sm text-negative">{errorFor('service')}</p>}
+                      </div>
+                      {service && (
+                        <>
+                          <div className="space-y-1.5">
+                            <Field
+                              label="API key"
+                              hint={keySaved ? 'A key is saved. Leave this blank to keep it.'
+                                : saved?.llm_api_key_set ? 'The saved key belongs to another service. Saving this one removes it.'
+                                : undefined}
+                              error={errorFor('key')}
+                            >
+                              <Input
+                                type="password"
+                                autoComplete="off"
+                                value={cfg.llm_api_key ?? ''}
+                                onChange={e => set('llm_api_key', e.target.value)}
+                                placeholder={keySaved ? '••••••••' : service.keyLooks}
+                              />
+                            </Field>
+                            {service.keys && !keySaved && (
+                              <p className="text-sm text-muted">
+                                <a href={service.keys} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">Get a key from {service.company}</a>
+                              </p>
+                            )}
+                          </div>
+                          {service.models.length > 0 && (
+                            <Field label="Model">
+                              <Select value={typed ? TYPED : cfg.llm_model} onChange={e => pickModel(e.target.value)}>
+                                {service.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                                <option value={TYPED}>Type a model name…</option>
+                              </Select>
+                            </Field>
+                          )}
+                          {typed && (
+                            <Field label="Model name" hint="Exactly as the service writes it." error={errorFor('model')}>
+                              <Input value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} />
+                            </Field>
+                          )}
+                          <Field
+                            label="Endpoint"
+                            hint={service.address
+                              ? 'Filled in for you. Change it only if you use your own.'
+                              : 'The address of any OpenAI-compatible service, such as OpenRouter or LM Studio.'}
+                            error={errorFor('address')}
+                          >
+                            <Input
+                              value={cfg.llm_base_url ?? ''}
+                              onChange={e => set('llm_base_url', e.target.value)}
+                              placeholder={service.address ?? 'https://openrouter.ai/api/v1'}
+                            />
+                          </Field>
+                          <p className="text-sm text-muted">
+                            Transaction details are sent to {service.address && origin(service.address) === origin(cfg.llm_base_url) ? service.company : 'the service at this endpoint'}.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {here && checked && (
                   <div className="border-b border-rule pb-3 pl-7">
                     <div role="group" aria-label="On this computer">
@@ -439,26 +636,6 @@ export default function ModelSettings() {
           })}
         </div>
       </section>
-
-      {provider === 'openai' && (
-        <div className="max-w-xl space-y-3">
-          <p className="text-sm text-muted">Any OpenAI-compatible service, such as OpenAI, LM Studio or OpenRouter.</p>
-          <Field label="Address of the service">
-            <Input value={cfg.llm_base_url ?? ''} onChange={e => set('llm_base_url', e.target.value)} placeholder="https://api.openai.com/v1" />
-          </Field>
-          <Field label="Model">
-            <Input value={cfg.llm_model ?? ''} onChange={e => set('llm_model', e.target.value)} placeholder="gpt-4o-mini" />
-          </Field>
-          <Field label="API key" hint={cfg.llm_api_key_set ? 'A key is saved. Leave this blank to keep it.' : undefined}>
-            <Input
-              type="password"
-              value={cfg.llm_api_key ?? ''}
-              onChange={e => set('llm_api_key', e.target.value)}
-              placeholder={cfg.llm_api_key_set ? '•••••••• (leave blank to keep)' : 'sk-…'}
-            />
-          </Field>
-        </div>
-      )}
 
       {/* Advanced: the machinery behind sorting. */}
       <div className="rounded-panel border border-border">
