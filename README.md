@@ -56,6 +56,7 @@ With a model on your computer, nothing leaves it.
 
 Every change waits for you, unless you chose "Always allow" for that kind of change.
 "Only answers", under the message box, keeps a conversation from changing anything.
+With developer mode on, each answer also shows how many tokens it used, which tools ran and what was sent to the model.
 
 ## Use it from Claude Code, Codex or Cursor
 
