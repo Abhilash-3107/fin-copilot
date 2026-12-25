@@ -5,16 +5,18 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+from dataclasses import replace
 
 import httpx
 
 from finance_copilot.chat import cancel
-from finance_copilot.chat.types import ToolCall, Usage
+from finance_copilot.chat.types import Reply, TextDelta, ToolCall, Usage
 from finance_copilot.config import settings
 from finance_copilot.pipeline import llm
 
@@ -70,26 +72,96 @@ def _sendable(value):
     return json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))
 
 
+# A model can write anything, and a tool takes nothing near these: a number of more digits
+# is no number that can be held, and nesting deeper than this cannot be walked.
+_DIGITS, _DEPTH = 300, 64
+_STRING_OR_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|[\[\]{}]')
+
+
+def number(digits: str) -> int | float:
+    """A whole number of a model's JSON: one too long to hold is read as infinity."""
+    return int(digits) if len(digits) <= _DIGITS else float(digits)
+
+
+def shallow(text: str) -> str:
+    """`text`, JSON, with whatever is nested too deep written as Infinity, so that it can be
+    read, and is then refused like any other number that is none."""
+    if text.count("[") + text.count("{") <= _DEPTH:
+        return text
+    out, depth, kept_from = [], 0, 0
+    for found in _STRING_OR_BRACKET.finditer(text):
+        if found[0] in ("[", "{"):
+            depth += 1
+            if depth == _DEPTH + 1:
+                out.append(text[kept_from:found.start()])
+        elif found[0] in ("]", "}"):
+            if depth == _DEPTH + 1:
+                out.append("Infinity")
+                kept_from = found.end()
+            depth -= 1
+    if depth <= _DEPTH:
+        out.append(text[kept_from:])
+    return "".join(out)
+
+
+def loads(text: str):
+    """json.loads for what a model or its provider wrote."""
+    return json.loads(shallow(text), parse_int=number)
+
+
+def carried(arguments: dict) -> dict | str:
+    """A tool call's arguments as every later request can carry them: the object, or its
+    text when it holds NaN or Infinity, which are no JSON. A call with text is refused as
+    not complete."""
+    try:
+        json.dumps(arguments, allow_nan=False)
+    except ValueError:
+        return json.dumps(arguments, ensure_ascii=False)
+    return arguments
+
+
+def _mended(text: str) -> str:
+    """`text` with the two halves of a character put together, and a half one replaced."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def whole(events: Iterator[TextDelta | Reply]) -> Iterator[TextDelta | Reply]:
+    """A reply with no half characters, which nothing could store or send. A first half at
+    the end of a piece waits for the next."""
+    half = ""
+    try:
+        for event in events:
+            if isinstance(event, TextDelta):
+                text, half = half + event.text, ""
+                if text and "\ud800" <= text[-1] <= "\udbff":
+                    text, half = text[:-1], text[-1]
+                if text:
+                    yield TextDelta(_mended(text))
+                continue
+            if half:
+                yield TextDelta(_mended(half))
+                half = ""
+            yield replace(event, text=_mended(event.text))
+    finally:
+        events.close()
+
+
 def arguments_of(raw: str) -> dict | str:
     """A tool call's arguments: the object they are, or the text when they are not one."""
     if not raw.strip():
         return {}
     try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
+        value = loads(raw)
+    except (ValueError, RecursionError):
         return raw
     return value if isinstance(value, dict) else raw
 
 
-def tool_call(number: int, name: str, arguments: dict | str, call_id: str | None = None) -> ToolCall:
+def tool_call(index: int, name: str, arguments: dict | str, call_id: str | None = None) -> ToolCall:
     arguments = _sendable(arguments)
     if isinstance(arguments, dict):
-        try:
-            json.dumps(arguments, allow_nan=False)
-        except ValueError:
-            # NaN and Infinity are no JSON: kept as text, the call is refused as not complete.
-            arguments = json.dumps(arguments, ensure_ascii=False)
-    return ToolCall(call_id or f"call_{time.monotonic_ns()}_{number}", _sendable(name), arguments)
+        arguments = carried(arguments)
+    return ToolCall(_sendable(call_id or f"call_{time.monotonic_ns()}_{index}"), _sendable(name), arguments)
 
 
 def usage(prompt, completion, cached=None, reasoning=None) -> Usage:
@@ -278,8 +350,8 @@ class _Attempt:
 
 def decode_line(line: str) -> dict:
     try:
-        value = json.loads(line)
-    except json.JSONDecodeError:
+        value = loads(line)
+    except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
         raise llm.LLMUnavailableError("the provider answered with something that is not a chat reply")

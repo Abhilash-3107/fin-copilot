@@ -26,6 +26,11 @@ class LocalProvider:
     def complete(
         self, messages: list[Message], tools: list[Tool], *, deadline: float
     ) -> Iterator[TextDelta | Reply]:
+        return common.whole(self._complete(messages, tools, deadline=deadline))
+
+    def _complete(
+        self, messages: list[Message], tools: list[Tool], *, deadline: float
+    ) -> Iterator[TextDelta | Reply]:
         decoder = constrained.Decoder()
         usage: dict = {}
         pieces = local_chat.stream(

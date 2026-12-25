@@ -80,6 +80,11 @@ class OllamaProvider:
     def complete(
         self, messages: list[Message], tools: list[Tool], *, deadline: float
     ) -> Iterator[TextDelta | Reply]:
+        return common.whole(self._complete(messages, tools, deadline=deadline))
+
+    def _complete(
+        self, messages: list[Message], tools: list[Tool], *, deadline: float
+    ) -> Iterator[TextDelta | Reply]:
         grammar = self._uses_grammar(deadline)
         payload = {
             "model": self.model,

@@ -138,7 +138,7 @@ _HEX = set("0123456789abcdefABCDEF")
 
 def _objects(text: str):
     """Every JSON object that starts somewhere in `text`."""
-    reader = json.JSONDecoder()
+    reader = json.JSONDecoder(parse_int=common.number)
     for found in re.finditer(r"\{", text):
         try:
             value, _ = reader.raw_decode(text, found.start())
@@ -215,7 +215,7 @@ class Decoder:
         if self._at is not None:
             return "".join(self.text), ()
         rest = llm._strip_code_fence(re.sub(rf"\A{_THOUGHT}", "", self.raw, flags=re.DOTALL)).strip()
-        for step in _objects(rest):
+        for step in _objects(common.shallow(rest)):
             if isinstance(step.get("answer"), str):
                 return step["answer"], ()  # after other text, or inside a code fence
             if isinstance(step.get("tool"), str):
