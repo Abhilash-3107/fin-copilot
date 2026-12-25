@@ -563,3 +563,33 @@ describe('how a decided request reads', () => {
     expect(button('Decline').getAttribute('aria-describedby')).not.toContain('-who')
   })
 })
+
+describe('the order of the answers', () => {
+  const everything = () => detail({ can_always: true, origin: 'chat', conversation_id: 'c9', always_covers: 'Swiggy' })
+  const names = () => screen.getAllByRole('button').map(b => b.textContent).filter(t => /Suggest|Allow|Always|Decline|Approve/.test(t))
+
+  it('is Suggest, the wider answers, then Decline and Approve, as the keyboard meets them', async () => {
+    served = everything()
+    show({ onSuggest: () => {} })
+    await approve()
+    expect(names()).toEqual(['Suggest something else', 'Allow in this conversation', 'Always allow for Swiggy', 'Decline', 'Approve'])
+  })
+
+  it('keeps only Decline, Approve and a refusal at the foot', async () => {
+    served = everything()
+    mockApi.post.mockImplementation(() => Promise.reject(refusal(409, 'A restore is running.')))
+    show({ onSuggest: () => {} })
+    const foot = (await approve()).closest('[data-foot]')
+    expect(within(foot).getAllByRole('button').map(b => b.textContent)).toEqual(['Decline', 'Approve'])
+    await userEvent.click(button('Approve'))
+    expect(await within(foot).findByRole('alert')).toHaveTextContent('A restore is running.')
+  })
+
+  it('says what Always allow covers directly above the wider answers', async () => {
+    served = everything()
+    show({ onSuggest: () => {} })
+    await approve()
+    const above = screen.getByText(/^Always allow covers/).nextElementSibling
+    expect(within(above).getAllByRole('button')).toHaveLength(3)
+  })
+})
