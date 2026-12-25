@@ -283,6 +283,25 @@ describe('a change decided somewhere else', () => {
     expect(within(log()).queryByRole('button', { name: 'Continue' })).toBeNull()
   })
 
+  it('is read again shortly after when another tab went on from it first', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await elsewhere(server)
+    const on = await within(log()).findByRole('button', { name: 'Continue' })
+    // The other tab pressed Continue a moment before: its answer is still being written.
+    server.stored.c1 = kept(server, { running: true })
+    server.refuse = { status: 409, detail: 'This conversation is still answering.' }
+    await userEvent.click(on)
+    expect(await within(log()).findByText('An answer is still being written.')).toBeInTheDocument()
+    expect(within(log()).queryByRole('button', { name: 'Try again' })).toBeNull()
+    server.stored.c1 = kept(server, {
+      messages: [question, answer('a-ch1', 'ch1'), { ...question, id: 'a2', role: 'assistant', text: 'From the other tab.' }],
+    })
+    expect(await within(log()).findByText('From the other tab.', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(within(log()).queryByText('This conversation is still answering.')).toBeNull()
+  })
+
   it('is not gone on from while another tab is answering', async () => {
     const server = chatServer()
     await app()

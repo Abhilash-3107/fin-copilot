@@ -224,7 +224,10 @@ export function ChatProvider({ children }) {
         input: together(now.input, question),
       })
     } else {
-      put(id, keptAs(now, found))
+      const next = keptAs(now, found)
+      // Refused to go on because another tab is doing so: with no turn of its own here, the
+      // conversation is looked at again until that answer is there.
+      put(id, question === null && next.running ? { ...next, turn: null } : next)
     }
   }, [fetched, put])
 

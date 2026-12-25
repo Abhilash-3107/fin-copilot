@@ -141,7 +141,7 @@ function ModelCall({ step, n }) {
     ].filter(Boolean).join(', ')
   return (
     <p>
-      <span className="text-ink">Model call {n}</span>: {used}. {seconds(step.seconds)}
+      <span className="text-ink">Model call {n}</span>: {used}, {seconds(step.seconds)}
       {step.first_s != null && `, first piece after ${seconds(step.first_s)}`}. {ENDED[step.ended]}
     </p>
   )
