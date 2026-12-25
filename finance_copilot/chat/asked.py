@@ -44,10 +44,12 @@ def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
     # Only what names things: the group just made, to add to it.
     if ids := {k: v for k, v in (found["result"] or {}).items() if k.endswith(("_id", "_ids"))}:
         told["result"] = ids
-    if found["left_out"]:
-        told["left_out"] = view.named(conn, found["left_out"][:_LEFT_OUT_NAMED])
-        if (more := len(found["left_out"]) - _LEFT_OUT_NAMED) > 0:
-            told["left_out_more"] = more
+    # Named, so that they are taken neither for changed nor for forgotten.
+    for key, ids in (("left_out", found["left_out"]), ("unchanged", (found["result"] or {}).get("unchanged"))):
+        if ids:
+            told[key] = view.named(conn, ids[:_LEFT_OUT_NAMED])
+            if (more := len(ids) - _LEFT_OUT_NAMED) > 0:
+                told[f"{key}_more"] = more
     return told
 
 

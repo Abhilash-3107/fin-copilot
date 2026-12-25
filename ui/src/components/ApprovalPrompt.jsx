@@ -342,28 +342,35 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
         </p>
       )}
 
-      {/* In a dialog with the height for it, the buttons stay at the foot while the rest scrolls. */}
+      {/* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
+          with the rows; what scrolls into view for the keyboard stops above the foot. */}
+      {pending && (onSuggest || detail.can_always) && (
+        <div data-wider className="mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24">
+          {onSuggest && <Suggest onSuggest={onSuggest} />}
+          {conversation && (
+            <Button className="max-sm:basis-full" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
+              Allow in this conversation
+            </Button>
+          )}
+          {detail.can_always && (
+            <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+              <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* In a dialog with the height for it, the last line stays at the foot while the rest scrolls. */}
       <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
         {pending ? (
           <>
             {failure}
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {onSuggest && <Suggest onSuggest={onSuggest} />}
-              <Button ref={decline} data-autofocus aria-describedby={described} className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
-              {conversation && (
-                <Button className="max-sm:flex-1" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
-                  Allow in this conversation
-                </Button>
-              )}
-              {detail.can_always && (
-                <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
-                  <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
-                </Button>
-              )}
+              <Button ref={decline} data-autofocus aria-describedby={described} className="max-sm:flex-1 max-sm:px-3" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
               <Button
                 variant={heavy ? 'danger' : 'primary'}
                 // One width however many are left, so no other button moves under the pointer.
-                className={tickable ? 'max-sm:flex-1 sm:min-w-44' : 'max-sm:flex-1'}
+                className={tickable ? 'max-sm:flex-1 max-sm:px-3 sm:min-w-44' : 'max-sm:flex-1'}
                 disabled={ids.length > 0 && kept === 0}
                 {...waits('approve')}
                 onClick={() => answer('approve', true)}

@@ -899,3 +899,120 @@ def test_trying_again_sends_no_words_cut_off_after_a_change_made_at_once(client,
     send(client, conversation, text="Again")
     told(client, conversation, retry=True)
     assert script.seen[-1][-1].role == "tool"
+
+
+# --- an assistant writes only the rows that change ------------------------------------------
+
+
+def label(tid: str) -> dict:
+    conn = get_connection()
+    found = dict(conn.execute("SELECT * FROM annotations WHERE transaction_id = ?", (tid,)).fetchone())
+    conn.close()
+    return found
+
+
+def test_a_row_that_would_not_change_is_not_written(client, script):  # noqa: F811
+    one, two, _ = payments()
+    relabel(one, "Shopping")
+    relabel(two, "Travel")
+    before = label(one)
+    _, change, _found = asked_to(client, script, moves(one, two))
+    assert decide(client, change).status_code == 200
+    assert label(one) == before and category(two) == "Shopping"
+    conn = get_connection()
+    from finance_copilot import changes
+    result = changes.outcome(conn, change, "chat")["result"]
+    conn.close()
+    assert (result["updated"], result["unchanged"], result["skipped"]) == ([two], [one], [])
+
+
+@pytest.mark.parametrize("source", ["rule", "model", "llm"])
+def test_a_guess_with_the_same_category_is_written_and_leaves_check(client, script, source):  # noqa: F811
+    one, *_ = payments()
+    relabel(one, "Shopping", source, 0.4)
+    _, change, found = asked_to(client, script, moves(one))
+    assert [f["fact"] for f in found["rows"][0]["facts"]] == ["Checked"]
+    assert found["request"].startswith("Confirm ")
+    assert decide(client, change).status_code == 200
+    assert (label(one)["source"], label(one)["confidence"]) == ("manual", 1.0)
+
+
+def test_a_sure_label_with_the_same_category_is_not_in_check_and_not_written(client, script):  # noqa: F811
+    one, *_ = payments()
+    relabel(one, "Shopping", "llm", 0.99)
+    before = label(one)
+    conversation = new(client)
+    script.steps = [asks(moves(one)), says("It is already so.")]
+    message = told(client, conversation, text="Move it")
+    assert message["blocks"] == [] and waiting(client) == [] and label(one) == before
+    assert results(script.seen[1])[0]["status"] == "unchanged"
+
+
+def test_one_payee_changing_among_many_named_is_a_one_payee_answer(client, script):  # noqa: F811
+    named = payments(8)
+    for tid in named[1:]:
+        relabel(tid, "Shopping")
+    relabel(named[0], "Travel")
+    _, change, found = asked_to(client, script, moves(*named))
+    assert len(found["rows"]) == 1
+    assert decide(client, change).status_code == 200
+    assert label(named[0])["no_teach"] == 0
+
+
+def test_a_row_that_stops_being_idle_while_it_waited_is_not_written_under_the_old_sentence(
+    client, script,  # noqa: F811
+):
+    one, two, _ = payments()
+    relabel(one, "Shopping")
+    relabel(two, "Travel")
+    _, change, _found = asked_to(client, script, moves(one, two))
+    relabel(one, "Travel")
+    before = rows()
+    assert decide(client, change).status_code == 409
+    assert client.get(f"/api/changes/{change}").json()["status"] == "stale"
+    assert rows() == before
+
+
+def test_the_app_still_records_a_label_said_again(client):  # noqa: F811
+    one, *_ = payments()
+    relabel(one, "Shopping", "llm", 0.99)
+    from finance_copilot import changes
+    conn = get_connection()
+    changes.apply_now(conn, "set_category", {"transaction_ids": [one], "values": {"category": "Shopping"}})
+    conn.close()
+    assert label(one)["source"] == "manual"
+
+
+def test_a_closed_month_refuses_a_row_that_would_not_be_written(client, script):  # noqa: F811
+    one, two, _ = payments()
+    relabel(one, "Shopping")
+    relabel(two, "Travel")
+    conn = get_connection()
+    conn.execute("UPDATE transactions SET txn_date = '2020-01-05' WHERE id = ?", (one,))
+    conn.execute("INSERT INTO month_closes (month, summary) VALUES ('2020-01', '{}')")
+    conn.commit()
+    conn.close()
+    conversation = new(client)
+    script.steps = [asks(moves(one, two)), says("That month is closed.")]
+    assert told(client, conversation, text="Move them")["blocks"] == [] and waiting(client) == []
+    assert "error" in results(script.seen[1])[0]
+
+
+def test_the_model_is_told_which_were_already_so(client, script):  # noqa: F811
+    one, two, _ = payments()
+    relabel(one, "Shopping")
+    relabel(two, "Travel")
+    conversation = new(client)
+    script.steps = [asks(moves(one, two)), says("Done.")]
+    change = the_change(told(client, conversation, text="Move them"))
+    decide(client, change)
+    told(client, conversation, after=change)
+    (result,) = results(script.seen[1])
+    assert [r["transaction_id"] for r in result["unchanged"]] == [one]
+
+
+def test_a_sure_rule_label_moved_elsewhere_is_not_said_to_be_checked(client, script):  # noqa: F811
+    one, *_ = payments()
+    relabel(one, "Travel", "rule", 0.99)
+    _, _, found = asked_to(client, script, moves(one))
+    assert "Checked" not in [f["fact"] for f in found["rows"][0]["facts"]]

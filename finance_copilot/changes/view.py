@@ -15,10 +15,11 @@ from finance_copilot.changes import engine, permissions, restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
 from finance_copilot.db.queries.accounts import account_label, account_labels, label_for_statement
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.payee import with_payee
-from finance_copilot.pipeline.sources import MACHINE_SOURCES
+from finance_copilot.pipeline.sources import MACHINE_SOURCES, REVIEWABLE_SOURCES, USER_LABEL_SOURCES
 
 DETAIL_ROWS = 100
 _LISTED = "('applied', 'reverted')"
@@ -394,13 +395,6 @@ def _rows(conn: sqlite3.Connection, entries: list[Entry]) -> list[dict]:
             row["facts"] = []  # that it goes says it; every field going to nothing does not
         elif row["added"]:
             row["facts"] = [f for f in row["facts"] if _worth_reading(row, f)]
-    # Named again what it already is: a row written only in what nobody is shown. Beside rows
-    # that do change it is not one of them, and the sentence does not count it.
-    def idle(row: dict) -> bool:
-        return bool(row["transaction_id"]) and not (row["again"] or row["added"] or row["removed"] or row["facts"])
-
-    if any(row["facts"] for row in rows.values() if not row["again"]):
-        rows = {key: row for key, row in rows.items() if not idle(row)}
     # The person's own first: a long list is cut, and those are what they look for.
     return sorted(rows.values(), key=lambda row: row["again"])
 
@@ -415,6 +409,7 @@ def _worth_reading(row: dict, fact: dict) -> bool:
 class _Words:
     def __init__(self, conn: sqlite3.Connection, entries: list[Entry], about: dict):
         self.about = about
+        self.bar = get_confidence_threshold(conn)
         # Ids to names, from the ledger now and from what the change removed.
         self.names = {
             "category_id": dict(conn.execute("SELECT id, name FROM categories").fetchall()),
@@ -480,8 +475,11 @@ class _Words:
                     now = f"{now} (another of the same name)"
             found.append({"fact": word, "kind": kind, "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
-        if entry.table == "annotations" and before and after and before["source"] in MACHINE_SOURCES \
-                and after["source"] not in MACHINE_SOURCES:
+        # A rule's label is a guess only while Check asks about it (annotations.guess_condition).
+        if entry.table == "annotations" and before and after and after["source"] not in MACHINE_SOURCES and (
+                before["source"] in MACHINE_SOURCES
+                or before["source"] in REVIEWABLE_SOURCES - USER_LABEL_SOURCES
+                and after["source"] != before["source"] and before["confidence"] < self.bar):
             found.append({"fact": "Checked", "kind": "text", "before": "No", "after": "Yes"})
         return found
 
