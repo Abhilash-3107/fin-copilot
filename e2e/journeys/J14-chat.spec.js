@@ -33,6 +33,8 @@ async function newChat(page) {
 }
 
 async function say(page, words) {
+  // An answer may still be ending after its words are on screen, and Enter waits for it.
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
   await box(page).fill(words)
   await box(page).press('Enter')
 }
