@@ -89,7 +89,7 @@ def test_the_waiting_list_the_detail_and_deciding(app):
     }
     detail = client.get(f"/api/changes/{change}").json()
     assert (detail["status"], detail["tier"], detail["actor"], detail["more"]) == ("pending", "change", "Claude Code", 0)
-    assert detail["rows"][0]["facts"] == [{"fact": "Category", "kind": "text", "before": None, "after": "Shopping"}]
+    assert detail["rows"][0]["facts"] == [{"fact": "Category", "kind": "words", "before": None, "after": "Shopping"}]
     assert client.get("/api/changes").json() == []
     done = decide(client, change, without=["v1"], remember="always")
     assert done.json() == {"id": change, "status": "applied"}

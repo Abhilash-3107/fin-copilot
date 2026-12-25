@@ -897,7 +897,7 @@ function ledgerOfStatements() {
     settings: { config: { confidence_threshold: 0.85 }, llm: {} },
     schema: {
       appliedMigrations: ['044_transfer_pairing', '045_import_layouts'],
-      tableRows: { payee_names: 1, review_undo: null, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0, change_sets: 0, change_log: 0, assistant_permissions: 0 },
+      tableRows: { payee_names: 1, review_undo: null, accounts: 1, transfer_unpaired: 0, import_layouts: 0, month_closes: 0, month_events: 0, statement_bin: 0, change_sets: 0, change_log: 0, assistant_permissions: 0, chat_conversations: 0, chat_messages: 0, chat_checks: 0 },
       addedColumns: ['transactions.display_name', 'transactions.user_note'],
       jobAttempts: [],
       lockTriggers: [...LOCK_TRIGGERS],
@@ -906,6 +906,7 @@ function ledgerOfStatements() {
     changeSets: [],
     statementBin: [],
     assistant: { mode: null, hasToken: false, permissions: [] },
+    askAi: { settings: [], traces: 0 },
   }
   const figure = (over) => ({
     in: 2000, out: 1000, invested: 500, kept: 500, keptHeadline: 500, otherIn: 0, unsortedIn: 0, comparison: null, comparisonNote: [], whatChanged: [],
@@ -925,7 +926,8 @@ function ledgerOfStatements() {
     people: [{ id: 'p1', sent: 0, received: 0, count: 0, balance: 100, balanceByGroup: { g1: 60, g2: 40 } }],
     groups: [{ id: 'g1' }, { id: 'g2' }],
   }
-  const copies = { paymentAccounts: Object.fromEntries(transactions.map((t) => [t.id, 'acc_1'])) }
+  const restored = { transactions: structuredClone(transactions), accounts: structuredClone(facts.accounts) }
+  const copies = { paymentAccounts: Object.fromEntries(transactions.map((t) => [t.id, 'acc_1'])), upgraded: structuredClone(restored), restored }
   return { facts, figures, copies }
 }
 
@@ -957,6 +959,15 @@ for (const [name, damage, message] of [
   ['a month is closed by the upgrade', (a) => { a.facts.schema.tableRows.month_closes = 1 }, /1 rows in month_closes after the upgrade, 0 before/],
   ['a statement is in the bin after the upgrade', (a) => { a.facts.schema.tableRows.statement_bin = 1 }, /1 statements in the bin after the upgrade, 0 before/],
   ['the upgrade lists a change nobody made', (a) => { a.facts.changeSets = [{ id: 'c1' }]; a.facts.schema.tableRows.change_sets = 1 }, /the change c1 is in the list and nothing deleted it/],
+  ['the upgrade starts a conversation', (a) => { a.facts.schema.tableRows.chat_conversations = 1 }, /there are 1 conversations after the upgrade/],
+  ['the upgrade writes a message', (a) => { a.facts.schema.tableRows.chat_messages = 2 }, /there are 2 messages after the upgrade/],
+  ['the upgrade records a model check', (a) => { a.facts.schema.tableRows.chat_checks = 1 }, /there are 1 model checks after the upgrade/],
+  ['a table of Ask AI is missing', (a) => { a.facts.schema.tableRows.chat_messages = null }, /the chat_messages table does not exist/],
+  ['the upgrade agrees to an online model', (a) => { a.facts.askAi.settings = ['chat_consent'] }, /Ask AI has settings after the upgrade: chat_consent/],
+  ['a message holds what was sent', (a) => { a.facts.askAi.traces = 1 }, /1 messages hold a record of what was sent/],
+  ['what Ask AI stores is not read', (a) => { delete a.facts.askAi }, /what Ask AI stores was not read/],
+  ['the old backup is not restored', (a) => { delete a.copies.restored }, /the backup of the previous release was not restored/],
+  ['the old backup restores another ledger', (a) => { a.copies.restored.transactions.pop() }, /after restoring the previous release's backup, transactions differs/],
 ]) {
   test(`on a ledger of statements, ${name}: the comparison fails`, () => {
     const before = ledgerOfStatements()
@@ -1267,14 +1278,14 @@ function ledgerWithABin() {
     feedbackStats: [{ source: 'llm', category: 'Shopping', confirmed: 1, refined: 0, corrected: 0, updated_at: DELETED_AT }],
     matchingVectors: 2,
   }
-  Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2, assistant_permissions: null })
+  Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2, assistant_permissions: null, chat_conversations: null, chat_messages: null, chat_checks: null })
   before.facts.statementBin = [{ id: 's_gone', account_label: 'SBI savings', span: 'Oct 2026', payments: 2, deleted_at: DELETED_AT, contents: 'abc' }]
   before.copies.beforeDelete = structuredClone(whole)
   const after = structuredClone(before)
   delete after.copies.beforeDelete
-  after.facts.schema.appliedMigrations.push('048_change_sets', '049_drop_review_undo', '050_proposals', '051_no_teach')
-  Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null, assistant_permissions: 0 })
-  after.facts.schema.addedColumns.push('annotations.no_teach', 'change_sets.conversation_id', 'change_sets.decided_by', 'change_sets.consequence', 'change_sets.result_json', 'change_sets.error')
+  after.facts.schema.appliedMigrations.push('048_change_sets', '049_drop_review_undo', '050_proposals', '051_no_teach', '054_chat', '055_chat_checks')
+  Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null, assistant_permissions: 0, chat_conversations: 0, chat_messages: 0, chat_checks: 0 })
+  after.facts.schema.addedColumns.push('annotations.no_teach', 'change_sets.conversation_id', 'change_sets.decided_by', 'change_sets.consequence', 'change_sets.result_json', 'change_sets.error', 'chat_messages.trace_json')
   for (const label of after.facts.annotationRows) label.no_teach = 0
   after.facts.changeSets = [{
     id: 'bin_s_gone', action: 'delete_statement', input_json: '{"statement_id":"s_gone"}', summary: listed.summary, actor: 'ui', status: 'applied',

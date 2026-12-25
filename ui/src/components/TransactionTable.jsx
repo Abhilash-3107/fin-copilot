@@ -153,7 +153,7 @@ export default function TransactionTable({
     !compact && {
       key: 'category',
       header: 'Category',
-      cell: txn => <div className="w-56"><CategoryCell txn={txn} ann={annotationMap[txn.id]} /></div>,
+      cell: txn => <div className="w-56 @max-[48rem]:w-40"><CategoryCell txn={txn} ann={annotationMap[txn.id]} /></div>,
     },
     {
       key: 'amount',
@@ -179,8 +179,8 @@ export default function TransactionTable({
       selectedKey={activeId}
       stackBelow
       // Tight rows, so a screen holds ten or more. From 1024 to 1279 the menu leaves less
-      // room: narrower cells keep the category in view.
-      className="sm:[&_td]:py-1.5 sm:[&_tbody_th]:py-1.5 lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2"
+      // room, and so does the Ask AI panel: narrower cells keep the payee and category in view.
+      className="sm:[&_td]:py-1.5 sm:[&_tbody_th]:py-1.5 lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2 sm:@max-[48rem]:[&_td]:px-2 sm:@max-[48rem]:[&_th]:px-2"
     />
   )
 }

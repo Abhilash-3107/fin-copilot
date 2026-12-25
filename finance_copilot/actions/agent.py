@@ -13,9 +13,11 @@ words as a name that does not exist.
 """
 from __future__ import annotations
 
+import calendar
 import errno
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -24,12 +26,13 @@ from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from finance_copilot import actions, changes
+from finance_copilot import actions, changes, clock
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.actions.read_app import asking_as
 from finance_copilot.actions.registry import readable, schema_of, validate
-from finance_copilot.db.queries.months import MonthConflict
+from finance_copilot.db.queries.months import MONTH_PATTERN, MonthConflict
 from finance_copilot.db.queries.statement_bin import BinError
+from finance_copilot.db.queries.transactions import payment_months
 from finance_copilot.db.restore_points import RestorePointError
 
 logger = logging.getLogger(__name__)
@@ -119,7 +122,7 @@ def call(
         found = actions.get_action(name)
         if found.effect == "read":
             with asking_as(origin):
-                data = _arguments(found, arguments)
+                data = _arguments(found, arguments, conn)
                 return _for_reading(actions.run(conn, name, data).model_dump(mode="json", by_alias=True))
         return _write(conn, found, arguments, actor, conversation_id)
     except Exception as error:
@@ -128,10 +131,12 @@ def call(
         raise _told(error, name) from None
 
 
-def _arguments(found: actions.Action, arguments) -> BaseModel:
+def _arguments(found: actions.Action, arguments, conn: sqlite3.Connection | None = None) -> BaseModel:
     """The arguments, read with the slips in mind that small models make: null for an
     argument not meant counts as not given, an object or a list sent as JSON text is read
     as what it is, and a field put beside the object it belongs in is told where it goes.
+
+    A month written as a name is read from the ledger (`_months_read`).
 
     For a write, empty text where nothing may stand clears it. A handler names the values
     it cannot do without (`needed`) and those that cannot be emptied (`unclearable`), each
@@ -160,6 +165,11 @@ def _arguments(found: actions.Action, arguments) -> BaseModel:
                     if sentence := getattr(found.handler, "unclearable", {}).get(name):
                         raise ActionError("invalid_input", sentence)
                     given[name] = None
+        if conn is not None:
+            given = _months_read(conn, given)
+        if isinstance(given.get("filter"), dict) and "transaction_ids" in given["filter"]:
+            raise ActionError(
+                "invalid_input", '"transaction_ids" goes outside "filter", not inside it: {"transaction_ids": [...]}')
     try:
         data = validate(found.agent_input_model, given)
     except ActionError as error:
@@ -176,6 +186,48 @@ def _arguments(found: actions.Action, arguments) -> BaseModel:
         if not data.model_fields_set - set(schema.get("required", [])):
             raise ActionError("invalid_input", "Nothing to change. Give at least one new value.")
     return data
+
+
+_MONTH_NUMBERS = {
+    name: number
+    for number, full in enumerate(
+        ("january february march april may june july august september october november december").split(), 1)
+    for name in (full, full[:3])
+} | {"sept": 9}
+_WRITTEN_MONTH = re.compile(  # "Feb", "Feb 2026", "Feb-2026", "2026 Feb"
+    r"\s*(?:(?P<first>(?:19|20)[0-9]{2})[\s,-]+)?(?P<month>[A-Za-z]+)\.?(?:[\s,-]+(?P<last>(?:19|20)[0-9]{2}))?\s*")
+
+
+def _months_read(conn: sqlite3.Connection, value: Any) -> Any:
+    """`value` with every "month" given as a name ("February", "Feb 2026") written as
+    YYYY-MM. Without a year it is the latest such month that has come and has
+    transactions; a month still to come is never guessed."""
+    if isinstance(value, list):
+        return [_months_read(conn, v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: _month(conn, item) if key == "month" and isinstance(item, str) else _months_read(conn, item)
+        for key, item in value.items()
+    }
+
+
+def _month(conn: sqlite3.Connection, written: str) -> str:
+    if re.match(MONTH_PATTERN, written):
+        return written
+    found = _WRITTEN_MONTH.fullmatch(written)
+    number = _MONTH_NUMBERS.get(found["month"].lower()) if found else None
+    if number and (year := found["first"] or found["last"]):
+        return f"{year}-{number:02d}"
+    months = payment_months(conn)
+    if not number:
+        example = months[-1] if months else clock.today().strftime("%Y-%m")
+        raise ActionError("invalid_input", f"Give a month as YYYY-MM, for example {example}.")
+    this_month = clock.today().strftime("%Y-%m")
+    if mine := [m for m in months if m[5:] == f"{number:02d}" and m <= this_month]:
+        return mine[-1]
+    span = f" They run from {months[0]} to {months[-1]}." if months else ""
+    raise ActionError("not_found", f"There are no transactions in any {calendar.month_name[number]}.{span}")
 
 
 def _kinds(schema: dict, defs: dict) -> list[dict]:
@@ -226,7 +278,7 @@ def _for_reading(value: Any) -> Any:
 
 
 def _write(conn, found: actions.Action, arguments, actor: str, conversation_id: str | None) -> dict:
-    data = _arguments(found, arguments)
+    data = _arguments(found, arguments, conn)
     from_agent = getattr(found.handler, "from_agent", None)
     if from_agent is not None:
         data = from_agent(conn, data)

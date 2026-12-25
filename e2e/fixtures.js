@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test as base, expect } from '@playwright/test'
 import { TEMP_PREFIX } from './global-setup.js'
+import { readyChat } from './lib/chat.js'
 import { makeApi, killTree, startServer, TODAY } from './lib/server.js'
 import { startStubModel } from './stub-model.js'
 
@@ -28,8 +29,13 @@ export const test = base.extend({
   // Choose per file or describe block with test.use({ modelMode: 'none' }).
   modelMode: ['stub', { option: true }],
 
+  // Whether the stub's model has passed Ask AI's check before the test starts, so that
+  // Ask AI is on every screen. FC_E2E_CHAT=ready runs the journeys that way; by default
+  // there is none of it.
+  chatReady: [process.env.FC_E2E_CHAT === 'ready', { option: true }],
+
   app: [
-    async ({ modelMode }, use, testInfo) => {
+    async ({ modelMode, chatReady }, use, testInfo) => {
       const stub = modelMode === 'stub' ? await startStubModel() : null
       const dataDir = mkdtempSync(path.join(os.tmpdir(), TEMP_PREFIX))
       let server
@@ -38,6 +44,10 @@ export const test = base.extend({
         server = await startServer(dataDir, stub?.url, { today: TODAY })
         testInfo.annotations.push({ type: 'server-start-ms', description: String(Date.now() - started) })
         const api = makeApi(server.url)
+        if (stub && chatReady) {
+          await readyChat({ api, stub })
+          stub.requests.length = 0
+        }
         await use({
           url: server.url,
           dataDir,

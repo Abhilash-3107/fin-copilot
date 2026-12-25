@@ -1,0 +1,533 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { api, ApiError, apiStream } from '../lib/api.js'
+import { readEvents } from '../lib/chatStream.js'
+import { couldnt } from '../lib/errors.js'
+import { announceDecided } from '../lib/undone.js'
+import { useApprovals } from './ApprovalsContext.jsx'
+import { useToast } from './ToastContext.jsx'
+
+// Ask AI: whether it can be used, its conversations, and the answers being written. It lives
+// above the router, so an answer goes on while the person moves between the side panel, the
+// full screen and other pages.
+
+export const CHECK_POLL_MS = 1000
+// How long after a stop the server is waited for to have kept the answer.
+const SETTLE_MS = 300
+const SETTLE_TRIES = 20
+// What the person last chose, for the next conversation: 'ask' (asks before changes) or
+// 'answer' (only answers).
+const MODE_KEY = 'fc-chat-mode'
+const lastMode = () => {
+  try { return localStorage.getItem(MODE_KEY) === 'answer' ? 'answer' : 'ask' } catch { return 'ask' }
+}
+
+const NONE = {
+  status: null, statusError: null, ready: false, refreshStatus: () => {}, saveStatus: () => {},
+  panelOpen: false, threads: new Map(), onScreen: null,
+}
+const ChatContext = createContext(NONE)
+
+export const isDraft = key => key.startsWith('draft-')
+
+// `running`: the server says a turn is being run here, which may be another tab's. `goOn`:
+// the change it can be gone on from, one approved somewhere else.
+const empty = uid => ({
+  uid, title: '', mode: lastMode(), messages: [], loaded: true, loadError: null, turn: null, input: '', waiting: null,
+  running: false, goOn: null,
+})
+
+// `stored`: the server has kept the question, so asking again needs no words. A turn that
+// goes on after a change has no question, and `after` is that change.
+const starting = (question, { stored = false, after = null, goingOn = Boolean(after) } = {}) => ({
+  question, stored, after, goingOn, running: true, text: '', steps: [], error: null, canRetry: false,
+})
+
+export const changesOf = message => (message?.blocks ?? []).filter(b => b.kind === 'change')
+// The change the conversation ends on, which approving goes on from. None for one made at once.
+export const askedLast = thread => {
+  const last = changesOf(thread?.messages.at(-1)).at(-1)
+  return last && !last.at_once ? last.id : null
+}
+
+const said = (id, role, text, rest) => ({
+  id, role, text, figures: [], steps: [], blocks: [], stopped: null, ...rest,
+})
+
+// The draft in the box and another question, neither of them lost.
+const together = (draft, question) => [...new Set([draft.trim(), question.trim()].filter(Boolean))].join('\n')
+
+const asked = messages => messages.filter(m => m.role === 'user').length
+
+// Whether the server has an answer that was not on the screen when `messages` were.
+const answeredSince = messages => {
+  const known = new Set(messages.map(m => m.id))
+  return found => {
+    const last = found.messages.at(-1)
+    return last?.role === 'assistant' && !known.has(last.id)
+  }
+}
+
+// The thread with the conversation as the server keeps it. Nothing the person asked is taken
+// off the screen: with fewer questions there than here, the thread stays as it is.
+function keptAs(thread, found) {
+  const last = found.messages.at(-1)
+  const question = found.messages.findLast(m => m.role === 'user')
+  let { turn } = thread
+  let { messages } = found
+  if (turn?.goingOn) {
+    if (asked(found.messages) < asked(thread.messages)) return thread
+    const fresh = answeredSince(thread.messages)(found)
+    turn = fresh && !last.stopped ? null : { ...turn, stored: turn.stored || fresh, text: '', steps: [] }
+  } else if (turn) {
+    const kept = asked(found.messages) >= asked(thread.messages) && question?.text === turn.question
+    if (!kept && turn.stored) turn = null
+    else if (!kept) messages = [...messages, thread.messages.findLast(m => m.role === 'user')]
+    else if (last.role === 'assistant' && !last.stopped) turn = null
+    else turn = { ...turn, stored: true, text: '', steps: [] }
+  } else if (asked(found.messages) < asked(thread.messages)) {
+    return thread
+  }
+  const running = Boolean(found.running)
+  return {
+    ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn,
+    goOn: found.go_on ?? null,
+  }
+}
+
+export function ChatProvider({ children }) {
+  const [status, setStatus] = useState(null)
+  const [statusError, setStatusError] = useState(null)
+  const [conversations, setConversations] = useState([])
+  const [conversationsError, setConversationsError] = useState(null)
+  const [currentKey, setCurrentKey] = useState('draft-0')
+  const [panelOpen, setPanelOpen] = useState(false)
+  // Counts the requests to open the panel, so an open one takes the keyboard again.
+  const [panelAsked, setPanelAsked] = useState(0)
+  const [threads, setThreads] = useState(() => new Map([['draft-0', empty('draft-0')]]))
+  // The threads as they are now, for the stream that writes to them between two renders.
+  const held = useRef(threads)
+  const current = useRef(currentKey)
+  current.current = currentKey
+  const counter = useRef(0)
+  const controllers = useRef(new Map())
+  const opener = useRef(null)
+  const latestStatus = useRef(0)
+  const statusNow = useRef(status)
+  const modeSaves = useRef(new Map())
+  // The conversation now drawn, so that its changes are not also said by the card.
+  const [onScreen, setOnScreen] = useState(null)
+  const { waiting: asking = [], refresh: refreshApprovals = () => {} } = useApprovals()
+  const toast = useToast()
+
+  const write = useCallback(change => {
+    held.current = change(held.current)
+    setThreads(held.current)
+  }, [])
+  const put = useCallback((key, thread) => write(all => new Map(all).set(key, thread)), [write])
+  const update = useCallback((key, change) => {
+    write(all => (all.has(key) ? new Map(all).set(key, { ...all.get(key), ...change(all.get(key)) }) : all))
+  }, [write])
+
+  const took = useCallback(next => {
+    statusNow.current = next
+    setStatus(next)
+    setStatusError(null)
+  }, [])
+  const refreshStatus = useCallback(() => {
+    const mine = ++latestStatus.current
+    api.get('/chat/status').then(
+      answer => { if (mine === latestStatus.current && answer?.state) took(answer) },
+      e => { if (mine === latestStatus.current) setStatusError(e) },
+    )
+  }, [took])
+  // The answer to a change of settings: newer than any question still out.
+  const saveStatus = useCallback(async json => {
+    const answer = await api.put('/chat/settings', json)
+    latestStatus.current += 1
+    took(answer)
+    return answer
+  }, [took])
+
+  useEffect(() => {
+    refreshStatus()
+    window.addEventListener('focus', refreshStatus)
+    return () => window.removeEventListener('focus', refreshStatus)
+  }, [refreshStatus])
+
+  const checking = status?.state === 'checking'
+  useEffect(() => {
+    if (!checking) return undefined
+    const timer = setInterval(refreshStatus, CHECK_POLL_MS)
+    return () => clearInterval(timer)
+  }, [checking, refreshStatus])
+
+  const ready = status?.state === 'ready'
+  // Closed with the rest of chat, and not opened again by its coming back.
+  const unready = Boolean(status) && !ready
+  useEffect(() => { if (unready) setPanelOpen(false) }, [unready])
+
+  const loadConversations = useCallback(() => {
+    setConversationsError(null)
+    api.get('/chat/conversations').then(
+      list => setConversations(Array.isArray(list) ? list : []),
+      setConversationsError,
+    )
+  }, [])
+  useEffect(() => { if (ready) loadConversations() }, [ready, loadConversations])
+
+  const listed = useCallback((id, title) => {
+    setConversations(list => [
+      { id, title, updated_at: new Date().toISOString() },
+      ...list.filter(c => c.id !== id),
+    ])
+  }, [])
+
+  const fetched = useCallback(id => api.get(`/chat/conversations/${encodeURIComponent(id)}`), [])
+
+  // Loads a conversation on screen again, saying nothing if it cannot. An answer being
+  // written here, and anything that happens while the question is out, is left alone.
+  const reload = useCallback(async (id, { until } = {}) => {
+    const before = held.current.get(id)
+    if (!before?.loaded || isDraft(id) || before.turn?.running) return false
+    const found = await fetched(id).catch(() => null)
+    const now = held.current.get(id)
+    if (!found || !now || now.messages !== before.messages || now.turn !== before.turn) return false
+    if (until && !until(found)) return false
+    const next = keptAs(now, found)
+    put(id, next)
+    setConversations(list => list.map(c => (c.id === id && next.title ? { ...c, title: next.title } : c)))
+    return true
+  }, [fetched, put])
+
+  // The server keeps a stopped answer a moment after the request is closed.
+  const settle = useCallback(async (id, question) => {
+    const before = held.current.get(id)?.messages ?? []
+    const kept = question === null ? answeredSince(before) : found => found.messages.at(-1)?.role === 'assistant'
+      && found.messages.findLast(m => m.role === 'user')?.text === question
+    for (let tries = 0; tries < SETTLE_TRIES; tries++) {
+      if (await reload(id, { until: kept })) return
+      if (held.current.get(id)?.messages !== before) return
+      await new Promise(resolve => setTimeout(resolve, SETTLE_MS))
+    }
+  }, [reload])
+
+  // A 409 for a conversation another window is answering: the words go back to the box.
+  const refused = useCallback(async (id, question) => {
+    const before = held.current.get(id)
+    const found = await fetched(id).catch(() => null)
+    const now = held.current.get(id)
+    if (!found || !now || now.turn !== before?.turn) return
+    const last = found.messages.at(-1)
+    if (question !== null && last?.role === 'user' && !(now.turn.stored && last.text === question)) {
+      put(id, {
+        ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
+        input: together(now.input, question),
+      })
+    } else {
+      const next = keptAs(now, found)
+      // Refused to go on because another tab is doing so: with no turn of its own here, the
+      // conversation is looked at again until that answer is there.
+      put(id, question === null && next.running ? { ...next, turn: null } : next)
+    }
+  }, [fetched, put])
+
+  const load = useCallback(async id => {
+    update(id, () => ({ loaded: false, loadError: null }))
+    try {
+      const found = await fetched(id)
+      update(id, t => ({
+        loaded: true, title: found.title, mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
+        goOn: found.go_on ?? null,
+      }))
+    } catch (e) {
+      update(id, () => ({ loadError: e }))
+    }
+  }, [fetched, update])
+
+  const open = useCallback(id => {
+    setCurrentKey(id)
+    const thread = held.current.get(id)
+    if (thread && !thread.loadError) {
+      reload(id)
+      return
+    }
+    put(id, empty(id))
+    load(id)
+  }, [load, put, reload])
+
+  useEffect(() => {
+    const back = () => reload(current.current)
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+  }, [reload])
+
+  // A request that stops waiting may have been approved in the card or in another tab: the
+  // conversation on the screen is read again, to offer to go on from it.
+  const askingBefore = useRef(asking)
+  useEffect(() => {
+    const now = new Set(asking.map(w => w.id))
+    const gone = askingBefore.current.some(w => !now.has(w.id))
+    askingBefore.current = asking
+    if (gone) reload(current.current)
+  }, [asking, reload])
+
+  const newChat = useCallback(() => {
+    const now = current.current
+    const thread = held.current.get(now)
+    if (isDraft(now) && thread && !thread.messages.length && !thread.turn) return
+    const key = `draft-${++counter.current}`
+    put(key, empty(key))
+    setCurrentKey(key)
+  }, [put])
+
+  const saveMode = useCallback((id, mode) => api.patch(`/chat/conversations/${encodeURIComponent(id)}`, { mode }).catch(e => {
+    update(id, () => ({ mode: mode === 'ask' ? 'answer' : 'ask' }))
+    toast(couldnt('switch that', e), 'error')
+  }), [update, toast])
+
+  const setMode = useCallback((key, mode) => {
+    try { localStorage.setItem(MODE_KEY, mode) } catch { /* kept for this conversation only */ }
+    update(key, () => ({ mode }))
+    // One after the other, so that the last one switched to is the one kept.
+    if (!isDraft(key)) modeSaves.current.set(key, Promise.resolve(modeSaves.current.get(key)).then(() => saveMode(key, mode)))
+  }, [update, saveMode])
+
+  const run = useCallback(async (key, question, { again = false, after = null } = {}) => {
+    const controller = new AbortController()
+    const { signal } = controller
+    controllers.current.set(key, controller)
+    let id = key
+    const turn = change => update(id, t => (t.turn ? { turn: { ...t.turn, ...change(t.turn) } } : {}))
+    const fail = (error, canRetry) => turn(() => ({ running: false, error, canRetry }))
+    try {
+      if (isDraft(key)) {
+        const made = await api.post('/chat/conversations', { mode: held.current.get(key).mode })
+        id = made.id
+        write(all => {
+          if (!all.has(key)) return all
+          const now = all.get(key)
+          const next = new Map(all).set(id, now)
+          next.delete(key)
+          // Switched while it was being made.
+          if (now.mode !== made.mode) modeSaves.current.set(id, saveMode(id, now.mode))
+          return next
+        })
+        controllers.current.delete(key)
+        setCurrentKey(now => (now === key ? id : now))
+        listed(id, question)
+        // Stopped meanwhile: the conversation is made all the same, and the next question goes to it.
+        if (signal.aborted) return
+        controllers.current.set(id, controller)
+      }
+      // A switch of mode just made holds for this turn.
+      await modeSaves.current.get(id)
+      if (signal.aborted) return
+      const path = `/chat/conversations/${encodeURIComponent(id)}/messages`
+      const body = again ? { retry: true } : after ? { after } : { text: question }
+      const response = await apiStream(path, body, signal)
+      turn(() => ({ stored: true }))
+      for await (const { event, data } of readEvents(response.body)) {
+        if (signal.aborted) return
+        if (event === 'text') turn(t => ({ text: t.text + data.delta }))
+        else if (event === 'reset') turn(() => ({ text: '' }))
+        else if (event === 'step') {
+          turn(t => ({
+            steps: t.steps.some(s => s.id === data.id)
+              ? t.steps.map(s => (s.id === data.id ? data : s))
+              : [...t.steps, data],
+          }))
+        } else if (event === 'done') {
+          const title = data.title || question
+          update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
+          listed(id, title)
+          const changes = changesOf(data.message)
+          if (changes.length) refreshApprovals()
+          // Made already, because the person allows it: the screens read again.
+          if (changes.some(c => c.at_once)) announceDecided()
+          // An answer stopped just before is still the copy made here: its figures are not marked.
+          if (held.current.get(id)?.messages.some(m => m.figures === null)) reload(id)
+          return
+        } else if (event === 'error') {
+          fail(data.message, Boolean(data.can_retry))
+          refreshApprovals()
+          reload(id)
+          return
+        }
+      }
+      if (!signal.aborted) {
+        fail('The answer was cut off.', true)
+        reload(id)
+      }
+    } catch (e) {
+      if (signal.aborted) return
+      if (e instanceof ApiError) {
+        // A refusal can mean the model is no longer ready, or consent is wanted again.
+        fail(e.message || "Couldn't get an answer.", e.status !== 404 && e.status !== 422)
+        if (e.status === 409) {
+          refreshStatus()
+          refused(id, question)
+        } else {
+          reload(id)
+        }
+      } else {
+        fail("Couldn't get an answer. Finance Copilot isn't answering.", true)
+        reload(id)
+      }
+    } finally {
+      if (controllers.current.get(id) === controller) controllers.current.delete(id)
+    }
+  }, [update, write, listed, refreshStatus, refreshApprovals, reload, refused, saveMode])
+
+  // True when the message was taken. What else is in the box stays there.
+  const send = useCallback((text, key = current.current) => {
+    const question = text.trim()
+    const thread = held.current.get(key)
+    if (!question || !thread) return false
+    const rest = thread.input.trim() === question ? '' : thread.input
+    if (thread.turn?.running) {
+      update(key, () => ({ input: together(rest, question) }))
+      return false
+    }
+    // Without consent it waits, shown where consent is asked for.
+    if (statusNow.current?.consent_needed) {
+      update(key, () => ({ input: rest, waiting: question }))
+      return false
+    }
+    const id = `local-${++counter.current}`
+    update(key, t => ({
+      input: rest, waiting: null, running: false, goOn: null, messages: [...t.messages, said(id, 'user', question)],
+      turn: starting(question),
+    }))
+    run(key, question)
+    return true
+  }, [run, update])
+
+  // Goes on from a change approved here, while it is still the last thing said.
+  const goOn = useCallback((key, id) => {
+    const thread = held.current.get(key)
+    if (!thread || thread.turn?.running || thread.running || askedLast(thread) !== id) return
+    update(key, () => ({ goOn: null, turn: starting(null, { after: id }) }))
+    run(key, null, { after: id })
+  }, [run, update])
+
+  // The failed answer gives way to the new one. One that holds a change stays, as the server
+  // keeps it. With no failed turn, the question is one the server never answered.
+  const retry = useCallback(key => {
+    const thread = held.current.get(key)
+    const turn = thread?.turn
+    if (turn?.running) return
+    const messages = thread?.messages ?? []
+    const question = messages.findLastIndex(m => m.role === 'user')
+    const change = messages.findLastIndex(m => changesOf(m).length > 0)
+    const goingOn = change > question
+    const stored = turn ? turn.stored : true
+    const next = turn && !turn.stored && turn.after
+      ? starting(null, { after: turn.after })
+      : starting(goingOn ? null : turn?.question ?? messages[question]?.text, { stored, goingOn })
+    update(key, t => ({ messages: t.messages.slice(0, Math.max(question, change) + 1), running: false, turn: next }))
+    run(key, next.question, { again: stored, after: next.after })
+  }, [run, update])
+
+  // Declined, with what the person wants instead as their next message.
+  const suggest = useCallback(async (key, id, text) => {
+    try {
+      await api.post(`/changes/${id}/decide`, { approve: false, without: [] })
+    } catch (e) {
+      // Already decided or gone: the prompt says which, and the words stay theirs.
+      update(key, t => ({ input: together(t.input, text) }))
+      toast(couldnt('do that', e), 'error')
+      refreshApprovals()
+      return false
+    }
+    refreshApprovals()
+    send(text, key)
+    return true
+  }, [send, update, toast, refreshApprovals])
+
+  const stop = useCallback(key => {
+    const turn = held.current.get(key)?.turn
+    if (!turn?.running) return
+    controllers.current.get(key)?.abort()
+    controllers.current.delete(key)
+    const stopped = said(`local-${++counter.current}`, 'assistant', turn.text, {
+      figures: null,
+      steps: turn.steps.map(s => ({ label: s.label, failed: s.state === 'failed' })),
+      stopped: 'You stopped this answer.',
+    })
+    update(key, t => ({ turn: null, messages: [...t.messages, stopped] }))
+    if (!isDraft(key)) settle(key, turn.question)
+  }, [update, settle])
+
+  const setInput = useCallback((key, input) => update(key, () => ({ input })), [update])
+  const setWaiting = useCallback((key, waiting) => update(key, () => ({ waiting })), [update])
+  // Not agreed to: the question is not sent, and its words are put back in the box.
+  const notNow = useCallback(key => {
+    update(key, t => ({ input: together(t.input, t.waiting ?? ''), waiting: null }))
+  }, [update])
+
+  const agree = useCallback(async () => {
+    const key = current.current
+    await saveStatus({ agree: true })
+    const waiting = held.current.get(key)?.waiting
+    if (waiting == null) return
+    update(key, () => ({ waiting: null }))
+    send(waiting, key)
+  }, [saveStatus, send, update])
+
+  const forget = useCallback(ids => {
+    for (const id of ids) {
+      controllers.current.get(id)?.abort()
+      controllers.current.delete(id)
+    }
+    const key = `draft-${++counter.current}`
+    write(all => {
+      const rest = new Map([...all].filter(([id]) => !ids.includes(id)))
+      return ids.includes(current.current) ? rest.set(key, empty(key)) : rest
+    })
+    if (ids.includes(current.current)) setCurrentKey(key)
+  }, [write])
+
+  const remove = useCallback(async id => {
+    await api.delete(`/chat/conversations/${encodeURIComponent(id)}`)
+    // What waited there is declined: read before it leaves the screen, so the card says nothing of it.
+    await refreshApprovals()
+    setConversations(list => list.filter(c => c.id !== id))
+    forget([id])
+  }, [forget, refreshApprovals])
+
+  const removeAll = useCallback(async () => {
+    await api.delete('/chat/conversations')
+    await refreshApprovals()
+    setConversations([])
+    forget([...held.current.keys()])
+  }, [forget, refreshApprovals])
+
+  const openPanel = useCallback(() => {
+    const at = document.activeElement
+    if (at && !at.closest('[data-chat-panel]')) opener.current = at
+    setPanelOpen(true)
+    setPanelAsked(n => n + 1)
+  }, [])
+  // `keepFocus`: the person is going on to the full screen, which takes the keyboard itself.
+  const closePanel = useCallback(({ keepFocus = false } = {}) => {
+    setPanelOpen(false)
+    if (keepFocus) return
+    const back = opener.current?.isConnected && opener.current !== document.body
+      ? opener.current : document.getElementById('main')
+    back?.focus()
+  }, [])
+
+  const value = useMemo(() => ({
+    status, statusError, ready, refreshStatus, saveStatus, agree,
+    conversations, conversationsError, loadConversations,
+    threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setMode, setInput, setWaiting,
+    notNow, remove, removeAll, onScreen, setOnScreen,
+    panelOpen, panelAsked, openPanel, closePanel,
+  }), [status, statusError, ready, refreshStatus, saveStatus, agree, conversations, conversationsError,
+    loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setMode, setInput,
+    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel])
+
+  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
+}
+
+export const useChat = () => useContext(ChatContext)

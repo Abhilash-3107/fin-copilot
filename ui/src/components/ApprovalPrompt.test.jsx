@@ -518,3 +518,78 @@ describe('layout and words', () => {
     expect(foot).not.toHaveTextContent('Always allow covers')
   })
 })
+
+describe('Hide amounts', () => {
+  const facts = [
+    { fact: 'Note', kind: 'words', before: 'paid 45000', after: 'paid 46000' },
+    { fact: 'Pattern', kind: 'text', before: null, after: 'SHOP 4500' },
+  ]
+
+  it('writes every digit of a name and of free text as a dot, and says when that hides the difference', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    served = detail({ rows: [row('t1', 'Flat 45000', { facts })] })
+    show()
+    await approve()
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent('Flat •••••')
+    expect(item).toHaveTextContent('paid •••••')
+    expect(item).toHaveTextContent('SHOP 4500')
+    expect(item).not.toHaveTextContent('45000')
+    expect(item).not.toHaveTextContent('46000')
+    expect(item).toHaveTextContent('The difference is hidden. Show amounts to see it.')
+    expect(screen.getByRole('checkbox').getAttribute('aria-label')).toBe('Flat •••••, 05 Oct')
+  })
+
+  it('says nothing of a difference when amounts are shown', async () => {
+    served = detail({ rows: [row('t1', 'Flat 45000', { facts })] })
+    show()
+    await approve()
+    expect(screen.getByRole('listitem')).toHaveTextContent('paid 45000')
+    expect(screen.queryByText(/The difference is hidden/)).toBeNull()
+  })
+})
+
+describe('how a decided request reads', () => {
+  it('says Done when a permission decided it, and Already approved otherwise', async () => {
+    served = detail({ status: 'applied', decided_by: 'permission' })
+    show()
+    expect(await screen.findByText('Done.')).toBeInTheDocument()
+  })
+
+  it('leaves out who asked only where it is told to', async () => {
+    show({ asker: false })
+    await approve()
+    expect(screen.queryByText('Asked by Codex')).toBeNull()
+    expect(button('Decline').getAttribute('aria-describedby')).not.toContain('-who')
+  })
+})
+
+describe('the order of the answers', () => {
+  const everything = () => detail({ can_always: true, origin: 'chat', conversation_id: 'c9', always_covers: 'Swiggy' })
+  const names = () => screen.getAllByRole('button').map(b => b.textContent).filter(t => /Suggest|Allow|Always|Decline|Approve/.test(t))
+
+  it('is Suggest, the wider answers, then Decline and Approve, as the keyboard meets them', async () => {
+    served = everything()
+    show({ onSuggest: () => {} })
+    await approve()
+    expect(names()).toEqual(['Suggest something else', 'Allow in this conversation', 'Always allow for Swiggy', 'Decline', 'Approve'])
+  })
+
+  it('keeps only Decline, Approve and a refusal at the foot', async () => {
+    served = everything()
+    mockApi.post.mockImplementation(() => Promise.reject(refusal(409, 'A restore is running.')))
+    show({ onSuggest: () => {} })
+    const foot = (await approve()).closest('[data-foot]')
+    expect(within(foot).getAllByRole('button').map(b => b.textContent)).toEqual(['Decline', 'Approve'])
+    await userEvent.click(button('Approve'))
+    expect(await within(foot).findByRole('alert')).toHaveTextContent('A restore is running.')
+  })
+
+  it('says what Always allow covers directly above the wider answers', async () => {
+    served = everything()
+    show({ onSuggest: () => {} })
+    await approve()
+    const above = screen.getByText(/^Always allow covers/).nextElementSibling
+    expect(within(above).getAllByRole('button')).toHaveLength(3)
+  })
+})
