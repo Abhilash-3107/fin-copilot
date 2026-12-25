@@ -15,10 +15,11 @@ from finance_copilot.changes import engine, permissions, restore, store
 from finance_copilot.changes.recorder import read_row
 from finance_copilot.changes.store import Entry
 from finance_copilot.db.queries.accounts import account_label, account_labels, label_for_statement
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.payee import with_payee
-from finance_copilot.pipeline.sources import REVIEWABLE_SOURCES, USER_LABEL_SOURCES
+from finance_copilot.pipeline.sources import MACHINE_SOURCES, REVIEWABLE_SOURCES, USER_LABEL_SOURCES
 
 DETAIL_ROWS = 100
 _LISTED = "('applied', 'reverted')"
@@ -50,8 +51,6 @@ _KINDS = {"amount": "money", "max_amount": "money", "txn_date": "date"} | dict.f
 # What transactions are recognised by. One digit decides which, so it is shown with all of
 # them; a summary, which is kept for a year, still masks.
 _EXACT = frozenset({("people", "upi"), ("user_rules", "pattern")})
-# Whose labels Check asks a person about (annotations.guess_condition).
-_GUESSERS = REVIEWABLE_SOURCES - USER_LABEL_SOURCES
 # Rows whose presence is the fact.
 _PRESENCE = {
     "transaction_links": "Linked", "transfer_unpaired": "Kept apart", "month_closes": "Closed",
@@ -410,6 +409,7 @@ def _worth_reading(row: dict, fact: dict) -> bool:
 class _Words:
     def __init__(self, conn: sqlite3.Connection, entries: list[Entry], about: dict):
         self.about = about
+        self.bar = get_confidence_threshold(conn)
         # Ids to names, from the ledger now and from what the change removed.
         self.names = {
             "category_id": dict(conn.execute("SELECT id, name FROM categories").fetchall()),
@@ -475,8 +475,11 @@ class _Words:
                     now = f"{now} (another of the same name)"
             found.append({"fact": word, "kind": kind, "before": was, "after": now})
         # Confirming a guess changes nothing that is shown, only whose word it is.
-        if entry.table == "annotations" and before and after and before["source"] in _GUESSERS \
-                and after["source"] not in _GUESSERS:
+        # A rule's label is a guess only while Check asks about it (annotations.guess_condition).
+        if entry.table == "annotations" and before and after and after["source"] not in MACHINE_SOURCES and (
+                before["source"] in MACHINE_SOURCES
+                or before["source"] in REVIEWABLE_SOURCES - USER_LABEL_SOURCES
+                and after["source"] != before["source"] and before["confidence"] < self.bar):
             found.append({"fact": "Checked", "kind": "text", "before": "No", "after": "Yes"})
         return found
 

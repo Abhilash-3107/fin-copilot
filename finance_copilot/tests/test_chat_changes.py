@@ -1009,3 +1009,10 @@ def test_the_model_is_told_which_were_already_so(client, script):  # noqa: F811
     told(client, conversation, after=change)
     (result,) = results(script.seen[1])
     assert [r["transaction_id"] for r in result["unchanged"]] == [one]
+
+
+def test_a_sure_rule_label_moved_elsewhere_is_not_said_to_be_checked(client, script):  # noqa: F811
+    one, *_ = payments()
+    relabel(one, "Travel", "rule", 0.99)
+    _, _, found = asked_to(client, script, moves(one))
+    assert "Checked" not in [f["fact"] for f in found["rows"][0]["facts"]]
