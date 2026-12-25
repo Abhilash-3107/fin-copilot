@@ -3,13 +3,14 @@ with "any JSON" and says nothing."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from chat_helpers import ledger
 
 from finance_copilot.chat.providers import constrained
 from finance_copilot.chat.tools import NAMES, chat_tools
-from finance_copilot.db.queries.payee import MAX_NAME_LENGTH, MAX_NOTE_LENGTH
+from finance_copilot.db.queries.payee import MAX_NAME_LENGTH
 
 # What the converters in llama.cpp (Ollama) and llama-cpp-python both turn into rules.
 _UNDERSTOOD = {
@@ -83,8 +84,17 @@ def test_lists_and_free_text_have_a_limit(offered):
     for field in ("accounts", "categories", "subcategories", "tags"):
         assert held(offered, "search_payments", "filter", field)["maxItems"] == 30
     assert held(offered, "search_payments", "filter", "payee")["maxLength"] == 200
-    assert held(offered, "add_note", "note")["maxLength"] == MAX_NOTE_LENGTH
+    # Shorter than a note may be: see the next test.
+    assert held(offered, "add_note", "note")["maxLength"] == 200
     assert held(offered, "rename_payee", "name")["maxLength"] == MAX_NAME_LENGTH
+
+
+def test_no_length_comes_near_what_llama_cpp_can_nest(offered):
+    """llama.cpp refuses a grammar that nests past 256, and a string of up to N characters
+    nests N deep. This one needs no llama-cpp-python, so it runs everywhere."""
+    lengths = [int(n) for tool in offered.values() for n in
+               re.findall(r'"maxLength": (\d+)', json.dumps(tool.grammar))]
+    assert lengths and max(lengths) <= 200
 
 
 # A quote, a backslash and a character past U+FFFF: llama-cpp-python's converter cannot
