@@ -31,7 +31,35 @@ Add AI when you want it: open Settings › Categorising and choose [Ollama](http
 - **Money Map** - spending month by month over a year: what keeps rising, which month was unlike the others, what repeats every month (by card, direct debit, standing order, bank transfer or UPI), and the detail inside any month or category
 - **Your year** - April to March or January to December on one page, with the totals to take to your tax papers and their transactions, to print or save as CSV
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
+- **Ask AI** - ask about your transactions in your own words, inside the app, and approve what it changes. It appears once your model has passed a check
 - **Assistant apps** - Claude Code, Codex or Cursor can read your ledger and ask to change it, and you approve each change in the app. Off until you turn it on
+
+## Ask AI
+
+Ask AI answers questions about your transactions inside the app, and can prepare changes that wait for your approval.
+
+1. Choose a model in Settings > Categorising.
+2. Go to Settings > Assistant and press "Check this model".
+   The check asks 24 questions about made-up transactions, none of yours.
+   It passes at 21 right with no serious mistake, and an online provider charges a small amount for it.
+3. Once it passes, "Ask AI" appears in the app.
+
+Today GPT-6 Luna passes, with 24 of 24 on 25 December 2026.
+Qwen 3.5 4B on your own computer is on the edge: through Ollama it just passed on the Mac we tested, with 21 of 24, and built into the app it did not, with 19.
+So with a model on your computer, the check may or may not pass for you.
+
+With an online model, the app asks you before the first question.
+It is then sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.
+Amounts are replaced with placeholders and filled in on your computer, unless you turn that off.
+Counts, dates and the share of your income you kept are not.
+A provider that tried could still work some amounts out.
+It is not sent your statement files or your whole ledger.
+With a model on your computer, nothing leaves it.
+
+Every change waits for you, unless you chose "Always allow" for it.
+"Always allow" is for one kind of change, for one payee, person, group or rule.
+"Only answers", under the message box, keeps a conversation from changing anything.
+With developer mode on, each answer also shows how many tokens it used, which tools ran and what was sent to the model.
 
 ## Use it from Claude Code, Codex or Cursor
 

@@ -233,6 +233,7 @@ def download_model(key: str | None = None, progress_cb=None) -> Path:
 def remove_model(key: str | None = None) -> bool:
     """Delete the model file (and any partial). Unloads the in-process instance."""
     unload_model()
+    importlib.import_module("finance_copilot.chat.local_chat").unload()
     removed = False
     for p in (model_path(key), model_path(key).with_suffix(".part")):
         if p.exists():

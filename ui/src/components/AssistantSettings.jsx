@@ -3,6 +3,7 @@ import { Copy } from 'lucide-react'
 import { Button, Card, InlineError, Skeleton } from './ui'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import PermissionList from './PermissionList.jsx'
+import AskSettings from './AskSettings.jsx'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { api } from '../lib/api.js'
@@ -322,7 +323,7 @@ export default function AssistantSettings() {
   return (
     <div className="space-y-8">
       <OtherApps />
-      {/* The app's own chat adds its section here (R9). */}
+      <AskSettings />
       <PermissionList />
     </div>
   )
