@@ -45,7 +45,8 @@ Ask AI answers questions about your transactions inside the app, and can prepare
 3. Once it passes, "Ask AI" appears in the app.
 
 Today GPT-6 Luna passes, with 24 of 24 on 25 December 2026.
-Qwen 3.5 4B, the model suggested for your own computer, does not.
+Qwen 3.5 4B on your own computer is on the edge: through Ollama it just passed on the Mac we tested, with 21 of 24, and built into the app it did not, with 19.
+So with a model on your computer, the check may or may not pass for you.
 
 With an online model, the app asks you before the first question.
 It is then sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.
