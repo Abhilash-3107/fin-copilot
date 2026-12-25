@@ -649,7 +649,7 @@ describe('the first time with a hosted model', () => {
     const consent = await screen.findByRole('region', { name: 'Before your first question' })
     expect(consent.textContent).toContain('api.openai.com')
     const said = consent.querySelector('p').textContent.replace(/\s+/g, ' ')
-    expect(said).toBe('Ask AI uses gpt-6-luna at api.openai.com. It is sent your question as you type it, your category and account names, and the names, dates and notes of the transactions it finds. Numbers in those are replaced before sending and filled in here, though a provider that tried could still work some amounts out. It can prepare changes, and nothing changes without your approval.')
+    expect(said).toBe('Ask AI uses gpt-6-luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: the names of your accounts, categories, people and groups, your rules, and the names, dates, notes, tags and bank descriptions of transactions. Numbers in those are replaced before sending and filled in here, though a provider that tried could still work some amounts out. It can prepare changes, and nothing changes without your approval.')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()
   })
