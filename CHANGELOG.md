@@ -31,10 +31,12 @@ It asks 24 questions about made-up transactions, none of yours, and passes at 21
 An online provider charges a small amount for it.
 
 - GPT-6 Luna passes: 24 of 24 on 25 December 2026, with amounts hidden.
-- Qwen 3.5 4B, the model the app suggests for your own computer, does not pass.
-  <!-- SUPERVISOR: add the Qwen 3.5 4B score on the final version here. -->
+- Qwen 3.5 4B on your own computer is on the edge.
+  Through Ollama it just passed on the Mac we tested, with 21 of 24.
+  Built into the app it did not, with 19 of 24.
+  It takes about 15 seconds for an answer, and it more often gets a change or a total wrong.
 
-So today, if you only use a model on your computer, you will most likely not see Ask AI.
+So with a model on your computer, the check may or may not pass for you, and without a pass you will not see Ask AI.
 Everything else works as before.
 
 ### What is sent to an online model
