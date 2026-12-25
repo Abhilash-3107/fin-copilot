@@ -34,11 +34,12 @@ jobs:
       - name: Run tests
         run: uv run pytest
 
-      # The grammar tests skip without llama-cpp-python, the local-llm extra. A prebuilt
-      # wheel of its newest release is what someone installing the extra today would get.
+      # The grammar tests skip without llama-cpp-python, the local-llm extra. The version is
+      # pinned so that a new release cannot turn CI red by itself. Raise it when the
+      # local-llm extra in pyproject.toml is raised.
       - name: Check the grammars against llama.cpp
         run: |
-          uv pip install llama-cpp-python --only-binary llama-cpp-python \
+          uv pip install llama-cpp-python==0.3.38 --only-binary llama-cpp-python \
             --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
           uv run --no-sync python -c "import llama_cpp"
           uv run --no-sync pytest finance_copilot/tests/test_chat_grammar.py -rs
