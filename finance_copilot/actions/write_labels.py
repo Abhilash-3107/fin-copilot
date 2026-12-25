@@ -419,7 +419,8 @@ class SetCategory:
         # A person saying a label again is an answer, and is written. An assistant naming what
         # already is was not shown to them, so it is left alone.
         written = taught if change.actor == "ui" else changing
-        unchanged = [t for t in taught if t not in set(written)]
+        writes = set(written)
+        unchanged = [t for t in taught if t not in writes]
         # Named before the writing: a new merchant can change what a payee is called.
         who = _who(conn, changing or written) if written else ""
         with bulk_guard(conn, change, written):
