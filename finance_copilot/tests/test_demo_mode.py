@@ -41,6 +41,9 @@ class TestDemoModeBlocks:
             ("PUT", "/api/chat/settings"),
             ("POST", "/api/chat/check"),
             ("DELETE", "/api/chat/conversations"),
+            # No spelling of the path gets through. A whole address, so that "//api" is not a host.
+            ("POST", "http://testserver//api/chat/conversations"),
+            ("PUT", "/API/Chat/settings"),
         ],
     )
     def test_blocked_with_friendly_403(self, demo_client, method, path):

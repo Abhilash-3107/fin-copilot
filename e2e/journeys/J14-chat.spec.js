@@ -273,8 +273,7 @@ test.describe('J14 Ask AI', () => {
     await expect(dialog.locator('p[role="status"]')).toHaveText('Done.')
 
     app.stub.chat.script = ({ all }) => ({ text: all.at(-1).result.status === 'approved' ? 'All three are in Travel.' : 'Not yet.' })
-    await page.bringToFront()
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    // The first tab is told nothing: it learns that the request no longer waits.
     await expect(log(page).getByText('The change above was approved.')).toBeVisible({ timeout: 20_000 })
     await expect(log(page).getByText('All three are in Travel.')).toHaveCount(0)
     await log(page).getByRole('button', { name: 'Continue' }).click()
