@@ -114,7 +114,7 @@ describe('what an answer used', () => {
     expect(parts).not.toHaveTextContent('Earlier')
     const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
     expect(steps).toHaveLength(3)
-    expect(steps[0]).toHaveTextContent('Model call 1: input 4,000, cached 3,000, output 30. 1.2 s, first piece after 0.4 s. Asked for tools.')
+    expect(steps[0]).toHaveTextContent('Model call 1: input 4,000, cached 3,000, output 30, 1.2 s, first piece after 0.4 s. Asked for tools.')
     expect(steps[1]).toHaveTextContent('search_payments: 0.02 s, 14 rows.')
     expect(steps[1]).not.toHaveTextContent('310')
     expect(steps[2]).toHaveTextContent('Model call 2')
