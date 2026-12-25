@@ -29,15 +29,23 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
   return (
     <Card as="section" aria-labelledby={titleId} className="text-left">
       <h2 id={titleId} className="text-base font-medium text-ink">Before your first question</h2>
-      <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
-        Ask AI uses {status.model} at {status.host}. It is sent your question as you type it, and
-        what it looks up to answer: the names of your accounts, categories, people and groups, your
-        rules, and the names, dates, notes, tags and bank descriptions of transactions.{' '}
-        {status.hide_amounts
-          ? 'Numbers in those are replaced before sending and filled in here, though a provider that tried could still work some amounts out.'
-          : 'Numbers in those are sent as they are.'}
-        {' '}It can prepare changes, and nothing changes without your approval.
-      </p>
+      <div className="mt-1 space-y-2 text-sm text-muted [overflow-wrap:anywhere]">
+        <p>
+          Ask AI uses {status.model} at {status.host}. It is sent your question as you type it, and
+          what it looks up to answer: your accounts with their bank and the dates your statements
+          cover, your categories, groups and rules, people with their UPI address and relationship,
+          and transactions with their names, dates, notes, tags and bank descriptions.
+        </p>
+        <p>
+          {status.hide_amounts
+            ? 'Amounts are replaced with placeholders and filled in on your computer. Counts, dates and the share of your income you kept are not. A provider that tried could still work some amounts out.'
+            : 'Amounts are sent as they are.'}
+        </p>
+        <p>
+          It can prepare changes, and nothing changes without your approval, unless you choose
+          Always allow for it.
+        </p>
+      </div>
       {waiting != null && (
         <div className="mt-3">
           <label htmlFor={questionId} className="text-sm text-muted">Your question</label>

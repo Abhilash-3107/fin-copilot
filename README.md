@@ -48,13 +48,15 @@ Today GPT-6 Luna passes, with 24 of 24 on 25 December 2026.
 Qwen 3.5 4B, the model suggested for your own computer, does not.
 
 With an online model, the app asks you before the first question.
-It is then sent your question as you type it, and what it looks up to answer: the names of your accounts, categories, people and groups, your rules, and the names, dates, notes, tags and bank descriptions of transactions.
-Amounts and other numbers are replaced with placeholders and filled in on your computer, unless you turn that off.
-A provider that tried could still work some of them out.
+It is then sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.
+Amounts are replaced with placeholders and filled in on your computer, unless you turn that off.
+Counts, dates and the share of your income you kept are not.
+A provider that tried could still work some amounts out.
 It is not sent your statement files or your whole ledger.
 With a model on your computer, nothing leaves it.
 
-Every change waits for you, unless you chose "Always allow" for that kind of change.
+Every change waits for you, unless you chose "Always allow" for it.
+"Always allow" is for one kind of change, for one payee, person, group or rule.
 "Only answers", under the message box, keeps a conversation from changing anything.
 With developer mode on, each answer also shows how many tokens it used, which tools ran and what was sent to the model.
 
