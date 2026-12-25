@@ -55,7 +55,7 @@ export default function LiveCategorising({ statementIds, progress, onCounts }) {
   const done = order.current.map(id => byId.get(id)).filter(Boolean).slice(0, SHOWN)
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+    <div className="grid gap-4 @min-[56rem]:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
       <Card as="section" aria-label="From your statement">
         <div className="mb-3 flex items-baseline justify-between gap-3">
           <h2 className="text-base font-medium text-ink">From your statement</h2>

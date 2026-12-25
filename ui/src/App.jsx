@@ -8,6 +8,7 @@ import { AnnotationJobProvider } from './contexts/AnnotationJobContext.jsx'
 import { AddQueueProvider } from './contexts/AddQueueContext.jsx'
 import { ApprovalsProvider } from './contexts/ApprovalsContext.jsx'
 import { DevModeProvider } from './contexts/DevModeContext.jsx'
+import { ChatProvider } from './contexts/ChatContext.jsx'
 import { DemoDataProvider } from './contexts/DemoDataContext.jsx'
 import { MonthStatesProvider } from './contexts/MonthStatesContext.jsx'
 import { ROUTER_FUTURE } from './lib/routerFuture.js'
@@ -29,6 +30,7 @@ const People = lazy(() => import('./pages/People.jsx'))
 const Upload = lazy(() => import('./pages/Upload.jsx'))
 const Add = lazy(() => import('./pages/Add.jsx'))
 const Settings = lazy(() => import('./pages/Settings.jsx'))
+const Ask = lazy(() => import('./pages/Ask.jsx'))
 
 // A page's own code is still arriving: bars where its title and first block will be.
 function PageFallback() {
@@ -52,6 +54,7 @@ export default function App() {
       <MonthStatesProvider>
       <AddQueueProvider>
       <ApprovalsProvider>
+      <ChatProvider>
       <HashRouter future={ROUTER_FUTURE}>
         <Routes>
           <Route path="/" element={<Layout />}>
@@ -67,6 +70,7 @@ export default function App() {
             <Route path="people/groups" element={<Suspense fallback={<PageFallback />}><People view="groups" /></Suspense>} />
             <Route path="statements" element={<Suspense fallback={<PageFallback />}><Upload /></Suspense>} />
             <Route path="add" element={<Suspense fallback={<PageFallback />}><Add /></Suspense>} />
+            <Route path="ask/:id?" element={<Suspense fallback={<PageFallback />}><Ask /></Suspense>} />
             <Route path="insights" element={<InsightsRedirect />} />
             <Route path="settings/:view?" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
             {LegacyRedirects()}
@@ -74,6 +78,7 @@ export default function App() {
           </Route>
         </Routes>
       </HashRouter>
+      </ChatProvider>
       </ApprovalsProvider>
       </AddQueueProvider>
       </MonthStatesProvider>

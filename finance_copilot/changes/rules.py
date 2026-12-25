@@ -19,6 +19,7 @@ NOT_RECORDED = (
     "statement_bin",                                 # deleting a statement is undone by put-back
     "month_events",                                  # a history: undo appends to it
     "assistant_permissions",                         # who may do what, not the ledger
+    "chat_conversations", "chat_messages", "chat_checks",  # what was asked and answered
     "change_sets", "change_log",                     # the records themselves
     "schema_migrations",
 )

@@ -27,7 +27,7 @@ const FROM_NOW_ON = { always: 'always allowed from now on', conversation: 'allow
 
 // How a request that is no longer waiting reads. `reason` is the server's own.
 // `remembered` is { how, covers }.
-function endedWords({ status, answered, remembered, undone, reason }) {
+function endedWords({ status, answered, remembered, undone, reason, decidedBy }) {
   if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered.how]} for ${remembered.covers}.` : 'Undone.'
   if (answered === 'applied') {
     if (!remembered) return 'Done.'
@@ -35,7 +35,7 @@ function endedWords({ status, answered, remembered, undone, reason }) {
   }
   if (answered === 'cancelled') return 'Declined. Nothing was changed.'
   switch (status) {
-    case 'applied': return 'Already approved.'
+    case 'applied': return decidedBy === 'permission' ? 'Done.' : 'Already approved.'
     case 'reverted': return 'Approved, and undone since.'
     case 'expired': return 'This request lapsed. Nothing was changed.'
     case 'stale': return reason || 'What it would change is different now, so nothing was changed. Ask for it again.'
@@ -60,6 +60,7 @@ function lateMessage(toast, undo, { id, ...ended }) {
  * - onDecided({ id, status }): called once an answer given here has ended the request.
  * - onSuggest(text): when given, offers "Suggest something else". It answers nothing.
  * - onSending(bool): an answer is on its way, or has come.
+ * - asker: false leaves out who asked, where the screen around it says so (the chat).
  *
  * Gone from the screen before the answer arrives, it says how it ended in a toast.
  *
@@ -70,7 +71,7 @@ export default function ApprovalPrompt({ change, ...props }) {
   return <Prompt key={change.id} id={change.id} {...props} />
 }
 
-function Prompt({ id, onDecided, onSuggest, onSending }) {
+function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
   const { hidden } = usePrivacy()
   const { waiting, refresh } = useApprovals()
   const undo = useUndo()
@@ -289,7 +290,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
   // Done, it reads as the list of changes says it; until then, and if it never was, as asked.
   const sentence = status === 'applied' || status === 'reverted' ? detail.summary : detail.request ?? detail.summary
   // A request that has ended names its asker as the list of changes does.
-  const who = detail.actor ?? detail.asked_by
+  const who = asker ? detail.actor ?? detail.asked_by : null
   const covers = said(detail.always_covers ?? '', hidden)
   const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
@@ -341,28 +342,35 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
         </p>
       )}
 
-      {/* In a dialog with the height for it, the buttons stay at the foot while the rest scrolls. */}
+      {/* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
+          with the rows; what scrolls into view for the keyboard stops above the foot. */}
+      {pending && (onSuggest || detail.can_always) && (
+        <div data-wider className="mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24">
+          {onSuggest && <Suggest onSuggest={onSuggest} />}
+          {conversation && (
+            <Button className="max-sm:basis-full" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
+              Allow in this conversation
+            </Button>
+          )}
+          {detail.can_always && (
+            <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+              <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* In a dialog with the height for it, the last line stays at the foot while the rest scrolls. */}
       <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
         {pending ? (
           <>
             {failure}
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {onSuggest && <Suggest onSuggest={onSuggest} />}
-              <Button ref={decline} data-autofocus aria-describedby={described} className="max-sm:flex-1" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
-              {conversation && (
-                <Button className="max-sm:flex-1" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
-                  Allow in this conversation
-                </Button>
-              )}
-              {detail.can_always && (
-                <Button className="min-w-0 max-w-full max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
-                  <span className="truncate">Always allow for {covers}</span>
-                </Button>
-              )}
+              <Button ref={decline} data-autofocus aria-describedby={described} className="max-sm:flex-1 max-sm:px-3" {...waits('decline')} onClick={() => answer('decline', false)}>Decline</Button>
               <Button
                 variant={heavy ? 'danger' : 'primary'}
                 // One width however many are left, so no other button moves under the pointer.
-                className={tickable ? 'max-sm:flex-1 sm:min-w-44' : 'max-sm:flex-1'}
+                className={tickable ? 'max-sm:flex-1 max-sm:px-3 sm:min-w-44' : 'max-sm:flex-1'}
                 disabled={ids.length > 0 && kept === 0}
                 {...waits('approve')}
                 onClick={() => answer('approve', true)}
@@ -374,7 +382,7 @@ function Prompt({ id, onDecided, onSuggest, onSending }) {
         ) : (
           <div className="flex min-h-11 flex-wrap items-center gap-3">
             <p ref={ending} tabIndex={-1} role="status" className="min-w-0 rounded-control text-base text-ink [overflow-wrap:anywhere]">
-              {said(endedWords({ status, answered, remembered, undone, reason: detail.reason }), hidden)}
+              {said(endedWords({ status, answered, remembered, undone, reason: detail.reason, decidedBy: detail.decided_by }), hidden)}
             </p>
             {!undone && status === 'applied' && detail.can_undo && (
               // The second click of a double click on Approve must not land here as Undo.

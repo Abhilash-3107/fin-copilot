@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import Amount, { formatRupees, maskRupees } from './Amount.jsx'
+import Amount, { dotDigits, formatRupees, maskRupees } from './Amount.jsx'
 import { Checkbox, Pill } from './ui'
 import { formatDate } from '../lib/dates.js'
 
@@ -12,12 +12,20 @@ const FATE = {
   done: { removed: 'Deleted', added: 'New' },
 }
 
+// A value as it is written while amounts are hidden. In a name or in free text ("words") any
+// digit may be one; elsewhere only what is written as money is.
+const covered = (kind, value) => (kind === 'words' ? dotDigits : maskRupees)(String(value))
+
+// Two values that differ and are written alike once covered.
+const unseen = ({ kind, before, after }) => kind !== 'money' && kind !== 'date'
+  && String(before ?? '') !== String(after ?? '') && covered(kind, before ?? '') === covered(kind, after ?? '')
+
 // One value of a fact, before or after.
 function Value({ kind, value, hidden }) {
   if (value == null || value === '') return <span className="text-muted">none</span>
   if (kind === 'money') return <Amount value={value} tone="neutral" />
   if (kind === 'date') return formatDate(value)
-  return <bdi>{hidden ? maskRupees(String(value)) : String(value)}</bdi>
+  return <bdi>{hidden ? covered(kind, value) : String(value)}</bdi>
 }
 
 /**
@@ -26,7 +34,7 @@ function Value({ kind, value, hidden }) {
  * 'waiting', 'done', or null for a change that never happened.
  */
 export default function ChangeRow({ row, hidden, linked = false, select, fate = 'done' }) {
-  const name = hidden ? maskRupees(row.name) : row.name
+  const name = hidden ? dotDigits(row.name) : row.name
   // One the change knows nothing more about is gone: there is nowhere to go.
   const there = linked && row.transaction_id && row.amount != null && !row.removed
   const goes = FATE[fate]?.[row.removed ? 'removed' : row.added ? 'added' : null]
@@ -64,6 +72,7 @@ export default function ChangeRow({ row, hidden, linked = false, select, fate = 
                   <span className="sr-only"> changed to </span>
                   <Value kind={fact.kind} value={fact.after} hidden={hidden} />
                 </dd>
+                {hidden && unseen(fact) && <dd className="text-muted">The difference is hidden. Show amounts to see it.</dd>}
               </div>
             ))}
           </dl>

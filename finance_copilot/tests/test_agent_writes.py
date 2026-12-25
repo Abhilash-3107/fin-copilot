@@ -243,6 +243,37 @@ def test_a_filter_is_fixed_to_ids_when_asked(conn):
     assert tid in stored and "filter" not in stored
 
 
+def _named_again(conn, **more):
+    """A payment the person has labelled, then named with the same category by an assistant.
+    What it says it would do."""
+    tid = payment(conn)
+    made(conn, "set_category", {"transaction_ids": [tid], "how": "answer", "values": {"category": "Shopping"}})
+    conn.execute("UPDATE annotations SET merchant = NULL WHERE transaction_id = ?", (tid,))
+    conn.commit()
+    return tid, lambda: ask(conn, "set_category", {"transaction_ids": [tid], "category": "Shopping", **more})
+
+
+def test_a_payment_set_aside_is_a_change_though_its_label_is_the_same(conn):
+    tid, again = _named_again(conn)
+    conn.execute("UPDATE transactions SET review_snoozed_at = '2026-12-01 00:00:00' WHERE id = ?", (tid,))
+    conn.commit()
+    answer = again()
+    assert answer["status"] == "waiting", answer
+    assert tid in approve(conn, answer).output.updated
+
+
+def test_no_merchant_and_an_empty_one_are_the_same(conn):
+    """So a confident machine label, named again, is not taken over as the person's."""
+    tid = payment(conn)
+    conn.execute("DELETE FROM annotations WHERE transaction_id = ?", (tid,))
+    conn.execute(
+        "INSERT INTO annotations (id, transaction_id, merchant, category, category_id, source, confidence, tags) "
+        "VALUES (?, ?, '', 'Shopping', ?, 'rule', 1.0, '[]')", (f"r-{tid}", tid, category(conn)))
+    conn.commit()
+    answer = ask(conn, "set_category", {"transaction_ids": [tid], "category": "Shopping", "merchant": ""})
+    assert answer["status"] == "unchanged", answer
+
+
 @pytest.mark.parametrize("given", [
     {}, {"filter": {}}, {"filter": {"tags": []}}, {"filter": {"amount": {}}}, {"transaction_ids": []},
     {"filter": {"direction": "out"}, "transaction_ids": ["x"]},

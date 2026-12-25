@@ -6,8 +6,8 @@
 // sorting job (migration 040). They are read straight from the SQLite file, with
 // the server stopped, through Python's own sqlite3. With them come the months the user
 // closed, as stored, what the database does with a write into each (migration 046), the
-// statements in the bin, the list of changes (migration 048) and who may reach the ledger from
-// outside (migration 050).
+// statements in the bin, the list of changes (migration 048), who may reach the ledger from
+// outside (migration 050) and what Ask AI has stored (migrations 054 and 055).
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -38,7 +38,7 @@ snoozed = [{"transaction_id": row[0], "review_snoozed_at": row[1]} for row in co
 # (a column the release does not have yet is simply not listed), and how many times
 # each sorting job has been started (migration 040; None before it exists), and the triggers that lock a closed month.
 tables = {}
-for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin", "change_sets", "change_log", "assistant_permissions"):
+for name in ("payee_names", "review_undo", "accounts", "transfer_unpaired", "import_layouts", "month_closes", "month_events", "statement_bin", "change_sets", "change_log", "assistant_permissions", "chat_conversations", "chat_messages", "chat_checks"):
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
     tables[name] = conn.execute("SELECT COUNT(*) FROM " + name).fetchone()[0] if exists else None
 added = [
@@ -61,6 +61,7 @@ added = [
         ("change_sets", "consequence"),
         ("change_sets", "result_json"),
         ("change_sets", "error"),
+        ("chat_messages", "trace_json"),
     )
     if column in columns(table)
 ]
@@ -179,8 +180,16 @@ if table("app_settings"):
 if table("assistant_permissions"):
     access["permissions"] = [list(row) for row in conn.execute("SELECT action, origin FROM assistant_permissions ORDER BY id")]
 
+# What Ask AI keeps beside its tables: the settings the person has made for it (their agreement
+# to an online model among them), and how many answers hold a record of what was sent.
+ask_ai = {"settings": [], "traces": 0}
+if table("app_settings"):
+    ask_ai["settings"] = [row[0] for row in conn.execute("SELECT key FROM app_settings WHERE key LIKE 'chat!_%' ESCAPE '!' ORDER BY key")]
+if tables["chat_messages"] is not None:
+    ask_ai["traces"] = conn.execute("SELECT COUNT(*) FROM chat_messages WHERE trace_json IS NOT NULL").fetchone()[0]
+
 lock = {row["id"]: attempts(row["id"]) for row in closed}
-print(json.dumps({"assistant": access, "changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema, "feedbackStats": feedback, "matchingVectors": vectors}, sort_keys=True))
+print(json.dumps({"askAi": ask_ai, "assistant": access, "changeSets": changes, "statementBin": binned, "closedMonths": closed, "monthEvents": events, "lock": lock, "annotationRows": ids, "snoozedAt": snoozed, "schema": schema, "feedbackStats": feedback, "matchingVectors": vectors}, sort_keys=True))
 `
 
 /** @param {string} dataDir the folder that holds finance.db; the server using it must be stopped */

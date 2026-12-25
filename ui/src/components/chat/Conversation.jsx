@@ -1,0 +1,281 @@
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { MessageSquare } from 'lucide-react'
+import { Button, InlineError, Skeleton } from '../ui'
+import { dotDigits } from '../Amount.jsx'
+import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
+import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
+import { cx } from '../ui/cx.js'
+import AnswerText from './AnswerText.jsx'
+import { ConversationTrace } from './AnswerTrace.jsx'
+import Composer from './Composer.jsx'
+import Consent from './Consent.jsx'
+import Message from './Message.jsx'
+import Steps from './Steps.jsx'
+import { useAnnouncement } from './useAnnouncement.js'
+
+// They have to make sense for any ledger: no payee or month of one. The last asks for a
+// change, where the conversation can ask for one.
+const QUESTIONS = [
+  'Where does most of the money go?',
+  'Which payments repeat every month?',
+  'How does the latest month compare with the one before?',
+]
+export const examples = mode => [...QUESTIONS, mode === 'answer' ? 'Who gets paid most often?' : 'Make a group called Holiday']
+
+// How near the end still counts as being there.
+const AT_END = 40
+
+// The change that waits in the last answer, once its request has loaded.
+const waitingCard = log => log.firstElementChild?.lastElementChild
+  ?.querySelector('[data-change-card] [data-autofocus]')?.closest('[data-change-card]')
+
+// The answer being written, or what became of it.
+function Turn({ turn, said, onRetry }) {
+  const { hidden } = usePrivacy()
+  const current = turn.steps.findLast(s => s.state === 'started')
+  const done = turn.steps.filter(s => s !== current).map(s => ({ label: s.label, failed: s.state === 'failed' }))
+  return (
+    <div>
+      <Steps steps={done} />
+      {turn.text && <AnswerText text={turn.text} figures={null} />}
+      {turn.running && (current || !turn.text) && (
+        <div className={cx('flex items-start gap-2.5 text-muted', turn.text && 'mt-3')}>
+          <MessageSquare size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-accent motion-safe:animate-pulse" />
+          <div>
+            <p>Looking through your transactions</p>
+            {current && <p className="text-sm">{hidden ? dotDigits(current.label) : current.label}</p>}
+          </div>
+        </div>
+      )}
+      {turn.error && (turn.error !== said || turn.canRetry) && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {turn.error !== said && <p className="text-negative [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>}
+          {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const LOOK_AGAIN_MS = 3000
+
+// Whether an answer is being written somewhere else, such as another tab. It is looked for
+// again until it is there.
+function useElsewhere({ running, turn }, look) {
+  const waiting = !turn && running
+  const latest = useRef(look)
+  latest.current = look
+  useEffect(() => {
+    if (!waiting) return undefined
+    const timer = setInterval(() => latest.current(), LOOK_AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [waiting])
+  return waiting
+}
+
+function Examples({ onPick, wide, mode }) {
+  return (
+    <ul aria-label="Examples" className={cx('grid gap-2 text-left', wide && 'sm:grid-cols-2')}>
+      {examples(mode).map(example => (
+        <li key={example} className="flex">
+          <button
+            type="button"
+            onClick={() => onPick(example)}
+            className="min-h-11 w-full rounded-[0.625rem] border border-rule px-3.5 py-2.5 text-left text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink"
+          >
+            {example}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// One conversation with its message box: the body of the full screen and of the side panel
+// (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
+export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
+  const { status, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
+  const thread = threads.get(threadKey)
+  const drawn = Boolean(thread?.loaded && !thread.loadError)
+  useEffect(() => {
+    if (!drawn) return undefined
+    setOnScreen(threadKey)
+    return () => setOnScreen(null)
+  }, [drawn, threadKey, setOnScreen])
+  if (!thread) return <div className="px-4"><Skeleton lines={3} label="Loading the conversation" /></div>
+  return (
+    <Open
+      thread={thread}
+      threadKey={threadKey}
+      panel={panel}
+      pane={pane}
+      focusRequest={focusRequest}
+      onNotNow={onNotNow}
+      consent={Boolean(status?.consent_needed)}
+      send={send}
+      retry={retry}
+      goOn={goOn}
+      refresh={reload}
+      reload={() => open(threadKey)}
+    />
+  )
+}
+
+function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent, send, retry, goOn, refresh, reload }) {
+  const box = useRef(null)
+  const scroll = useRef(null)
+  const atEnd = useRef(true)
+  // Where this put the log, to tell its own scrolling from the person's.
+  const put = useRef(null)
+  // Whether the person has scrolled since the last question.
+  const moved = useRef(false)
+  const observers = useRef(null)
+  const announcement = useAnnouncement(thread)
+  const { messages, turn } = thread
+  const elsewhere = useElsewhere(thread, () => refresh(threadKey))
+  // Asked, and no answer is coming: the server ended on the way.
+  const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
+  const started = messages.length > 0 || Boolean(turn)
+  const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
+
+  useEffect(() => {
+    if (focusRequest) box.current?.focus()
+  }, [focusRequest, consent, thread.uid, started])
+
+  // Kept at the end. A change that waits there and does not fit is shown from its top, so
+  // what is approved is read first; its buttons stay at the foot.
+  const follow = useCallback(el => {
+    const card = waitingCard(el)
+    if (!atEnd.current || (card && moved.current)) return
+    const top = card && card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8
+    // The browser stops it at the end.
+    el.scrollTop = card ? Math.max(0, Math.min(el.scrollHeight - el.clientHeight, top)) : el.scrollHeight
+    put.current = el.scrollTop
+  }, [])
+
+  // A new question, or another conversation, is shown from its end.
+  useLayoutEffect(() => { atEnd.current = true; moved.current = false }, [asked, thread.uid])
+  useLayoutEffect(() => {
+    if (scroll.current) follow(scroll.current)
+  }, [messages, turn, thread.uid, follow])
+
+  // The room changes under it too: a banner arriving, the box growing, a font loading.
+  const stayAtEnd = useCallback(el => {
+    scroll.current = el
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => follow(el))
+    observer.observe(el)
+    observer.observe(el.firstElementChild)
+    observers.current?.disconnect()
+    observers.current = observer
+  }, [follow])
+  useEffect(() => () => observers.current?.disconnect(), [])
+
+  function onScroll(event) {
+    const el = event.currentTarget
+    if (put.current != null && Math.abs(el.scrollTop - put.current) <= 1) return
+    // Content that got shorter: the browser brought the log back to its new end.
+    if (put.current > el.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) {
+      put.current = el.scrollTop
+      return
+    }
+    put.current = null
+    moved.current = true
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
+  }
+
+  const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
+  const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
+  const composer = consent
+    ? <Consent threadKey={threadKey} waiting={thread.waiting} onNotNow={onNotNow} />
+    : <Composer ref={box} threadKey={threadKey} thread={thread} canAdd={!panel} />
+
+  let body
+  if (thread.loadError) {
+    body = (
+      <div className={cx('flex-1 pt-4', gutter)}>
+        {thread.loadError.status === 404
+          ? <p className={cx('text-muted', column)}>This conversation is no longer here.</p>
+          : <InlineError what="this conversation" error={thread.loadError} onRetry={reload} className={column} />}
+      </div>
+    )
+  } else if (!thread.loaded) {
+    body = <div className={cx('flex-1 pt-4', gutter)}><Skeleton lines={3} label="Loading the conversation" className={column} /></div>
+  } else if (!started && !panel) {
+    body = (
+      <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
+        <div className={cx('mt-auto mb-auto text-center', column)}>
+          <MessageSquare size={34} strokeWidth={1.8} aria-hidden="true" className="mx-auto text-accent" />
+          <h2 className="mb-6 mt-3.5 text-[1.5625rem] font-medium tracking-[-0.015em] text-ink sm:text-[1.875rem]">
+            What would you like to know?
+          </h2>
+          {composer}
+          {!consent && <div className="mt-4"><Examples wide mode={thread.mode} onPick={text => send(text, threadKey)} /></div>}
+        </div>
+      </div>
+    )
+  } else {
+    body = (
+      <>
+        <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} column={column} />
+        <div
+          ref={stayAtEnd}
+          onScroll={onScroll}
+          data-testid="chat-log"
+          className={cx('relative min-h-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
+        >
+          <div className={cx('flex flex-col gap-6', column)}>
+            {!started && !consent && (
+              <>
+                <p className="text-muted">
+                  {thread.mode === 'answer'
+                    ? 'Ask about your transactions.'
+                    : 'Ask about your transactions, or ask for a change. Nothing changes without your approval.'}
+                </p>
+                <Examples mode={thread.mode} onPick={text => send(text, threadKey)} />
+              </>
+            )}
+            {messages.map(message => <Message key={message.id} message={message} threadKey={threadKey} pane={pane} />)}
+            {elsewhere && (
+              <p className="flex items-center gap-2.5 text-muted">
+                <MessageSquare size={20} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-pulse" />
+                An answer is still being written.
+              </p>
+            )}
+            {unanswered && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="text-muted">This question was not answered.</p>
+                <Button size="sm" onClick={() => { retry(threadKey); box.current?.focus() }}>Try again</Button>
+              </div>
+            )}
+            {!turn && !thread.running && thread.goOn && thread.goOn === askedLast(thread) && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="text-muted">The change above was approved.</p>
+                <Button size="sm" onClick={() => { goOn(threadKey, thread.goOn); box.current?.focus() }}>Continue</Button>
+              </div>
+            )}
+            {turn && (
+              <Turn
+                turn={turn}
+                // The kept answer above may say it already.
+                said={messages.at(-1)?.stopped}
+                // The button goes, so the keyboard goes to the box.
+                onRetry={() => { retry(threadKey); box.current?.focus() }}
+              />
+            )}
+          </div>
+        </div>
+        <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
+          <div className={column}>{composer}</div>
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <>
+      {body}
+      <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
+    </>
+  )
+}

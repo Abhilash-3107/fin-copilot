@@ -1,5 +1,5 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "from": "0.3.0",
   "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
   "binFrom": { "version": "0.6.0rc1", "commit": "4d01c6677b8fb2d90bfe7689a67c56fc2acad9a0" },
@@ -1201,6 +1201,51 @@
       ],
       "to": "change_sets.error",
       "reason": "The new column change_sets.error from migration 050."
+    },
+    {
+      "id": "stored-migration-054",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[054_chat]",
+      "kinds": [
+        "added"
+      ],
+      "to": "054_chat",
+      "reason": "Migration 054 adds Ask AI's conversations and their messages."
+    },
+    {
+      "id": "stored-migration-055",
+      "scope": "stored",
+      "path": "schema.appliedMigrations[055_chat_checks]",
+      "kinds": [
+        "added"
+      ],
+      "to": "055_chat_checks",
+      "reason": "Migration 055 adds the last check of each model Ask AI was connected to."
+    },
+    {
+      "id": "stored-chat-tables-empty",
+      "scope": "stored",
+      "path": [
+        "schema.tableRows.chat_conversations",
+        "schema.tableRows.chat_messages",
+        "schema.tableRows.chat_checks"
+      ],
+      "kinds": [
+        "changed"
+      ],
+      "from": null,
+      "to": 0,
+      "reason": "The three tables are new and start empty: nothing has been asked and no model has been checked."
+    },
+    {
+      "id": "stored-column-chat-messages-trace-json",
+      "scope": "stored",
+      "path": "schema.addedColumns[chat_messages_trace_json]",
+      "kinds": [
+        "added"
+      ],
+      "to": "chat_messages.trace_json",
+      "reason": "The column of a message that holds what an answer used, filled only in developer mode. It comes with migration 054."
     }
   ]
 }
