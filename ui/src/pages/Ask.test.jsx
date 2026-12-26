@@ -896,3 +896,18 @@ describe('a conversation that began with a greeting', () => {
     expect(within(screen.getByTestId('recent')).getByRole('link', { name: 'How much on food?' })).toBeInTheDocument()
   })
 })
+
+describe('amounts hidden after an answer was read out', () => {
+  it('are hidden in what was read out too', async () => {
+    const server = chatServer()
+    app()
+    await ask('How much on food?')
+    await server.turns[0].done({ text: 'You spent ₹8,404.' })
+    const said = screen.getByTestId('chat-announcement')
+    expect(said).toHaveTextContent('8,404')
+    await userEvent.keyboard('{Escape}')
+    act(() => document.activeElement.blur())
+    await userEvent.keyboard('{Shift>}P{/Shift}')
+    expect(said).not.toHaveTextContent('8,404')
+  })
+})
