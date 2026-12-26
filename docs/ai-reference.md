@@ -374,7 +374,7 @@ Size is the app's own careful estimate, in tokens, of what a tool's name, descri
 | [`get_person`](#get_person) | read | 65 | One person: balance, its groups, money sent and received |
 | [`list_groups`](#list_groups) | read | 41 | Groups of shared transactions, the person's share and what is owed |
 | [`get_group`](#get_group) | read | 71 | One group: its transactions and who owes what |
-| [`set_category`](#set_category) | change, can be always allowed | 273 | Categorise transactions |
+| [`set_category`](#set_category) | change, can be always allowed | 277 | Categorise transactions |
 | [`confirm_guess`](#confirm_guess) | change, can be always allowed | 96 | Confirm the category a transaction was given |
 | [`rename_payee`](#rename_payee) | change, can be always allowed | 115 | Name a payee, for every transaction to it |
 | [`rename_transaction`](#rename_transaction) | change, can be always allowed | 107 | Name one transaction |
@@ -385,7 +385,7 @@ Size is the app's own careful estimate, in tokens, of what a tool's name, descri
 | [`create_group`](#create_group) | change, asks every time | 114 | Make a group of transactions |
 | [`add_to_group`](#add_to_group) | change, can be always allowed | 211 | Add a transaction to a group |
 | [`pair_movements`](#pair_movements) | change, can be always allowed | 121 | Pair a debit and a credit as a transfer between the person's own accounts |
-| **All 25** | | **3226** | |
+| **All 25** | | **3230** | |
 
 ## Described once
 
@@ -1037,7 +1037,7 @@ Change that can be always allowed. Defined in `actions/write_labels.py`, class `
 - `category`: string, required. From list_categories
 - `subcategory`: string, optional. Under that category. Empty: none
 - `merchant`: string, optional. Merchant name. Empty clears it
-- `tags`: list of string, optional. Replaces their tags. Left out: unchanged
+- `tags`: list of string, optional. Replaces their tags; empty clears. Left out: unchanged
 
 **Output**
 

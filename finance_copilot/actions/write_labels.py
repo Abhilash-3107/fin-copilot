@@ -298,7 +298,7 @@ class SetCategory:
             None, description="Under that category. Empty: none")
         merchant: str | None = Field(None, description="Merchant name. Empty clears it")
         tags: list[str] | None = Field(
-            None, description="Replaces their tags. Left out: unchanged")
+            None, description="Replaces their tags; empty clears. Left out: unchanged")
 
     @staticmethod
     def from_agent(conn, inp) -> SetCategory.Input:
