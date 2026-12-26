@@ -458,7 +458,7 @@ Read. Defined in `actions/read_payments.py`, class `GetOverview`.
 
 **Output**
 
-- `facts`: object
+- `facts`: object or object
   - `money_in`: number
   - `money_out`: number
   - `invested`: number
@@ -494,6 +494,7 @@ Read. Defined in `actions/read_payments.py`, class `GetOverview`.
   - `other_out`: list of object. What makes the categories' spent add up to money_out
     - `name`: string
     - `total`: number
+  - `months_covered`: list of string. The first and last month that have a row
 - `rows`: list of object or object
   - `category`: string
   - `spent`: number. After refunds and paybacks

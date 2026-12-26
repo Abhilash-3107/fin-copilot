@@ -297,3 +297,13 @@ def test_two_unreadable_replies_end_the_turn(conn):
     bad = call(constrained.UNREADABLE, "{")
     end = done(play(conn, ScriptedProvider(asks(bad), asks(bad))))
     assert end.stopped == "bad_tool_calls"
+
+
+def test_words_beside_calls_that_are_not_run_are_no_answer(conn):
+    from finance_copilot.chat.types import Reply
+
+    steps = [asks(call("list_accounts", id=f"c{n}")) for n in range(8)]
+    steps.append(Reply("Let me look once more.", (call("list_accounts", id="last"),)))
+    end = play(conn, ScriptedProvider(*steps))[-1]
+    assert end.stopped == "too_many_steps" and end.text == ""
+    assert all("once more" not in m.content for m in end.messages)

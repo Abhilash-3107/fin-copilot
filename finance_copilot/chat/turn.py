@@ -22,7 +22,7 @@ from finance_copilot.chat import cancel, measure, prompt, shown, store, tools
 from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.fit import Fitted
 from finance_copilot.chat.greeting import is_greeting
-from finance_copilot.chat.loop import compact_json, run_turn
+from finance_copilot.chat.loop import run_turn
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.types import (
     ChatProvider,
@@ -30,6 +30,7 @@ from finance_copilot.chat.types import (
     TextDelta,
     ToolCall,
     ToolFinished,
+    ToolRefused,
     ToolStarted,
     TurnDone,
 )
@@ -148,12 +149,14 @@ def _kept(rows: list[dict], *, asking: bool = False) -> list[tuple[dict, str, li
 
 def past_turns(
     rows: list[dict], hide: Callable[[str], str] = str, *, asking: bool = False,
-) -> tuple[dict | None, list[list[Message]]]:
-    """(what the conversation started with, each turn as it is sent): what was told of
-    earlier changes, the question with what had changed in front of it, and what the model
-    did. The start is None for a conversation from before it was kept."""
+) -> tuple[dict | None, list[list[Message]], list[str]]:
+    """(what the conversation started with, each turn as it is sent, each question as it is
+    written if the turns before it are cut away). A turn is what was told of earlier
+    changes, the question with what had changed in front of it, and what the model did. The
+    other writing of a question says all that had changed since the start. The start is None
+    for a conversation from before it was kept."""
     start = before = None
-    turns = []
+    turns, alone = [], []
     for noted, question, done in _kept(rows, asking=asking):
         note = ""
         if facts := noted.get("facts"):
@@ -162,7 +165,9 @@ def past_turns(
             note, before = prompt.note(before, facts, hide), facts
         told = [_stored(m) for m in noted.get("told", ())]
         turns.append([*told, Message("user", note + question), *done])
-    return start, turns
+        since = prompt.note({**start, "answers_only": False}, before, hide) if start else ""
+        alone.append(since + question)
+    return start, turns, alone
 
 
 def history(system: str, turns: list[list[Message]], question: str | None = None) -> list[Message]:
@@ -183,13 +188,18 @@ def history(system: str, turns: list[list[Message]], question: str | None = None
     return [Message("system", system), *said]
 
 
-def _noting(conn: sqlite3.Connection, conversation_id: str, question: str) -> str | None:
-    """What a new question is stored with: the ledger's facts when they differ from the last
-    told, and how earlier changes stand when that does."""
+def _noting(
+    conn: sqlite3.Connection, conversation_id: str, question: str, asked_before: str | None = None,
+) -> str | None:
+    """What a question is stored with: the ledger's facts when they differ from the last
+    told, and how earlier changes stand when that does. `asked_before` is the question's row
+    when it is asked again, and only what came before it counts."""
     found = store.get(conn, conversation_id)
     if found is None:
         return None
     conversation, rows = found
+    if asked_before is not None:
+        rows = rows[:next(n for n, row in enumerate(rows) if row["id"] == asked_before)]
     if not any(row["role"] == "user" for row in rows) and is_greeting(question):
         return None  # nothing of the ledger goes with a greeting: the next question starts it
     kept = _kept(rows)
@@ -203,6 +213,32 @@ def _noting(conn: sqlite3.Connection, conversation_id: str, question: str) -> st
         noted["told"] = [asdict(m) for m in told]
     conn.rollback()
     return json.dumps(noted, ensure_ascii=False) if noted else None
+
+
+def _as_sent(added: list[Message]) -> list[Message]:
+    """A turn that was stopped or failed, as it is kept: each reply one message with its
+    words and the calls that ran, as it was sent back to the model. A call with no result
+    is dropped, since a history with one would not be answered."""
+    kept = []
+    for i, message in enumerate(added):
+        if message.tool_calls:
+            answered = set()
+            for result in added[i + 1:]:
+                if result.role != "tool":
+                    break
+                answered.add(result.tool_call_id)
+            message = replace(message, tool_calls=tuple(c for c in message.tool_calls if c.id in answered))
+            if not message.tool_calls and not message.content:
+                continue
+        kept.append(message)
+    return kept
+
+
+def _not_asked(count: int, some_were: bool) -> str:
+    more = "more " if some_were else ""
+    if count == 1:
+        return f"1 {more}change was not asked for. Ask again for it."
+    return f"{count} {more}changes were not asked for. Ask again for them."
 
 
 # --- the turn ----------------------------------------------------------------------------
@@ -259,7 +295,8 @@ class Turn:
 
         said: list[str] = []  # since the last step
         added_before: list[Message] = []  # of earlier changes, told as this answer began
-        added: list[Message] = []  # what the model did, rebuilt as it happens
+        added: list[Message] = []  # what the model did, filled by the loop as it happens
+        not_asked = 0  # changes the model wanted that were not run
         made: list[tuple[str, object, dict]] = []
         results: list[dict] = []
         steps: list[dict] = []
@@ -269,7 +306,7 @@ class Turn:
             with cancel.scope(self.cancel):
                 hide = names.hide_text if self.hide else str
                 asking = self.question is not None
-                start, turns = past_turns(messages, hide, asking=asking)
+                start, turns, alone = past_turns(messages, hide, asking=asking)
                 greeted = asking and len(asked) == 1 and is_greeting(self.question)
                 offered = [] if greeted else [
                     replace(t, allowed=t.name in allowed) for t in tools.chat_tools(conn)]
@@ -286,8 +323,9 @@ class Turn:
                 earlier = [json.loads(m.content) for m in sent if m.role == "tool"]
                 conn.rollback()  # no read is held while the model is asked
                 # Cut to the window as it is sent: after the names are in.
-                provider = Fitted(measure.Measured(self.provider, self.trace) if self.trace else self.provider)
-                if self.hide:
+                provider = Fitted(
+                    measure.Measured(self.provider, self.trace) if self.trace else self.provider, alone)
+                if self.hide and not greeted:  # a greeting has nothing to hide
                     provider = Hidden(provider, names)
 
                 def run(name: str, arguments: dict) -> dict:
@@ -300,7 +338,7 @@ class Turn:
                     return result
 
                 events = run_turn(provider, sent, offered, run=run, end_on_waiting=True,
-                                  not_allowed=_ONLY_ANSWERS)
+                                  not_allowed=_ONLY_ANSWERS, added=added)
                 step = None
                 try:
                     for event in events:
@@ -324,9 +362,6 @@ class Turn:
                                 self._emit("step", {**step, "state": "started"})
                         elif isinstance(event, ToolFinished):
                             call = event.call
-                            added += [Message("assistant", "", (call,)),
-                                      Message("tool", compact_json(event.result), tool_call_id=call.id,
-                                              tool_name=call.name)]
                             if not event.error:
                                 results.append(event.result)
                                 made.append((call.name, call.arguments, event.result))
@@ -336,6 +371,8 @@ class Turn:
                                 step["failed"] = event.error
                                 self._emit("step", {"id": step["id"], "label": step["label"],
                                                     "state": "failed" if event.error else "finished"})
+                        elif isinstance(event, ToolRefused):
+                            not_asked += event.call.name in tools.CHANGES
                         elif isinstance(event, TurnDone):
                             done = event
                 finally:
@@ -363,11 +400,17 @@ class Turn:
             # Beside a change that waits the screen has its own words.
             text = "" if done.stopped == "waiting" else done.text if stopped is None else text
             added = list(done.messages)
+            # Said by the app where the turn ends on them: the model is not asked again. At
+            # the limit on rounds its calls are dropped whole, and the note says the rest.
+            if not_asked and done.stopped not in ("answered", "too_many_steps"):
+                text = "\n\n".join(filter(None, (text, _not_asked(not_asked, any(
+                    name in tools.CHANGES for name, _, _ in made)))))
         else:
             # A step cut off before its result is not part of what the model did.
             for step in steps:
                 step.setdefault("failed", True)
-            if text:
+            added = _as_sent(added)
+            if text and not (added and added[-1].role == "assistant" and added[-1].content):
                 added.append(Message("assistant", text))
         if failure == "replaced":
             self._emit("error", {"message": STOPPED["replaced"], "can_retry": True})
@@ -436,6 +479,20 @@ def running(conversation_id: str) -> bool:
         return conversation_id in _running
 
 
+def _keep_start(conn: sqlite3.Connection, turn: Turn) -> None:
+    """A conversation from before the start was kept, gone on with: what it is told now is
+    what it is told from here on."""
+    found = store.get(conn, turn.conversation_id)
+    rows = [row for row in found[1] if row["role"] == "user"] if found else []
+    noted = [common.loads(row["turn_json"] or "{}") for row in rows]
+    if not rows or any(one.get("facts") for one in noted):
+        return
+    last = {**noted[-1], "facts": prompt.facts(conn, clock.today())}
+    conn.rollback()
+    store.set_noted(conn, rows[-1]["id"], json.dumps(last, ensure_ascii=False), memory=turn.memory,
+                    since=turn.since)
+
+
 def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
     found = store.get(conn, turn.conversation_id)
     messages = found[1] if found else []
@@ -453,6 +510,10 @@ def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
         raise Busy("Answer the change above first, then try again.")
     turn.question = None if kept >= 0 else messages[questions[-1]]["text"]
     turn.replaces = [m["id"] for m in answers[kept + 1:]]
+    if kept < 0:  # asked again as of now: the ledger, the mode and earlier changes may have moved
+        asked = messages[questions[-1]]
+        store.set_noted(conn, asked["id"], _noting(conn, turn.conversation_id, asked["text"], asked["id"]),
+                        memory=turn.memory, since=turn.since)
 
 
 def begin(
@@ -479,8 +540,11 @@ def begin(
                 raise Busy("Decide the other changes too, then I will go on.")
             if not changed.can_go_on_from(conn, messages, after):
                 raise Busy("There is nothing to go on with there.")
+            _keep_start(conn, turn)
         elif question is None:
             _ask_again(conn, turn)
+            if turn.question is None:
+                _keep_start(conn, turn)
         else:
             store.add_question(conn, conversation_id, question, memory=turn.memory, since=turn.since,
                                noted=_noting(conn, conversation_id, question))

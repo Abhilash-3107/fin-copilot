@@ -88,6 +88,7 @@ def run_turn(
     turn_timeout_s: float = TURN_TIMEOUT_S,
     end_on_waiting: bool = False,
     not_allowed: str = _NOT_ALLOWED,
+    added: list[Message] | None = None,
 ) -> Iterator[TurnEvent]:
     """`history` starts with the system prompt and ends with the person's message, or with
     the outcome of a change they approved.
@@ -97,10 +98,13 @@ def run_turn(
     its own: the model is not asked again. The model check leaves it off and lets the model answer, which is what it was scored on.
 
     A provider that cannot be used raises (LLMUnavailableError, LLMRequestRejected); every
-    other ending is a TurnDone."""
+    other ending is a TurnDone.
+
+    `added`, a list of the caller's, is filled with the turn's messages as they happen, for
+    a turn that is stopped or fails before its TurnDone."""
     offered = [t.name for t in tools]
     barred = {t.name for t in tools if not t.allowed}
-    added: list[Message] = []
+    added = [] if added is None else added
     usage = Usage()
     deadline = time.monotonic() + turn_timeout_s
     rounds = 0
@@ -154,9 +158,8 @@ def run_turn(
             for call in reply.tool_calls:
                 yield ToolRefused(call, f"Not run: at most {max_rounds} rounds of tools are run for an answer.")
             # Calls that will not run are left out: a history with them would not be answered.
-            if reply.text:
-                added.append(Message("assistant", reply.text))
-            yield done(reply.text, "too_many_steps")
+            # So are the words beside them, which lead up to what did not happen.
+            yield done("", "too_many_steps")
             return
         rounds += 1
 

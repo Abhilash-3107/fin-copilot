@@ -1092,3 +1092,39 @@ def test_a_sure_rule_label_moved_elsewhere_is_not_said_to_be_checked(client, scr
     relabel(one, "Travel", "rule", 0.99)
     _, _, found = asked_to(client, script, moves(one))
     assert "Checked" not in [f["fact"] for f in found["rows"][0]["facts"]]
+
+
+@pytest.mark.parametrize("then", ["declined", "stale", "gone_elsewhere"])
+def test_a_change_not_made_is_worded_as_a_request(client, script, then):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(moves(one)), says("I see.")]
+    script.steps[0] = asks(notes(one))
+    change = the_change(told(client, conversation, text="Note it"))
+    if then == "stale":
+        conn = get_connection()
+        conn.execute("UPDATE transactions SET user_note = 'other' WHERE id = ?", (one,))
+        conn.commit()
+        conn.close()
+        assert decide(client, change).status_code == 409
+    elif then == "declined":
+        decide(client, change, approve=False)
+    else:
+        conn = get_connection()
+        conn.execute("UPDATE change_sets SET status = 'cancelled', error = 'No.' WHERE id = ?", (change,))
+        conn.commit()
+        conn.close()
+    told(client, conversation, text="What happened?")
+    found = results(script.seen[1])[-1]
+    assert found["status"] != "approved" and not found["summary"].startswith("Added")
+    from finance_copilot.changes import view
+
+    stored = saved(f"SELECT summary FROM change_sets WHERE id = '{change}'")[0][0]
+    assert found["summary"] == view.as_request(stored) != stored
+    # What a program outside reads by get_change says it the same way.
+    from finance_copilot.actions import agent
+
+    conn = get_connection()
+    seen = agent.call(conn, "get_change", {"id": change}, actor="chat", origin="chat")
+    assert seen["facts"]["summary"] == view.as_request(stored)
+    conn.close()

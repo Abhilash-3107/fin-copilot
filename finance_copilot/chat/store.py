@@ -188,13 +188,24 @@ def add_question(
     with _writing(conn, memory, since) as db:
         # A conversation is named by its first real question, not by the greeting before it.
         found = db.execute("SELECT title FROM chat_conversations WHERE id = ?", (conversation_id,)).fetchone()
-        if found and is_greeting(found["title"]) and not is_greeting(title):
+        if found and is_greeting(found["title"]) and not is_greeting(title) and all(
+                is_greeting(r["text"]) for r in db.execute(
+                    "SELECT text FROM chat_messages WHERE conversation_id = ? AND role = 'user'",
+                    (conversation_id,))):
             db.execute("UPDATE chat_conversations SET title = ? WHERE id = ?", (title, conversation_id))
         db.execute("INSERT INTO chat_messages (id, conversation_id, role, text, turn_json, created_at) "
                    "VALUES (?, ?, 'user', ?, ?, ?)", (message_id, conversation_id, text, noted, now))
         db.execute("UPDATE chat_conversations SET updated_at = ?, title = CASE title WHEN '' THEN ? ELSE title END "
                    "WHERE id = ?", (now, title, conversation_id))
     return message_id
+
+
+def set_noted(
+    conn: sqlite3.Connection, message_id: str, noted: str | None, *, memory: bool, since: int,
+) -> None:
+    """Write again what was told with a question."""
+    with _writing(conn, memory, since) as db:
+        db.execute("UPDATE chat_messages SET turn_json = ? WHERE id = ?", (noted, message_id))
 
 
 def add_answer(

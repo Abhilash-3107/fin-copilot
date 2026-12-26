@@ -74,19 +74,44 @@ def _drop_a_row(messages: list[Message], after: int) -> bool:
     return True
 
 
-def _cut(said: list[Message], room: int, low: int) -> list[Message]:
-    """`said`, without the system message, cut to hold in `room`. Past it, the cut goes
-    down to `low`, so that the next calls have room to grow before another."""
+def _told(message: Message) -> bool:
+    """A look at how an earlier change stands, which the app added (asked.news)."""
+    return bool(message.tool_calls) and all(c.id.startswith("told") for c in message.tool_calls)
+
+
+def _turns(said: list[Message]) -> list[list[Message]]:
+    """`said` a turn each: a question, what was told in front of it, and what was done."""
+    starts = {0}
+    for i, message in enumerate(said):
+        if message.role != "user":
+            continue
+        start = i
+        while True:
+            before = start - 1
+            while before >= 0 and said[before].role == "tool":
+                before -= 1
+            if before < 0 or not _told(said[before]):
+                break
+            start = before
+        starts.add(start)
+    ends = [*sorted(starts), len(said)]
+    return [said[a:b] for a, b in zip(ends, ends[1:], strict=False)]
+
+
+def _cut(
+    said: list[Message], room: int, low: int, alone: list[str], first: int,
+) -> tuple[list[Message], int]:
+    """(`said`, without the system message, cut to hold in `room`; which question of the
+    conversation is now the first). Past `room`, the cut goes down to `low`, so that the
+    next calls have room to grow before another. When old turns go, the first question kept
+    is written as `alone` has it, with everything that has changed since the start: what the
+    turns that went had been told of it is not lost."""
     if size(said) <= room:
-        return said
-    turns: list[list[Message]] = []
-    for message in said:
-        if message.role == "user" or not turns:
-            turns.append([])
-        turns[-1].append(message)
+        return said, first
+    turns = _turns(said)
     past, now = turns[:-1], list(turns[-1])
     # The results this turn was just given are what is being answered.
-    latest = max((i for i, m in enumerate(now) if m.tool_calls), default=len(now))
+    latest = max((i for i, m in enumerate(now) if m.tool_calls and not _told(m)), default=len(now))
 
     def whole() -> list[Message]:
         return [*(m for turn in past for m in turn), *now]
@@ -102,36 +127,48 @@ def _cut(said: list[Message], room: int, low: int) -> list[Message]:
     # Then the oldest turns, but not all of them for the sake of a question too big for `low`.
     enough = low if size(now) <= low else room
     while past and size(whole()) > enough:
+        first += sum(m.role == "user" for m in past[0])
         past = past[1:]
+        kept = past[0] if past else now
+        for i, message in enumerate(kept):
+            if message.role == "user" and first < len(alone):
+                kept[i] = replace(message, content=alone[first])
     while size(whole()) > room and _drop_a_row(now, min(latest, len(now) - 1)):
         pass
     if size(whole()) > room:  # nothing else is left to give
         now = [facts_only(m) for m in now]
-    return whole()
+    return whole(), first
 
 
-def fit(messages: list[Message], tools: list[Tool], provider: ChatProvider) -> list[Message]:
+def fit(
+    messages: list[Message], tools: list[Tool], provider: ChatProvider, alone: list[str] = (),
+) -> list[Message]:
     """What is sent for `messages`. The calls made before this one are gone through again,
     so that what was cut for one of them stays cut, and nothing has to be kept."""
     system, rest = messages[:1], messages[1:]
     room = (provider.context_tokens or UNKNOWN_WINDOW) - ANSWER_ROOM - tools_size(tools, provider) - size(system)
     low = int(room * _LOW)
     said: list[Message] = []
+    first = 0
     for message in rest:
-        if message.role == "assistant" and said and said[-1].role != "assistant":  # the model was asked here
-            said = _cut(said, room, low)
+        # Where the model was asked: before what it said, not before what the app added.
+        if message.role == "assistant" and said and said[-1].role != "assistant" and not _told(message):
+            said, first = _cut(said, room, low, alone, first)
         said.append(message)
-    return [*system, *_cut(said, room, low)]
+    return [*system, *_cut(said, room, low, alone, first)[0]]
 
 
 class Fitted:
     """`provider`, sent no more than its window holds."""
 
-    def __init__(self, provider: ChatProvider):
-        self._provider = provider
+    def __init__(self, provider: ChatProvider, alone: list[str] = ()):
+        """`alone`: each question of the conversation as it is written when it is the first
+        one kept (turn.past_turns)."""
+        self._provider, self._alone = provider, alone
 
     def __getattr__(self, name: str):
         return getattr(self._provider, name)
 
     def complete(self, messages: list[Message], tools: list[Tool], *, deadline: float) -> Iterator[TextDelta | Reply]:
-        return self._provider.complete(fit(messages, tools, self._provider), tools, deadline=deadline)
+        return self._provider.complete(
+            fit(messages, tools, self._provider, self._alone), tools, deadline=deadline)
