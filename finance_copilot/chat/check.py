@@ -170,7 +170,8 @@ def status(conn: sqlite3.Connection) -> dict:
     if hosted:
         host = model.host if model.away or model.provider != "ollama" else "ollama.com"
     reason = _failed.get(model) if model else None
-    outdated = bool(model and row is None and _checked_before(conn, model))
+    # Until this model passes the check as it now is, however a new one is getting on.
+    outdated = bool(model and not (row and _passed(row)) and _checked_before(conn, model))
     if model is None:
         state, reason = "no_model", "Add a model in Settings to use Ask AI."
     elif job:
