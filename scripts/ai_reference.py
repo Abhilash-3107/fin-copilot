@@ -668,7 +668,7 @@ def build() -> str:
         "Which changes can be always allowed is said for each, from the registry. A permission covers at most "
         "one payee and one other thing, such as a group, so a change to more than that still asks.",
         "What a tool runs is read from the source: every function of the app it mentions, directly "
-        "or through a helper of the actions, some of them only for some inputs.",
+        "or through a helper of the actions, some of them only for some inputs or only when one of the app's own screens uses it.",
         "",
         f"The chat gives a model at most {chat_tools.MAX_ROWS_GIVEN} rows of a result and counts the rest in `more`.",
         "A `search_payments` result can also have a `note`, and a change made at once has a `message` "

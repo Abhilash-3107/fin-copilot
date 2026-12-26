@@ -327,7 +327,7 @@ Left out, because each is written in the line that sends it:
 Each runs Python functions of the app on the ledger on this computer, and none is a wrapper on a web API. The one model a tool reaches is the matching model, after some changes.
 A change is made only after the person approves it, unless Always allow covers it, and the rows it writes are recorded so that it can be undone (`finance_copilot/changes/`).
 Which changes can be always allowed is said for each, from the registry. A permission covers at most one payee and one other thing, such as a group, so a change to more than that still asks.
-What a tool runs is read from the source: every function of the app it mentions, directly or through a helper of the actions, some of them only for some inputs.
+What a tool runs is read from the source: every function of the app it mentions, directly or through a helper of the actions, some of them only for some inputs or only when one of the app's own screens uses it.
 
 The chat gives a model at most 40 rows of a result and counts the rest in `more`.
 A `search_payments` result can also have a `note`, and a change made at once has a `message` of its own: see [fixed replies](#fixed-replies).
