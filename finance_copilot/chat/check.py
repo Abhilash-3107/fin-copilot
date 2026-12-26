@@ -150,11 +150,12 @@ def _last(conn: sqlite3.Connection, model: Connected) -> sqlite3.Row | None:
 _OUTDATED = "The check has changed with this update. Check this model again to use Ask AI."
 
 
-def _checked_before(conn: sqlite3.Connection, model: Connected) -> bool:
-    """Whether there is a result for `model` from an older version of the check."""
+def _last_before(conn: sqlite3.Connection, model: Connected) -> sqlite3.Row | None:
+    """The latest result for `model` from an older version of the check."""
     return conn.execute(
-        "SELECT 1 FROM chat_checks WHERE provider = ? AND address = ? AND model = ? AND suite_version < ?",
-        (model.provider, model.address, model.model, SUITE_VERSION)).fetchone() is not None
+        "SELECT * FROM chat_checks WHERE provider = ? AND address = ? AND model = ? AND suite_version < ? "
+        "ORDER BY suite_version DESC LIMIT 1",
+        (model.provider, model.address, model.model, SUITE_VERSION)).fetchone()
 
 
 def _passed(row: sqlite3.Row) -> bool:
@@ -170,14 +171,15 @@ def status(conn: sqlite3.Connection) -> dict:
     if hosted:
         host = model.host if model.away or model.provider != "ollama" else "ollama.com"
     reason = _failed.get(model) if model else None
-    # Until this model passes the check as it now is, however a new one is getting on.
-    outdated = bool(model and not (row and _passed(row)) and _checked_before(conn, model))
+    before = _last_before(conn, model) if model else None
+    # It passed once: true until it passes the check as it now is, however a new one is getting on.
+    outdated = bool(before and _passed(before) and not (row and _passed(row)))
     if model is None:
         state, reason = "no_model", "Add a model in Settings to use Ask AI."
     elif job:
         state, reason = "checking", "The model is being checked."
     elif row is None:
-        state, reason = "not_checked", reason or (_OUTDATED if outdated else "This model has not been checked yet.")
+        state, reason = "not_checked", reason or (_OUTDATED if before else "This model has not been checked yet.")
     elif not _passed(row):
         state, reason = "not_passed", reason or "This model did not pass the check."
     else:

@@ -441,7 +441,8 @@ def test_a_result_of_an_older_check_says_the_check_has_changed(model, client, ri
     older(right)
     changed = "The check has changed with this update. Check this model again to use Ask AI."
     status = client.get("/api/chat/status").json()
-    assert (status["state"], status["reason"], status["outdated"]) == ("not_checked", changed, True)
+    # Only a model that passed had Ask AI, so only then is there something to keep open.
+    assert (status["state"], status["reason"], status["outdated"]) == ("not_checked", changed, right == 24)
     assert status["check"] is None
     refused = client.post(f"/api/chat/conversations/{new(client)}/messages", json={"text": "Hi"})
     assert (refused.status_code, refused.json()["detail"]) == (409, changed)
