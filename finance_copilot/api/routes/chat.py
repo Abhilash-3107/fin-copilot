@@ -51,11 +51,13 @@ class Settings(BaseModel):
     hide_amounts: bool | None = None
     save: bool | None = None
     agree: bool | None = None
+    only_answers: bool | None = None
 
 
 @router.put("/settings")
 def put_settings(body: Settings, conn: sqlite3.Connection = Depends(get_db)):
-    check.change_settings(conn, hide=body.hide_amounts, keep=body.save, agree=bool(body.agree))
+    check.change_settings(conn, hide=body.hide_amounts, keep=body.save, agree=bool(body.agree),
+                          only_answers=body.only_answers)
     return check.status(conn)
 
 
@@ -130,11 +132,13 @@ def delete_conversation(conversation_id: str, conn: sqlite3.Connection = Depends
 
 
 class Question(BaseModel):
-    """A question, or `retry`: the last one asked again, or `after`: a change approved."""
+    """A question, or `retry`: the last one asked again, or `after`: a change approved.
+    With no `mode` the app's "Only answers" setting holds, and the conversation's mode."""
 
     text: str | None = Field(None, min_length=1, max_length=4000)
     retry: bool = False
     after: str | None = Field(None, min_length=1, max_length=64)
+    mode: Literal["ask", "answer"] | None = None
 
     @field_validator("text")
     @classmethod
@@ -166,7 +170,7 @@ def ask(conversation_id: str, body: Question, request: Request, conn: sqlite3.Co
             raise HTTPException(status_code=409, detail=f"Agree to send your questions to {host} first.")
         started = turn.begin(
             conn, conversation_id, body.text, provider, save=check.save(conn),
-            hide=hosted and check.hide_amounts(conn), after=body.after)
+            hide=hosted and check.hide_amounts(conn), after=body.after, mode=body.mode)
     except turn.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
     except store.Replaced:

@@ -317,7 +317,7 @@ def test_the_tools_are_small_but_still_above_what_a_provider_caches():
     with fixture_ledger() as conn:
         offered = tools.chat_tools(conn)
     size = fit.tokens(json.dumps([[t.name, t.description, t.schema] for t in offered], ensure_ascii=False), 3)
-    assert 2_000 <= size <= 3_300, size
+    assert 2_000 <= size <= 3_700, size
 
 
 def test_the_filter_is_described_once_and_the_grammar_keeps_its_limits():
@@ -339,3 +339,47 @@ def test_the_filter_is_described_once_and_the_grammar_keeps_its_limits():
     # An outside assistant reads each tool alone.
     door = {t.name: t for t in agent.tools("mcp")}
     assert '"description"' in json.dumps(door["set_category"].input_schema["$defs"]["TransactionFilter"])
+
+
+def test_what_the_shorter_wording_still_has_to_say():
+    """Each of these rules was lost once, or decides what a model sends."""
+    from finance_copilot.chat.providers import constrained
+
+    with fixture_ledger() as conn:
+        offered = {t.name: t for t in tools.chat_tools(conn)}
+    search = offered["search_payments"].schema["properties"]
+    period, amount = search["filter"]["properties"]["period"], search["filter"]["properties"]["amount"]
+    for one in (period, offered["get_overview"].schema["properties"]["period"]):
+        for end in ("from", "to"):
+            assert one["properties"][end]["description"] == "YYYY-MM-DD, included"
+    assert "all time" in period["description"]
+    assert all(amount["properties"][end]["description"] == "Rupees, included" for end in ("min", "max"))
+    assert "20" in search["limit"]["description"] and "100" in search["limit"]["description"]
+    summarise = offered["summarise_payments"].schema["properties"]
+    assert "shops included" in summarise["group_by"]["description"]
+    assert "added in People" in summarise["group_by"]["description"]
+    for wanted in ("most money", "newest first", "most transactions"):
+        assert wanted in summarise["sort"]["description"], wanted
+    for wanted in ("YYYY-MM-DD", "all time"):
+        assert wanted in summarise["filter"]["description"], wanted
+    assert "column" in offered["get_overview"].schema["properties"]["by_month"]["description"]
+    signature = constrained.describe(list(offered.values()))
+    for wanted in ("YYYY-MM-DD, included", "newest first", "shops included", "20 unless given"):
+        assert wanted in signature, wanted
+
+
+@pytest.mark.parametrize("period, wanted", [
+    ({"from": "2026-01", "to": "2026-04"}, "YYYY-MM-DD"),
+    ({"from": "2026-02-30"}, "YYYY-MM-DD"),
+    ({"month": "01/2026"}, "YYYY-MM"),
+    ({}, "leave period out"),
+])
+def test_a_refused_period_says_what_to_write(conn, period, wanted):
+    with pytest.raises(ActionError) as refused:
+        tools.run(conn, "search_payments", {"filter": {"period": period}})
+    assert wanted in refused.value.message
+
+
+def test_ids_are_never_for_the_person():
+    with fixture_ledger() as conn:
+        assert "Never write an id" in prompt.system_prompt(conn, TODAY)

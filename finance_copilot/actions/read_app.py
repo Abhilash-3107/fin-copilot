@@ -79,7 +79,7 @@ class GetChange:
 
     @staticmethod
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
-        from finance_copilot.changes.view import outcome
+        from finance_copilot.changes.view import as_request, outcome
 
         origin = _asking.get()
         if origin is None:
@@ -93,8 +93,9 @@ class GetChange:
                 "not_found",
                 "There is no such change. The record of one that ended without being made is removed after a day.",
             ) from None
-        found["summary"] = found["request"] or found["summary"]  # an instruction while it waits
         status = found["status"]
+        if status not in ("applied", "undone"):  # not made, so worded as what was asked
+            found["summary"] = found["request"] or as_request(found["summary"])
         return GetChange.Output(
             facts=ChangeFacts(**found, next=_NEXT["partly" if status == "applied" and found["left_out"] else status]),
             rows=[], link="#/settings/changes" if status in ("applied", "undone") else None)

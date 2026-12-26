@@ -30,6 +30,12 @@ def of_answer(row: dict) -> list[dict]:
     return [b for b in json.loads(row["shown_json"] or "{}").get("blocks", []) if b["kind"] == "change"]
 
 
+def _worded(found: dict) -> str:
+    """The stored sentence says a change was made. One that was not reads as a request."""
+    made = found["status"] in ("applied", "undone")
+    return found["summary"] if made else view.as_request(found["summary"])
+
+
 def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
     """How a change stands, as the model is told."""
     try:
@@ -37,7 +43,7 @@ def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
     except ActionError:  # ended and forgotten, or gone with a restore
         return {"change_id": change_id, "status": "gone", "message": _GONE}
     told = {"change_id": change_id, "status": _STATUS.get(found["status"], found["status"]),
-            "summary": found["summary"]}
+            "summary": _worded(found)}
     if found["reason"]:
         told["reason"] = found["reason"]
     # Only what names things: the group just made, to add to it.

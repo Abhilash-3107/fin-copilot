@@ -17,7 +17,8 @@ class Tool:
     # is never read by the model.
     grammar: dict[str, Any] | None = None
     # False: listed, so that the list and its cache stay as they were, but not to be
-    # called this time. Only the Responses adapter tells the model.
+    # called this time. A hint to the provider (only the Responses adapter passes it on),
+    # not a guard: whoever runs a call must refuse it.
     allowed: bool = True
 
 

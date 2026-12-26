@@ -6,6 +6,9 @@ It runs on the invented ledger only; with --hard it asks the harder, unscored ca
 never from a .env. It writes <out>/<name>.json (and, with --markdown, the same runs as
 <name>.md) and prints one line a run. It never downloads
 or pulls a model, and asks a hosted one (which may cost money) only with --allow-hosted.
+
+To compare OpenAI's two APIs, run one arm with --api chat and one with --api responses, and
+--effort for how hard the model thinks.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ os.environ["FC_IGNORE_DOTENV"] = "1"  # before the settings are read
 
 import httpx  # noqa: E402
 
+from finance_copilot.chat.providers import common, openai_provider  # noqa: E402
 from finance_copilot.chat.suite import (  # noqa: E402
     CASES,
     HARD_CASES,
@@ -56,6 +60,10 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--ollama-url", default="http://localhost:11434")
     parser.add_argument("--base-url", help="openai: the endpoint, ending in /v1")
     parser.add_argument("--api-key-env", help="openai: the name of the environment variable holding the key")
+    parser.add_argument("--api", choices=["chat", "responses"],
+                        help="openai: left out, what the app uses: Responses for OpenAI's own host, else chat")
+    parser.add_argument("--effort",
+                        help="openai: the reasoning effort; left out, low over Responses and none named over chat")
     parser.add_argument("--allow-hosted", action="store_true", help="the model is not on this computer: ask it anyway")
     parser.add_argument("--call-timeout", type=float, default=_CALL_TIMEOUT_S, help="seconds for one model call")
     parser.add_argument("--turn-timeout", type=float, default=_TURN_TIMEOUT_S, help="seconds for one question")
@@ -64,6 +72,10 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--model is needed")
     if args.constrained and args.provider != "ollama":
         parser.error("--constrained is for ollama; the built-in model is always constrained")
+    if args.provider != "openai" and (args.api or args.effort):
+        parser.error("--api and --effort are for the openai provider")
+    if args.provider == "openai":
+        args.api = args.api or ("responses" if common.is_openai(args.base_url or "") else "chat")
     if args.cases:
         try:
             args.cases = [int(n) for n in args.cases.split(",")]
@@ -114,9 +126,10 @@ def _provider(args: argparse.Namespace):
         if args.api_key_env and not key:
             sys.exit(f"The environment variable {args.api_key_env} is empty")
         settings.llm_base_url, settings.llm_model, settings.llm_api_key = args.base_url, args.model, key
-        from finance_copilot.chat.providers.openai import OpenAIProvider
-
-        return OpenAIProvider()
+        settings.llm_reasoning_effort = args.effort or ""  # never an environment's: the file says which
+        if args.api == "responses" and not common.is_openai(args.base_url):
+            sys.exit("--api responses is for OpenAI's own host over https")
+        return openai_provider(responses=args.api == "responses")
 
     from finance_copilot.local_llm import MODEL_MANIFEST, model_path
 
@@ -138,6 +151,12 @@ def _outcome(run: RunResult) -> str:
 
 def _line(run: RunResult) -> str:
     return f"{run.case:>4}  {run.wording:>7}  {run.total_s:>7.1f}  {_outcome(run)}"
+
+
+def _efforts(asked: str | None, sent: list[str | None]) -> list[str]:
+    """What a run's requests carried, each once: an effort, "not asked" (none was asked for
+    and none sent) or "refused" (one was asked for and the server would not take it)."""
+    return list(dict.fromkeys(effort or ("refused" if asked else "not asked") for effort in sent))
 
 
 def _fenced(text: str) -> str:
@@ -190,15 +209,31 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"{'case':>4}  {'wording':>7}  {'seconds':>7}  result")
     started = datetime.now(timezone.utc)
+    efforts: dict[tuple[int, int], list[str]] = {}
+    counted = 0
+
+    def progress(done: int, total: int, run: RunResult) -> None:
+        nonlocal counted
+        print(_line(run), flush=True)
+        # One question is asked at a time, so what was sent since the last one is this one's.
+        if (sent := getattr(provider, "efforts_sent", None)) is not None:
+            asked = args.effort or getattr(provider, "default_effort", None)
+            efforts[run.case, run.wording] = _efforts(asked, sent[counted:])
+            counted = len(sent)
+
     result = run_suite(
-        provider, lambda done, total, run: print(_line(run), flush=True), cases=args.cases,
+        provider, progress, cases=args.cases,
         reads_only=args.reads_only, wordings=args.wordings, hide_amounts=args.hide_amounts,
         call_timeout_s=args.call_timeout, turn_timeout_s=args.turn_timeout, hard=args.hard,
     )
     data = {"name": args.name, "started": started.isoformat(timespec="seconds"),
             # Read after the run: an adapter left to decide has decided by now.
             "constrained": True if args.provider == "local" else getattr(provider, "constrained", None),
-            "context_tokens": getattr(provider, "context_tokens", None), **result.to_dict()}
+            "context_tokens": getattr(provider, "context_tokens", None),
+            "api": args.api, "effort": args.effort, **result.to_dict()}
+    for run in data.get("runs", []):
+        if (key := (run["case"], run["wording"])) in efforts:
+            run["effort_sent"] = efforts[key]
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.markdown:
         page.write_text(_page(args.name, result), encoding="utf-8")

@@ -46,8 +46,9 @@ from finance_copilot.pipeline.llm import LLMRequestRejected, LLMTimeout, LLMUnav
 # (the owner, 2026-12-24).
 PASS_MARK = 21
 _TIMEOUTS_GIVEN_UP = 3
-# Raise when a case, a wording, the judging or the fixture changes: a stored score is about one.
-SUITE_VERSION = 4
+# Raise when a case, a wording, the judging or the fixture changes, or the API the app asks over:
+# a stored score is about one. 5: OpenAI's own host moved to the Responses API.
+SUITE_VERSION = 5
 # "scored" decides. "first" are the wordings the chat was worked on with, kept to compare: a
 # model doing much better on them than on the others was tuned to them.
 WORDING_SETS = ("scored", "first")
