@@ -8,7 +8,7 @@ import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
 import { count } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
-import { ChangeState, NARROW, nameOf } from './AskedChange.jsx'
+import { ChangeState, NARROW, namesOf } from './AskedChange.jsx'
 import { useChangeStates } from './useChangeStates.js'
 import BatchReport, { declineById } from './BatchReport.jsx'
 
@@ -27,9 +27,8 @@ function listed(messages, from, waiting, kept) {
   })
 }
 
-function Change({ block, request, expanded, mounted, onToggle, threadKey, onDecided, handle, onSelection, onShown, headRef }) {
+function Change({ block, name, request, expanded, mounted, onToggle, threadKey, onDecided, handle, onSelection, onShown, headRef }) {
   const { suggest, outdated } = useChat()
-  const { hidden } = usePrivacy()
   const titleId = useId()
   // Read again after it was declined from here.
   const [version, setVersion] = useState(0)
@@ -48,7 +47,7 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
             !expanded && 'hover:bg-hover',
           )}
         >
-          <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{said(nameOf(block, request), hidden)}</bdi>
+          <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{name}</bdi>
           {!(expanded && status === 'pending') && <ChangeState status={status} />}
         </button>
       </h3>
@@ -173,7 +172,8 @@ export default function ChangePane({ threadKey, from, at, toHead = false, sheet 
   // id, so one that was never opened is declined without it.
   async function every(approve) {
     if (busy || (approve && (!ready || performance.now() - readyAt.current < SEEN_MS))) return
-    const these = pending.map(b => ({ id: b.id, name: said(nameOf(b, state(b.id)), false) }))
+    const whole = namesOf(blocks, state, false)
+    const these = pending.map(b => ({ id: b.id, name: whole.get(b.id) }))
     setBusy(true)
     setReport(null)
     const done = []
@@ -206,6 +206,7 @@ export default function ChangePane({ threadKey, from, at, toHead = false, sheet 
     }
   }
 
+  const names = namesOf(blocks, state, hidden)
   const heading = pending.length ? `${count(pending.length, 'change')} to review` : 'Changes'
   return (
     <>
@@ -218,6 +219,7 @@ export default function ChangePane({ threadKey, from, at, toHead = false, sheet 
           <Change
             key={block.id}
             block={block}
+            name={names.get(block.id)}
             request={state(block.id)}
             expanded={open === block.id}
             mounted={opened.has(block.id)}

@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
 import { api } from '../../lib/api.js'
 import { useOnUndone } from '../../lib/undone.js'
 
-/** How each of `ids` stands: the request as it waits or as it ended, or undefined until read. */
+/** How each of `ids` stands: the request as it waits or as it ended, or undefined until read.
+ * The server drops the rows of one that was not made: those seen are kept, so that it can
+ * still be told from another that reads the same. */
 export function useChangeStates(ids) {
   const { waiting } = useApprovals()
   const [found, setFound] = useState({})
@@ -24,5 +26,10 @@ export function useChangeStates(ids) {
     return () => { live = false }
   }, [ended, again])
 
-  return id => (pending.has(id) ? { ...pending.get(id), status: 'pending' } : found[id])
+  const rows = useRef(new Map())
+  return id => {
+    const now = pending.has(id) ? { ...pending.get(id), status: 'pending' } : found[id]
+    if (now?.rows?.length) rows.current.set(id, now.rows)
+    return now && !now.rows?.length && rows.current.has(id) ? { ...now, rows: rows.current.get(id) } : now
+  }
 }

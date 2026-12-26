@@ -3,6 +3,8 @@ import { Button, Card } from '../ui'
 import ApprovalPrompt from '../ApprovalPrompt.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
+import { formatDate, formatDateRange } from '../../lib/dates.js'
+import { formatRupees } from '../Amount.jsx'
 import { count } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
 import { useChangeStates } from './useChangeStates.js'
@@ -53,6 +55,35 @@ export function nameOf(block, request) {
   return block.summary
 }
 
+// When its payments were made, and how much they come to.
+const dated = rows => {
+  const days = rows.map(r => r.date).filter(Boolean).sort()
+  if (!days.length) return ''
+  return days[0] === days.at(-1) ? formatDate(days[0]) : formatDateRange(days[0], days.at(-1))
+}
+const summed = rows => {
+  if (!rows.length || rows.some(r => r.amount == null)) return ''
+  const one = rows.every(r => r.direction === rows[0].direction)
+  return formatRupees(rows.reduce((sum, r) => sum + r.amount, 0), one ? { debitCredit: rows[0].direction } : undefined)
+}
+
+/**
+ * What each of `blocks` is called, by id. Those that would read the same say their date too,
+ * and the amount where that is the same, hidden like any other.
+ */
+export function namesOf(blocks, state, hidden) {
+  let names = blocks.map(block => ({ id: block.id, name: nameOf(block, state(block.id)), rows: state(block.id)?.rows ?? [] }))
+  for (const more of [dated, summed]) {
+    const times = new Map()
+    for (const { name } of names) times.set(name, (times.get(name) ?? 0) + 1)
+    names = names.map(each => {
+      const words = times.get(each.name) > 1 && more(each.rows)
+      return words ? { ...each, name: `${each.name}, ${words}` } : each
+    })
+  }
+  return new Map(names.map(each => [each.id, said(each.name, hidden)]))
+}
+
 /**
  * The changes an answer asked for, a line each. They are answered beside the conversation
  * (`pane`: { open: the change open there, shown, show(id, fromItsLine) }), so there is one
@@ -64,6 +95,7 @@ export default function ChangeLines({ blocks, pane, review }) {
   const asked = blocks.filter(b => !b.at_once)
   const state = useChangeStates(asked.map(b => b.id))
   const waiting = asked.filter(b => state(b.id)?.status === 'pending')
+  const names = namesOf(asked, state, hidden)
   return (
     <>
       {made.length > 0 && (
@@ -85,7 +117,7 @@ export default function ChangeLines({ blocks, pane, review }) {
                   onClick={() => pane.show(block.id, true)}
                   className="flex min-h-12 w-full items-center gap-4 px-4 py-2.5 text-left transition-colors duration-base -outline-offset-2 hover:bg-hover"
                 >
-                  <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{said(nameOf(block, state(block.id)), hidden)}</bdi>
+                  <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{names.get(block.id)}</bdi>
                   <ChangeState status={state(block.id)?.status} />
                 </button>
               </li>

@@ -534,7 +534,7 @@ describe('several changes', () => {
     await app()
     await userEvent.type(await box(), 'Tidy up{Enter}')
     for (const id of ['a', 'b', 'c']) server.changes[id] = change(id, { summary: what[id], request: what[id], ...each[id] })
-    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, what[id])) })
+    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, each[id]?.summary ?? what[id])) })
     return server
   }
   const head = id => within(pane()).getByRole('button', { name: new RegExp(`^${what[id]}`) })
@@ -846,6 +846,52 @@ describe('several changes', () => {
     await waitFor(() => expect(lines()).toHaveLength(2))
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
     expect(Boolean(pane())).toBe(opens)
+  })
+
+  describe('that read the same', () => {
+    const NAME = 'Put a transaction to Uber in Travel'
+    const ride = (date, amount) => ({ summary: NAME, request: NAME, rows: [{ transaction_id: `t-${date}-${amount}`, name: 'Uber', date, amount, direction: 'debit', facts: [], together: [] }] })
+    const rides = async more => {
+      await three({ each: { a: ride('2026-10-03', 245), b: ride('2026-10-09', 245), c: ride('2026-10-09', 310), ...more } })
+      await within(pane()).findByRole('list', { name: 'What changes' })
+    }
+    const texts = () => lines().map(l => l.textContent)
+    const heads = () => [...document.querySelectorAll('[data-head] bdi')].map(h => h.textContent)
+
+    it('are told apart by date, and by amount where the date is the same too', async () => {
+      await rides()
+      const names = [`${NAME}, 03 Oct`, `${NAME}, 09 Oct, −₹245.00`, `${NAME}, 09 Oct, −₹310.00`]
+      expect(texts()).toEqual(names.map(n => `${n}Waiting`))
+      expect(heads()).toEqual(names)
+    })
+
+    it('hide the amount as anywhere else', async () => {
+      localStorage.setItem('fc_privacy_hidden', '1')
+      await rides()
+      expect(texts().join()).not.toMatch(/245|310/)
+      expect(texts()[1]).toContain('09 Oct, ••••')
+    })
+
+    it('keep their names once declined, and in the report', async () => {
+      await rides()
+      later()
+      await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
+      await waitFor(() => expect(texts()).toEqual([`${NAME}, 03 OctDeclined`, `${NAME}, 09 Oct, −₹245.00Declined`, `${NAME}, 09 Oct, −₹310.00Declined`]))
+    })
+
+    it('are named so where they could not all be approved', async () => {
+      await rides()
+      await openAll2()
+      const real = fetch
+      vi.stubGlobal('fetch', vi.fn((url, options) => (url === '/api/changes/b/decide'
+        ? Promise.resolve(new Response('{"detail":"That month is closed."}', { status: 409 }))
+        : real(url, options))))
+      later()
+      await userEvent.click(all())
+      await waitFor(() => expect(within(pane()).queryAllByRole('alert').at(-1)).toHaveTextContent(
+        `Approved: ${NAME}, 03 Oct. Not approved: ${NAME}, 09 Oct, −₹245.00. That month is closed. Not tried: ${NAME}, 09 Oct, −₹310.00.`))
+    })
+    const openAll2 = async () => { for (const i of [1, 2]) await userEvent.click(document.querySelectorAll('[data-head]')[i]) }
   })
 
   it('asked in two answers, have one button that counts them all', async () => {
