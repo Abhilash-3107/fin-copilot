@@ -6,7 +6,7 @@ import calendar
 import logging
 import re
 
-from finance_copilot.chat.figures import figures, unsupported
+from finance_copilot.chat.figures import figures, numbers, unsupported
 from finance_copilot.chat.tools import CHANGES
 from finance_copilot.db.queries.insights import NON_SPEND_CATEGORIES
 
@@ -215,9 +215,28 @@ _TOTALS = ("summarise_payments", "get_overview", "get_sort_queue", "list_people"
            "list_recurring", "get_person")
 
 
-def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict]) -> list[dict]:
+def _words(text: str) -> str:
+    return " ".join(text.replace("*", " ").casefold().split())
+
+
+def _in_table(block: dict, text: str) -> bool:
+    """Whether a table in `text` holds every row of `block`, a line each: its name and its
+    amount. A name written another way keeps the block."""
+    lines = [line for line in text.split("\n") if line.strip().startswith("|")]
+    for row in block["rows"]:
+        for i, line in enumerate(lines):
+            if _words(row["name"]) in _words(line) and any(n.matches(row["amount"]) for n in numbers(line)):
+                del lines[i]
+                break
+        else:
+            return False
+    return bool(block["rows"])
+
+
+def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict], text: str = "") -> list[dict]:
     """The changes asked for, if any: those made at once, then those that wait. Otherwise the rows of the last read that has any, unless the answer is only one figure from an
-    overview. `calls` are this turn's (name, arguments, result) that did not fail."""
+    overview. When `text` holds those rows as a table, the block is its link alone. `calls`
+    are this turn's (name, arguments, result) that did not fail."""
     asked = [{"kind": "change", "id": result["change_id"], "at_once": result["status"] == "applied",
               "summary": result["summary"]}
              for name, _, result in calls if name in CHANGES and result["change_id"]]
@@ -229,6 +248,8 @@ def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict]) -> 
         if name == "get_overview" and len(figures_shown) == 1:
             return []
         block = (_payments if name in _PAYMENTS else _totals)(name, arguments, result)
+        if block and _in_table(block, text):
+            return [{**block, "rows": [], "more": 0, "in_answer": True}] if block["link"] else []
         if block:
             return [block]
     return []

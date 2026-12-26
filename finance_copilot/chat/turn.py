@@ -377,7 +377,7 @@ class Turn:
         added = [*added_before, *added]
         stored = self._store(
             conn, text=text, turn=[asdict(m) for m in added], stopped=STOPPED[stopped] if stopped else None,
-            shown={"figures": figures, "blocks": shown.blocks(made, figures),
+            shown={"figures": figures, "blocks": shown.blocks(made, figures, text),
                    "steps": [{"label": s["label"], "failed": s.get("failed", False)} for s in steps]},
             names=names.entries if self.hide else None, trace=self.trace and self.trace.dump(),
         )
