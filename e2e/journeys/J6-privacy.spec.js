@@ -6,6 +6,7 @@ import { accessibleMoneyLeaks, fewWaiting, moneyLeaks, open, openSettingsView, s
 import { sortedByServer, uploadFixture } from '../lib/statement.js'
 import { pdfText, printed } from '../lib/pdf.js'
 import { CLEAN_REASON } from '../stub-model.js'
+import { readyChat } from '../lib/chat.js'
 
 const hideWithButton = async (page) => {
   await pressShellButton(page, 'Hide amounts')
@@ -99,6 +100,33 @@ test.describe('J6 privacy mode', () => {
     await expect(page.getByRole('region', { name: 'Food & Dining', exact: true })).toBeVisible()
     await expectNoLeaks(page, 'a category on Money Map')
     expect(await accessibleMoneyLeaks(page), 'money read out on a category').toEqual([])
+  })
+
+  test('Ask AI shows no amount once hidden, in an answer, its rows or what was sent', async ({ page, app }) => {
+    await readyChat(app)
+    await app.api.put('/config', { dev_mode: true })
+    app.stub.chat.script = ({ turn }) => {
+      if (!turn.length) return { calls: [['search_payments', { filter: { period: { month: '2026-10' } } }]] }
+      const amount = turn[0].result.rows[0].amount
+      return { text: ['| Payee | Spent |', '| --- | --- |', `| Shop | ₹${amount} |`, '', '```', `total ₹${amount}`, '```'].join('\n') }
+    }
+    await page.goto('/#/ask')
+    const box = page.getByRole('textbox', { name: 'Your message' })
+    await box.fill('What did I spend in October?')
+    await box.press('Enter')
+    const log = page.getByTestId('chat-log')
+    await expect(log.getByRole('button', { name: 'Copy answer' })).toBeAttached()
+    expect((await moneyLeaks(page)).length, 'figures in an answer with amounts shown').toBeGreaterThan(0)
+
+    await page.keyboard.press('Escape')
+    await log.click()
+    await page.keyboard.press('Shift+P')
+    await expectNoLeaks(page, 'an answer')
+    expect(await accessibleMoneyLeaks(page), 'money read out on an answer').toEqual([])
+    await page.getByRole('button', { name: /^Context/ }).click()
+    await page.getByRole('dialog', { name: 'Context' }).getByText('What was sent', { exact: true }).click()
+    await expect(page.getByRole('group', { name: /^Message / }).first()).toBeAttached()
+    await expectNoLeaks(page, 'what was sent to the model')
   })
 
   test('every Settings tab shows no amount once hidden, bar the policy limit', async ({ page, app }) => {
