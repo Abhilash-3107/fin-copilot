@@ -57,7 +57,7 @@ export function nameOf(block, request) {
  * The changes an answer asked for, a line each. They are answered beside the conversation
  * (`pane`: { open, show }), so there is one prompt for each. Those made at once stand here.
  */
-export default function ChangeLines({ blocks, pane }) {
+export default function ChangeLines({ blocks, pane, review }) {
   const { hidden } = usePrivacy()
   const made = blocks.filter(b => b.at_once)
   const asked = blocks.filter(b => !b.at_once)
@@ -90,9 +90,10 @@ export default function ChangeLines({ blocks, pane }) {
               </li>
             ))}
           </ul>
-          {waiting.length > 0 && pane.open == null && (
+          {/* One button for the conversation, under the last answer that has one waiting. */}
+          {review > 0 && waiting.length > 0 && pane.open == null && (
             <Button variant="primary" className="mt-3 w-full @min-[35rem]:w-auto" onClick={() => pane.show(waiting[0].id)}>
-              Review {count(waiting.length, 'change')}
+              Review {count(review, 'change')}
             </Button>
           )}
         </div>

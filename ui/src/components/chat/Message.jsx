@@ -13,7 +13,7 @@ import Steps from './Steps.jsx'
 
 // `latest`: the answer the conversation ends on, with nothing being written after it.
 // `onRetry` asks its question again.
-export default function Message({ message, pane, latest, onRetry }) {
+export default function Message({ message, pane, review, latest, onRetry }) {
   const { hidden } = usePrivacy()
   if (message.role === 'user') {
     const text = plainDirection(message.text)
@@ -33,7 +33,7 @@ export default function Message({ message, pane, latest, onRetry }) {
       {message.text && <AnswerText text={message.text} figures={message.figures} live={Boolean(message.stopped)} />}
       {message.blocks?.filter(block => block.kind !== 'change').map((block, i) => <ResultBlock key={i} block={block} />)}
       {message.blocks?.some(block => block.kind === 'change') && (
-        <ChangeLines blocks={message.blocks.filter(block => block.kind === 'change')} pane={pane} />
+        <ChangeLines blocks={message.blocks.filter(block => block.kind === 'change')} pane={pane} review={review} />
       )}
       {message.stopped && (
         <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">

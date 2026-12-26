@@ -615,6 +615,20 @@ describe('several changes', () => {
     expect(posts(server)).toHaveLength(1)
   })
 
+  it('asked in two answers, have one button that counts them all', async () => {
+    room = false
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'One{Enter}')
+    server.changes.a = change('a', { summary: what.a, request: what.a })
+    await server.turns[0].done({ id: 'm1', text: '', blocks: [block('a', false, what.a)] })
+    await userEvent.type(await box(), 'Another{Enter}')
+    server.changes.b = change('b', { summary: what.b, request: what.b })
+    await server.turns[1].done({ id: 'm2', text: '', blocks: [block('b', false, what.b)] })
+    expect(await within(log()).findByRole('button', { name: 'Review 2 changes' })).toBeInTheDocument()
+    expect(within(log()).getAllByRole('button', { name: /^Review/ })).toHaveLength(1)
+  })
+
   it('cannot approve all where one has nothing ticked', async () => {
     await three()
     for (const tick of await within(pane()).findAllByRole('checkbox')) await userEvent.click(tick)

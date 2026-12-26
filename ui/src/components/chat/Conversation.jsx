@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, MessageSquare } from 'lucide-react'
 import { Button, IconButton, InlineError, Skeleton } from '../ui'
-import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
+import { askedLast, changesOf, useChat } from '../../contexts/ChatContext.jsx'
+import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
 import { cx } from '../ui/cx.js'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
@@ -156,6 +157,12 @@ function Open({
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
+  // One button counts every change that waits here, under the last answer that has one.
+  const { waiting } = useApprovals()
+  const waits = new Set(waiting.map(w => w.id))
+  const waitsIn = m => changesOf(m).filter(c => !c.at_once && waits.has(c.id))
+  const toReview = messages.reduce((n, m) => n + waitsIn(m).length, 0)
+  const reviewAt = messages.findLast(m => waitsIn(m).length > 0)?.id
 
   useEffect(() => {
     if (focusRequest) box.current?.focus()
@@ -293,7 +300,7 @@ function Open({
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} pane={pane} latest={latest} onRetry={latest ? again : undefined} />
+              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
