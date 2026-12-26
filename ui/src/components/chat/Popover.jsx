@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { cx } from '../ui/cx.js'
 
 // Room kept between what opens and the top of the window.
@@ -21,7 +21,8 @@ export default function Popover({ label, trigger, onClose, className, children }
     el.focus({ preventScroll: true })
   }, [])
 
-  useEffect(() => {
+  // A layout effect, so a closing one stops listening before the next takes the keyboard.
+  useLayoutEffect(() => {
     const outside = event => !box.current.contains(event.target) && !trigger.current?.contains(event.target)
     const press = event => { if (outside(event)) close.current() }
     const moved = event => { if (outside(event)) close.current() }
