@@ -128,7 +128,7 @@ describe('an answer', () => {
     await ask('How much on food?')
     expect(where()).toBe('/ask/c1')
     expect(within(log()).getByText('How much on food?')).toBeInTheDocument()
-    expect(within(log()).getByText('Looking through your transactions')).toBeInTheDocument()
+    expect(within(log()).getByText('Thinking')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
     const turn = server.turns[0]

@@ -119,10 +119,26 @@ export function ChatProvider({ children }) {
   const { waiting: asking = [], refresh: refreshApprovals = () => {} } = useApprovals()
   const toast = useToast()
 
+  const listeners = useRef(new Set())
+  const subscribe = useCallback(listener => {
+    listeners.current.add(listener)
+    return () => listeners.current.delete(listener)
+  }, [])
+  const textOf = useCallback(key => held.current.get(key)?.turn?.text ?? '', [])
+  const tell = useCallback(() => { for (const listener of listeners.current) listener() }, [])
   const write = useCallback(change => {
     held.current = change(held.current)
     setThreads(held.current)
-  }, [])
+    tell()
+  }, [tell])
+  // The words of an answer arriving: kept, and told only to what draws them, so that a piece
+  // of one redraws neither the conversation nor the rest of the app.
+  const say = useCallback((key, words) => {
+    const thread = held.current.get(key)
+    if (!thread?.turn) return
+    held.current = new Map(held.current).set(key, { ...thread, turn: { ...thread.turn, text: words(thread.turn.text) } })
+    tell()
+  }, [tell])
   const put = useCallback((key, thread) => write(all => new Map(all).set(key, thread)), [write])
   const update = useCallback((key, change) => {
     write(all => (all.has(key) ? new Map(all).set(key, { ...all.get(key), ...change(all.get(key)) }) : all))
@@ -328,8 +344,8 @@ export function ChatProvider({ children }) {
       turn(() => ({ stored: true }))
       for await (const { event, data } of readEvents(response.body)) {
         if (signal.aborted) return
-        if (event === 'text') turn(t => ({ text: t.text + data.delta }))
-        else if (event === 'reset') turn(() => ({ text: '' }))
+        if (event === 'text') say(id, text => text + data.delta)
+        else if (event === 'reset') say(id, () => '')
         else if (event === 'step') {
           turn(t => ({
             steps: t.steps.some(s => s.id === data.id)
@@ -376,7 +392,7 @@ export function ChatProvider({ children }) {
     } finally {
       if (controllers.current.get(id) === controller) controllers.current.delete(id)
     }
-  }, [update, write, listed, refreshStatus, refreshApprovals, reload, refused, saveMode])
+  }, [update, write, say, listed, refreshStatus, refreshApprovals, reload, refused, saveMode])
 
   // True when the message was taken. What else is in the box stays there.
   const send = useCallback((text, key = current.current) => {
@@ -521,11 +537,11 @@ export function ChatProvider({ children }) {
     status, statusError, ready, refreshStatus, saveStatus, agree,
     conversations, conversationsError, loadConversations,
     threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setMode, setInput, setWaiting,
-    notNow, remove, removeAll, onScreen, setOnScreen,
+    notNow, remove, removeAll, onScreen, setOnScreen, subscribe, textOf,
     panelOpen, panelAsked, openPanel, closePanel,
   }), [status, statusError, ready, refreshStatus, saveStatus, agree, conversations, conversationsError,
     loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setMode, setInput,
-    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel])
+    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf])
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
 }

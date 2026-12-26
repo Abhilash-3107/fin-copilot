@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import { MessageSquare } from 'lucide-react'
-import { Button, InlineError, Skeleton } from '../ui'
-import { dotDigits } from '../Amount.jsx'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, MessageSquare } from 'lucide-react'
+import { Button, IconButton, InlineError, Skeleton } from '../ui'
 import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
-import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { cx } from '../ui/cx.js'
-import AnswerText from './AnswerText.jsx'
 import { ConversationTrace } from './AnswerTrace.jsx'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
-import Steps from './Steps.jsx'
+import Turn from './Turn.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
 // They have to make sense for any ledger: no payee or month of one. The last asks for a
@@ -25,37 +22,13 @@ export const examples = mode => [...QUESTIONS, mode === 'answer' ? 'Who gets pai
 // How near the end still counts as being there.
 const AT_END = 40
 
-// The change that waits in the last answer, once its request has loaded.
-const waitingCard = log => log.firstElementChild?.lastElementChild
-  ?.querySelector('[data-change-card] [data-autofocus]')?.closest('[data-change-card]')
+// How far below the end of what is written the log may be and still offer the way there.
+const AWAY = 60
 
-// The answer being written, or what became of it.
-function Turn({ turn, said, onRetry }) {
-  const { hidden } = usePrivacy()
-  const current = turn.steps.findLast(s => s.state === 'started')
-  const done = turn.steps.filter(s => s !== current).map(s => ({ label: s.label, failed: s.state === 'failed' }))
-  return (
-    <div>
-      <Steps steps={done} />
-      {turn.text && <AnswerText text={turn.text} figures={null} live />}
-      {turn.running && (current || !turn.text) && (
-        <div className={cx('flex items-start gap-2.5 text-muted', turn.text && 'mt-3')}>
-          <MessageSquare size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-accent motion-safe:animate-pulse" />
-          <div>
-            <p>Looking through your transactions</p>
-            {current && <p className="text-sm">{hidden ? dotDigits(current.label) : current.label}</p>}
-          </div>
-        </div>
-      )}
-      {turn.error && (turn.error !== said || turn.canRetry) && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          {turn.error !== said && <p className="text-negative [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>}
-          {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
-        </div>
-      )}
-    </div>
-  )
-}
+// The change that waits in the last answer, once its request has loaded. The last child of
+// the column is the room kept under the latest question.
+const waitingCard = log => log.firstElementChild?.lastElementChild?.previousElementSibling
+  ?.querySelector('[data-change-card] [data-autofocus]')?.closest('[data-change-card]')
 
 const LOOK_AGAIN_MS = 3000
 
@@ -129,6 +102,13 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   const put = useRef(null)
   // Whether the person has scrolled since the last question.
   const moved = useRef(false)
+  // Where the log was at the last look, to tell which way it went.
+  const last = useRef(0)
+  const spacer = useRef(null)
+  // Whether an answer has been written here since the last question: room is then kept
+  // under it, so the answer fills space that is already there.
+  const roomy = useRef(false)
+  const [away, setAway] = useState(false)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
   const { messages, turn } = thread
@@ -142,19 +122,44 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
     if (focusRequest) box.current?.focus()
   }, [focusRequest, consent, thread.uid, started])
 
+  // The room left under the latest question, so that it can stand at the top.
+  const makeRoom = useCallback(el => {
+    const room = spacer.current
+    if (!room) return
+    const asked = el.querySelectorAll('[data-asked]')
+    const question = roomy.current && asked[asked.length - 1]
+    const height = question ? Math.max(0, el.clientHeight - 32 - (room.offsetTop - question.offsetTop)) : 0
+    room.style.height = `${height}px`
+  }, [])
+
+  const look = useCallback(el => {
+    const below = el.scrollHeight - (spacer.current?.offsetHeight ?? 0) - el.scrollTop - el.clientHeight
+    setAway(!atEnd.current && below > AWAY)
+  }, [])
+
   // Kept at the end. A change that waits there and does not fit is shown from its top, so
   // what is approved is read first; its buttons stay at the foot.
   const follow = useCallback(el => {
+    makeRoom(el)
     const card = waitingCard(el)
-    if (!atEnd.current || (card && moved.current)) return
+    if (!atEnd.current || (card && moved.current)) {
+      look(el)
+      return
+    }
     const top = card && card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8
     // The browser stops it at the end.
     el.scrollTop = card ? Math.max(0, Math.min(el.scrollHeight - el.clientHeight, top)) : el.scrollHeight
     put.current = el.scrollTop
-  }, [])
+    last.current = el.scrollTop
+    setAway(false)
+  }, [makeRoom, look])
+  const grew = useCallback(() => { if (scroll.current) follow(scroll.current) }, [follow])
 
   // A new question, or another conversation, is shown from its end.
   useLayoutEffect(() => { atEnd.current = true; moved.current = false }, [asked, thread.uid])
+  useLayoutEffect(() => { roomy.current = false }, [thread.uid])
+  const writing = Boolean(turn?.running)
+  useLayoutEffect(() => { if (writing) roomy.current = true }, [writing, asked])
   useLayoutEffect(() => {
     if (scroll.current) follow(scroll.current)
   }, [messages, turn, thread.uid, follow])
@@ -173,6 +178,8 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
 
   function onScroll(event) {
     const el = event.currentTarget
+    const up = el.scrollTop < last.current - 2
+    last.current = el.scrollTop
     if (put.current != null && Math.abs(el.scrollTop - put.current) <= 1) return
     // Content that got shorter: the browser brought the log back to its new end.
     if (put.current > el.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) {
@@ -181,8 +188,23 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
     }
     put.current = null
     moved.current = true
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
+    // Any step up stops it following; it follows again once at the end.
+    atEnd.current = !up && el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
+    look(el)
   }
+
+  function jump() {
+    atEnd.current = true
+    moved.current = false
+    follow(scroll.current)
+    if (!window.matchMedia?.('(pointer: coarse)').matches) box.current?.focus()
+  }
+
+  // The button goes, so the keyboard goes to the box.
+  const again = useCallback(() => {
+    retry(threadKey)
+    box.current?.focus()
+  }, [retry, threadKey])
 
   const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
   const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
@@ -218,11 +240,12 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
     body = (
       <>
         <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} column={column} />
+        <div className="relative flex min-h-0 flex-1">
         <div
           ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
-          className={cx('relative min-h-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
+          className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
         >
           <div className={cx('flex flex-col gap-6', column)}>
             {!started && !consent && (
@@ -256,14 +279,25 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
             )}
             {turn && (
               <Turn
+                threadKey={threadKey}
                 turn={turn}
                 // The kept answer above may say it already.
                 said={messages.at(-1)?.stopped}
-                // The button goes, so the keyboard goes to the box.
-                onRetry={() => { retry(threadKey); box.current?.focus() }}
+                onRetry={again}
+                onGrow={grew}
               />
             )}
+            <div ref={spacer} aria-hidden="true" className="-mt-6" />
           </div>
+        </div>
+        {away && (
+          <IconButton
+            icon={ArrowDown}
+            label="Jump to latest"
+            onClick={jump}
+            className="absolute! bottom-2.5 left-1/2 -translate-x-1/2 rounded-full! border border-rule bg-raised! text-ink shadow-popover"
+          />
+        )}
         </div>
         <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
           <div className={column}>{composer}</div>

@@ -12,7 +12,7 @@ export default function Message({ message, threadKey, pane }) {
   if (message.role === 'user') {
     const text = plainDirection(message.text)
     return (
-      <div className="max-w-[85%] self-end rounded-[1.125rem] bg-raised px-4 py-2.5 [overflow-wrap:anywhere]">
+      <div data-asked className="max-w-[85%] self-end rounded-[1.125rem] bg-raised px-4 py-2.5 [overflow-wrap:anywhere]">
         <span className="sr-only">You asked: </span>
         <p dir="auto" className="whitespace-pre-wrap">{hidden ? dotDigits(text) : text}</p>
       </div>
