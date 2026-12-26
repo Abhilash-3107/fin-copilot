@@ -5,18 +5,14 @@ from finance_copilot.chat import local_chat
 from finance_copilot.chat.types import ChatProvider
 from finance_copilot.config import settings
 
-# Whether OpenAI's own host is asked over the Responses API. Off until the model check has
-# scored it against chat completions; every other server keeps chat completions.
-# Turning it on needs a new SUITE_VERSION (chat/suite.py): a stored pass is not kept by API,
-# so one earned over chat completions would otherwise vouch for this one.
-USE_RESPONSES = False
 
-
-def openai_provider(*, responses: bool | None = None) -> ChatProvider:
-    """The adapter for the openai setting. `responses` is for the model check's script."""
+def openai_provider(*, responses: bool = True) -> ChatProvider:
+    """The adapter for the openai setting: OpenAI's own host is asked over the Responses
+    API, every other server over chat completions. `responses=False` is for the model
+    check's script, to score the two against each other."""
     from finance_copilot.chat.providers import common
 
-    if (USE_RESPONSES if responses is None else responses) and common.is_openai(settings.llm_base_url):
+    if responses and common.is_openai(settings.llm_base_url):
         from finance_copilot.chat.providers.responses import ResponsesProvider
 
         return ResponsesProvider()

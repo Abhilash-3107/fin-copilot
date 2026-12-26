@@ -517,9 +517,8 @@ def test_only_openais_own_host_is_asked_over_it(monkeypatch, url, openai):
     monkeypatch.setattr(settings, "llm_provider", "openai")
     monkeypatch.setattr(settings, "llm_base_url", url)
     assert common.is_openai(url) is openai
-    assert type(providers.current_provider()) is OpenAIProvider  # off until it is scored
-    monkeypatch.setattr(providers, "USE_RESPONSES", True)
     assert type(providers.current_provider()) is (ResponsesProvider if openai else OpenAIProvider)
+    assert type(providers.openai_provider(responses=False)) is OpenAIProvider  # for the check's script
 
 
 def test_chat_completions_says_what_effort_it_sent(server, monkeypatch):

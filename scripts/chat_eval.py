@@ -58,7 +58,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--base-url", help="openai: the endpoint, ending in /v1")
     parser.add_argument("--api-key-env", help="openai: the name of the environment variable holding the key")
     parser.add_argument("--api", choices=["chat", "responses"],
-                        help="openai: chat completions (the default) or Responses, for OpenAI's own host")
+                        help="openai: left out, what the app uses: Responses for OpenAI's own host, else chat")
     parser.add_argument("--effort", help="openai: the reasoning effort; the model's own when left out")
     parser.add_argument("--allow-hosted", action="store_true", help="the model is not on this computer: ask it anyway")
     parser.add_argument("--call-timeout", type=float, default=_CALL_TIMEOUT_S, help="seconds for one model call")
@@ -71,7 +71,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     if args.provider != "openai" and (args.api or args.effort):
         parser.error("--api and --effort are for the openai provider")
     if args.provider == "openai":
-        args.api = args.api or "chat"
+        args.api = args.api or ("responses" if common.is_openai(args.base_url or "") else "chat")
     if args.cases:
         try:
             args.cases = [int(n) for n in args.cases.split(",")]

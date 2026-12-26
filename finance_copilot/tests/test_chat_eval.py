@@ -156,7 +156,8 @@ def asked_of(monkeypatch, tmp_path, sent: list, *argv) -> dict:
 
 
 @pytest.mark.parametrize("argv, expected", [
-    ((), ("OpenAIProvider", "", ("chat", None))),
+    ((), ("ResponsesProvider", "", ("responses", None))),  # what the app does
+    (("--api", "chat"), ("OpenAIProvider", "", ("chat", None))),
     (("--api", "responses", "--effort", "low"), ("ResponsesProvider", "low", ("responses", "low"))),
 ])
 def test_the_api_and_the_effort_are_arguments(monkeypatch, tmp_path, argv, expected):
@@ -172,6 +173,19 @@ def test_the_api_and_the_effort_are_arguments(monkeypatch, tmp_path, argv, expec
 ])
 def test_each_run_says_what_effort_it_was_asked_at(monkeypatch, tmp_path, argv, sent, written):
     assert asked_of(monkeypatch, tmp_path, sent, *argv)["runs"] == written
+
+
+def test_another_server_is_scored_over_chat_completions(monkeypatch, tmp_path):
+    seen = []
+
+    def run_suite(provider, on_progress, **options):
+        seen.append(type(provider).__name__)
+        return suite.SuiteResult(1, "openai", "m", True, False, "scored", 0, 0, [])
+
+    monkeypatch.setattr(chat_eval, "run_suite", run_suite)
+    chat_eval.main(["--name", "a", "--provider", "openai", "--model", "m", "--allow-hosted", "--out", str(tmp_path),
+                    "--base-url", "https://api.example.com/v1"])
+    assert seen == ["OpenAIProvider"] and json.loads((tmp_path / "a.json").read_text())["api"] == "chat"
 
 
 def test_responses_is_for_openais_own_host(tmp_path):
