@@ -279,8 +279,8 @@ function Open({
       <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
         {/* In a narrow window the box stays at the foot, with the examples above it. */}
         <div className={cx('mb-auto mt-auto flex shrink-0 flex-col text-center @max-[35rem]:min-h-full', column)}>
-          <h2 className={cx(HERO, 'mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6')}>What would you like to know?</h2>
-          <div className="@max-[35rem]:order-2">{composer}</div>
+          {!outdated && <h2 className={cx(HERO, 'mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6')}>What would you like to know?</h2>}
+          <div className={cx('@max-[35rem]:order-2', outdated && '@max-[35rem]:mt-auto')}>{composer}</div>
           {!consent && !outdated && <div className="mt-4 @max-[35rem]:mb-3 @max-[35rem]:mt-0"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
       </div>
