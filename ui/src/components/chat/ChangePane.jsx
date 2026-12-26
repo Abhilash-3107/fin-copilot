@@ -3,6 +3,7 @@ import { Button, Card } from '../ui'
 import ApprovalPrompt, { SEEN_MS } from '../ApprovalPrompt.jsx'
 import { changesOf, useChat } from '../../contexts/ChatContext.jsx'
 import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
+import { useToast } from '../../contexts/ToastContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
 import { count } from '../../lib/plural.js'
@@ -63,7 +64,7 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
             handle={handle}
             onSelection={onSelection}
             onShown={onShown}
-            onDecided={() => onDecided(block.id)}
+            onDecided={ended => onDecided(block.id, ended?.said)}
             onSuggest={outdated ? undefined : async text => {
               // The field goes with the words: the keyboard goes on to the message box.
               document.querySelector('[data-composer]')?.focus()
@@ -85,6 +86,8 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
 export default function ChangePane({ threadKey, from, at, toHead = false, sheet = false, onClose, onOpen }) {
   const { threads, decidedChange } = useChat()
   const { waiting, refresh } = useApprovals()
+  const toast = useToast()
+  const { hidden } = usePrivacy()
   const messages = threads.get(threadKey)?.messages ?? []
   // One that has been answered here stays in sight.
   const kept = useRef(new Set())
@@ -128,7 +131,9 @@ export default function ChangePane({ threadKey, from, at, toHead = false, sheet 
     goTo.current = null
   }, [open])
 
-  function decided(id) {
+  function decided(id, words) {
+    // A sheet about to go takes what it says of a standing permission with it: said again.
+    if (sheet && words && pending.every(b => b.id === id)) toast(said(words, hidden), 'success')
     decidedChange(threadKey)
     if (busy) return
     const next = pending.find(b => b.id !== id)

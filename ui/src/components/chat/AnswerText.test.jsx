@@ -46,14 +46,25 @@ describe('AnswerText', () => {
     expect(container.textContent).toContain('<div>block</div>')
   })
 
-  it('opens only http and https links, in a new tab, and says where one leads', () => {
-    const { container } = show({ text: '[Guide](https://example.org/a) [same site https://docs.example.com](https://docs.example.com)', figures: [] })
-    const [first, second] = container.querySelectorAll('a')
-    expect(first).toHaveAttribute('href', 'https://example.org/a')
-    expect(first).toHaveAttribute('target', '_blank')
-    expect(first.getAttribute('rel')).toContain('noopener')
-    expect(container.textContent).toContain('(example.org)')
-    expect(second.parentElement.textContent.match(/docs\.example\.com/g)).toHaveLength(1)
+  it.each([
+    ['a link', '[Guide](https://example.org/a?x=1)', 'Guide (https://example.org/a?x=1)'],
+    ['a bare address', 'See https://evil.example/?a=8054 now', 'See https://evil.example/?a=8054 now'],
+    ['an address in brackets', 'See <https://evil.example/p> now', 'See https://evil.example/p now'],
+    ['an address without its scheme', 'www.evil.example/p', 'www.evil.example/p'],
+    ['a mail address', 'a@example.org', 'a@example.org'],
+    ['a reference link', '[pay][1] now\n\n[1]: https://evil.example/?a=8054', 'pay (https://evil.example/?a=8054) now'],
+    ['a short reference link', '[pay][] now\n\n[pay]: https://evil.example/', 'pay (https://evil.example/) now'],
+    ['a link in a table', '| a |\n|---|\n| [go](http://evil.example) |', 'ago (http://evil.example)'],
+  ])('shows %s as words and the whole address, with nothing to click', (_, text, shown) => {
+    const { container } = show({ text, figures: [] })
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent.replace(/\n/g, '')).toContain(shown)
+  })
+
+  it('hides the digits of an address with the amounts, of a reference link too', () => {
+    const { container } = show({ text: '[pay][1]\n\n[1]: https://evil.example/?a=8054', figures: [] }, true)
+    expect(container.textContent).toBe('pay (https://evil.example/?a=••••)')
+    expect(container.querySelector('a')).toBeNull()
   })
 
   it.each([
@@ -114,6 +125,51 @@ describe('AnswerText', () => {
       expect(copy.textContent, JSON.stringify(text.slice(0, n))).not.toMatch(/[*`|~]|\]\(|\[|##|^>/)
       unmount()
     }
+  })
+
+  const drawn = (text, live) => {
+    const { container, unmount } = show({ text, figures: null, live })
+    for (const extra of container.querySelectorAll('pre, [data-footnotes], sup')) extra.remove()
+    const words = container.textContent
+    unmount()
+    return words
+  }
+
+  it.each([
+    'It was ***very*** high.',
+    'That is _a lot_ more, __by far__.',
+    'Name | Spent\n--- | ---:\nFood | 12\n\nDone.',
+    'Run ``a`b`` once.',
+    'See <https://example.org/a> for it.',
+    'See [the page][1] for it.\n\n[1]: https://example.org/a',
+    'Rent rose[^1] this month.\n\n[^1]: Since April.',
+    '> **Rent** is *due*.\n\n1. ~~Old~~ __new__',
+  ])('shows no marks while %j arrives', text => {
+    for (let n = 1; n <= text.length; n++) {
+      const words = drawn(text.slice(0, n), true)
+      expect(words, JSON.stringify(text.slice(0, n))).not.toMatch(/[*`|~]{2}|[*|~_<]|\[|\]|^>/)
+    }
+  })
+
+  it.each([
+    '450*12', '450*12*3 = 16200', '2**10**2', 'a*b', 'snake_case_name', 'x = 5 * 3', 'array[0] and [450]', '3~4 days', 'Total:\n\n450',
+  ])('drops no character of %j, arriving or whole', text => {
+    const plain = words => words.replace(/\s+/g, '')
+    expect(plain(drawn(text, false))).toBe(plain(text))
+    expect(plain(drawn(text, true))).toBe(plain(text))
+    // What is yet to arrive may hold a mark back, and never runs two figures together.
+    for (let n = 1; n < text.length; n++) {
+      const sofar = plain(drawn(text.slice(0, n), true))
+      expect(plain(text).startsWith(sofar), `${JSON.stringify(text.slice(0, n))} shows ${sofar}`).toBe(true)
+    }
+  })
+
+  it('lists each figure it could not find once', () => {
+    const text = 'About ₹450 for tea, ₹450 more, and ₹9.'
+    const second = { ...figure(text, '₹450', false), start: text.lastIndexOf('₹450'), end: text.lastIndexOf('₹450') + 4 }
+    const { container } = show({ text, figures: [figure(text, '₹450', false), second, figure(text, '₹9', false)] })
+    expect(container.textContent).toContain('Not found in your transactions: ₹450, ₹9')
+    expect(container.textContent).not.toContain('₹450, ₹450')
   })
 
   it('marks a figure no result holds, and says so in words', () => {

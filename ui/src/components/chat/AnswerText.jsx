@@ -10,7 +10,9 @@ import { cx } from '../ui/cx.js'
 import CopyButton from './CopyButton.jsx'
 
 // An answer's words. They are the model's, so no HTML and no picture is ever made of them,
-// and a link opens only a page of the app or, in a new tab, an http address. `figures` are
+// and nothing in them leads out of the app: a payee's text can steer a model, and an address
+// can carry data away. Such a link is its words and the whole address, as text. Only a page
+// of the app is linked to. `figures` are
 // the money amounts in `text`, found by the server; null while the answer is still arriving
 // or when it was cut off. `live` is a text that may stop half way. With amounts hidden
 // every digit is a dot.
@@ -18,6 +20,8 @@ import CopyButton from './CopyButton.jsx'
 // Written from the right: its numbers and bullets go on that side.
 const RTL = /^[^\p{L}]*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
 const WEB = /^https?:\/\//i
+// A name or number held against more of them: the mark between is arithmetic, not emphasis.
+const DIGIT = /\d/
 const inApp = url => url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')
 const NUMBER = /^\s*[+\-−]?\s*(?:[₹$€£]|Rs\.?\s?|INR\s?)?\s*[\d•][\d•,.]*\s*%?\s*$/
 
@@ -30,18 +34,29 @@ const visit = (node, change) => {
 }
 const words = node => node.value ?? (node.children ?? []).map(words).join('')
 
-// Before the text becomes elements: what may not be drawn stays as the characters it is,
-// and a column of numbers is lined up on the right.
+// Before the text becomes elements: what may not be drawn stays as the characters it is, a
+// link out of the app becomes text, and a column of numbers is lined up on the right.
 function remarkSafe({ source, hidden }) {
   const written = node => ({ type: 'text', value: source.slice(node.position.start.offset, node.position.end.offset), position: node.position })
   return tree => {
+    const definitions = new Map()
+    visit(tree, node => { if (node.type === 'definition') definitions.set(node.identifier, node.url) })
     visit(tree, node => {
       if (node.type === 'image' || node.type === 'imageReference') return written(node)
-      if (node.type === 'link') {
-        const { url } = node
+      if (node.type === 'emphasis' || node.type === 'strong') {
+        const from = node.position.start.offset
+        const size = node.type === 'strong' ? 2 : 1
+        if (DIGIT.test(source[from - 1] ?? '') && DIGIT.test(source[from + size] ?? '')) return written(node)
+      }
+      if (node.type === 'link' || node.type === 'linkReference') {
+        const url = node.type === 'link' ? node.url : definitions.get(node.identifier) ?? ''
         // A hidden amount could be carried in an address, which hovering would show.
-        const kept = inApp(url) || (WEB.test(url) && !(hidden && /\d/.test(url)))
-        if (!kept) return written(node)
+        if (inApp(url)) return hidden && DIGIT.test(url) ? written(node) : null
+        const shown = words(node)
+        const itself = [url, url.replace(/^mailto:/, ''), url.replace(/^http:\/\//, '')].includes(shown)
+        if (!WEB.test(url) && !(itself && url.startsWith('mailto:'))) return written(node)
+        const address = { type: 'text', value: shown ? ` (${url})` : url }
+        return { type: 'plainLink', data: { hName: 'span' }, position: node.position, children: itself ? node.children : [...node.children, address] }
       }
       if (node.type === 'table') {
         const body = node.children.slice(1)
@@ -85,16 +100,6 @@ function rehypeAnswer(options) {
       if ((child.tagName === 'ul' || child.tagName === 'ol') && RTL.test(words(child))) child.properties.dir = 'rtl'
       walk(child)
       if (child.tagName === 'ol' && options.hidden) delete child.properties.start
-      // Where a link leads is said beside it when its words do not say.
-      const url = child.tagName === 'a' ? String(child.properties.href ?? '') : ''
-      if (WEB.test(url)) {
-        let host = ''
-        try { host = new URL(url).host } catch { /* drawn as it was written */ }
-        if (host && !words(child).includes(host)) {
-          const where = { type: 'element', tagName: 'span', properties: { className: ['text-muted'] }, children: [{ type: 'text', value: ` (${options.hidden ? dotDigits(host) : host})` }] }
-          return [child, where]
-        }
-      }
       return [child]
     })
   }
@@ -102,7 +107,6 @@ function rehypeAnswer(options) {
 }
 
 function Anchor({ href = '', children }) {
-  if (WEB.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
   if (inApp(href)) return <Link to={href}>{children}</Link>
   return <span>{children}</span>
 }
@@ -189,11 +193,12 @@ export default function AnswerText({ text, figures, live = false }) {
   const { hidden } = usePrivacy()
   const shown = live ? settle(text) : text
   const blocks = useMemo(() => blocksOf(shown), [shown])
-  const unfound = (figures ?? []).filter(f => !f.found)
   const words = (from, to) => {
     const plain = plainDirection(text.slice(from, to))
     return hidden ? dotDigits(plain) : plain
   }
+  // Each figure once, however often the answer says it.
+  const unfound = [...new Set((figures ?? []).filter(f => !f.found).map(f => words(f.start, f.end)))]
 
   return (
     <div className="md">
@@ -214,10 +219,10 @@ export default function AnswerText({ text, figures, live = false }) {
       {unfound.length > 0 && (
         <p className="text-sm text-muted">
           Not found in your transactions:{' '}
-          {unfound.map((f, i) => (
-            <Fragment key={f.start}>
+          {unfound.map((figure, i) => (
+            <Fragment key={figure}>
               {i > 0 && ', '}
-              <bdi dir="ltr" className="num">{words(f.start, f.end)}</bdi>
+              <bdi dir="ltr" className="num">{figure}</bdi>
             </Fragment>
           ))}
         </p>

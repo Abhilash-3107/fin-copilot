@@ -21,41 +21,97 @@ export function blocksOf(text) {
 }
 
 const FENCE = /^\s*(```+|~~~+)/
-const MARKS_ONLY = /^\s*([-*+#>=_]+|\d{1,9}[.)]?|`{1,3}[\w+-]*|~{1,2})\s*$/
+const MARKS_ONLY = /^\s*([-*+#>=_]+|\d{1,9}[.)]|`{1,3}[\w+-]*|~{1,2})\s*$/
 const EMPTY_ITEM = /^\s*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6}|>)\s+)+[*_`~[]*\s*$/
 const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 // Where the last run of emphasis, code or link can have begun: a new block's first line.
 const NEW_BLOCK = /^\s*([-*+]\s|\d{1,9}[.)]\s|#{1,6}\s|>|\|)/
+// The start of a definition, with no address or note yet.
+const HALF_DEFINITION = /^\s{0,3}\[[^\]\n]*\]:?\s*<?$/
+const ALNUM = /[\p{L}\p{N}]/u
+// A link or a picture that is not whole: its words are not closed, its address is not, or
+// its address has yet to begin. A bracket against a word (`list[0]`) or holding a figure
+// is not one.
+const HALF_LINK = [
+  /(?<![\p{L}\p{N}\]])!?\[[^\]\n]*$/u,
+  // A bracket just opened, and a footnote's mark, stand against their word.
+  /\[(\^[^\]\n]*)?$/,
+  /!?\[[^\]\n]*\]\([^)\n]*$/,
+  /(?<![\p{L}\p{N}\]])!?\[[^\]\n\d]*\]$/u,
+]
 
-// The marks of the last block that are not closed yet, closed; a link or a picture that is
-// not whole, left out until it is.
+// A reference or a footnote whose definition has not arrived: its words alone. Code keeps
+// its brackets.
+function references(text) {
+  // A definition counts once its note, or the start of an address, is there.
+  const defined = label => text.split('\n').some(line => {
+    const at = `[${label.toLowerCase()}]:`
+    const rest = line.trimStart()
+    if (!rest.toLowerCase().startsWith(at)) return false
+    const to = rest.slice(at.length).trim()
+    return label.startsWith('^') ? Boolean(to) : /^<?(https?:\/\/|\/)/i.test(to)
+  })
+  return text.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 ? part : part
+    .replace(/\[\^([^\]\n]*)\](?!:)/g, (all, label) => (defined(`^${label}`) ? all : ''))
+    .replace(/(?<![\p{L}\p{N}])\[([^\]\n^]+)\]\[([^\]\n]*)(\]|$)/gmu, (all, words, label) => (defined(label || words) ? all : words)))).join('')
+}
+
+// The marks of the last block that are not closed yet, closed, and what is half there left
+// out until it is whole. A mark against a word (`450*12`) opens nothing and stays.
 function closed(text) {
   const lines = text.split('\n')
   let from = lines.length - 1
   while (from > 0 && lines[from - 1].trim() && !NEW_BLOCK.test(lines[from])) from--
   const head = lines.slice(0, from).map(line => `${line}\n`).join('')
-  let tail = lines.slice(from).join('\n')
+  const tail = lines.slice(from).join('\n')
   const lead = /^\s*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6}|>)\s+)*/.exec(tail)[0]
   let body = tail.slice(lead.length)
-  body = body.replace(/!?\[[^\]\n]*(\](\([^)\n]*)?)?$/, '').replace(/(\*{1,3}|_{1,3}|`+|~{1,2})$/, '').trimEnd()
+  for (const half of HALF_LINK) body = body.replace(half, '')
+  // The bracket of an address written between them.
+  body = body.replace(/(?<=^|\s)<(?=[a-z]*$|[a-z][a-z\d+.-]*:[^\s>]*$)/i, '').trimEnd()
 
   const open = []
+  let cut = null
   for (let i = 0; i < body.length; i++) {
-    const rest = body.slice(i)
-    if (body[i] === '\\') { i++; continue }
-    if (open.at(-1) === '`') {
-      if (body[i] === '`') open.pop()
+    const c = body[i]
+    if (c === '\\') { i++; continue }
+    if (!'*_~`'.includes(c)) continue
+    let n = 1
+    while (body[i + n] === c) n++
+    const at = i
+    i += n - 1
+    const last = at + n >= body.length
+    const top = open.at(-1)
+    if (top?.mark[0] === '`') {
+      // Code ends at a run as long as the one that began it; a shorter one at the end is on its way.
+      if (c === '`' && n === top.mark.length) open.pop()
+      else if (c === '`' && last) cut = at
       continue
     }
-    const mark = ['**', '__', '~~', '*', '`'].find(m => rest.startsWith(m))
-    if (!mark) continue
-    i += mark.length - 1
-    if (open.at(-1) === mark) open.pop()
-    // Opens only before a word, so `2 * 3` stays as it is.
-    else if (mark === '`' || /\S/.test(body[i + 1] ?? '')) open.push(mark)
+    if (c === '`') {
+      if (last) cut = at
+      else open.push({ mark: c.repeat(n) })
+      continue
+    }
+    const before = body[at - 1] ?? ' '
+    let left = n
+    while (left && !/\s/.test(before)) {
+      const mark = open.at(-1)?.mark
+      if (mark?.[0] !== c || mark.length > left) break
+      open.pop()
+      left -= mark.length
+    }
+    if (!left) continue
+    if (last) {
+      // Part of a mark that closes, or one with nothing after it yet.
+      if (open.at(-1)?.mark[0] === c || !ALNUM.test(before)) cut = at + n - left
+    } else if (/\S/.test(body[at + n]) && !ALNUM.test(before) && (c !== '~' || left === 2)) {
+      if (left >= 2) open.push({ mark: c + c })
+      if (left !== 2) open.push({ mark: c })
+    }
   }
-  tail = lead + body + open.reverse().join('')
-  return head + tail
+  if (cut != null) body = body.slice(0, cut).trimEnd()
+  return head + lead + body + open.reverse().map(each => each.mark).join('')
 }
 
 // A half-arrived answer, cut and closed so that none of its marks shows. What is cut comes
@@ -73,14 +129,20 @@ export function settle(text) {
     if (/^\s*[`~]{1,2}$/.test(lines.at(-1))) lines.pop()
     return lines.join('\n')
   }
-  if (MARKS_ONLY.test(lines.at(-1)) || EMPTY_ITEM.test(lines.at(-1))) lines.pop()
+  if (MARKS_ONLY.test(lines.at(-1)) || EMPTY_ITEM.test(lines.at(-1)) || HALF_DEFINITION.test(lines.at(-1))) lines.pop()
   // A table's row waits to be whole, and its head for the line that makes it a table.
   if (/^\s*\|/.test(lines.at(-1) ?? '')) lines.pop()
   while (lines.length && !lines.at(-1).trim()) lines.pop()
   let start = lines.length
   while (start > 0 && /^\s*\|/.test(lines[start - 1])) start--
   if (start < lines.length && !lines.slice(start).some(line => RULE.test(line))) lines.length = start
-  return closed(lines.join('\n').replace(/\s+$/, ''))
+  // The same for a table written without its outer bars.
+  start = lines.length
+  while (start > 0 && lines[start - 1].trim()) start--
+  const block = lines.slice(start)
+  if (/\s\|(\s|$)/.test(block[0] ?? '') && (block.length === 1 || /^[\s|:-]*$/.test(block.at(-1)))
+    && parse(block.join('\n')).children[0]?.type !== 'table') lines.length = start
+  return closed(references(lines.join('\n').replace(/\s+$/, '')))
 }
 
 // The figures that fall inside a run of text, as places in it. A run whose words are not

@@ -58,7 +58,8 @@ function lateMessage(toast, undo, { id, ...ended }) {
  * or a conversation.
  *
  * - change: anything with the request's `id`. Another id starts over.
- * - onDecided({ id, status }): called once an answer given here has ended the request.
+ * - onDecided({ id, status, said }): called once an answer given here has ended the request.
+ *   `said` is how it ended, where it gave a standing permission.
  * - onSuggest(text): when given, offers "Suggest something else". It answers nothing.
  * - onSending(bool): an answer is on its way, or has come.
  * - asker: false leaves out who asked, where the screen around it says so (the chat).
@@ -186,12 +187,12 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   const ids = rows.map(r => r.transaction_id).filter(Boolean)
 
   // It ended, whether by the answer given here or some other way.
-  function settled(status) {
+  function settled(status, remembered) {
     seen.current = false
     // A no changes nothing, so only what waits is asked for again.
     if (status === 'cancelled') refresh()
     else announceDecided(ids)
-    onDecided?.({ id, status })
+    onDecided?.({ id, status, ...(remembered && status === 'applied' && { said: endedWords({ status, answered: status, remembered }) }) })
   }
 
   // Whether it still waits is for the server to say.
@@ -217,7 +218,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
       setRemembered(kept)
       const now = await fetchDetail().catch(() => ({ ...detail, status: done.status, can_undo: false }))
       take(now)
-      settled(done.status)
+      settled(done.status, kept)
       outcome = { ok: done.status === wanted, why: endedWords({ status: done.status, reason: now.reason }) }
       if (!alive.current) {
         lateMessage(toast, undo, { id, status: done.status, answered: done.status, remembered: kept, canUndo: now.can_undo, reason: now.reason })

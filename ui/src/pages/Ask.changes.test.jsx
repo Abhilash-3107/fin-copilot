@@ -812,6 +812,21 @@ describe('several changes', () => {
     expect(screen.getByRole('dialog', { name: 'Changes to review' })).toBeInTheDocument()
   })
 
+  it('still says what was always allowed as the sheet goes', async () => {
+    room = false
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Tidy up{Enter}')
+    server.changes.a = change('a', { can_always: true, always_covers: 'Corner Market' })
+    await server.turns[0].done({ id: 'm', text: '', blocks: [block('a')] })
+    await userEvent.click(await within(log()).findByRole('button', { name: 'Review 1 change' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Other answers' }))
+    later()
+    await userEvent.click(screen.getByRole('button', { name: 'Always allow for Corner Market' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('Done. This is always allowed from now on for Corner Market.')).toBeInTheDocument()
+  })
+
   it.each([
     ['all of it declined', { a: 'cancelled', b: 'cancelled' }, false],
     ['all of it decided', { a: 'applied', b: 'cancelled' }, false],

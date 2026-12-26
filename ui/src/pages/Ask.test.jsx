@@ -200,13 +200,14 @@ describe('an answer', () => {
     expect(within(block).queryByRole('link')).toBeNull()
   })
 
-  it('draws no HTML or image from the answer, and opens a web link in a new tab', async () => {
+  it('draws no HTML or image from the answer, and makes nothing to click of its links', async () => {
     const server = chatServer()
     app()
     await ask('Hello')
     await server.turns[0].done({ text: '<img src=x onerror=alert(1)> <script>x</script> ![p](https://evil.example/p) [go](https://evil.example) [no](javascript:alert(1))' })
     expect(log().querySelector('img, script')).toBeNull()
-    expect([...log().querySelectorAll('a')].map(a => [a.textContent, a.target])).toEqual([['go', '_blank']])
+    expect(log().querySelector('a')).toBeNull()
+    expect(log().textContent).toContain('go (https://evil.example)')
   })
 
   it('says what went wrong in the middle, and tries the same question again', async () => {
