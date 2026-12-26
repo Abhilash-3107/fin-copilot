@@ -53,6 +53,9 @@ export const askedLast = thread => {
   return last && !last.at_once ? last.id : null
 }
 
+// The first of the last answer's changes to be answered, which the pane opens with.
+export const askedFirst = thread => (askedLast(thread) ? changesOf(thread.messages.at(-1)).find(c => !c.at_once).id : null)
+
 const said = (id, role, text, rest) => ({
   id, role, text, figures: [], steps: [], blocks: [], stopped: null, ...rest,
 })
@@ -476,6 +479,20 @@ export function ChatProvider({ children }) {
     run(key, next.question, { again: stored, after: next.after })
   }, [run, update])
 
+  // A change answered here. Once none of the last answer's waits and one was approved, the
+  // conversation goes on.
+  const decided = useRef(new Map())
+  const askingNow = useRef(asking)
+  askingNow.current = asking
+  const decidedChange = useCallback((key, id, status) => {
+    decided.current.set(id, status)
+    const asked = changesOf(held.current.get(key)?.messages.at(-1)).filter(c => !c.at_once)
+    if (!asked.some(c => c.id === id)) return
+    const waits = new Set(askingNow.current.map(w => w.id))
+    if (asked.some(c => !decided.current.has(c.id) && waits.has(c.id))) return
+    if (asked.some(c => decided.current.get(c.id) === 'applied')) goOn(key, asked.at(-1).id)
+  }, [goOn])
+
   // Declined, with what the person wants instead as their next message.
   const suggest = useCallback(async (key, id, text) => {
     try {
@@ -568,12 +585,12 @@ export function ChatProvider({ children }) {
   const value = useMemo(() => ({
     status, statusError, ready, refreshStatus, saveStatus, agree,
     conversations, conversationsError, loadConversations,
-    threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setInput, setWaiting,
+    threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput, setWaiting,
     notNow, remove, removeAll, onScreen, setOnScreen, subscribe, textOf,
     chosenMode: chosen, onlyAnswers: chosen === 'answer', setOnlyAnswers,
     panelOpen, panelAsked, openPanel, closePanel,
   }), [status, statusError, ready, refreshStatus, saveStatus, agree, conversations, conversationsError,
-    loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, suggest, setInput,
+    loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput,
     setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf, chosen, setOnlyAnswers])
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>

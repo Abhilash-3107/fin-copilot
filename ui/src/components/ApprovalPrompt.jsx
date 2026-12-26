@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
+import { AlertTriangle, ChevronRight } from 'lucide-react'
 import ChangeRow from './ChangeRows.jsx'
 import { Button, InlineError, Input, Skeleton } from './ui'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
@@ -61,6 +61,11 @@ function lateMessage(toast, undo, { id, ...ended }) {
  * - onSuggest(text): when given, offers "Suggest something else". It answers nothing.
  * - onSending(bool): an answer is on its way, or has come.
  * - asker: false leaves out who asked, where the screen around it says so (the chat).
+ * - titled: false leaves the sentence to the heading around it.
+ * - folded: the two ways of allowing go under "Other answers".
+ * - active: false while it is mounted out of sight. Shown again, it waits to be seen again.
+ * - handle: a ref given { decide(approve) } and onSelection(nothing ticked), for answering
+ *   several together. decide answers as the buttons do and returns { ok, why }.
  *
  * Gone from the screen before the answer arrives, it says how it ended in a toast.
  *
@@ -71,7 +76,7 @@ export default function ApprovalPrompt({ change, ...props }) {
   return <Prompt key={change.id} id={change.id} {...props} />
 }
 
-function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
+function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = true, folded = false, active = true, handle, onSelection }) {
   const { hidden } = usePrivacy()
   const { waiting, refresh } = useApprovals()
   const undo = useUndo()
@@ -148,7 +153,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
   // Decline is also there when the request cannot be read.
   const unread = !detail && Boolean(loadError)
   const shownAt = useRef(0)
-  useEffect(() => { if (pending || unread) shownAt.current = performance.now() }, [pending, unread])
+  useEffect(() => { if (active && (pending || unread)) shownAt.current = performance.now() }, [active, pending, unread])
 
   // In a dialog the keyboard starts on Decline, once there is one.
   useEffect(() => {
@@ -181,8 +186,11 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
   // Whether it still waits is for the server to say.
   const readNow = () => fetchDetail().catch(error => (error.status === 404 ? { status: 'gone', rows: [] } : null))
 
-  async function answer(key, approve, remember) {
-    if (sending.current || lost || performance.now() - shownAt.current < SEEN_MS) return
+  // `together`: several at once, by a button that waited to be seen itself.
+  async function answer(key, approve, remember, together = false) {
+    if (sending.current || lost || (!together && performance.now() - shownAt.current < SEEN_MS)) return { ok: false, why: 'It is not ready.' }
+    const wanted = approve ? 'applied' : 'cancelled'
+    let outcome = { ok: false, why: 'No answer came back.' }
     sending.current = true
     setBusy(key)
     setRefusal(null)
@@ -197,6 +205,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
       const now = await fetchDetail().catch(() => ({ ...detail, status: done.status, can_undo: false }))
       take(now)
       settled(done.status)
+      outcome = { ok: done.status === wanted, why: endedWords({ status: done.status, reason: now.reason }) }
       if (!alive.current) {
         lateMessage(toast, undo, { id, status: done.status, answered: done.status, remembered: kept, canUndo: now.can_undo, reason: now.reason })
       }
@@ -206,9 +215,11 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
       if (now && now.status !== 'pending') {
         take(now)
         settled(now.status)
+        outcome = { ok: now.status === wanted, why: endedWords({ status: now.status, reason: now.reason }) }
         if (!alive.current) lateMessage(toast, undo, { id, status: now.status, canUndo: now.can_undo, reason: now.reason })
       } else {
         const words = e.status && e.status < 500 ? e.message : couldnt('do that', e)
+        outcome = { ok: false, why: words }
         if (!alive.current) toast(words, 'error', { duration: 0 })
         else if (!now && unheard) setLost(true)
         else setRefusal(words)
@@ -218,7 +229,12 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
       setBusy(null)
       onSending?.(false)
     }
+    return outcome
   }
+
+  useImperativeHandle(handle, () => ({ decide: approve => answer(approve ? 'approve' : 'decline', approve, undefined, true) }))
+  const none = pending && ids.length > 0 && ids.every(each => without.has(each))
+  useEffect(() => { onSelection?.(none) }, [none]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const check = useRef(null)
   check.current = async () => {
@@ -299,7 +315,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
     <div ref={root} onKeyDownCapture={held} onClickCapture={event => { doubled.current = event.detail > 1 }}>
       {who && <p id={`${uid}-who`} className="text-sm text-muted">Asked by {askedBy(who)}</p>}
       {sentence && (
-        <p id={`${uid}-what`} dir="auto" className="mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]">{said(sentence, hidden)}</p>
+        <p id={`${uid}-what`} dir="auto" className={titled ? 'mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]' : 'sr-only'}>{said(sentence, hidden)}</p>
       )}
       {consequence && (
         <div className="mt-3 flex items-start gap-2 rounded-control border border-warning p-3">
@@ -333,32 +349,51 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
         </Button>
       )}
 
-      {pending && detail.can_always && (
-        <p id={coverId} className="mt-3 text-sm text-muted">
-          Always allow covers: {detail.kind ?? 'This kind of change'}, for {covers} only, whatever the new value is.
-          It is for {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
-          Anything else still asks. You can remove it in Settings, under Assistant.
-          {conversation && ' Allow in this conversation covers the same, here only.'}
-        </p>
-      )}
-
-      {/* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
-          with the rows; what scrolls into view for the keyboard stops above the foot. */}
-      {pending && (onSuggest || detail.can_always) && (
-        <div data-wider className="mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24">
-          {onSuggest && <Suggest onSuggest={onSuggest} />}
-          {conversation && (
-            <Button className="max-sm:basis-full" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
-              Allow in this conversation
-            </Button>
-          )}
-          {detail.can_always && (
+      {(() => {
+        if (!pending) return null
+        const covered = detail.can_always && (
+          <p id={coverId} className="mt-3 text-sm text-muted">
+            Always allow covers: {detail.kind ?? 'This kind of change'}, for {covers} only, whatever the new value is.
+            It is for {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
+            Anything else still asks. You can remove it in Settings, under Assistant.
+            {conversation && ' Allow in this conversation covers the same, here only.'}
+          </p>
+        )
+        const allow = detail.can_always && (
+          <>
+            {conversation && (
+              <Button className="max-sm:basis-full" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
+                Allow in this conversation
+              </Button>
+            )}
             <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
               <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
             </Button>
-          )}
-        </div>
-      )}
+          </>
+        )
+        const row = 'mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24'
+        if (folded) {
+          return (
+            <>
+              {onSuggest && <div data-wider className={row}><Suggest onSuggest={onSuggest} /></div>}
+              {detail.can_always && <Others>{<>{covered}<div data-wider className={row}>{allow}</div></>}</Others>}
+            </>
+          )
+        }
+        /* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
+           with the rows; what scrolls into view for the keyboard stops above the foot. */
+        return (
+          <>
+            {covered}
+            {(onSuggest || detail.can_always) && (
+              <div data-wider className={row}>
+                {onSuggest && <Suggest onSuggest={onSuggest} />}
+                {allow}
+              </div>
+            )}
+          </>
+        )
+      })()}
 
       {/* In a dialog with the height for it, the last line stays at the foot while the rest scrolls. */}
       <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
@@ -394,6 +429,24 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+function Others({ children }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mt-3 border-t border-rule">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-11 items-center gap-1 rounded-control text-sm text-muted hover:text-ink"
+      >
+        <ChevronRight size={16} aria-hidden="true" className={open ? 'rotate-90' : undefined} />
+        Other answers
+      </button>
+      {open && <div className="pb-1">{children}</div>}
     </div>
   )
 }

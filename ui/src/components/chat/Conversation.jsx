@@ -7,6 +7,7 @@ import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
 import Turn from './Turn.jsx'
+import ChangePane from './ChangePane.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
 // They have to make sense for any ledger: no payee or month of one. The last asks for a
@@ -24,11 +25,6 @@ const AT_END = 40
 // How far below the end of what is written the log may be and still offer the way there.
 const AWAY = 60
 
-// The change that waits in the last answer, once its request has loaded. The last child of
-// the column is the room kept under the latest question.
-const waitingCard = log => log.firstElementChild?.lastElementChild?.previousElementSibling
-  ?.querySelector('[data-change-card] [data-autofocus]')?.closest('[data-change-card]')
-
 const LOOK_AGAIN_MS = 3000
 
 // Whether an answer is being written somewhere else, such as another tab. It is looked for
@@ -43,6 +39,31 @@ function useElsewhere({ running, turn }, look) {
     return () => clearInterval(timer)
   }, [waiting])
   return waiting
+}
+
+function Sheet({ threadKey, from, onOpen, onClose }) {
+  const box = useRef(null)
+  useEffect(() => { box.current.querySelector('[data-pane-title]')?.focus() }, [])
+  function onKeyDown(event) {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    // The panel under it stays open.
+    event.stopPropagation()
+    onClose()
+  }
+  return (
+    <>
+      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 z-sticky bg-black/55" />
+      <div
+        ref={box}
+        role="dialog"
+        aria-label="Changes to review"
+        onKeyDown={onKeyDown}
+        className="absolute inset-x-0 bottom-0 z-dropdown flex max-h-[88%] flex-col rounded-t-panel border-t border-rule bg-ground motion-safe:animate-fade"
+      >
+        <ChangePane threadKey={threadKey} from={from} sheet onOpen={onOpen} onClose={onClose} />
+      </div>
+    </>
+  )
 }
 
 function Examples({ onPick, wide, mode }) {
@@ -66,6 +87,15 @@ function Examples({ onPick, wide, mode }) {
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
 export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
+  // Where the screen has no room beside it, the changes are answered in a sheet over it.
+  const [sheet, setSheet] = useState(null)
+  useEffect(() => { setSheet(null) }, [threadKey])
+  const closeSheet = () => {
+    const from = sheet
+    setSheet(null)
+    // Once the conversation under it can take the keyboard again.
+    requestAnimationFrame(() => document.querySelector(`[data-change="${from}"]`)?.focus())
+  }
   const { status, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
   const drawn = Boolean(thread?.loaded && !thread.loadError)
@@ -80,7 +110,10 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       thread={thread}
       threadKey={threadKey}
       panel={panel}
-      pane={pane}
+      pane={pane ?? { open: sheet, show: setSheet }}
+      sheet={pane ? null : sheet}
+      onSheet={setSheet}
+      onCloseSheet={closeSheet}
       focusRequest={focusRequest}
       onNotNow={onNotNow}
       consent={Boolean(status?.consent_needed)}
@@ -93,14 +126,14 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
   )
 }
 
-function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent, send, retry, goOn, refresh, reload }) {
+function Open({
+  thread, threadKey, panel, pane, sheet, onSheet, onCloseSheet, focusRequest, onNotNow, consent, send, retry, goOn, refresh, reload,
+}) {
   const box = useRef(null)
   const scroll = useRef(null)
   const atEnd = useRef(true)
   // Where this put the log, to tell its own scrolling from the person's.
   const put = useRef(null)
-  // Whether the person has scrolled since the last question.
-  const moved = useRef(false)
   // Where the log was at the last look, to tell which way it went.
   const last = useRef(0)
   const spacer = useRef(null)
@@ -110,6 +143,11 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   const [away, setAway] = useState(false)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
+  const behind = useRef(null)
+  const open = Boolean(sheet)
+  useLayoutEffect(() => {
+    if (behind.current) behind.current.inert = open
+  }, [open])
   const { messages, turn } = thread
   const { chosenMode } = useChat()
   const mode = chosenMode ?? thread.mode
@@ -138,18 +176,15 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
     setAway(!atEnd.current && below > AWAY)
   }, [])
 
-  // Kept at the end. A change that waits there and does not fit is shown from its top, so
-  // what is approved is read first; its buttons stay at the foot.
+  // Kept at the end.
   const follow = useCallback(el => {
     makeRoom(el)
-    const card = waitingCard(el)
-    if (!atEnd.current || (card && moved.current)) {
+    if (!atEnd.current) {
       look(el)
       return
     }
-    const top = card && card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8
     // The browser stops it at the end.
-    el.scrollTop = card ? Math.max(0, Math.min(el.scrollHeight - el.clientHeight, top)) : el.scrollHeight
+    el.scrollTop = el.scrollHeight
     put.current = el.scrollTop
     last.current = el.scrollTop
     setAway(false)
@@ -157,7 +192,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   const grew = useCallback(() => { if (scroll.current) follow(scroll.current) }, [follow])
 
   // A new question, or another conversation, is shown from its end.
-  useLayoutEffect(() => { atEnd.current = true; moved.current = false }, [asked, thread.uid])
+  useLayoutEffect(() => { atEnd.current = true }, [asked, thread.uid])
   useLayoutEffect(() => { roomy.current = false }, [thread.uid])
   const writing = Boolean(turn?.running)
   useLayoutEffect(() => { if (writing) roomy.current = true }, [writing, asked])
@@ -188,7 +223,6 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
       return
     }
     put.current = null
-    moved.current = true
     // Any step up stops it following; it follows again once at the end.
     atEnd.current = !up && el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
     look(el)
@@ -196,7 +230,6 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
 
   function jump() {
     atEnd.current = true
-    moved.current = false
     follow(scroll.current)
     if (!window.matchMedia?.('(pointer: coarse)').matches) box.current?.focus()
   }
@@ -260,7 +293,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} threadKey={threadKey} pane={pane} latest={latest} onRetry={latest ? again : undefined} />
+              return <Message key={message.id} message={message} pane={pane} latest={latest} onRetry={latest ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
@@ -310,8 +343,10 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   }
 
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col">
-      {body}
+    <div className="@container relative flex min-h-0 flex-1 flex-col">
+      {/* Behind the sheet, nothing is reached. */}
+      <div ref={behind} className="flex min-h-0 flex-1 flex-col">{body}</div>
+      {sheet && <Sheet threadKey={threadKey} from={sheet} onOpen={onSheet} onClose={onCloseSheet} />}
       <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
     </div>
   )

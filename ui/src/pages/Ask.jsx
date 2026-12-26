@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Button, Drawer, InlineError, Skeleton } from '../components/ui'
 import { dotDigits } from '../components/Amount.jsx'
-import { askedLast, isDraft, useChat } from '../contexts/ChatContext.jsx'
+import { askedFirst, isDraft, useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useSideMenu } from '../lib/useSideMenu.js'
 import { askPath } from '../lib/useOpenAsk.js'
 import { plainDirection } from '../lib/bidi.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
-import { ChangePane } from '../components/chat/AskedChange.jsx'
+import ChangePane from '../components/chat/ChangePane.jsx'
 import Conversation from '../components/chat/Conversation.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
 
@@ -26,7 +26,7 @@ export default function Ask() {
   const taken = useRef(false)
   const key = id ?? currentKey
   // A change just asked for opens by itself.
-  const latest = askedLast(threads.get(key))
+  const latest = askedFirst(threads.get(key))
   useEffect(() => { setReviewing(null) }, [key])
   useEffect(() => { if (latest) setReviewing(latest) }, [latest])
   useEffect(() => {
@@ -34,6 +34,8 @@ export default function Ask() {
     taken.current = false
     document.querySelector('[data-pane-title]')?.focus()
   }, [reviewing])
+  // Where the pane was opened from, and where the keyboard goes back.
+  const opener = useRef(null)
 
   useEffect(() => {
     if (ready && id) open(id)
@@ -62,10 +64,10 @@ export default function Ask() {
   const startNew = () => { newChat(); navigate('/ask') }
 
   const pane = roomForPane
-    ? { open: reviewing, show: change => { taken.current = true; setReviewing(change) } }
+    ? { open: reviewing, show: change => { taken.current = true; opener.current = change; setReviewing(change) } }
     : undefined
   const closePane = () => {
-    document.querySelector(`[data-change="${reviewing}"]`)?.focus()
+    document.querySelector(`[data-change="${opener.current ?? reviewing}"]`)?.focus()
     setReviewing(null)
   }
 
@@ -90,7 +92,11 @@ export default function Ask() {
           <RecentChats onChoose={() => setListOpen(false)} />
         </Drawer>
       </div>
-      {roomForPane && reviewing && <ChangePane threadKey={key} id={reviewing} onClose={closePane} />}
+      {roomForPane && reviewing && (
+        <aside aria-label="Changes to review" className="flex w-[23.75rem] shrink-0 flex-col border-l border-rule">
+          <ChangePane key={key} threadKey={key} from={reviewing} onOpen={id => { if (id) setReviewing(id) }} onClose={closePane} />
+        </aside>
+      )}
     </div>
   )
 }
