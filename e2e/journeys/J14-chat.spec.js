@@ -126,6 +126,8 @@ const misdrawn = (page) => page.evaluate(() => {
     if (spills && getComputedStyle(stuck).position === 'sticky' && stuck.offsetWidth > box.clientWidth * 0.6) {
       wrong.push('the first column covers the others')
     }
+    // Nor so narrow that its words stand a letter to a line.
+    if (getComputedStyle(stuck).position === 'sticky' && stuck.offsetWidth < 96) wrong.push('the first column is crushed')
     box.scrollLeft = 0
   }
   if (document.documentElement.scrollWidth > window.innerWidth) wrong.push('the page scrolls sideways')
@@ -600,6 +602,12 @@ test.describe('J14 Ask AI', () => {
       await expect(log(page).getByRole('button', { name: 'Copy answer' })).toBeVisible()
       await expect.poll(() => misdrawn(page), `whole at ${width}`).toEqual([])
       expect(await columns(page), `the tables jumped at the end at ${width}`).toEqual(arriving)
+      // Where there is more to the right, the edge says so, until the end is reached.
+      const wide = log(page).getByRole('region', { name: 'Table, scrolls sideways' }).last()
+      await expect(wide).toHaveClass(/\bmore\b/)
+      expect(await wide.evaluate((el) => getComputedStyle(el).maskImage)).toContain('gradient')
+      await wide.evaluate((el) => { el.scrollLeft = el.scrollWidth })
+      await expect(wide).not.toHaveClass(/\bmore\b/)
     }
   })
 })

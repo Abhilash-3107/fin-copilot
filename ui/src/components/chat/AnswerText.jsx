@@ -128,10 +128,13 @@ function Table({ node, children }) {
   const box = useRef(null)
   const [over, setOver] = useState(false)
   const [moved, setMoved] = useState(false)
+  // There is more of it past the right edge.
+  const [more, setMore] = useState(false)
+  const seeMore = el => setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 2)
   useEffect(() => {
     const el = box.current
     if (typeof ResizeObserver === 'undefined') return undefined
-    const look = () => setOver(el.scrollWidth > el.clientWidth + 1)
+    const look = () => { setOver(el.scrollWidth > el.clientWidth + 1); seeMore(el) }
     const observer = new ResizeObserver(look)
     observer.observe(el)
     observer.observe(el.firstElementChild)
@@ -142,11 +145,10 @@ function Table({ node, children }) {
     <div
       ref={box}
       {...(over && { tabIndex: 0, role: 'region', 'aria-label': 'Table, scrolls sideways' })}
-      onScroll={event => setMoved(event.currentTarget.scrollLeft > 2)}
-      className={cx('md-table relative overflow-x-auto', wide && 'wide', moved && 'moved')}
+      onScroll={event => { setMoved(event.currentTarget.scrollLeft > 2); seeMore(event.currentTarget) }}
+      className={cx('md-table relative overflow-x-auto', wide && 'wide', moved && 'moved', more && 'more')}
     >
       <table>
-        {wide && <colgroup><col style={{ width: '8rem' }} /></colgroup>}
         {children}
       </table>
     </div>
