@@ -33,7 +33,7 @@ function Missed({ missed }) {
         {missed.map((m, i) => (
           <li key={i} className="border-l border-rule pl-4 text-sm [overflow-wrap:anywhere]">
             <p dir="auto" className="font-medium text-ink">{words(m.question)}</p>
-            <div className="mt-1 text-ink"><AnswerText text={m.answer} figures={[]} /></div>
+            <div className="mt-1 text-ink [--md-behind:var(--surface)]"><AnswerText text={m.answer} figures={[]} /></div>
             <p dir="auto" className="mt-1 text-muted">
               {m.serious && <span className="font-medium text-negative">Serious. </span>}
               {words(m.why)}

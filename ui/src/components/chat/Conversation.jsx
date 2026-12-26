@@ -37,7 +37,7 @@ function Turn({ turn, said, onRetry }) {
   return (
     <div>
       <Steps steps={done} />
-      {turn.text && <AnswerText text={turn.text} figures={null} />}
+      {turn.text && <AnswerText text={turn.text} figures={null} live />}
       {turn.running && (current || !turn.text) && (
         <div className={cx('flex items-start gap-2.5 text-muted', turn.text && 'mt-3')}>
           <MessageSquare size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-accent motion-safe:animate-pulse" />

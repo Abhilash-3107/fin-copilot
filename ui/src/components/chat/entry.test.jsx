@@ -84,8 +84,9 @@ describe('Cmd K', () => {
     await waitFor(() => expect(server.turns).toHaveLength(1))
     expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food' })
     const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    // The conversation is loaded with the chat.
+    expect(await within(panel).findByRole('textbox')).toHaveFocus()
     expect(panel).toHaveTextContent('how much on food')
-    expect(within(panel).getByRole('textbox')).toHaveFocus()
   })
 
   it('keeps Enter for a page whose name is being typed', async () => {

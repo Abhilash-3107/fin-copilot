@@ -1,9 +1,13 @@
+import { lazy, Suspense } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Button } from '../ui'
+import { Button, Skeleton } from '../ui'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { useSideMenu } from '../../lib/useSideMenu.js'
 import { askPath } from '../../lib/useOpenAsk.js'
-import Conversation from './Conversation.jsx'
+
+// The conversation, and what draws an answer with it, is loaded with the chat and not with the
+// first page.
+const Conversation = lazy(() => import('./Conversation.jsx'))
 
 // Ask AI beside another screen, on a wide window. Below 1240px it lies over the page's right
 // edge (under the approval card), above that it takes its own column.
@@ -37,7 +41,9 @@ export default function ChatPanel() {
         </Button>
         <Button size="sm" variant="ghost" onClick={() => closePanel()}>Close</Button>
       </div>
-      <Conversation threadKey={currentKey} panel focusRequest={panelAsked} onNotNow={() => closePanel()} />
+      <Suspense fallback={<div className="flex-1 px-4"><Skeleton lines={3} label="Loading Ask AI" /></div>}>
+        <Conversation threadKey={currentKey} panel focusRequest={panelAsked} onNotNow={() => closePanel()} />
+      </Suspense>
     </aside>
   )
 }

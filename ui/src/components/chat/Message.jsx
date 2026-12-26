@@ -22,7 +22,7 @@ export default function Message({ message, threadKey, pane }) {
     <div>
       <span className="sr-only">Answer: </span>
       <Steps steps={message.steps ?? []} />
-      {message.text && <AnswerText text={message.text} figures={message.figures} />}
+      {message.text && <AnswerText text={message.text} figures={message.figures} live={Boolean(message.stopped)} />}
       {message.blocks?.map((block, i) => (block.kind === 'change'
         ? <ChangeBlock key={block.id} block={block} threadKey={threadKey} pane={pane} />
         : <ResultBlock key={i} block={block} />))}

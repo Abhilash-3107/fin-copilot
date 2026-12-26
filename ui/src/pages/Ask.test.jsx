@@ -185,12 +185,13 @@ describe('an answer', () => {
     expect(within(block).queryByRole('link')).toBeNull()
   })
 
-  it('draws no HTML, image or outside link from the answer', async () => {
+  it('draws no HTML or image from the answer, and opens a web link in a new tab', async () => {
     const server = chatServer()
     app()
     await ask('Hello')
-    await server.turns[0].done({ text: '<img src=x onerror=alert(1)> <script>x</script> ![p](https://evil.example/p) [go](https://evil.example)' })
-    expect(log().querySelector('img, script, a')).toBeNull()
+    await server.turns[0].done({ text: '<img src=x onerror=alert(1)> <script>x</script> ![p](https://evil.example/p) [go](https://evil.example) [no](javascript:alert(1))' })
+    expect(log().querySelector('img, script')).toBeNull()
+    expect([...log().querySelectorAll('a')].map(a => [a.textContent, a.target])).toEqual([['go', '_blank']])
   })
 
   it('says what went wrong in the middle, and tries the same question again', async () => {
