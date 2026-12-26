@@ -255,17 +255,66 @@ def test_without_a_call_the_final_answer_is_the_answer(server, last, text):
         message(0, "commentary"), text_delta("Looking."), message(1, "final_answer"), text_delta("Done.", index=1),
         last)})
     reply, streamed = give(ResponsesProvider())
-    assert reply.text == text and streamed.startswith("Looking.\n\nDone.")
+    assert reply.text == streamed == text
 
 
-@pytest.mark.parametrize("phases", [(None, None), ("commentary", None), ("commentary", "final_answer")])
-def test_two_messages_with_no_final_words_are_both_kept(server, phases):
-    second = "" if phases[1] == "final_answer" else "Done."
+@pytest.mark.parametrize("phases, second, text", [
+    ((None, None), "Done.", "Looking.\n\nDone."),
+    (("commentary", None), "Done.", "Done."),
+    (("commentary", "final_answer"), "", "Looking."),  # all that was said, once it is whole
+])
+def test_an_answer_is_never_only_shortened_to_nothing(server, phases, second, text):
     server.responses.append({"lines": events(
         message(0, phases[0]), text_delta("Looking."), message(1, phases[1]),
         *([text_delta(second, index=1)] if second else []), end())})
     reply, streamed = give(ResponsesProvider())
-    assert reply.text == streamed == "Looking." + ("\n\nDone." if second else "")
+    assert reply.text == streamed == text
+
+
+def test_words_before_a_call_are_kept_with_it_and_not_shown(server):
+    server.responses.append({"lines": events(
+        message(0, "commentary"), text_delta("Looking."), *item(function_call(), 1), end())})
+    reply, streamed = give(ResponsesProvider())
+    assert streamed == "" and reply.text == "Looking." and len(reply.tool_calls) == 1
+
+
+PREAMBLE = [message(0, "commentary"), text_delta("Let me look into that.")]
+
+
+@pytest.mark.parametrize("response, ends", [
+    ({"lines": events(*PREAMBLE, *[text_delta("a")] * 20), "gap": 0.1}, llm.LLMTimeout),
+    ({"lines": events(*PREAMBLE)}, llm.LLMUnavailableError),  # the connection ends
+    ({"lines": events(*PREAMBLE, end("incomplete", incomplete_details={"reason": "max_output_tokens"}))},
+     llm.LLMRequestRejected),
+])
+def test_a_preamble_is_never_what_an_unfinished_answer_holds(server, response, ends):
+    server.responses.append(response)
+    seen = []
+    with pytest.raises(ends):
+        for event in ResponsesProvider().complete(MESSAGES, TOOLS, deadline=time.monotonic() + 1.5):
+            seen.append(event)
+    assert seen == []
+
+
+def test_a_turn_out_of_time_keeps_no_preamble(server):
+    server.responses.append({"lines": events(*PREAMBLE, *[text_delta("a")] * 20), "gap": 0.1})
+    found = list(run_turn(ResponsesProvider(), MESSAGES, TOOLS, run=lambda name, args: {}, call_timeout_s=1.5))
+    assert found == [TurnDone("", (), "out_of_time", Usage())]
+
+
+def test_a_stopped_turn_keeps_no_preamble(model, client, monkeypatch):  # noqa: F811
+    passed()
+    monkeypatch.setattr(routes, "current_provider", ResponsesProvider)
+    conversation = new(client)
+    model.responses.append({"lines": events(*PREAMBLE, *[text_delta(".")] * 200), "gap": 0.05})
+    stop = threading.Timer(1.0, lambda: client.post(f"/api/chat/conversations/{conversation}/stop"))
+    stop.start()
+    found = ask(client, conversation)
+    stop.join()
+    assert [name for name, _ in found if name == "text"] == []
+    rows = saved("SELECT text, turn_json, stopped FROM chat_messages WHERE role = 'assistant'")
+    assert [(text, stopped is not None) for text, _, stopped in rows] == [("", True)]
+    assert "look into" not in json.dumps(rows)
 
 
 def test_a_refusal_is_the_answer(server):

@@ -4,6 +4,10 @@ Nothing is stored at OpenAI (`store` is false), so what a reply was made of (its
 encrypted, its words and its calls) is held here and sent back while the turn asks again: as
 it came, but for a call the history now holds differently. It goes nowhere else: not to the
 ledger, the log or the developer record.
+
+A message the model marks as commentary (what it says it is about to do) is not passed on as
+it arrives: a turn that is stopped or runs out of time keeps what was passed on, and that
+would be kept as its answer.
 """
 from __future__ import annotations
 
@@ -179,9 +183,9 @@ class ResponsesProvider(OpenAIProvider):
 
         items: dict[int, dict] = {}  # by output_index
         whole: set[int] = set()      # those that arrived complete
-        text: list[str] = []
-        of_item: dict[int, list[str]] = {}  # the same words, by the message they are in
-        part = None                  # the (item, part) the last words were of
+        words: dict[tuple, list[str]] = {}  # by (item, part), in the order they began
+        shown: list[str] = []        # what was passed on
+        part = None                  # the (item, part) the last of it was of
         ended: dict | None = None
         cut = ""
         lines = common.stream_lines(url, payload, headers, deadline=deadline, log_prefix="chat",
@@ -196,11 +200,13 @@ class ResponsesProvider(OpenAIProvider):
                     if not (delta := event.get("delta")):
                         continue
                     here = (index, event.get("content_index"))
-                    if text and here != part:
+                    words.setdefault(here, []).append(delta)
+                    if items.get(index, {}).get("phase") == "commentary":
+                        continue
+                    if shown and here != part:
                         delta = "\n\n" + delta
-                    of_item.setdefault(index, []).append(delta if part and part[0] == index else delta.lstrip("\n"))
                     part = here
-                    text.append(delta)
+                    shown.append(delta)
                     yield TextDelta(delta)
                 elif kind in ("response.output_item.added", "response.output_item.done"):
                     if isinstance(item := event.get("item"), dict):
@@ -236,16 +242,23 @@ class ResponsesProvider(OpenAIProvider):
                 _arguments(c) if cut and not _arguments(c).strip() else common.arguments_of(_arguments(c)),
                 c.get("call_id"))
             for i, c in enumerate(item for item in made if item.get("type") == "function_call"))
-        answer = "".join(text)
-        if not calls:
-            # What was said on the way to the answer is not part of it.
-            final = ("".join(of_item.get(i, ())) for i in sorted(items) if items[i].get("phase") == "final_answer")
-            answer = "\n\n".join(filter(None, final)) or answer
-        if cut and not calls:
-            if not answer:  # asked again, it would be paid for again and end the same way
+        def said(phase: str | None = None) -> str:
+            return "\n\n".join("".join(found) for (i, _), found in words.items()
+                               if phase is None or items.get(i, {}).get("phase") == phase)
+
+        if calls:
+            answer = said()
+        else:
+            passed_on = "".join(shown)
+            if cut and not passed_on:  # asked again, it would be paid for again and end the same way
                 raise llm.LLMRequestRejected(f"provider stopped before answering ({cut})")
-            answer += common.CUT_OFF
-            yield TextDelta(common.CUT_OFF)
+            # What was said on the way to the answer is not part of it.
+            answer = said("final_answer") or passed_on or said()
+            if answer and not passed_on:
+                yield TextDelta(answer)
+            if cut:
+                answer += common.CUT_OFF
+                yield TextDelta(common.CUT_OFF)
         # Reasoning goes back only with what it led to, and only as the API can read it.
         if calls and not cut and len(whole) == len(made) and all(
                 item.get("encrypted_content") if item.get("type") == "reasoning"
