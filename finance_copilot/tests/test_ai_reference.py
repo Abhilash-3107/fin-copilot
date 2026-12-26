@@ -34,22 +34,37 @@ def reference():
     return module
 
 
-def test_the_committed_page_is_what_the_code_says():
-    # A process of its own: the page must not depend on what another test has set.
+def test_the_committed_files_are_what_the_code_says():
+    """The page and the assembled texts: a change to anything a model is sent has to be
+    written out, where a review sees it."""
+    # A process of its own: the files must not depend on what another test has set.
     env = {k: v for k, v in os.environ.items() if not k.startswith("FC_")}
     done = subprocess.run(
         [sys.executable, str(SCRIPT), "--check"], cwd=ROOT, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 
 
-def test_a_stale_page_fails_and_says_what_to_run(reference, monkeypatch, tmp_path, capsys):
-    stale = tmp_path / "ai-reference.md"
-    stale.write_text("# old\n", encoding="utf-8")
-    monkeypatch.setattr(reference, "PAGE", stale)
+def test_stale_files_fail_the_check_and_one_command_writes_them(reference, monkeypatch, tmp_path, capsys):
+    page, kept = tmp_path / "ai-reference.md", tmp_path / "kept"
     monkeypatch.setattr(reference, "ROOT", tmp_path)
+    monkeypatch.setattr(reference, "PAGE", page)
+    monkeypatch.setattr(reference, "KEPT", kept)
+    kept.mkdir()
+    (kept / "gone.txt").write_text("old\n", encoding="utf-8")
     assert reference.main(["--check"]) == 1
-    assert reference.COMMAND in capsys.readouterr().err
-    assert stale.read_text(encoding="utf-8") == "# old\n"
+    said = capsys.readouterr().err
+    assert reference.COMMAND in said and "gone.txt" in said and "ai-reference.md" in said
+    assert not page.exists()
+    assert reference.main([]) == 0
+    assert page.exists() and not (kept / "gone.txt").exists()
+    assert reference.main(["--check"]) == 0
+
+
+def test_the_hidden_example_hides(reference):
+    shown = dict(reference.examples())
+    hidden = shown["The same with amounts hidden"]
+    assert "50000" in shown["A chat's system message"]
+    assert "50000" not in hidden and "AMOUNT_1" in hidden and reference.amounts.PROMPT in hidden
 
 
 def test_every_chat_tool_has_its_section(reference):

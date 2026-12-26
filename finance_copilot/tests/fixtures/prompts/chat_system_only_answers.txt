@@ -5,7 +5,7 @@ Today is 2026-05-05. Amounts are in Indian rupees (INR). A financial year runs f
 Transactions run from month 2026-04 to 2026-04.
 
 Accounts:
-- Everyday (id acc_1), statements 2026-04-01 to 2026-04-30
+- Saving for 50000 trip (id acc_1), statements 2026-04-01 to 2026-04-30
 
 Categories and their subcategories:
 - Bills & Utilities: DTH, Electricity, Gas, Internet & Broadband, Mobile Recharge, Water

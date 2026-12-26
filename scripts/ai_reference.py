@@ -1,7 +1,11 @@
 """Write docs/ai-reference.md: every prompt in full and every tool a model is offered.
 
-    uv run python scripts/ai_reference.py           # write the page
-    uv run python scripts/ai_reference.py --check   # exit 1 when the committed page is stale
+    uv run python scripts/ai_reference.py           # write the page and the kept texts
+    uv run python scripts/ai_reference.py --check   # exit 1 when a committed one is stale
+
+After a change to wording or to a tool, the one thing to do is run it. It also writes
+finance_copilot/tests/fixtures/prompts/: assembled texts the page does not show, kept whole
+so that a change to what a model is sent is seen in review.
 
 Nothing about a tool is typed here. Names, descriptions, inputs and outputs come from the
 action registry as a model is sent them; what a tool runs is read from the source of its
@@ -17,6 +21,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,15 +33,20 @@ os.environ.setdefault("FC_DATA_DIR", tempfile.gettempdir())
 
 from finance_copilot import prompts
 from finance_copilot.actions import agent, get_action
-from finance_copilot.chat import fit
+from finance_copilot.assistant import server
+from finance_copilot.chat import amounts, asked, fit, loop, turn
 from finance_copilot.chat import tools as chat_tools
-from finance_copilot.chat.providers import constrained
+from finance_copilot.chat.prompt import system_prompt
+from finance_copilot.chat.providers import common, constrained
+from finance_copilot.chat.types import Message
 from finance_copilot.db.connection import init_db
+from finance_copilot.pipeline import llm
 
 PAGE = ROOT / "docs" / "ai-reference.md"
 PACKAGE = "finance_copilot"
 ACTIONS = f"{PACKAGE}.actions"
 COMMAND = "uv run python scripts/ai_reference.py"
+KEPT = ROOT / "finance_copilot" / "tests" / "fixtures" / "prompts"
 
 # The files of finance_copilot/prompts/, grouped by who reads them, in the order sent.
 PROMPTS = (
@@ -77,6 +87,129 @@ PROMPTS = (
         ),
     ),
 )
+
+
+# --- assembled texts -------------------------------------------------------------------
+# Built by the functions the app sends them with, from the invented data below. Nothing
+# here is anybody's, and the date is fixed, so the same code writes the same text.
+
+TODAY = date(2026, 5, 5)
+CATEGORIES = ["Food & Dining > Food Delivery", "Food & Dining > Groceries", "Miscellaneous", "Transport"]
+
+
+def _ledger(*, empty: bool = False) -> sqlite3.Connection:
+    """The app's own tables and default categories, with one account and one payment.
+    The account's name holds a number, so that hiding amounts shows."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    init_db(conn)
+    if empty:
+        return conn
+    conn.execute("INSERT INTO accounts (id, bank_name, account_ref, name) "
+                 "VALUES ('acc_1', 'kotak', 'XXXXXXXX0001', 'Saving for 50000 trip')")
+    conn.execute(
+        "INSERT INTO statements (id, bank_name, parser_version, statement_month, account_id, printed_start, "
+        "printed_end) VALUES ('st_1', 'kotak', '1', '2026-04', 'acc_1', '2026-04-01', '2026-04-30')")
+    conn.execute(
+        "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description) "
+        "VALUES ('tx_1', 'st_1', '2026-04-03', 250, 'debit', 'CARD CORNER STALL')")
+    return conn
+
+
+def _txn(raw: str, debit_credit: str = "debit") -> dict:
+    return {"id": "tx_1", "txn_date": "2026-04-03", "amount": 250.0, "debit_credit": debit_credit,
+            "raw_description": raw, "upi_meta": None}
+
+
+def _similar(raw: str, category: str, subcategory: str | None, merchant: str | None) -> dict:
+    return {"txn_date": "2026-03-02", "amount": 199.0, "debit_credit": "debit", "raw_description": raw,
+            "upi_note": None, "category": category, "subcategory": subcategory, "merchant": merchant}
+
+
+SIMILAR = [
+    _similar("CARD CORNER STALL", "Food & Dining", "Cafe & Snacks", "Corner Stall"),
+    _similar("CARD NORTH FUELS", "Transport", None, None),
+]
+
+
+def _hidden_system_message() -> str:
+    names = amounts.Names()
+    system = system_prompt(_ledger(), TODAY, names.hide_text)
+    return amounts.hide_messages([Message("system", system)], names)[0].content
+
+
+def examples() -> list[tuple[str, str]]:
+    """The assembled texts the page shows."""
+    return [
+        ("A chat's system message", system_prompt(_ledger(), TODAY)),
+        ("The same with amounts hidden", _hidden_system_message()),
+        (
+            "A sorting question, with similar transactions",
+            llm._build_fewshot_user_prompt(_txn("CARD CORNER STALL"), CATEGORIES, SIMILAR, "Food & Dining", 1),
+        ),
+    ]
+
+
+def kept() -> dict[str, str]:
+    """The assembled texts that differ from those, by the file each is kept in."""
+    return {
+        "mcp_instructions": server.INSTRUCTIONS,
+        "chat_system_only_answers": system_prompt(_ledger(), TODAY, answers_only=True),
+        "chat_system_empty": system_prompt(_ledger(empty=True), TODAY),
+        "sorting_user": llm._build_user_prompt(_txn("CARD CORNER STALL"), CATEGORIES),
+        "sorting_user_no_catch_all": llm._build_user_prompt(_txn("CARD X", "credit"), ["Transport"]),
+        "sorting_user_examples_no_majority": llm._build_fewshot_user_prompt(
+            _txn("CARD CORNER STALL"), CATEGORIES, SIMILAR),
+    }
+
+
+# Fixed replies kept in a constant: when a model reads each, and its words.
+REPLIES = (
+    ("A call that followed a change which waits for the person", "chat/loop.py", loop._AFTER_WAITING),
+    ("A change asked for after the conversation was set to \"Only answers\"", "chat/turn.py", turn._SWITCHED),
+    ("A change of an earlier turn that there is no record of any more", "chat/asked.py", asked._GONE),
+    ("On a `search_payments` result that does not show every row, when changes are offered", "chat/tools.py",
+     chat_tools._REACH),
+    ("A change made at once because it is always allowed", "chat/tools.py", chat_tools._ALLOWED.format("<id>")),
+    ("No restore point could be saved", "actions/agent.py", agent._NO_POINT),
+    ("The ledger is busy", "actions/agent.py", agent._BUSY),
+    ("The disk is full", "actions/agent.py", agent._DISK_FULL),
+    ("A failure the app has no words for", "actions/agent.py", agent._FAILED),
+    ("Added to an answer cut off at its length limit, and sent back with it later", "chat/providers/common.py",
+     common.CUT_OFF.strip()),
+)
+
+
+def _assembled_section() -> list[str]:
+    lines = [
+        "## Assembled examples",
+        "",
+        "Invented data, put together by the functions the app uses.",
+        "",
+    ]
+    for title, text in examples():
+        lines += [f"### {title}", "", *_fenced(text)]
+    return lines
+
+
+def _replies_section() -> list[str]:
+    lines = ["## Fixed replies", "", "Words the app gives a model while it works, besides what tools find.", ""]
+    for when, where, words in REPLIES:
+        lines += [f"{when} (`{where}`):", "", *_fenced(words)]
+    return lines + [
+        "Left out, because each is written in the line that sends it:",
+        "",
+        "- `chat/loop.py`: a reply that could not be read, a tool that does not exist, arguments that are not "
+        "complete, a tool that failed, too many calls at once, and a turn that ended before a call was run.",
+        "- `chat/amounts.py`, `Names.refusal`: a hidden amount's name used where it cannot be.",
+        "- `actions/agent.py`, `_message` and `_write`: what a change that waits, was made or changed nothing "
+        "answers.",
+        "- `chat/asked.py`, `outcome`: how an earlier change stands now, put together from the change.",
+        "- Each refusal an action raises (`ActionError`, in `actions/`), and the argument errors that "
+        "validation writes.",
+        "- `assistant/server.py`: what an outside assistant is told when it is refused.",
+        "",
+    ]
 
 
 # --- what a tool runs ------------------------------------------------------------------
@@ -405,10 +538,14 @@ def build() -> str:
         f"This page is generated from them by `scripts/ai_reference.py`: do not edit it, run `{COMMAND}`.",
         "",
         "- [Prompts](#prompts)",
+        "- [Assembled examples](#assembled-examples)",
+        "- [Fixed replies](#fixed-replies)",
         "- [Chat tools](#chat-tools)",
         "- [Tools only for outside assistants](#tools-only-for-outside-assistants)",
         "",
         *_prompt_section(),
+        *_assembled_section(),
+        *_replies_section(),
         "## Chat tools",
         "",
         "Each runs Python functions of the app on the ledger on this computer, and none is a wrapper "
@@ -419,10 +556,8 @@ def build() -> str:
         "or through a helper of the actions, some of them only for some inputs.",
         "",
         f"The chat gives a model at most {chat_tools.MAX_ROWS_GIVEN} rows of a result and counts the rest in `more`.",
-        "When not every row of `search_payments` is shown and changes are offered, the result also has "
-        f"`note`: \"{chat_tools._REACH}\"",
-        "When a change was made at once because it is always allowed, `message` is: "
-        f"\"{chat_tools._ALLOWED.format('<id>')}\"",
+        "A `search_payments` result can also have a `note`, and a change made at once has a `message` "
+        "of its own: see [fixed replies](#fixed-replies).",
         "",
         "Size is the app's own careful estimate, in tokens, of what a tool's name, description and "
         "input schema add to a request. Providers count fewer, and a model held to a grammar is sent "
@@ -454,17 +589,30 @@ def build() -> str:
     return "\n".join(lines) + "\n"
 
 
+def files() -> dict[Path, str]:
+    """Everything the command writes."""
+    return {PAGE: build(), **{KEPT / f"{name}.txt": text + "\n" for name, text in kept().items()}}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="write nothing; fail when the page is stale")
+    parser.add_argument("--check", action="store_true", help="write nothing; fail when a file is stale")
     args = parser.parse_args(argv)
-    page = build()
+    wanted = files()
+    stale = [path for path, text in wanted.items()
+             if not path.is_file() or path.read_text(encoding="utf-8") != text]
+    over = [path for path in KEPT.glob("*.txt") if path not in wanted]
     if not args.check:
-        PAGE.write_text(page, encoding="utf-8")
+        for path in stale:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(wanted[path], encoding="utf-8", newline="\n")
+        for path in over:
+            path.unlink()
         return 0
-    if PAGE.is_file() and PAGE.read_text(encoding="utf-8") == page:
+    if not stale and not over:
         return 0
-    print(f"{PAGE.relative_to(ROOT)} is out of date. Run: {COMMAND}", file=sys.stderr)
+    named = ", ".join(sorted(str(path.relative_to(ROOT)) for path in [*stale, *over]))
+    print(f"Out of date: {named}. Run: {COMMAND}", file=sys.stderr)
     return 1
 
 
