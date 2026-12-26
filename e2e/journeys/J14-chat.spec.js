@@ -375,6 +375,8 @@ test.describe('J14 Ask AI', () => {
     await expect(panel).toContainText('Model call 1')
     await panel.getByText('What was sent', { exact: true }).click()
     await expect(panel).toContainText('AMOUNT_')
+    // Grown as tall as it may, it still starts below the banner, with its Close in reach.
+    expect((await panel.boundingBox()).y).toBeGreaterThanOrEqual((await page.getByRole('main').boundingBox()).y)
     await expect(panel.getByRole('group', { name: /^Message / }).first()).toBeAttached()
     for (const text of await panel.getByRole('group', { name: /^Message / }).allTextContents()) {
       expect(text).not.toContain(String(figure))
@@ -416,6 +418,53 @@ test.describe('J14 Ask AI', () => {
     await expect.poll(() => categoryOf(app, UBER[1])).toBe('Travel')
     await expect.poll(() => waiting(app)).toBe(0)
   })
+
+  for (const [name, answers] of [
+    ['all approved', ['Approve', 'Approve', 'Approve']],
+    ['one declined', ['Approve', 'Decline', 'Approve']],
+    ['all declined', ['Decline', 'Decline', 'Decline']],
+  ]) {
+    test(`three changes of one reply decided out of order, ${name}: gone on from once, if at all`, async ({ page, app }) => {
+      await ready(app)
+      app.stub.chat.script = ({ turn }) => {
+        if (turn.length) return { text: 'That is done.' }
+        return { calls: UBER.map((id) => ['set_category', { transaction_ids: [id], category: 'Travel' }]) }
+      }
+      const goneOn = []
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && request.postData()?.includes('"after"')) goneOn.push(request.postDataJSON())
+      })
+      const before = await ledger(app)
+      await newChat(page)
+      await say(page, 'Move my Uber rides to Travel, one at a time')
+      await expect(lines(page)).toHaveCount(3)
+      await expect.poll(() => waiting(app)).toBe(3)
+      await review(page)
+      const cards = change(page)
+      // The last first, then the first, then the one between. What is decided opens the next
+      // that waits, which is the one answered next.
+      await cards.nth(2).locator('[data-head]').click()
+      for (const [step, at] of [2, 0, 1].entries()) {
+        expect(goneOn).toEqual([])
+        await expect(cards.nth(at).locator('[data-head]')).toHaveAttribute('aria-expanded', 'true')
+        await answer(page, cards.nth(at).getByRole('button', { name: answers[step], exact: true }))
+        await expect.poll(() => waiting(app)).toBe(2 - step)
+      }
+      const approved = answers.filter((a) => a === 'Approve').length
+      if (approved) {
+        await expect(log(page).getByText('That is done.')).toBeVisible()
+        expect(goneOn).toHaveLength(1)
+      } else {
+        await page.reload()
+        await expect(lines(page)).toHaveCount(3)
+        expect(goneOn).toEqual([])
+        expect(await ledger(app)).toEqual(before)
+      }
+      await expect(log(page).getByRole('button', { name: 'Continue' })).toHaveCount(0)
+      const moved = (await ledger(app)).filter((t) => UBER.includes(t.id) && t.category === 'Travel')
+      expect(moved).toHaveLength(approved)
+    })
+  }
 
   test('words are drawn as they are written, and can be copied without amounts', async ({ page, app, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])

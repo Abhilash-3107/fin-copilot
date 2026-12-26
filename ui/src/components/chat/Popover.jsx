@@ -1,8 +1,18 @@
 import { useLayoutEffect, useRef } from 'react'
 import { cx } from '../ui/cx.js'
 
-// Room kept between what opens and the top of the window.
-const CLEAR = 24
+// Room kept between what opens and the top of what would cut it off.
+const CLEAR = 16
+
+// Where the screen around it begins to clip: under a banner, not at the top of the window.
+function ceiling(el) {
+  let top = 0
+  for (let up = el.parentElement; up; up = up.parentElement) {
+    const { overflowY } = getComputedStyle(up)
+    if (overflowY && overflowY !== 'visible') top = Math.max(top, up.getBoundingClientRect().top)
+  }
+  return top
+}
 
 /**
  * A small non-modal dialog above the message box, opened by the button `trigger`. Escape,
@@ -17,7 +27,7 @@ export default function Popover({ label, trigger, onClose, className, children }
   useLayoutEffect(() => {
     const el = box.current
     const under = el.offsetParent?.getBoundingClientRect().top
-    if (under) el.style.maxHeight = `${Math.max(160, under - CLEAR)}px`
+    if (under) el.style.maxHeight = `${Math.max(160, under - ceiling(el) - CLEAR)}px`
     el.focus({ preventScroll: true })
   }, [])
 
