@@ -110,7 +110,8 @@ def _arguments(item: dict) -> str:
 
 def _as_held(item: dict, call: ToolCall) -> dict:
     """`item`, a call of the model's, as the history holds it: what stands above the adapter
-    may have changed it, and the result beside it answers the changed one."""
+    may have changed it, and the result beside it answers the changed one. With amounts hidden,
+    a name filled and hidden again can be another: it goes as held, as over chat completions."""
     def as_json(name, arguments) -> str:
         return json.dumps([name, arguments], sort_keys=True)
 
