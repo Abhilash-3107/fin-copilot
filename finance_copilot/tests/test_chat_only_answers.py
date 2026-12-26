@@ -40,12 +40,13 @@ def test_it_is_off_until_the_person_turns_it_on(client):  # noqa: F811
 @pytest.mark.parametrize("on, conversation_mode, sent_mode, only", [
     (False, "ask", None, False),
     (True, "ask", None, True),
-    (False, "answer", None, True),  # today's screen: its switch is the conversation's mode
-    (True, "ask", "ask", False),
+    (False, "answer", None, True),  # chosen for it before there was a setting
+    (True, "ask", "ask", True),  # another tab, which has not heard of the switch
+    (True, "answer", "ask", True),
     (False, "ask", "answer", True),
     (False, "answer", "ask", False),
 ])
-def test_a_mode_sent_wins_and_without_one_the_setting_holds(client, script, on, conversation_mode, sent_mode, only):  # noqa: F811
+def test_the_setting_always_holds_and_a_mode_sent_wins_over_the_conversations(client, script, on, conversation_mode, sent_mode, only):  # noqa: F811
     one, *_ = payments()
     requests = watched(script)
     conversation = new(client, mode=conversation_mode)
@@ -76,6 +77,19 @@ def test_switched_on_while_a_turn_runs_it_holds(client, script, sent_mode):  # n
     script.steps = [switch, says("No.")]
     body = {"text": "Again", **({"mode": sent_mode} if sent_mode else {})}
     assert told(client, conversation, **body)["blocks"] == []
+    assert note(one) == "a" and refused(requests)
+
+
+def test_a_change_always_allowed_is_not_made_from_a_tab_that_missed_the_switch(client, script):  # noqa: F811
+    one, *_ = payments()
+    requests = watched(script)
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a"))]
+    change = the_change(told(client, conversation, text="Note it"))
+    client.post(f"/api/changes/{change}/decide", json={"approve": True, "remember": "always"})
+    setting(client, True)
+    script.steps = [asks(notes(one, "b")), says("No.")]
+    assert told(client, conversation, text="Again", mode="ask")["blocks"] == []
     assert note(one) == "a" and refused(requests)
 
 

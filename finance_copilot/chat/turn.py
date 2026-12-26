@@ -118,20 +118,21 @@ def stop(conversation_id: str | None = None) -> None:
 
 
 class Mode:
-    """Whether a turn may ask for changes, settled as its message is taken. A mode sent
-    with the message wins; with none, the app's setting holds, and the conversation's own
-    mode. "Only answers" chosen after that holds too."""
+    """Whether a turn may ask for changes, settled as its message is taken. The app's
+    setting always holds, whatever a screen sends that has not heard of it. A mode sent with
+    the message wins only over the conversation's own, chosen before there was a setting.
+    "Only answers" chosen after that holds too."""
 
     def __init__(self, conn: sqlite3.Connection, conversation_id: str, sent: str | None = None):
         self.sent = sent
         self.setting, self.conversation = _chosen(conn, conversation_id)
-        self.only_answers = sent == "answer" if sent else self.setting or self.conversation
+        self.only_answers = self.setting or (sent == "answer" if sent else self.conversation)
 
     def holds_now(self, conn: sqlite3.Connection, conversation_id: str) -> bool:
         setting, conversation = _chosen(conn, conversation_id)
         if not self.sent:
             return setting or conversation
-        return self.only_answers or (setting and not self.setting) or (conversation and not self.conversation)
+        return self.only_answers or setting or (conversation and not self.conversation)
 
 
 def _chosen(conn: sqlite3.Connection, conversation_id: str) -> tuple[bool, bool]:
@@ -441,10 +442,10 @@ class Turn:
             self._emit("error", {"message": STOPPED["replaced"], "can_retry": True})
             return
 
-        # An answer asked again is let go only for a whole one, or for one the person
-        # stopped in the middle of its words. A change asked for is never left unseen.
-        if self.keeps_old and stopped and not (stopped == "stopped" and text) \
-                and not any(b["kind"] == "change" for b in shown.blocks(made, [])):
+        # An answer asked again is let go only for a whole one: a turn that was stopped or
+        # failed leaves it as it was. A change asked for is never left unseen.
+        if self.keeps_old and stopped and not any(
+                b["kind"] == "change" for b in shown.blocks(made, [])):
             there = store.get(conn, self.conversation_id) is not None
             conn.rollback()
             self._emit("error", {"message": STOPPED[stopped], "can_retry": there, "kept": there})

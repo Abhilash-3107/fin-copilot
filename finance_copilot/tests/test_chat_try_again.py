@@ -77,7 +77,7 @@ def test_stopped_before_a_word_the_old_answer_stays(client, script):  # noqa: F8
     assert shown(client, conversation) == OLD
 
 
-def test_stopped_after_words_the_new_part_takes_its_place(client, script):  # noqa: F811
+def test_stopped_after_words_the_old_answer_stays_too(client, script):  # noqa: F811
     conversation = answered(client, script, says("Half of it"))
     real = script.complete
 
@@ -87,9 +87,9 @@ def test_stopped_after_words_the_new_part_takes_its_place(client, script):  # no
             turn.stop(conversation)
 
     script.complete = stopping
-    events(send(client, conversation, retry=True).text)
-    last = shown(client, conversation)[-1]
-    assert last[1].startswith("Half") and last[2] == turn.STOPPED["stopped"] and len(shown(client, conversation)) == 4
+    ended = events(send(client, conversation, retry=True).text)[-1]
+    assert ended[0] == "error" and ended[1]["kept"] is True
+    assert shown(client, conversation) == OLD
 
 
 def test_the_old_answer_is_there_while_the_new_one_is_written(client, script):  # noqa: F811
