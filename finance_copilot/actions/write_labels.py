@@ -290,15 +290,15 @@ class SetCategory:
 
     class AgentInput(ActionInput):
         filter: TransactionFilter | None = Field(
-            None, description="Every transaction this matches. Give it or transaction_ids, not both")
+            None, description="Every transaction it matches. This or transaction_ids")
         transaction_ids: list[str] | None = Field(
-            None, description="The transactions, by id from search_payments. Give them or a filter, not both")
-        category: str = Field(description="The category name, from list_categories")
+            None, description="Ids from search_payments. These or a filter")
+        category: str = Field(description="From list_categories")
         subcategory: str | None = Field(
-            None, description="A subcategory name under that category. Empty text leaves none")
-        merchant: str | None = Field(None, description="The merchant name to give them. Empty text clears it")
+            None, description="Under that category. Empty: none")
+        merchant: str | None = Field(None, description="Merchant name. Empty clears it")
         tags: list[str] | None = Field(
-            None, description="The tags they should have. An empty list clears them; left out: unchanged")
+            None, description="Replaces their tags; empty clears. Left out: unchanged")
 
     @staticmethod
     def from_agent(conn, inp) -> SetCategory.Input:
@@ -464,12 +464,12 @@ class SetCategory:
         tier="change", destructive=False, idempotent=True, always=True)
 class SetTags:
     class Input(ActionInput):
-        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        transaction_id: str = Field(description="Id from search_payments")
         tags: list[str] | None = Field(None, description="Every tag it should have. null or empty removes them")
 
     class AgentInput(ActionInput):
-        transaction_id: str = Field(description="A transaction's id, from search_payments")
-        tags: list[str] = Field(description="Every tag it should have. An empty list clears them")
+        transaction_id: str = Field(description="Id from search_payments")
+        tags: list[str] = Field(description="All its tags. Empty list clears")
 
     needed = {"tags": "tags is needed. Send an empty list to clear them."}
 
@@ -537,7 +537,7 @@ class ConfirmGuess:
 
     class AgentInput(ActionInput):
         transaction_ids: list[str] = Field(
-            min_length=1, description="Transactions whose guess is right: search_payments with state guessed")
+            min_length=1, description="Ids of right guesses: search_payments, state guessed")
 
     @staticmethod
     def from_agent(conn, inp) -> ConfirmGuess.Input:
@@ -691,7 +691,7 @@ class ApplyToSimilar:
         tier="change", destructive=False, idempotent=True, always=True)
 class SkipItem:
     class Input(ActionInput):
-        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        transaction_id: str = Field(description="Id from search_payments")
 
     class Output(BaseModel):
         transaction_id: str
@@ -733,7 +733,7 @@ def _must_exist(conn: sqlite3.Connection, transaction_id: str) -> None:
         tier="change", destructive=False, idempotent=True, always=True)
 class PairMovements:
     class Input(ActionInput):
-        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        transaction_id: str = Field(description="Id from search_payments")
         with_transaction_id: str = Field(description="The other side, in another account")
 
     class Output(BaseModel):

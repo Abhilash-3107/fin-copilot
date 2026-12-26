@@ -2,7 +2,7 @@
 
     uv run python -m scripts.chat_eval --name qwen4b --provider ollama --model qwen3.5:4b --out eval/chat
 
-It runs on the invented ledger only. Everything about the model comes from the arguments,
+It runs on the invented ledger only; with --hard it asks the harder, unscored cases. Everything about the model comes from the arguments,
 never from a .env. It writes <out>/<name>.json (and, with --markdown, the same runs as
 <name>.md) and prints one line a run. It never downloads
 or pulls a model, and asks a hosted one (which may cost money) only with --allow-hosted.
@@ -24,6 +24,7 @@ import httpx  # noqa: E402
 
 from finance_copilot.chat.suite import (  # noqa: E402
     CASES,
+    HARD_CASES,
     WORDING_SETS,
     RunResult,
     SuiteResult,
@@ -46,6 +47,8 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--hide-amounts", action="store_true",
                         help="tell the model no amount, as the app does with a hosted one")
     parser.add_argument("--cases", help="which cases, as 1,5; all of them when left out")
+    parser.add_argument("--hard", action="store_true",
+                        help="ask the harder cases (101 to 106) instead; they are not scored against a pass mark")
     parser.add_argument("--wordings", choices=WORDING_SETS, default="scored",
                         help="which wordings to ask: the ones that score, or the first ones, to compare")
     parser.add_argument("--out", required=True, type=Path, help="the folder to write into")
@@ -66,7 +69,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
             args.cases = [int(n) for n in args.cases.split(",")]
         except ValueError:
             parser.error("--cases takes numbers, as 1,5")
-        if unknown := set(args.cases) - {c.number for c in CASES}:
+        if unknown := set(args.cases) - {c.number for c in (HARD_CASES if args.hard else CASES)}:
             parser.error(f"there is no case {', '.join(map(str, sorted(unknown)))}")
     return args
 
@@ -190,7 +193,7 @@ def main(argv: list[str] | None = None) -> None:
     result = run_suite(
         provider, lambda done, total, run: print(_line(run), flush=True), cases=args.cases,
         reads_only=args.reads_only, wordings=args.wordings, hide_amounts=args.hide_amounts,
-        call_timeout_s=args.call_timeout, turn_timeout_s=args.turn_timeout,
+        call_timeout_s=args.call_timeout, turn_timeout_s=args.turn_timeout, hard=args.hard,
     )
     data = {"name": args.name, "started": started.isoformat(timespec="seconds"),
             # Read after the run: an adapter left to decide has decided by now.

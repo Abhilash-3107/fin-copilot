@@ -40,7 +40,7 @@ from finance_copilot.assistant import server
 from finance_copilot.changes import permissions
 from finance_copilot.chat import amounts, asked, fit, loop, turn
 from finance_copilot.chat import tools as chat_tools
-from finance_copilot.chat.prompt import system_prompt
+from finance_copilot.chat.prompt import facts, note, system_prompt
 from finance_copilot.chat.providers import common, constrained
 from finance_copilot.chat.types import Message
 from finance_copilot.db.connection import init_db
@@ -57,15 +57,19 @@ PROMPTS = (
     (
         "The chat",
         "The system message is, in this order: `chat_intro`; the months, accounts and categories "
-        "of the ledger (put together in `chat/prompt.py`); one paragraph of `conduct`, `chat_rules` "
-        "and, in an \"Only answers\" conversation, `chat_only_answers`; `chat_hidden_amounts` when "
-        "amounts are hidden; and, for a model held to a grammar, the instructions and tool list "
-        "further down.",
+        "of the ledger (put together in `chat/prompt.py`); one paragraph of `conduct` and `chat_rules`; "
+        "`chat_hidden_amounts` when amounts are hidden; and, for a model held to a grammar, the instructions and tool list "
+        "further down. It is written from what held when the conversation started, and stays as "
+        "it was. What has changed since is said in front of the next question, under `chat_note`.",
         (
             ("chat_intro", "Opens the chat's system message (`chat/prompt.py`)."),
             ("conduct", "Told to every assistant: the chat, and programs connected over MCP (`assistant/conduct.py`)."),
             ("chat_rules", "Follows `conduct` in the chat (`chat/prompt.py`)."),
-            ("chat_only_answers", "Added to an \"Only answers\" conversation (`chat/prompt.py`)."),
+            ("chat_greeting", "The whole system message when a conversation opens with only a greeting; no tools go "
+                              "with it (`chat/turn.py`)."),
+            ("chat_note", "Opens the note in front of a question when something has changed (`chat/prompt.py`)."),
+            ("chat_only_answers", "In that note, once a conversation is set to \"Only answers\"."),
+            ("chat_changes_allowed", "In that note, once it is switched back."),
             (
                 "chat_hidden_amounts",
                 "Added when the model is an online one and \"Hide amounts from an online model\" is on, in a conversation "
@@ -154,11 +158,19 @@ def examples() -> list[tuple[str, str]]:
     ]
 
 
+def _note() -> str:
+    """A note that says everything it can."""
+    now = facts(_ledger(), TODAY, answers_only=True)
+    before = {"today": "2026-05-04", "months": ["2026-04", "2026-03"], "accounts": [],
+              "categories": [["Old", ["Older"]], *now["categories"][1:]], "answers_only": False}
+    return note(before, now)
+
+
 def kept() -> dict[str, str]:
     """The assembled texts that differ from those, by the file each is kept in."""
     return {
         "mcp_instructions": server.INSTRUCTIONS,
-        "chat_system_only_answers": system_prompt(_ledger(), TODAY, answers_only=True),
+        "chat_note": _note(),
         "chat_system_empty": system_prompt(_ledger(empty=True), TODAY),
         "sorting_user": llm._build_user_prompt(_txn("CARD CORNER STALL"), CATEGORIES),
         "sorting_user_no_catch_all": llm._build_user_prompt(_txn("CARD X", "credit"), ["Transport"]),
@@ -169,8 +181,8 @@ def kept() -> dict[str, str]:
 
 # Fixed replies kept in a constant: when a model reads each, and its words.
 REPLIES = (
-    ("A call that followed a change which waits for the person", "chat/loop.py", loop._AFTER_WAITING),
-    ("A change asked for after the conversation was set to \"Only answers\"", "chat/turn.py", turn._SWITCHED),
+    ("A call of a tool that is not to be called now", "chat/loop.py", loop._NOT_ALLOWED),
+    ("A change asked for in an \"Only answers\" conversation", "chat/turn.py", turn._ONLY_ANSWERS),
     ("A change of an earlier turn that there is no record of any more", "chat/asked.py", asked._GONE),
     ("On a `search_payments` result that does not show every row, when changes are offered", "chat/tools.py",
      chat_tools._REACH),

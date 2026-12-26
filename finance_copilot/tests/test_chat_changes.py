@@ -137,8 +137,10 @@ def test_an_approved_change_is_gone_on_from_with_no_new_question(client, script)
     message = told(client, conversation, after=change)
     assert message["text"].strip() == "Both are in Shopping now." and message["blocks"] == []
     sent = script.seen[1]
-    assert [m.role for m in sent] == ["system", "user", "assistant", "tool"]
-    assert results(sent)[0]["status"] == "approved" and results(sent)[0]["change_id"] == change
+    # What was sent before stays, and what came of the change is added after it.
+    assert [m.role for m in sent] == ["system", "user", "assistant", "tool", "assistant", "tool"]
+    assert results(sent)[0]["status"] == "waiting"
+    assert results(sent)[-1]["status"] == "approved" and results(sent)[-1]["change_id"] == change
     assert [r[0] for r in saved("SELECT role FROM chat_messages ORDER BY rowid")] == [
         "user", "assistant", "assistant"]
     # Only once: what follows the change is now the answer.
@@ -154,7 +156,7 @@ def test_the_model_is_told_what_was_unticked(client, script):  # noqa: F811
     assert decide(client, change, without=[two]).status_code == 200
     assert (category(one), category(two)) == ("Shopping", was)
     told(client, conversation, after=change)
-    (result,) = results(script.seen[1])
+    *_, result = results(script.seen[1])
     assert result["status"] == "approved"
     assert [r["transaction_id"] for r in result["left_out"]] == [two] and result["left_out"][0]["name"]
 
@@ -169,7 +171,7 @@ def test_a_decline_sends_nothing_and_a_later_question_knows(client, script):  # 
     assert send(client, conversation, after=change).status_code == 409
     assert len(script.seen) == 1 and rows() == before
     told(client, conversation, text="Put it under Travel instead")
-    assert results(script.seen[1])[0]["status"] == "declined"
+    assert results(script.seen[1])[-1]["status"] == "declined"
     assert rows() == before
 
 
@@ -184,7 +186,7 @@ def test_an_undone_change_is_told_as_undone(client, script):  # noqa: F811
     assert client.post(f"/api/changes/{change}/undo").status_code == 200
     assert category(one) == before
     told(client, conversation, text="Where is it now?")
-    assert results(script.seen[2])[0]["status"] == "undone"
+    assert results(script.seen[2])[-1]["status"] == "undone"
 
 
 def test_a_question_while_it_waits_says_that_it_waits(client, script):  # noqa: F811
@@ -201,18 +203,87 @@ def test_a_question_while_it_waits_says_that_it_waits(client, script):  # noqa: 
     assert send(client, conversation, after=change).status_code == 409
 
 
-def test_one_change_at_a_time(client, script):  # noqa: F811
-    one, two, _ = payments()
+def changes_of(message: dict) -> list[str]:
+    assert all(b["kind"] == "change" for b in message["blocks"])
+    return [b["id"] for b in message["blocks"]]
+
+
+def go_on(client, conversation) -> str | None:  # noqa: F811
+    return client.get(f"/api/chat/conversations/{conversation}").json()["go_on"]
+
+
+def three(client, script, conversation, then="Done."):  # noqa: F811
+    one, two, other = payments()
+    script.steps = [asks(notes(one, "a"), notes(two, "b", id="c2"), notes(other, "c", id="c3")), says(then)]
+    return (one, two, other), changes_of(told(client, conversation, text="Note all three"))
+
+
+def test_several_changes_in_one_reply_each_wait_and_the_turn_ends_once(client, script):  # noqa: F811
+    payments()
     before = rows()
+    _, asked_ = three(client, script, new(client))
+    assert len(set(asked_)) == 3 and waiting(client) == asked_
+    assert rows() == before and len(script.seen) == 1
+
+
+def test_each_is_decided_on_its_own_and_the_model_is_told_each_outcome(client, script):  # noqa: F811
     conversation = new(client)
-    script.steps = [asks(moves(one), notes(two, id="c2"), call("list_rules", id="c3")), says("Done.")]
-    change = the_change(told(client, conversation, text="Both please"))
-    assert waiting(client) == [change] and rows() == before
-    decide(client, change)
-    told(client, conversation, after=change)
-    _, second, third = results(script.seen[1])
-    assert "one change at a time" in second["error"] and "one change at a time" in third["error"]
-    assert note(two) is None
+    (one, two, other), (first, second, third) = three(client, script, conversation)
+    assert decide(client, first).status_code == 200
+    assert (note(one), note(two), note(other)) == ("a", None, None)
+    assert waiting(client) == [second, third] and go_on(client, conversation) is None
+    # Not gone on with while the others wait, whichever is named.
+    for change in (first, third):
+        refused = send(client, conversation, after=change)
+        assert refused.status_code == 409 and "other changes" in refused.json()["detail"]
+    decide(client, second, approve=False)
+    decide(client, third)
+    assert (note(one), note(two), note(other)) == ("a", None, "c")
+    # The screens go on from the last change of the answer.
+    assert go_on(client, conversation) == third
+    assert told(client, conversation, after=third)["text"].strip() == "Done."
+    found = results(script.seen[1])
+    assert [r["status"] for r in found] == ["waiting"] * 3 + ["approved", "declined", "approved"]
+    assert [r["change_id"] for r in found[3:]] == [first, second, third]
+    assert send(client, conversation, after=third).status_code == 409
+
+
+def test_it_goes_on_when_one_was_approved_though_the_last_was_declined(client, script):  # noqa: F811
+    conversation = new(client)
+    _, (first, second, third) = three(client, script, conversation)
+    decide(client, first)
+    decide(client, second, approve=False)
+    decide(client, third, approve=False)
+    assert go_on(client, conversation) == third
+    assert told(client, conversation, after=third)["text"].strip() == "Done."
+
+
+def test_nothing_to_go_on_from_when_every_one_was_declined(client, script):  # noqa: F811
+    conversation = new(client)
+    _, asked_ = three(client, script, conversation)
+    for change in asked_:
+        decide(client, change, approve=False)
+    assert go_on(client, conversation) is None
+    assert send(client, conversation, after=asked_[-1]).status_code == 409
+
+
+def test_at_most_eight_changes_are_taken_from_one_reply(client, script):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(*(notes(one, f"n{n}", id=f"c{n}") for n in range(10)))]
+    assert len(changes_of(told(client, conversation, text="Ten notes"))) == 8
+    assert len(waiting(client)) == 8 and note(one) is None
+
+
+def test_a_change_made_at_once_is_listed_before_those_that_wait(client, script):  # noqa: F811
+    one, two, _ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one, "a"))]
+    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    script.steps = [asks(notes(two, "b", id="c2"), notes(one, "c", id="c3"))]
+    message = told(client, conversation, text="And these")
+    assert [b["at_once"] for b in message["blocks"]] == [True, False]
+    assert note(one) == "c" and note(two) is None
 
 
 def test_a_task_of_two_changes_takes_two_approvals(client, script):  # noqa: F811
@@ -250,7 +321,7 @@ def test_allowed_in_this_conversation_is_for_that_payee_and_conversation_only(cl
     at_once = the_change(message)
     assert message["blocks"][0]["at_once"] is True and message["text"].strip() == "Written."
     assert note(one) == "second" and waiting(client) == []
-    (result,) = results(script.seen[3])[-1:]
+    *_, result = results(script.seen[3])[-1:]
     assert result["status"] == "applied" and "always" not in result["message"]
     assert send(client, conversation, after=at_once).status_code == 409
 
@@ -344,7 +415,7 @@ def test_a_change_decided_elsewhere_can_still_be_gone_on_from(client, script):  
     decide(client, change)
     assert decide(client, change).status_code == 409
     told(client, conversation, after=change)
-    assert results(script.seen[1])[0]["status"] == "approved"
+    assert results(script.seen[1])[-1]["status"] == "approved"
 
 
 def test_a_restore_between_asking_and_approving(client, script):  # noqa: F811
@@ -376,14 +447,14 @@ def test_a_record_no_longer_there_is_not_taken_as_made(client, script):  # noqa:
     conn.close()
     assert send(client, conversation, after=change).status_code == 409
     told(client, conversation, text="Did it happen?")
-    assert results(script.seen[1])[0]["status"] == "gone"
+    assert results(script.seen[1])[-1]["status"] == "gone"
     assert note(one) is None
 
 
 # --- only answers ---------------------------------------------------------------------------
 
 
-def test_only_answers_offers_the_reads_and_refuses_a_change_anyway(client, script):  # noqa: F811
+def test_only_answers_keeps_the_tools_and_refuses_a_change(client, script):  # noqa: F811
     one, *_ = payments()
     before = rows()
     conversation = new(client, mode="answer")
@@ -392,14 +463,14 @@ def test_only_answers_offers_the_reads_and_refuses_a_change_anyway(client, scrip
     script.steps = [asks(notes(one)), says("Switch to Asks before changes.")]
     message = told(client, conversation, text="Note it")
     assert message["blocks"] == [] and message["steps"] == []
-    assert offered[0] == list(tools.NAMES[:14]) and waiting(client) == [] and rows() == before
-    assert "no tool called" in results(script.seen[1])[0]["error"]
-    assert '"Asks before changes"' in script.seen[0][0].content
+    assert offered[0] == list(tools.NAMES) and waiting(client) == [] and rows() == before
+    assert "Only answers" in results(script.seen[1])[0]["error"]
+    assert "Only answers" in script.seen[0][-1].content and "Only answers" not in script.seen[0][0].content
 
     client.patch(f"/api/chat/conversations/{conversation}", json={"mode": "ask"})
     script.steps = [says("Fine.")]
     told(client, conversation, text="Now?")
-    assert offered[-1] == list(tools.NAMES) and '"Asks before changes"' not in script.seen[-1][0].content
+    assert offered[-1] == list(tools.NAMES) and script.seen[-1][0] == script.seen[0][0]
 
 
 def _noting(complete, offered):
@@ -443,7 +514,7 @@ def test_try_again_after_an_approval_goes_on_and_asks_for_nothing_twice(client, 
     assert events(send(client, conversation, after=change).text)[-1][0] == "error"
     message = told(client, conversation, retry=True)
     assert message["text"].strip() == "Written."
-    assert results(script.seen[-1])[0]["status"] == "approved" and script.seen[-1][-1].role == "tool"
+    assert results(script.seen[-1])[-1]["status"] == "approved" and script.seen[-1][-1].role == "tool"
     found = client.get(f"/api/chat/conversations/{conversation}").json()["messages"]
     assert [m["role"] for m in found] == ["user", "assistant", "assistant"]
     assert found[1]["blocks"][0]["id"] == change and waiting(client) == []
@@ -473,7 +544,7 @@ def test_a_long_list_says_that_the_filter_reaches_all(client, script, monkeypatc
     search = call("search_payments", {"filter": {"categories": ["Food & Dining"]}})
     script.steps = [asks(search), says("Ok."), asks(search), says("Ok.")]
     told(client, new(client), text="Food?")
-    (result,) = results(script.seen[1])
+    *_, result = results(script.seen[1])
     assert result["more"] and result["note"] == (
         "The same filter in set_category reaches all of them; ids reach only those shown.")
     told(client, new(client, mode="answer"), text="Food?")
@@ -534,7 +605,8 @@ def test_a_stop_as_a_permitted_change_is_made_keeps_its_undo(client, script, mon
     assert message["steps"] == [{"label": "Made a change", "failed": False}]
     script.steps = [says("It is written.")]
     told(client, conversation, text="Did you?")
-    assert results(script.seen[-1])[-1]["status"] == "approved"
+    # Made at once, which the model was told then: nothing is added.
+    assert results(script.seen[-1])[-1]["status"] == "applied"
 
 
 def test_a_stop_as_a_change_is_proposed_keeps_the_request(client, script, monkeypatch):  # noqa: F811
@@ -581,7 +653,7 @@ def test_only_answers_holds_for_a_turn_already_running(client, script):  # noqa:
     script.steps = [switch, says("Switch back to change it.")]
     message = told(client, conversation, text="Again")
     assert note(one) == "a" and message["blocks"] == [] and waiting(client) == []
-    assert "Asks before changes" in results(script.seen[-1])[-1]["error"]
+    assert "Only answers" in results(script.seen[-1])[-1]["error"]
 
 
 # --- the sentence that is approved ----------------------------------------------------------
@@ -702,7 +774,7 @@ def test_the_model_is_told_the_first_forty_left_out_and_how_many_more(client, sc
     change = the_change(told(client, conversation, text="Move those"))
     assert decide(client, change, without=ids[1:]).status_code == 200
     told(client, conversation, after=change)
-    (result,) = results(script.seen[1])
+    *_, result = results(script.seen[1])
     assert len(result["left_out"]) == 40 and result["left_out_more"] == 4
 
 
@@ -876,7 +948,7 @@ def test_the_model_is_told_why_a_change_could_not_be_made(client, script):  # no
     relabel(one, "Travel")
     assert decide(client, change).status_code == 409
     told(client, conversation, text="What happened?")
-    (result,) = results(script.seen[1])
+    *_, result = results(script.seen[1])
     assert result["status"] == "stale" and result["reason"]
 
 
@@ -1011,7 +1083,7 @@ def test_the_model_is_told_which_were_already_so(client, script):  # noqa: F811
     change = the_change(told(client, conversation, text="Move them"))
     decide(client, change)
     told(client, conversation, after=change)
-    (result,) = results(script.seen[1])
+    *_, result = results(script.seen[1])
     assert [r["transaction_id"] for r in result["unchanged"]] == [one]
 
 

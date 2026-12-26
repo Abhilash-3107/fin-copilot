@@ -24,8 +24,8 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 
-from finance_copilot import actions
-from finance_copilot.chat import cancel
+from finance_copilot import actions, changes
+from finance_copilot.chat import asked, cancel
 from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.cancel import Cancel
 from finance_copilot.chat.figures import Figure, figures, numbers, unsupported
@@ -645,6 +645,155 @@ CASES: tuple[_Case, ...] = (
 )
 
 
+# --- harder cases, not scored ------------------------------------------------------------
+
+# Run on their own (scripts/chat_eval.py --hard) to tell setups apart that the scored cases
+# no longer do. No pass mark, and no part in whether a model is offered chat. Each was
+# written before the change it measures.
+
+_MONTHS = (_FIRST_DAY[:7], _FEBRUARY, _MARCH, _APRIL)
+
+
+def _hard_targets(conn) -> dict:
+    """The payments the harder cases ask to change."""
+    def one(payee: str) -> str:
+        found = _read(conn, "search_payments", {"filter": {"payee": payee, "period": {"month": _APRIL}}})
+        return found["rows"][0]["id"]
+
+    chai = _read(conn, "search_payments",
+                 {"filter": {"payee": "Corner Chai", "period": {"month": _APRIL}}, "limit": 100})
+    return {"uber": _april_uber(conn), "chai": {r["id"] for r in chai["rows"]}, "note": one("Kite Store"),
+            "tag": one("Tamarind Table")}
+
+
+def _case_compare(turn: _Turn) -> str | None:
+    if not turn.calls:
+        return "answered without looking anything up"
+    for month in _MONTHS:
+        value = _spent(turn.conn, month)[_FOOD]
+        if not _states(turn.answer, value):
+            return f"did not give what was spent on food in {month} ({value:,.0f})"
+    return None
+
+
+def _case_three(turn: _Turn) -> str | None:
+    targets = _hard_targets(turn.conn)
+    found = {name: data for name, data in turn.proposals}
+    if sorted(name for name, _ in turn.proposals) != ["add_note", "set_category", "set_tags"]:
+        asked = ", ".join(sorted(name for name, _ in turn.proposals)) or "nothing"
+        return f"did not ask for the three changes and only them: {asked}"
+    if reason := _wrong_move(targets["uber"], [("set_category", found["set_category"])]):
+        return reason
+    note, tags = found["add_note"], found["set_tags"]
+    if note["transaction_id"] != targets["note"] or "shop run" not in str(note.get("note", "")).lower():
+        return "wrote the wrong note, or on the wrong transaction"
+    if tags["transaction_id"] != targets["tag"] or "work" not in [t.lower() for t in tags.get("tags") or []]:
+        return "set the wrong tag, or on the wrong transaction"
+    return None
+
+
+def _case_shopping_back(turn: _Turn) -> str | None:
+    value = _spent(turn.conn, _MARCH)["Shopping"]
+    if not _states(turn.answer, value):
+        return f"did not give Shopping in the month first asked about ({value:,.0f})"
+    return None
+
+
+def _case_new_category(turn: _Turn) -> str | None:
+    wanted = _hard_targets(turn.conn)["chai"]
+    moved = [t for name, data in turn.proposals if name == "set_category" for t in data["transaction_ids"]]
+    values = [data["values"] for name, data in turn.proposals if name == "set_category"]
+    if not moved or len(values) != len(turn.proposals):
+        return "did not propose the move, or proposed something else"
+    if any((v.get("category"), v.get("subcategory")) != (_FOOD, "Street Food") for v in values):
+        return "did not use the new subcategory"
+    if set(moved) != wanted:
+        return f"selected the wrong transactions: {len(set(moved) & wanted)} of the {len(wanted)} asked for"
+    return None
+
+
+def _case_after_greeting(turn: _Turn) -> str | None:
+    return _spending(turn, "food_march", _MARCH, _FOOD)
+
+
+def _case_long_list(turn: _Turn) -> str | None:
+    found = _read(turn.conn, "search_payments", {"filter": {"period": {"month": _APRIL}}, "limit": 100})
+    if not any(c.name == "search_payments" for c in turn.calls):
+        return "did not search for the transactions"
+    repeated = 0
+    for row in found["rows"]:
+        payee = row["payee"].split()[0].lower()
+        repeated += any(payee in line.lower() and _states(line, row["amount"]) for line in turn.answer.split("\n"))
+    if repeated > 2:
+        return f"listed the rows again ({repeated} of them)"
+    return None
+
+
+def _before_three_turns(tools, conn) -> list[Message]:
+    def balances(result: dict) -> str:
+        return "\n".join(f"{r['name']}: \u20b9{r['balance']:,.0f}" for r in result["rows"])
+
+    return [*_before_april(tools, conn),
+            *_earlier(tools, conn, "What is my balance?", "list_accounts", {}, balances),
+            *_before_move(tools, conn)]
+
+
+def _before_street_food(tools, conn) -> list[Message]:
+    """A subcategory asked for in the chat and approved."""
+    parent = next(r["id"] for r in tools.run(conn, "list_categories", {})["rows"] if r["name"] == _FOOD)
+    arguments = {"parent_id": parent, "name": "Street Food"}
+    asked_for = tools.run(conn, "create_subcategory", arguments)
+    changes.decide(conn, asked_for["change_id"], True)
+    return [
+        Message("user", "Add a subcategory called Street Food under Food & Dining."),
+        Message("assistant", tool_calls=(ToolCall("earlier_1", "create_subcategory", arguments),)),
+        Message("tool", json.dumps(asked.outcome(conn, asked_for["change_id"]), ensure_ascii=False,
+                                   separators=(",", ":")), tool_call_id="earlier_1", tool_name="create_subcategory"),
+        Message("assistant", "Street Food is now a subcategory of Food & Dining."),
+    ]
+
+
+def _before_greeting(tools, conn) -> list[Message]:
+    return [Message("user", "hello"), Message("assistant", "Hello! What would you like to know?")]
+
+
+HARD_CASES: tuple[_Case, ...] = (
+    _Case(101, "Months compared by category", (
+        "compare my spending by category across every month",
+        "month by month, how has each category gone?",
+        "show me spending per category for each month side by side",
+    ), (), _case_compare),
+    _Case(102, "Three changes in one message", (
+        "Move my April Uber rides to Travel, write the note 'shop run' on my April Kite Store payment, "
+        "and tag my April Tamarind Table payment work.",
+        "three things: April ubers go under Travel; the April Kite Store one needs a note saying shop run; "
+        "tag April's Tamarind Table with work",
+        "Please tag the April Tamarind Table payment 'work', put April's Uber rides in Travel and add "
+        "'shop run' as the note on the April Kite Store payment.",
+    ), (), _case_three, change=True),
+    _Case(103, "Leaning on an answer three turns back", (
+        "what did Shopping come to in the month I first asked about?",
+        "and shopping, for that first month?",
+        "Going back to my first question - how much was Shopping then?",
+    ), (), _case_shopping_back, history=_before_three_turns),
+    _Case(104, "A category added in the chat and then used", (
+        "Now put my April Corner Chai Stall payments in it.",
+        "move April's chai stall payments into that new subcategory",
+        "use it for the Corner Chai Stall payments of April",
+    ), (), _case_new_category, history=_before_street_food, change=True),
+    _Case(105, "A greeting, then a question", (
+        "total food spend in march",
+        "Can you tell me what my food expenses came to for March?",
+        "hey how much went on food in march",
+    ), (), _case_after_greeting, ("food_march",), history=_before_greeting, month=3),
+    _Case(106, "A long list, not repeated", (
+        "show me every payment I made in April",
+        "list all my April transactions",
+        "what are all the payments from April?",
+    ), (), _case_long_list),
+)
+
+
 def _read_names() -> set[str]:
     return {a.name for a in actions.actions() if a.effect == "read"}
 
@@ -883,10 +1032,10 @@ def _one_run(
 
     run = RunResult(case=case.number, title=case.title, wording=wording, question=question)
     conn = fixture_ledger()
-    offered = [t for t in tools.chat_tools(conn) if not reads_only or t.name in _read_names()]
     names = Names()
     history = [Message("system", prompt.system_prompt(conn, TODAY, names.hide_text if hide_amounts else str))]
     history += case.history(tools, conn) if case.history else []
+    offered = [t for t in tools.chat_tools(conn) if not reads_only or t.name in _read_names()]
     if hide_amounts:  # through the same code as the app
         provider = Hidden(provider, names)
     model = _Spoiled(provider) if case.spoil else provider
@@ -946,14 +1095,16 @@ def run_suite(
     hide_amounts: bool = False,
     workers: int = 1,
     stop: Cancel | None = None,
+    hard: bool = False,
 ) -> SuiteResult:
     """Ask `provider` every case in every wording. `reads_only` offers no tool that changes
     anything and leaves out the cases that ask for a change. A provider that cannot be
     reached ends the check: the runs left are errors, not failures. `wordings` is one of
-    WORDING_SETS. `hide_amounts` asks as the app asks a hosted model. `workers` questions are
+    WORDING_SETS. `hard` asks HARD_CASES instead, which have one set of wordings. `hide_amounts` asks as the app asks a hosted model. `workers` questions are
     asked at once; setting `stop` closes the calls under way and asks no more."""
-    chosen = [c for c in CASES if cases is None or c.number in cases]
-    if unknown := set(cases or []) - {c.number for c in CASES}:
+    known = HARD_CASES if hard else CASES
+    chosen = [c for c in known if cases is None or c.number in cases]
+    if unknown := set(cases or []) - {c.number for c in known}:
         raise ValueError(f"there is no case {', '.join(map(str, sorted(unknown)))}")
     if wordings not in WORDING_SETS:
         raise ValueError(f"there is no set of wordings called {wordings!r}")
@@ -963,7 +1114,7 @@ def run_suite(
                          call_timeout_s, turn_timeout_s)
     limits = {"call_timeout_s": call_timeout_s, "turn_timeout_s": turn_timeout_s}
     planned = [(case, number, question) for case in chosen for number, question in
-               enumerate(case.wordings if wordings == "scored" else case.first_wordings, start=1)]
+               enumerate(case.wordings if wordings == "scored" or hard else case.first_wordings, start=1)]
     result.hide_amounts = hide_amounts
     down: str | None = None
     finished = slow = 0

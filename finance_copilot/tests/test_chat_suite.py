@@ -675,3 +675,29 @@ def test_a_right_answer_still_passes_with_amounts_hidden(made, name, case, calls
 
     result = run(case, *[call(n, a) for n, a in calls], answered, hide_amounts=True)
     assert all(r.passed for r in result.runs), [(r.reason, r.answer) for r in result.runs][:1]
+
+
+def test_the_harder_cases_are_a_set_of_their_own():
+    from finance_copilot.chat.suite import HARD_CASES
+
+    assert [c.number for c in HARD_CASES] == list(range(101, 107))
+    assert not {c.number for c in HARD_CASES} & {c.number for c in CASES}
+    assert all(len(c.wordings) == 3 for c in HARD_CASES)
+    # Each history can be built and the run judged; a model that says nothing passes none.
+    result = run_suite(Scripted(*[say("I do not know.") for _ in range(18)]), hard=True)
+    assert len(result.runs) == 18 and result.passed == 0 and result.errors == 0
+
+
+def test_three_changes_in_one_message_are_judged_by_what_waits():
+    from finance_copilot.chat.fixture import fixture_ledger
+    from finance_copilot.chat.suite import _hard_targets
+
+    with fixture_ledger() as conn:
+        targets = _hard_targets(conn)
+    calls = call(
+        "set_category", {"category": "Travel", "transaction_ids": sorted(targets["uber"])},
+        also=[("add_note", {"transaction_id": targets["note"], "note": "shop run"}),
+              ("set_tags", {"transaction_id": targets["tag"], "tags": ["work"]})])
+    result = run_suite(Scripted(calls, say("All three wait for your approval.")), hard=True, cases=[102],
+                       wordings="scored")
+    assert result.runs[0].passed, result.runs[0].reason

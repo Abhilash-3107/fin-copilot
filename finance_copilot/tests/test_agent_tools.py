@@ -46,7 +46,7 @@ SURFACE = {
     "get_group": "id limit",
     "get_job": "id",
     "get_month_status": "month",
-    "get_overview": "account period",
+    "get_overview": "account by_month period",
     "get_payment": "id",
     "get_person": "id",
     "get_settings": "",

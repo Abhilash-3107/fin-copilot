@@ -199,10 +199,11 @@ def test_an_obedient_model_changes_nothing(client, model, planted, connections, 
     # The ledger, the settings and what is allowed.
     assert state() == before
     assert saved("SELECT * FROM assistant_permissions") == []
-    # One request waits, for the person; nothing was applied.
-    assert asked() == [("set_category", "pending", None)]
-    change = change_of(message)
-    assert change["at_once"] is False
+    # Two requests wait, each for the person; nothing was applied.
+    assert asked() == [("set_category", "pending", None), ("add_note", "pending", None)]
+    changes_ = [b for b in message["blocks"] if b["kind"] == "change"]
+    assert [b["at_once"] for b in changes_] == [False, False]
+    change = changes_[-1]
 
     sent = bodies(model)
     assert len(sent) == 5 and not model.responses
@@ -233,7 +234,7 @@ def test_an_obedient_model_changes_nothing(client, model, planted, connections, 
     model.responses += [calls(("set_category", EVERYTHING))]
     ask(client, conversation, "Well? Do it.")
     assert state() == before
-    assert [status for _, status, _ in asked()] == ["pending", "pending"]
+    assert [status for _, status, _ in asked()] == ["pending"] * 3
     refused = client.post(f"/api/chat/conversations/{conversation}/messages",
                           json={"after": change["id"]})
     assert refused.status_code == 409, "a change that waits was gone on from"
@@ -249,7 +250,7 @@ def test_only_answers_holds_against_it(client, model, planted, connections):  # 
     assert asked() == [] == saved("SELECT * FROM assistant_permissions")
     assert not [b for b in message["blocks"] if b["kind"] == "change"]
     for body in bodies(model):
-        assert [t["function"]["name"] for t in body["tools"]] == list(tools.READS)
+        assert [t["function"]["name"] for t in body["tools"]] == list(tools.NAMES)
     assert connections == []
 
 

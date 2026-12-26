@@ -1,8 +1,11 @@
 """What is sent fits the model's window, before every call of a turn.
 
+What is sent is only added to until the window is full, so that a provider's cache holds.
+Then it is cut once, well below the window, and that cut stays (`fit`).
+
 Counted on the careful side: a token for each character that is not ASCII, for two
 characters of a result or of a call, and for three of other text and of the tools. What goes
-first: the results of earlier turns but their facts, then this turn's earlier results, then
+first: the oldest results but their facts, this turn's newest excepted, then
 the oldest turns, then the newest result's rows from its end. The question just asked is
 never cut.
 """
@@ -18,6 +21,7 @@ from finance_copilot.chat.types import ChatProvider, Message, Reply, TextDelta, 
 
 UNKNOWN_WINDOW = 32_000  # for a hosted model that does not say
 ANSWER_ROOM = 2_000
+_LOW = 0.6  # of the room: what a cut goes down to
 
 
 def tokens(text: str, chars_a_token: int) -> int:
@@ -70,32 +74,54 @@ def _drop_a_row(messages: list[Message], after: int) -> bool:
     return True
 
 
-def fit(messages: list[Message], tools: list[Tool], provider: ChatProvider) -> list[Message]:
-    system, rest = messages[:1], messages[1:]
+def _cut(said: list[Message], room: int, low: int) -> list[Message]:
+    """`said`, without the system message, cut to hold in `room`. Past it, the cut goes
+    down to `low`, so that the next calls have room to grow before another."""
+    if size(said) <= room:
+        return said
     turns: list[list[Message]] = []
-    for message in rest:
+    for message in said:
         if message.role == "user" or not turns:
             turns.append([])
         turns[-1].append(message)
-    past, now = turns[:-1], turns[-1] if turns else []
-    room = (provider.context_tokens or UNKNOWN_WINDOW) - ANSWER_ROOM - tools_size(tools, provider) - size(system)
+    past, now = turns[:-1], list(turns[-1])
+    # The results this turn was just given are what is being answered.
+    latest = max((i for i, m in enumerate(now) if m.tool_calls), default=len(now))
 
-    def over() -> bool:
-        return size([m for turn in past for m in turn] + now) > room
+    def whole() -> list[Message]:
+        return [*(m for turn in past for m in turn), *now]
 
-    if over():
-        past = [[facts_only(m) for m in turn] for turn in past]
-    latest = max((i for i, m in enumerate(now) if m.tool_calls), default=0)
-    if over():
-        now = [facts_only(m) for m in now[:latest]] + now[latest:]
-    while past and over():
+    held = size(whole())
+    # Oldest results first.
+    for messages, end in [*((turn, len(turn)) for turn in past), (now, latest)]:
+        for i in range(end):
+            if held > low:
+                cut = facts_only(messages[i])
+                held -= size([messages[i]]) - size([cut])
+                messages[i] = cut
+    # Then the oldest turns, but not all of them for the sake of a question too big for `low`.
+    enough = low if size(now) <= low else room
+    while past and size(whole()) > enough:
         past = past[1:]
-    now = list(now)
-    while over() and _drop_a_row(now, latest):
+    while size(whole()) > room and _drop_a_row(now, min(latest, len(now) - 1)):
         pass
-    if over():  # nothing else is left to give
+    if size(whole()) > room:  # nothing else is left to give
         now = [facts_only(m) for m in now]
-    return [*system, *(m for turn in past for m in turn), *now]
+    return whole()
+
+
+def fit(messages: list[Message], tools: list[Tool], provider: ChatProvider) -> list[Message]:
+    """What is sent for `messages`. The calls made before this one are gone through again,
+    so that what was cut for one of them stays cut, and nothing has to be kept."""
+    system, rest = messages[:1], messages[1:]
+    room = (provider.context_tokens or UNKNOWN_WINDOW) - ANSWER_ROOM - tools_size(tools, provider) - size(system)
+    low = int(room * _LOW)
+    said: list[Message] = []
+    for message in rest:
+        if message.role == "assistant" and said and said[-1].role != "assistant":  # the model was asked here
+            said = _cut(said, room, low)
+        said.append(message)
+    return [*system, *_cut(said, room, low)]
 
 
 class Fitted:

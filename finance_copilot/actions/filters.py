@@ -34,12 +34,12 @@ class _Part(BaseModel):
 class Period(_Part):
     """One of: a month, a financial year, or a range of days (either end may be left open)."""
 
-    month: Month | None = Field(None, description="A calendar month, as YYYY-MM")
-    start: date | None = Field(None, alias="from", description="First day, as YYYY-MM-DD, included")
-    end: date | None = Field(None, alias="to", description="Last day, as YYYY-MM-DD, included")
+    month: Month | None = Field(None, description="YYYY-MM")
+    start: date | None = Field(None, alias="from", description="YYYY-MM-DD, included")
+    end: date | None = Field(None, alias="to", description="YYYY-MM-DD, included")
     financial_year: int | None = Field(
         None, ge=1990, le=2100,
-        description="The year an Indian financial year starts in: 2026 is 1 April 2026 to 31 March 2027",
+        description="Indian, by its first year: 2026 is April 2026 to March 2027",
     )
 
     @model_validator(mode="after")
@@ -72,8 +72,8 @@ class Period(_Part):
 
 
 class AmountRange(_Part):
-    min: float | None = Field(None, ge=0, description="Smallest amount in rupees, included")
-    max: float | None = Field(None, ge=0, description="Largest amount in rupees, included")
+    min: float | None = Field(None, ge=0, description="Rupees, included")
+    max: float | None = Field(None, ge=0, description="Rupees, included")
 
     @model_validator(mode="after")
     def _in_order(self):
@@ -86,25 +86,25 @@ class TransactionFilter(_Part):
     """Which payments. Every field given has to hold; in a field that takes a list, any one
     of its values is enough. A field left out, null or an empty list does not limit anything."""
 
-    period: Period | None = Field(None, description="When. Left out: the whole ledger")
-    accounts: list[Text] | None = Field(None, description="Account ids, from list_accounts")
-    direction: Literal["in", "out"] | None = Field(None, description="Money in or money out")
+    period: Period | None = Field(None, description="Only one of month, financial_year, or from and to. Left out: all time")
+    accounts: list[Text] | None = Field(None, description="Ids from list_accounts")
+    direction: Literal["in", "out"] | None = Field(None, description="Money in or out")
     categories: list[Text] | None = Field(
-        None, description=f"Category names, from list_categories. {UNCATEGORIZED} is what has no category yet"
+        None, description=f"Names from list_categories; {UNCATEGORIZED} is unsorted"
     )
     subcategories: list[Text] | None = Field(
-        None, description="Subcategory names. Other also matches transactions with no subcategory"
+        None, description="Names; Other includes none set"
     )
-    payee: Text | None = Field(None, description="Part of the name of who was paid, or who paid")
-    person: Text | None = Field(None, description="A person's id, from list_people")
-    text: Text | None = Field(None, description="Part of the transaction's note or of the line the bank printed")
-    amount: AmountRange | None = Field(None, description="Smallest and largest amount")
+    payee: Text | None = Field(None, description="Part of a payee's name")
+    person: Text | None = Field(None, description="An id from list_people")
+    text: Text | None = Field(None, description="Part of a note or bank line")
+    amount: AmountRange | None = Field(None, description="min must not be above max")
     state: Literal["sorted", "unsorted", "guessed"] | None = Field(
         None,
-        description="Leave out unless asked about: each value hides the other transactions. unsorted has no "
-                    "category yet, guessed has a guess waiting to be checked, sorted is the rest",
+        description="Leave out unless asked: it hides the rest. unsorted: no category; guessed: a guess to "
+                    "check; sorted: the others",
     )
-    tags: list[Text] | None = Field(None, description="Tags on the transaction")
+    tags: list[Text] | None = Field(None, description="Tags")
 
     def query(self, conn: sqlite3.Connection) -> dict:
         """This filter as the keywords list_transactions and summarize_transactions take.
