@@ -34,7 +34,7 @@ def is_loopback(url: str) -> bool:
     mean editing sorting's module."""
     try:
         host = httpx.URL(url).host.lower()
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, UnicodeError):  # a name that is no name
         return False
     if host == "localhost":
         return True
@@ -43,6 +43,17 @@ def is_loopback(url: str) -> bool:
     except ValueError:
         return False
     return address.is_loopback or address.is_unspecified
+
+
+def is_openai(url: str) -> bool:
+    """Whether `url` is OpenAI's own host over https, its regional ones among them, read by
+    the parser that sends the request."""
+    try:
+        found = httpx.URL(url)
+        scheme, host, port = found.scheme, found.host, found.port
+    except (httpx.InvalidURL, UnicodeError):
+        return False
+    return scheme == "https" and port is None and (host == "api.openai.com" or host.endswith(".api.openai.com"))
 
 
 def is_cloud(model: str) -> bool:
@@ -67,7 +78,7 @@ def _hide(text: str, key: str) -> str:
     return text.replace(key, "[key]") if len(key) >= 8 else text
 
 
-def _sendable(value):
+def sendable(value):
     """Without half characters ("\\ud800"), which no later request could carry."""
     return json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))
 
@@ -146,6 +157,13 @@ def whole(events: Iterator[TextDelta | Reply]) -> Iterator[TextDelta | Reply]:
         events.close()
 
 
+def arguments_text(arguments: dict | str) -> str:
+    """A tool call's arguments as they are sent back over OpenAI's APIs."""
+    if isinstance(arguments, str):
+        return arguments
+    return json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+
+
 def arguments_of(raw: str) -> dict | str:
     """A tool call's arguments: the object they are, or the text when they are not one."""
     if not raw.strip():
@@ -158,10 +176,10 @@ def arguments_of(raw: str) -> dict | str:
 
 
 def tool_call(index: int, name: str, arguments: dict | str, call_id: str | None = None) -> ToolCall:
-    arguments = _sendable(arguments)
+    arguments = sendable(arguments)
     if isinstance(arguments, dict):
         arguments = carried(arguments)
-    return ToolCall(_sendable(call_id or f"call_{time.monotonic_ns()}_{index}"), _sendable(name), arguments)
+    return ToolCall(sendable(call_id or f"call_{time.monotonic_ns()}_{index}"), sendable(name), arguments)
 
 
 def usage(prompt, completion, cached=None, reasoning=None) -> Usage:

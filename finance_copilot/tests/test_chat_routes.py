@@ -424,3 +424,14 @@ def test_a_conversation_begun_here_and_continued_elsewhere_sends_no_amount(model
     ask(client, conversation, "And now?")
     sent = json.dumps(model.requests[-1][1]["messages"])
     assert "8404" not in sent and "8,404" not in sent and "AMOUNT_" in sent
+
+
+def test_a_pass_from_before_the_responses_api_does_not_count(model, client):
+    """Version 4 was earned over chat completions, which OpenAI's own host is no longer asked over."""
+    passed()
+    conn = get_connection()
+    conn.execute("UPDATE chat_checks SET suite_version = 4")
+    conn.commit()
+    conn.close()
+    status = client.get("/api/chat/status").json()
+    assert (status["state"], status["reason"]) == ("not_checked", "This model has not been checked yet.")
