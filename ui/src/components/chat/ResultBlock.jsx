@@ -46,6 +46,13 @@ export default function ResultBlock({ block }) {
   // A category is called as the Transactions list calls it, wherever it appears.
   const named = text => words(text.replaceAll('Uncategorized', categoryName('Uncategorized')))
   const title = plainDirection(block.title).replaceAll('Uncategorized', categoryName('Uncategorized'))
+  const link = place && (
+    <Link to={block.link} className="ml-auto rounded-control py-2 font-medium text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:content-center">
+      {place}
+    </Link>
+  )
+  // The answer's own table holds these rows: only the way to them is added.
+  if (block.in_answer) return place ? <div className="mt-1 flex text-sm">{link}</div> : null
   return (
     <section aria-labelledby={titleId} className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 pb-3">
@@ -98,11 +105,7 @@ export default function ResultBlock({ block }) {
       {(block.more > 0 || place) && (
         <div className="flex flex-wrap items-center gap-x-4 pt-1 text-sm">
           {block.more > 0 && <p className="py-2 text-muted">{block.more} more</p>}
-          {place && (
-            <Link to={block.link} className="ml-auto rounded-control py-2 font-medium text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:content-center">
-              {place}
-            </Link>
-          )}
+          {link}
         </div>
       )}
     </section>

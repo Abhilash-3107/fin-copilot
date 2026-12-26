@@ -27,7 +27,7 @@ export function answerText(message, hidden) {
   return [
     show(message.text),
     unfound.length > 0 && `Not found in your transactions: ${unfound.join(', ')}`,
-    ...(message.blocks ?? []).filter(b => b.rows).map(b => rows(b, hidden)),
+    ...(message.blocks ?? []).filter(b => b.rows && !b.in_answer).map(b => rows(b, hidden)),
   ].filter(Boolean).join('\n\n')
 }
 

@@ -19,6 +19,7 @@ export function chatServer({ status = READY, conversations = [], stored = {}, ch
     conversations: [...conversations],
     stored,
     changes,
+    answers: {}, // the last answer sent, by conversation
     calls: [],
     turns: [],
     found: {}, // what a search outside chat finds, by path
@@ -26,7 +27,15 @@ export function chatServer({ status = READY, conversations = [], stored = {}, ch
     sent: path => server.calls.filter(c => `${c.method} ${c.path}` === path),
   }
 
-  function turn(signal) {
+  // As the server keeps it: the id to go on from, once none of the last answer's changes
+  // waits and one was approved.
+  function goOn(message) {
+    const asked = (message?.blocks ?? []).filter(b => b.kind === 'change' && !b.at_once)
+    const is = status => asked.some(b => server.changes[b.id]?.status === status)
+    return asked.length && !is('pending') && is('applied') ? asked.at(-1).id : null
+  }
+
+  function turn(signal, conversation, question) {
     const t = { signal }
     const body = new ReadableStream({ start: controller => { t.controller = controller } })
     signal?.addEventListener('abort', () => {
@@ -37,7 +46,9 @@ export function chatServer({ status = READY, conversations = [], stored = {}, ch
     t.send = (event, data) => t.raw(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
     t.close = async () => { t.controller.close(); await settle() }
     t.done = async (message, title = 'A title') => {
-      await t.send('done', { title, message: { id: `m${server.turns.length}`, role: 'assistant', created_at: '2026-12-24T10:00:00Z', figures: [], steps: [], blocks: [], stopped: null, ...message } })
+      const answer = { id: `m${server.turns.length}`, role: 'assistant', created_at: '2026-12-24T10:00:00Z', figures: [], steps: [], blocks: [], stopped: null, ...message }
+      server.answers[conversation] = { title, question, answer }
+      await t.send('done', { title, message: answer })
       await t.close()
     }
     server.turns.push(t)
@@ -86,7 +97,7 @@ export function chatServer({ status = READY, conversations = [], stored = {}, ch
         server.refuse = null
         return json({ detail }, code)
       }
-      return turn(options.signal)
+      return turn(options.signal, messages[1], body.text)
     }
     const one = path.match(/^\/chat\/conversations\/([^/]+)$/)
     if (one && method === 'DELETE') {
@@ -94,7 +105,16 @@ export function chatServer({ status = READY, conversations = [], stored = {}, ch
       return new Response(null, { status: 204 })
     }
     if (one && method === 'PATCH') return json({ id: one[1], ...body })
-    if (one) return Object.hasOwn(server.stored, one[1]) ? json(server.stored[one[1]]) : json({ detail: 'Not found' }, 404)
+    if (one) {
+      if (Object.hasOwn(server.stored, one[1])) {
+        const found = server.stored[one[1]]
+        return json({ go_on: goOn(found.messages.at(-1)), ...found })
+      }
+      const kept = server.answers[one[1]]
+      if (!kept?.question) return json({ detail: 'Not found' }, 404)
+      const asked = { id: `q-${kept.answer.id}`, role: 'user', text: kept.question, created_at: kept.answer.created_at, blocks: [] }
+      return json({ id: one[1], title: kept.title, mode: 'ask', running: false, go_on: goOn(kept.answer), messages: [asked, kept.answer] })
+    }
     return json(server.found[path.split('?')[0]] ?? [])
   }))
   return server

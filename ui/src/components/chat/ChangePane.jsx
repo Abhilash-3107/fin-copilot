@@ -61,7 +61,7 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
             active={expanded}
             handle={handle}
             onSelection={onSelection}
-            onDecided={({ status: ended }) => onDecided(block.id, ended)}
+            onDecided={() => onDecided(block.id)}
             onSuggest={async text => {
               // The field goes with the words: the keyboard goes on to the message box.
               document.querySelector('[data-composer]')?.focus()
@@ -120,8 +120,8 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
     goTo.current = null
   }, [open])
 
-  function decided(id, status) {
-    decidedChange(threadKey, id, status)
+  function decided(id) {
+    decidedChange(threadKey)
     if (busy) return
     const next = pending.find(b => b.id !== id)
     if (next) {

@@ -604,6 +604,39 @@ describe('several changes', () => {
     expect(posts(server)[1]).toEqual({ after: 'c' })
   })
 
+  it.each([
+    ['all approved', ['Approve', 'Approve', 'Approve'], 1],
+    ['one declined', ['Approve', 'Decline', 'Approve'], 1],
+    ['the last one approved', ['Decline', 'Decline', 'Approve'], 1],
+    ['the last one declined', ['Approve', 'Approve', 'Decline'], 1],
+    ['all declined', ['Decline', 'Decline', 'Decline'], 0],
+  ])('decided out of order, %s: goes on once all are decided, once', async (_, answers, times) => {
+    const server = await three()
+    for (const [i, id] of ['c', 'a', 'b'].entries()) {
+      expect(posts(server)).toHaveLength(1)
+      if (head(id).getAttribute('aria-expanded') !== 'true') await userEvent.click(head(id))
+      const open = head(id).closest('[data-change-card]')
+      await within(open).findByRole('list', { name: 'What changes' })
+      later()
+      await userEvent.click(within(open).getByRole('button', { name: answers[i] }))
+      await waitFor(() => expect(decisions(server)).toHaveLength(i + 1))
+    }
+    if (times) await waitFor(() => expect(posts(server)).toHaveLength(2))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(posts(server).slice(1)).toEqual(times ? [{ after: 'c' }] : [])
+  })
+
+  it('goes on by the server’s word when others were approved elsewhere and the last is declined here', async () => {
+    const server = await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    server.changes.b.status = 'applied'
+    server.changes.c.status = 'applied'
+    later()
+    await userEvent.click(within(pane()).getByRole('button', { name: 'Decline' }))
+    await waitFor(() => expect(posts(server)).toHaveLength(2))
+    expect(posts(server)[1]).toEqual({ after: 'c' })
+  })
+
   it('declines all without their being opened', async () => {
     const server = await three()
     await within(pane()).findByRole('list', { name: 'What changes' })

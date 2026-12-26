@@ -838,6 +838,17 @@ describe('under an answer', () => {
     expect(within(screen.getByTestId('chat-log')).getAllByText('Corner Bakery')).toHaveLength(1)
   })
 
+  it('adds only the link where the answer’s own table holds the rows', async () => {
+    chatServer({ stored: stored({ blocks: [{ ...BLOCK, rows: [], more: 0, in_answer: true }] }) })
+    app('/ask/c1')
+    const log = await screen.findByTestId('chat-log')
+    expect(await within(log).findByRole('link', { name: 'See in Transactions' })).toBeInTheDocument()
+    expect(within(log).queryByRole('table')).toBeNull()
+    expect(within(log).queryByText(/Food & Dining, March/)).toBeNull()
+    await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Copy answer' }))
+    await waitFor(() => expect(written).toEqual(['You spent ₹8,404.']))
+  })
+
   it('copies the words with the rows under them', async () => {
     chatServer({ stored: stored() })
     app('/ask/c1')
@@ -881,19 +892,6 @@ describe('under an answer', () => {
     app('/ask/c1')
     await userEvent.click(await within(await screen.findByTestId('chat-log')).findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(server.turns).toHaveLength(1))
-  })
-})
-
-describe('a conversation that began with a greeting', () => {
-  it('is named after the first real question, in its head and in the list', async () => {
-    const server = chatServer()
-    app()
-    await ask('hi')
-    await server.turns[0].done({ text: 'Hello.' }, 'hi')
-    await ask('How much on food?')
-    await server.turns[1].done({ text: 'Some.' }, 'hi')
-    expect(screen.getByRole('heading', { level: 1, name: 'How much on food?' })).toBeInTheDocument()
-    expect(within(screen.getByTestId('recent')).getByRole('link', { name: 'How much on food?' })).toBeInTheDocument()
   })
 })
 

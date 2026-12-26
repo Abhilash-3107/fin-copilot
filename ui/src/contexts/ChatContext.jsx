@@ -3,7 +3,6 @@ import { api, ApiError, apiStream } from '../lib/api.js'
 import { readEvents } from '../lib/chatStream.js'
 import { couldnt } from '../lib/errors.js'
 import { announceDecided } from '../lib/undone.js'
-import { chatTitle } from '../lib/chatTitle.js'
 import { useApprovals } from './ApprovalsContext.jsx'
 import { useToast } from './ToastContext.jsx'
 
@@ -96,7 +95,7 @@ function keptAs(thread, found) {
   }
   const running = Boolean(found.running)
   return {
-    ...thread, loaded: true, loadError: null, title: chatTitle(found.title, found.messages), mode: found.mode ?? thread.mode, running, messages, turn,
+    ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn,
     goOn: found.go_on ?? null,
   }
 }
@@ -243,7 +242,7 @@ export function ChatProvider({ children }) {
     const last = found.messages.at(-1)
     if (question !== null && last?.role === 'user' && !(now.turn.stored && last.text === question)) {
       put(id, {
-        ...now, title: chatTitle(found.title, found.messages), running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
+        ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
         input: together(now.input, question),
       })
     } else {
@@ -259,7 +258,7 @@ export function ChatProvider({ children }) {
     try {
       const found = await fetched(id)
       update(id, t => ({
-        loaded: true, title: chatTitle(found.title, found.messages), mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
+        loaded: true, title: found.title, mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
         goOn: found.go_on ?? null,
       }))
     } catch (e) {
@@ -388,7 +387,7 @@ export function ChatProvider({ children }) {
               : [...t.steps, data],
           }))
         } else if (event === 'done') {
-          const title = chatTitle(data.title || question, held.current.get(id)?.messages)
+          const title = data.title || question
           update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
           listed(id, title)
           const changes = changesOf(data.message)
@@ -456,9 +455,10 @@ export function ChatProvider({ children }) {
   // Goes on from a change approved here, while it is still the last thing said.
   const goOn = useCallback((key, id) => {
     const thread = held.current.get(key)
-    if (!thread || thread.turn?.running || thread.running || askedLast(thread) !== id) return
+    if (!thread || thread.turn?.running || thread.running || askedLast(thread) !== id) return false
     update(key, () => ({ goOn: null, turn: starting(null, { after: id }) }))
     run(key, null, { after: id })
+    return true
   }, [run, update])
 
   // The failed answer gives way to the new one. One that holds a change stays, as the server
@@ -479,19 +479,16 @@ export function ChatProvider({ children }) {
     run(key, next.question, { again: stored, after: next.after })
   }, [run, update])
 
-  // A change answered here. Once none of the last answer's waits and one was approved, the
-  // conversation goes on.
-  const decided = useRef(new Map())
-  const askingNow = useRef(asking)
-  askingNow.current = asking
-  const decidedChange = useCallback((key, id, status) => {
-    decided.current.set(id, status)
-    const asked = changesOf(held.current.get(key)?.messages.at(-1)).filter(c => !c.at_once)
-    if (!asked.some(c => c.id === id)) return
-    const waits = new Set(askingNow.current.map(w => w.id))
-    if (asked.some(c => !decided.current.has(c.id) && waits.has(c.id))) return
-    if (asked.some(c => decided.current.get(c.id) === 'applied')) goOn(key, asked.at(-1).id)
-  }, [goOn])
+  // A change answered here. The server says when there is something to go on from: once none
+  // of the last answer's changes waits and one was approved, whoever answered the others.
+  const wentOn = useRef(new Set())
+  const decidedChange = useCallback(async key => {
+    const found = await fetched(key).catch(() => null)
+    const id = found?.go_on
+    if (!id || found.running || wentOn.current.has(id)) return
+    // Once, however many answers ask.
+    if (goOn(key, id)) wentOn.current.add(id)
+  }, [fetched, goOn])
 
   // Declined, with what the person wants instead as their next message.
   const suggest = useCallback(async (key, id, text) => {

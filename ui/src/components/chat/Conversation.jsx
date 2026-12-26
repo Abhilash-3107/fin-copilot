@@ -316,7 +316,11 @@ function Open({
             )}
             {!turn && !thread.running && thread.goOn && thread.goOn === askedLast(thread) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="text-muted">The change above was approved.</p>
+                <p className="text-muted">
+                  {changesOf(messages.at(-1)).filter(c => !c.at_once).length > 1
+                    ? 'The changes above have been decided.'
+                    : 'The change above was approved.'}
+                </p>
                 <Button size="sm" onClick={() => { goOn(threadKey, thread.goOn); box.current?.focus() }}>Continue</Button>
               </div>
             )}
