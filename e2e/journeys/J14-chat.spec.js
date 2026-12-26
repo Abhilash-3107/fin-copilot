@@ -222,7 +222,7 @@ test.describe('J14 Ask AI', () => {
     refused = undefined
     await say(page, 'Move my Uber rides')
     await expect(log(page).getByText('I can only answer in this conversation.')).toHaveCount(2)
-    expect(refused).toContain('There is no tool called')
+    expect(refused).toContain('Only answers')
     await expect(change(page)).toHaveCount(0)
     expect(await ledger(app)).toEqual(before)
     expect(await waiting(app)).toBe(0)

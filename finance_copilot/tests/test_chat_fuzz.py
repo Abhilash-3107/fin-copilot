@@ -239,8 +239,9 @@ def _conversation(random_, seen):
         provider = model if model.local else Hidden(Fitted(model), names)
         question, added = "what about it?", []
         while True:
-            said = history(system_prompt(conn, TODAY, hide), asked.now(conn, [*turns, added] if added else turns),
-                           question)
+            # What became of earlier changes is added, as the app adds it.
+            added += asked.news(conn, [m for turn_ in [*turns, added] for m in turn_])
+            said = history(system_prompt(conn, TODAY, hide), [*turns, added], question)
             events = list(run_turn(provider, said, offered, run=run, end_on_waiting=True))
             done = events[-1]
             shown = "".join(e.text for e in events if isinstance(e, TextDelta))

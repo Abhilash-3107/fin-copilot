@@ -16,6 +16,9 @@ class Tool:
     # What a model held to a grammar is held to, where that is narrower than `schema`. It
     # is never read by the model.
     grammar: dict[str, Any] | None = None
+    # False: listed, so that the list and its cache stay as they were, but not to be
+    # called this time. Only the Responses adapter tells the model.
+    allowed: bool = True
 
 
 @dataclass(frozen=True)

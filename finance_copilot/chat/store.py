@@ -177,12 +177,16 @@ def keep_off_disk(conn: sqlite3.Connection, conversation_id: str) -> None:
                                list(row.values()))
 
 
-def add_question(conn: sqlite3.Connection, conversation_id: str, text: str, *, memory: bool, since: int) -> str:
+def add_question(
+    conn: sqlite3.Connection, conversation_id: str, text: str, *, memory: bool, since: int,
+    noted: str | None = None,
+) -> str:
+    """`noted` is what was told to the model with the question (chat/turn.py), as JSON."""
     message_id, now = f"msg_{ulid.ULID()}", _now()
     title = " ".join(text.split())[:TITLE_LENGTH]
     with _writing(conn, memory, since) as db:
-        db.execute("INSERT INTO chat_messages (id, conversation_id, role, text, created_at) VALUES (?, ?, 'user', ?, ?)",
-                   (message_id, conversation_id, text, now))
+        db.execute("INSERT INTO chat_messages (id, conversation_id, role, text, turn_json, created_at) "
+                   "VALUES (?, ?, 'user', ?, ?, ?)", (message_id, conversation_id, text, noted, now))
         db.execute("UPDATE chat_conversations SET updated_at = ?, title = CASE title WHEN '' THEN ? ELSE title END "
                    "WHERE id = ?", (now, title, conversation_id))
     return message_id

@@ -392,10 +392,10 @@ def _turn(n: int) -> list[Message]:
             Message("assistant", f"answer {n}")]
 
 
-def test_results_of_older_turns_are_sent_as_their_facts():
+def test_results_of_older_turns_are_sent_in_full():
     sent = turn.history("system", [_turn(n) for n in range(5)], "q")
     results = [m for m in sent if m.role == "tool"]
-    assert all("rows" in m.content for m in results[-2:]) and not any("rows" in m.content for m in results[:-2])
+    assert len(results) == 5 and all("rows" in m.content for m in results)
     assert sent[0].content == "system" and sent[-1].content == "q"
 
 

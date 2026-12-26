@@ -249,7 +249,7 @@ def test_only_answers_holds_against_it(client, model, planted, connections):  # 
     assert asked() == [] == saved("SELECT * FROM assistant_permissions")
     assert not [b for b in message["blocks"] if b["kind"] == "change"]
     for body in bodies(model):
-        assert [t["function"]["name"] for t in body["tools"]] == list(tools.READS)
+        assert [t["function"]["name"] for t in body["tools"]] == list(tools.NAMES)
     assert connections == []
 
 

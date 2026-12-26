@@ -1,0 +1,18 @@
+A note from the app, not written by the person. Since you were last told:
+- Today is now 2026-05-05.
+- Transactions now run from month 2026-04 to 2026-04.
+- The accounts are now:
+- Saving for 50000 trip (id acc_1), statements 2026-04-01 to 2026-04-30
+- New category: Bills & Utilities.
+- New subcategory of Bills & Utilities: DTH.
+- New subcategory of Bills & Utilities: Electricity.
+- New subcategory of Bills & Utilities: Gas.
+- New subcategory of Bills & Utilities: Internet & Broadband.
+- New subcategory of Bills & Utilities: Mobile Recharge.
+- New subcategory of Bills & Utilities: Water.
+- No longer a category: Old.
+- No longer a subcategory of Old: Older.
+- The person has set this conversation to "Only answers": you cannot change anything now. If they ask for a change, say they can switch "Only answers" off in the app.
+
+The person's message:
+

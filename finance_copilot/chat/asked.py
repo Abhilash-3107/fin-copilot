@@ -3,21 +3,20 @@ each one now, and what goes with a deleted conversation.
 
 The engine, the permissions and the person's answer are changes/ (nothing here makes a
 change). A tool result stored with a conversation says how things stood when it was
-asked; what the model is sent says how they stand now.
+asked, and stays so; how they stand now is added after it.
 """
 from __future__ import annotations
 
 import json
 import logging
 import sqlite3
-from dataclasses import replace
 
 from finance_copilot import changes
 from finance_copilot.actions import ActionError
 from finance_copilot.changes import permissions, view
 from finance_copilot.chat import store
 from finance_copilot.chat.loop import compact_json
-from finance_copilot.chat.types import Message
+from finance_copilot.chat.types import Message, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -53,19 +52,31 @@ def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
     return told
 
 
-def now(conn: sqlite3.Connection, turns: list[list[Message]]) -> list[list[Message]]:
-    """`turns` with each change's result replaced by its outcome."""
-
-    def one(message: Message) -> Message:
+def news(conn: sqlite3.Connection, said: list[Message]) -> list[Message]:
+    """What to add after `said` for each change that no longer stands as the model was last
+    told: a look at it and what it found. What was sent is never edited."""
+    told: dict[str, tuple[str, int]] = {}  # by change id: the last status told, and how often
+    for message in said:
         if message.role != "tool":
-            return message
+            continue
         try:
-            change_id = json.loads(message.content).get("change_id")
-        except (ValueError, AttributeError):
-            return message
-        return replace(message, content=compact_json(outcome(conn, change_id))) if change_id else message
+            found = json.loads(message.content)
+            change_id, status = found["change_id"], found["status"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if change_id:
+            told[change_id] = _STATUS.get(status, status), told.get(change_id, ("", 0))[1] + 1
 
-    return [[one(m) for m in turn] for turn in turns]
+    calls, results = [], []
+    for change_id, (last, times) in told.items():
+        now = outcome(conn, change_id)
+        # One forgotten after it was declined or undone says nothing new.
+        if now["status"] == last or (now["status"] == "gone" and last not in ("waiting", "approved")):
+            continue
+        call = ToolCall(f"told{times}_{change_id}"[:40], "get_change", {"change_id": change_id})
+        calls.append(call)
+        results.append(Message("tool", compact_json(now), tool_call_id=call.id, tool_name=call.name))
+    return [Message("assistant", "", tuple(calls)), *results] if calls else []
 
 
 def to_go_on_from(conn: sqlite3.Connection, messages: list[dict]) -> str | None:

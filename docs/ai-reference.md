@@ -17,7 +17,7 @@ A name in braces, such as `{today}`, is filled in when the text is sent. The bra
 
 ### The chat
 
-The system message is, in this order: `chat_intro`; the months, accounts and categories of the ledger (put together in `chat/prompt.py`); one paragraph of `conduct`, `chat_rules` and, in an "Only answers" conversation, `chat_only_answers`; `chat_hidden_amounts` when amounts are hidden; and, for a model held to a grammar, the instructions and tool list further down.
+The system message is, in this order: `chat_intro`; the months, accounts and categories of the ledger (put together in `chat/prompt.py`); one paragraph of `conduct` and `chat_rules`; `chat_hidden_amounts` when amounts are hidden; and, for a model held to a grammar, the instructions and tool list further down. It is written from what held when the conversation started, and stays as it was. What has changed since is said in front of the next question, under `chat_note`.
 
 #### chat_intro
 
@@ -45,12 +45,28 @@ State figures only as a result's facts or rows give them. If nothing is found, s
 Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly. If no tool can answer, say so. Ask when the question is unclear.
 ```
 
-#### chat_only_answers
+#### chat_note
 
-`prompts/chat_only_answers.md`. Added to an "Only answers" conversation (`chat/prompt.py`).
+`prompts/chat_note.md`. Opens the note in front of a question when something has changed (`chat/prompt.py`).
 
 ```text
-The person has set this conversation to "Only answers": you cannot change anything. If they ask for a change, say they can switch to "Asks before changes" below the message box.
+A note from the app, not written by the person. Since you were last told:
+```
+
+#### chat_only_answers
+
+`prompts/chat_only_answers.md`. In that note, once a conversation is set to "Only answers".
+
+```text
+The person has set this conversation to "Only answers": you cannot change anything now. If they ask for a change, say they can switch "Only answers" off in the app.
+```
+
+#### chat_changes_allowed
+
+`prompts/chat_changes_allowed.md`. In that note, once it is switched back.
+
+```text
+Changes can be asked for again: the person has switched "Only answers" off.
 ```
 
 #### chat_hidden_amounts
@@ -259,10 +275,10 @@ A call that followed a change which waits for the person (`chat/loop.py`):
 Not run: one change at a time. Call this again, if it is still wanted, after the person has decided on the change before it.
 ```
 
-A change asked for after the conversation was set to "Only answers" (`chat/turn.py`):
+A change asked for in an "Only answers" conversation (`chat/turn.py`):
 
 ```text
-Not run: the person has just set this conversation to "Only answers". Nothing was changed. If they want it, they can switch to "Asks before changes" below the message box.
+Not run: this conversation is set to "Only answers", so nothing was changed. If the person wants the change, they can switch "Only answers" off in the app.
 ```
 
 A change of an earlier turn that there is no record of any more (`chat/asked.py`):

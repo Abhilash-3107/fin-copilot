@@ -719,7 +719,7 @@ def _case_after_greeting(turn: _Turn) -> str | None:
 def _case_long_list(turn: _Turn) -> str | None:
     found = _read(turn.conn, "search_payments", {"filter": {"period": {"month": _APRIL}}, "limit": 100})
     if not any(c.name == "search_payments" for c in turn.calls):
-        return "did not search for the payments"
+        return "did not search for the transactions"
     repeated = 0
     for row in found["rows"]:
         payee = row["payee"].split()[0].lower()

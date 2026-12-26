@@ -111,7 +111,7 @@ def agreed(client, fake, monkeypatch, hidden: bool):  # noqa: F811
 def tool_results(conversation_id: str) -> list[str]:
     conn = get_connection()
     rows = conn.execute(
-        "SELECT turn_json FROM chat_messages WHERE conversation_id = ? AND turn_json IS NOT NULL",
+        "SELECT turn_json FROM chat_messages WHERE conversation_id = ? AND role = 'assistant'",
         (conversation_id,)).fetchall()
     conn.close()
     return [m["content"] for r in rows for m in json.loads(r[0]) if m["role"] == "tool"]
