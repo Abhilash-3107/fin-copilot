@@ -122,7 +122,7 @@ def test_status_walks_from_no_model_to_ready_without_asking_the_model(model, cli
     monkeypatch.setattr(settings, "llm_provider", "openai")
     assert state() == {
         "state": "not_checked", "reason": "This model has not been checked yet.", "model": "m", "hosted": False,
-        "host": None, "hide_amounts": False, "save": True, "consent_needed": False, "progress": None, "check": None}
+        "host": None, "hide_amounts": False, "save": True, "only_answers": False, "consent_needed": False, "progress": None, "check": None}
     passed(right=20)
     assert state()["state"] == "not_passed"
     passed(right=24, serious=1)

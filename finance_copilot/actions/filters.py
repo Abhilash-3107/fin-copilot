@@ -14,7 +14,15 @@ from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import urlencode
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from finance_copilot.actions.errors import ActionError
 from finance_copilot.db.connection import fold
@@ -42,12 +50,22 @@ class Period(_Part):
         description="Indian, by its first year: 2026 is April 2026 to March 2027",
     )
 
+    @field_validator("month", "start", "end", mode="wrap")
+    @classmethod
+    def _written(cls, value, handler, info):
+        try:
+            return handler(value)
+        except ValidationError:
+            form = "YYYY-MM" if info.field_name == "month" else "YYYY-MM-DD"
+            raise ValueError(f"write it as {form}") from None
+
     @model_validator(mode="after")
     def _one_kind(self):
         kinds = [self.month is not None, self.financial_year is not None,
                  self.start is not None or self.end is not None]
         if sum(kinds) != 1:
-            raise ValueError("give a month, a financial_year, or from and to, and only one of the three")
+            raise ValueError("give a month, a financial_year, or from and to, and only one of the three, "
+                             "or leave period out")
         if self.start and self.end and self.start > self.end:
             raise ValueError("from is after to")
         return self
@@ -93,10 +111,10 @@ class TransactionFilter(_Part):
         None, description=f"Names from list_categories; {UNCATEGORIZED} is unsorted"
     )
     subcategories: list[Text] | None = Field(
-        None, description="Names; Other includes none set"
+        None, description="Names; Other also matches no subcategory"
     )
-    payee: Text | None = Field(None, description="Part of a payee's name")
-    person: Text | None = Field(None, description="An id from list_people")
+    payee: Text | None = Field(None, description="Part of the name of who was paid, or who paid")
+    person: Text | None = Field(None, description="An id from list_people: only those added in People")
     text: Text | None = Field(None, description="Part of a note or bank line")
     amount: AmountRange | None = Field(None, description="min must not be above max")
     state: Literal["sorted", "unsorted", "guessed"] | None = Field(

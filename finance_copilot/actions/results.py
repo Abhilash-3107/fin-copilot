@@ -14,7 +14,7 @@ from finance_copilot.db.queries.payee import with_payee
 DEFAULT_ROWS = 20
 MAX_ROWS = 100
 
-Limit = Annotated[int, Field(ge=1, le=MAX_ROWS, description="Most rows")]
+Limit = Annotated[int, Field(ge=1, le=MAX_ROWS, description="Most rows: 20 unless given, at most 100")]
 
 F = TypeVar("F", bound=BaseModel)
 R = TypeVar("R", bound=BaseModel)

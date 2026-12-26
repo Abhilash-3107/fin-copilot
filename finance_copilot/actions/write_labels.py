@@ -290,9 +290,9 @@ class SetCategory:
 
     class AgentInput(ActionInput):
         filter: TransactionFilter | None = Field(
-            None, description="Every transaction it matches. This or transaction_ids")
+            None, description="Every transaction it matches. This or transaction_ids, not both")
         transaction_ids: list[str] | None = Field(
-            None, description="Ids from search_payments. These or a filter")
+            None, description="Ids from search_payments. These or a filter, not both")
         category: str = Field(description="From list_categories")
         subcategory: str | None = Field(
             None, description="Under that category. Empty: none")

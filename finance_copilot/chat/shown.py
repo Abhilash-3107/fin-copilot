@@ -205,7 +205,8 @@ def _totals(name: str, arguments, result: dict) -> dict | None:
         made, title = [(r["group"], r["balance"], None) for r in rows], facts["name"]
     if not made:
         return None
-    total = len(made) + result.get("more", 0)
+    # By month, `more` counts months left out, and the block is of categories.
+    total = len(made) + (0 if "month" in rows[0] else result.get("more", 0))
     shown = [{"name": n, "amount": a, "count": c} for n, a, c in made[:BLOCK_ROWS]]
     return {"kind": "totals", "title": title, "rows": shown, "more": total - len(shown), "link": _link(result)}
 
