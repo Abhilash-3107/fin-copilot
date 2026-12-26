@@ -6,6 +6,8 @@ import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
 import { count } from '../../lib/plural.js'
 import { categoryName } from '../../lib/categoryName.js'
+import { cx } from '../ui/cx.js'
+import { moneyIn } from './copy.js'
 
 const inApp = link => typeof link === 'string' && link.startsWith('/') && !link.startsWith('//') && !link.startsWith('/\\')
 const whole = value => (Number.isInteger(value) ? 0 : 2)
@@ -16,19 +18,18 @@ const PLACES = {
   statements: 'Statements', people: 'People', check: 'Check',
 }
 const placeOf = link => (inApp(link) ? PLACES[link.split(/[/?#]/)[1]] : undefined)
-const moneyIn = direction => direction === 'in' || direction === 'credit'
 
-function Row({ name, note, amount, direction, decimals }) {
+const HEAD = 'border-b border-rule pb-2 pr-4 text-left text-sm font-normal text-muted last:pr-0'
+const CELL = 'border-b border-rule py-2.5 pr-4 align-top last:pr-0'
+const END = 'w-px whitespace-nowrap text-right tabular-nums'
+// In a narrow column the date and the category go under the payee.
+const WIDE_ONLY = '@max-[35rem]:hidden'
+
+function Money({ amount, direction, decimals }) {
   return (
-    <li className="flex min-h-11 items-center justify-between gap-4 border-t border-rule py-2">
-      <div className="min-w-0 [overflow-wrap:anywhere]">
-        <p className="text-[0.9375rem] text-ink"><bdi>{name}</bdi></p>
-        {note && <p className="text-sm text-muted">{note}</p>}
-      </div>
-      <bdi dir="ltr" className="text-[0.9375rem]">
-        <Amount value={amount} decimals={decimals} debitCredit={direction} />
-      </bdi>
-    </li>
+    <td className={cx(CELL, END)}>
+      <bdi dir="ltr"><Amount value={amount} decimals={decimals} debitCredit={direction} /></bdi>
+    </td>
   )
 }
 
@@ -47,7 +48,7 @@ export default function ResultBlock({ block }) {
   const title = plainDirection(block.title).replaceAll('Uncategorized', categoryName('Uncategorized'))
   return (
     <section aria-labelledby={titleId} className="mt-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 pb-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 pb-3">
         <h3 id={titleId} className="text-base font-medium text-ink [overflow-wrap:anywhere]"><bdi>{hidden ? dotDigits(title) : title}</bdi></h3>
         {payments && (
           <p className="text-sm text-muted">
@@ -56,22 +57,46 @@ export default function ResultBlock({ block }) {
           </p>
         )}
       </div>
-      <ul>
-        {block.rows.map((row, i) => (payments
-          ? (
-            <Row
-              key={row.id}
-              name={words(row.name)}
-              note={`${dayjs(row.date).format('D MMM YYYY')}, ${named(row.category)}`}
-              amount={row.amount}
-              // As the Transactions list: money in has a plus, money out no sign.
-              direction={moneyIn(row.direction) ? 'credit' : undefined}
-            />
-          )
-          : <Row key={i} name={named(row.name)} note={row.count != null && count(row.count, 'transaction')} amount={row.amount} decimals={whole(row.amount)} />))}
-      </ul>
+      <table aria-labelledby={titleId} className="w-full border-collapse text-[0.9375rem] leading-snug text-ink [overflow-wrap:anywhere]">
+        <thead>
+          <tr>
+            {payments && <th scope="col" className={cx(HEAD, 'w-px whitespace-nowrap', WIDE_ONLY)}>Date</th>}
+            <th scope="col" className={HEAD}>{payments ? 'Payee' : 'Name'}</th>
+            {payments && <th scope="col" className={cx(HEAD, WIDE_ONLY)}>Category</th>}
+            <th scope="col" className={cx(HEAD, END)}>Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row, i) => {
+            if (!payments) {
+              return (
+                <tr key={i}>
+                  <td className={CELL}>
+                    <bdi>{named(row.name)}</bdi>
+                    {row.count != null && <span className="block text-sm text-muted">{count(row.count, 'transaction')}</span>}
+                  </td>
+                  <Money amount={row.amount} decimals={whole(row.amount)} />
+                </tr>
+              )
+            }
+            const date = dayjs(row.date).format('D MMM YYYY')
+            return (
+              <tr key={row.id}>
+                <td className={cx(CELL, 'whitespace-nowrap text-muted', WIDE_ONLY)}>{date}</td>
+                <td className={CELL}>
+                  <bdi>{words(row.name)}</bdi>
+                  <span className="hidden text-sm text-muted @max-[35rem]:block">{date}, {named(row.category)}</span>
+                </td>
+                <td className={cx(CELL, 'text-muted', WIDE_ONLY)}>{named(row.category)}</td>
+                {/* As the Transactions list: money in has a plus, money out no sign. */}
+                <Money amount={row.amount} direction={moneyIn(row.direction) ? 'credit' : undefined} />
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
       {(block.more > 0 || place) && (
-        <div className="flex flex-wrap items-center gap-x-4 border-t border-rule pt-1 text-sm">
+        <div className="flex flex-wrap items-center gap-x-4 pt-1 text-sm">
           {block.more > 0 && <p className="py-2 text-muted">{block.more} more</p>}
           {place && (
             <Link to={block.link} className="ml-auto rounded-control py-2 font-medium text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:content-center">

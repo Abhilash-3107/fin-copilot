@@ -828,6 +828,16 @@ describe('under an answer', () => {
     expect(latest).not.toHaveClass('opacity-0')
   })
 
+  it('shows the rows once, as a table', async () => {
+    chatServer({ stored: stored() })
+    app('/ask/c1')
+    const block = await screen.findByRole('region', { name: 'Food & Dining, March 2026' })
+    const table = within(block).getByRole('table', { name: 'Food & Dining, March 2026' })
+    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['Date', 'Payee', 'Category', 'Amount'])
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+    expect(within(screen.getByTestId('chat-log')).getAllByText('Corner Bakery')).toHaveLength(1)
+  })
+
   it('copies the words with the rows under them', async () => {
     chatServer({ stored: stored() })
     app('/ask/c1')
