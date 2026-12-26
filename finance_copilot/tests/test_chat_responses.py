@@ -193,6 +193,74 @@ def test_a_refused_temperature_is_left_out(server, monkeypatch, code):
     assert all(b["reasoning"] == {"effort": "none"} for b in bodies(server))
 
 
+PHASE = refusing("input[2].phase", "unknown_parameter", "Unknown parameter: 'input[2].phase'.")
+
+
+@pytest.mark.parametrize("refusal", [PHASE, refusing(None, None, "Unknown parameter: 'input[2].phase'.")])
+def test_a_model_that_refuses_phase_is_sent_none(server, refusal):
+    said = [*MESSAGES, Message("assistant", "Yes."), Message("user", "Sure?")]
+    server.responses += [refusal, answer(), answer()]
+    assert give(ResponsesProvider(), said)[0].text == "ok"
+    give(ResponsesProvider(), said)
+    first, second, third = bodies(server)
+    assert first["input"][2]["phase"] == "final_answer"
+    for body in (second, third):
+        assert body["input"][2] == {"role": "assistant", "content": "Yes."}
+        assert body["reasoning"] == {"effort": "low"} and "temperature" not in body
+
+
+def test_phase_is_left_off_replayed_messages_too(server):
+    preamble = {"type": "message", "id": "msg_1", "role": "assistant", "phase": "commentary", "content": []}
+    server.responses += [calling(preamble, function_call()), PHASE, answer(), answer()]
+    provider = ResponsesProvider()
+    list(run_turn(provider, MESSAGES, TOOLS, run=lambda name, args: {}))
+    sent = bodies(server)[2]["input"]
+    assert [i.get("phase") for i in sent] == [None] * len(sent) and sent[2]["id"] == "msg_1"
+
+
+def test_a_refusal_of_phase_with_none_sent_is_not_retried(server):
+    server.responses.append(PHASE)
+    with pytest.raises(llm.LLMRequestRejected):
+        give(ResponsesProvider())
+    assert len(server.requests) == 1
+
+
+class Busy(str):
+    """A refused setting that lets another thread's refusal arrive while the rest are read."""
+
+    others: set | None = None
+
+    def __hash__(self):
+        if self.others is not None:
+            self.others.add(f"another {len(self.others)}")
+        return str.__hash__(self)
+
+
+def test_a_refusal_learned_by_another_thread_meanwhile_ends_nothing(server):
+    """The check asks four questions at once, and they share what was refused."""
+    first = Busy("temperature")
+    refused = {first}
+    first.others = refused
+    responses_module._REFUSED[f"{server.url}/v1/responses", "m", ""] = refused
+    server.responses.append(answer())
+    assert give(ResponsesProvider())[0].text == "ok"
+
+
+def test_a_mistyped_effort_is_dropped_for_the_request_and_not_remembered(server, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="finance_copilot")
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "lwo")
+    refusal = refusing("reasoning.effort", "invalid_value", "Invalid value: 'lwo'.")
+    server.responses += [refusal, answer(), refusal, answer()]
+    said = [*MESSAGES, Message("assistant", "Yes."), Message("user", "Sure?")]
+    give(ResponsesProvider(), said)
+    give(ResponsesProvider(), said)
+    for asked, again in zip(bodies(server)[::2], bodies(server)[1::2], strict=True):
+        assert asked["reasoning"] == {"effort": "lwo"}
+        assert "reasoning" not in again and "temperature" not in again
+        assert again["input"][2]["phase"] == "final_answer"  # not a model that takes no effort
+    assert "reasoning effort" in caplog.text and "lwo" not in caplog.text
+
+
 def test_another_refusal_is_not_retried(server):
     server.responses.append(refusing("input", None, "a reasoning item is missing"))
     with pytest.raises(llm.LLMRequestRejected):
@@ -262,6 +330,9 @@ def test_without_a_call_the_final_answer_is_the_answer(server, last, text):
     ((None, None), "Done.", "Looking.\n\nDone."),
     (("commentary", None), "Done.", "Done."),
     (("commentary", "final_answer"), "", "Looking."),  # all that was said, once it is whole
+    ((None, "final_answer"), "Done.", "Looking.\n\nDone."),  # only what is marked commentary goes
+    (("final_answer", None), "Done.", "Looking.\n\nDone."),
+    (("final_answer", "commentary"), "Done.", "Looking."),
 ])
 def test_an_answer_is_never_only_shortened_to_nothing(server, phases, second, text):
     server.responses.append({"lines": events(

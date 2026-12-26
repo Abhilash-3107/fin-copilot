@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 
 import httpx
@@ -33,14 +34,20 @@ _REFUSED: dict[tuple[str, str, str], set[str]] = {}
 # Those of them that take no reasoning effort at all. They are asked as chat completions asks.
 _NO_EFFORT: set[tuple[str, str, str]] = set()
 _SETTINGS = {"temperature": "temperature", "reasoning.effort": "reasoning"}  # its name for one: ours
+_PHASE = re.compile(r"\.phase\b|'phase'")  # as a refusal names it: input[2].phase
 
 
-def _as_to_one_without_effort(payload: dict, refused: set[str]) -> None:
+def _drop_phase(payload: dict) -> bool:
+    """Take `phase` off every message; False when none had it. The held items are not touched."""
+    had = any("phase" in item for item in payload["input"])
+    payload["input"] = [{k: v for k, v in item.items() if k != "phase"} for item in payload["input"]]
+    return had
+
+
+def _as_to_one_without_effort(payload: dict, refused: set[str] | tuple[str, ...]) -> None:
     if "temperature" not in refused:
         payload["temperature"] = 0
-    for item in payload["input"]:  # newer than any such model
-        if item.get("role") == "assistant":
-            item.pop("phase", None)
+    _drop_phase(payload)  # newer than any such model
 
 
 def _fixes(key: tuple[str, str, str]):
@@ -51,11 +58,22 @@ def _fixes(key: tuple[str, str, str]):
         except (ValueError, KeyError, TypeError, AttributeError):
             return False
         setting = _SETTINGS.get(str(param))
+        if setting is None and _PHASE.search(f"{param} {message}"):
+            if not _drop_phase(payload):
+                return False
+            _REFUSED.setdefault(key, set()).add("phase")
+            logger.info("chat | model=%s refuses 'phase'; resending without it", key[1])
+            return True
         if setting is None and "reasoning.effort" in message:
             setting = "reasoning"
         if setting not in payload:
             return False
         del payload[setting]
+        if setting == "reasoning" and code == "invalid_value":
+            # A value nobody takes, mistyped: it says nothing of the model. Neither it nor
+            # the provider's words, which quote it, go to the log.
+            logger.warning("chat | the reasoning effort asked for is not one; sending this request without it")
+            return True
         refused = _REFUSED.setdefault(key, set())
         refused.add(setting)
         # A refused value is a model that takes others; anything else, one that takes none.
@@ -92,7 +110,8 @@ def _arguments(item: dict) -> str:
 
 def _as_held(item: dict, call: ToolCall) -> dict:
     """`item`, a call of the model's, as the history holds it: what stands above the adapter
-    may have changed it, and the result beside it answers the changed one."""
+    may have changed it, and the result beside it answers the changed one. With amounts hidden,
+    a name filled and hidden again can be another: it goes as held, as over chat completions."""
     def as_json(name, arguments) -> str:
         return json.dumps([name, arguments], sort_keys=True)
 
@@ -175,9 +194,11 @@ class ResponsesProvider(OpenAIProvider):
         url = f"{self._url}/responses"
         payload = self._payload(messages, tools)
         key = (url, self.model, settings.llm_reasoning_effort)
-        refused = _REFUSED.get(key, set())
+        refused = tuple(_REFUSED.get(key, ()))  # a copy: other threads add to it
         for setting in refused:
             payload.pop(setting, None)
+        if "phase" in refused:
+            _drop_phase(payload)
         if key in _NO_EFFORT:
             _as_to_one_without_effort(payload, refused)
 
@@ -242,19 +263,18 @@ class ResponsesProvider(OpenAIProvider):
                 _arguments(c) if cut and not _arguments(c).strip() else common.arguments_of(_arguments(c)),
                 c.get("call_id"))
             for i, c in enumerate(item for item in made if item.get("type") == "function_call"))
-        def said(phase: str | None = None) -> str:
+        def said(*, commentary: bool = True) -> str:
             return "\n\n".join("".join(found) for (i, _), found in words.items()
-                               if phase is None or items.get(i, {}).get("phase") == phase)
+                               if commentary or items.get(i, {}).get("phase") != "commentary")
 
         if calls:
             answer = said()
         else:
-            passed_on = "".join(shown)
-            if cut and not passed_on:  # asked again, it would be paid for again and end the same way
+            if cut and not shown:  # asked again, it would be paid for again and end the same way
                 raise llm.LLMRequestRejected(f"provider stopped before answering ({cut})")
             # What was said on the way to the answer is not part of it.
-            answer = said("final_answer") or passed_on or said()
-            if answer and not passed_on:
+            answer = said(commentary=False) or said()
+            if answer and not shown:
                 yield TextDelta(answer)
             if cut:
                 answer += common.CUT_OFF
