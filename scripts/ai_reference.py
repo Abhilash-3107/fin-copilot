@@ -65,6 +65,8 @@ PROMPTS = (
             ("chat_intro", "Opens the chat's system message (`chat/prompt.py`)."),
             ("conduct", "Told to every assistant: the chat, and programs connected over MCP (`assistant/conduct.py`)."),
             ("chat_rules", "Follows `conduct` in the chat (`chat/prompt.py`)."),
+            ("chat_greeting", "The whole system message when a conversation opens with only a greeting; no tools go "
+                              "with it (`chat/turn.py`)."),
             ("chat_note", "Opens the note in front of a question when something has changed (`chat/prompt.py`)."),
             ("chat_only_answers", "In that note, once a conversation is set to \"Only answers\"."),
             ("chat_changes_allowed", "In that note, once it is switched back."),

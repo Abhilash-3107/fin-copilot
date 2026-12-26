@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from chat_helpers import asks, call, says
 from test_chat_changes import (  # noqa: F401
     decide,
@@ -187,3 +188,66 @@ def test_a_name_in_a_note_is_hidden_like_the_rest(client, hosted):  # noqa: F811
     sent = json.dumps([m.content for m in requests[-1][0]])
     assert "48213" not in sent and "Club AMOUNT_" in requests[-1][0][-1].content
     assert_only_added_to(requests)
+
+
+# --- a greeting ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("greeting", ["hello", "Hi!", "  HEY there...", "Good morning.", "namaste \N{WAVING HAND SIGN}"])
+def test_a_greeting_is_sent_with_one_line_and_nothing_of_the_ledger(client, script, greeting):  # noqa: F811
+    requests = watched(script)
+    script.steps = [says("Hello. What would you like to know?")]
+    conversation = new(client)
+    message = told(client, conversation, text=greeting)
+    assert message["text"].strip() == "Hello. What would you like to know?"
+    ((sent, offered),) = requests
+    assert offered == "[]" and [m.role for m in sent] == ["system", "user"]
+    assert sent[1].content.strip() == greeting.strip()
+    assert "\n" not in sent[0].content and len(sent[0].content) < 300
+    conn = get_connection()
+    named = [r[0] for r in conn.execute("SELECT name FROM categories WHERE parent_id IS NULL")]
+    conn.close()
+    assert not any(name in sent[0].content for name in named)
+
+
+def test_what_follows_a_greeting_is_sent_in_the_normal_way(client, script):  # noqa: F811
+    requests = watched(script)
+    script.steps = [says("Hello."), says("Lots."), says("Yes.")]
+    conversation = new(client)
+    told(client, conversation, text="hi")
+    told(client, conversation, text="How much did I spend?")
+    told(client, conversation, text="hello")
+    _, second, third = requests
+    assert second[1] != "[]" and "Food & Dining" in second[0][0].content
+    assert [(m.role, m.content) for m in second[0][1:]] == [
+        ("user", "hi"), ("assistant", "Hello."), ("user", "How much did I spend?")]
+    # A greeting later on is a question like any other, and the start stays as it was.
+    assert_only_added_to(requests[1:])
+
+
+@pytest.mark.parametrize("text", ["hi, how much did I spend?", "hello and show my payments", "history", "yo yo"])
+def test_more_than_a_greeting_is_a_question(client, script, text):  # noqa: F811
+    requests = watched(script)
+    script.steps = [says("Ok.")]
+    told(client, new(client), text=text)
+    assert requests[0][1] != "[]"
+
+
+# --- the title -------------------------------------------------------------------------------
+
+
+def titles(client) -> list[str]:  # noqa: F811
+    return [c["title"] for c in client.get("/api/chat/conversations").json()]
+
+
+def test_a_conversation_that_starts_with_a_greeting_is_named_by_its_first_question(client, script):  # noqa: F811
+    script.steps = [says("Hello."), says("Hello again."), says("Lots."), says("Ok.")]
+    conversation = new(client)
+    told(client, conversation, text="Hello!")
+    assert titles(client) == ["Hello!"]
+    told(client, conversation, text="hey")
+    assert titles(client) == ["Hello!"]
+    told(client, conversation, text="How much did I spend?")
+    assert titles(client) == ["How much did I spend?"]
+    told(client, conversation, text="And in March?")
+    assert titles(client) == ["How much did I spend?"]

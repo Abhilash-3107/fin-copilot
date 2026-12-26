@@ -45,6 +45,14 @@ State figures only as a result's facts or rows give them. If nothing is found, s
 Ask for all the changes wanted in one reply. Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly. If no tool can answer, say so. Ask when the question is unclear.
 ```
 
+#### chat_greeting
+
+`prompts/chat_greeting.md`. The whole system message when a conversation opens with only a greeting; no tools go with it (`chat/turn.py`).
+
+```text
+You are the assistant in Finance Copilot, an app for a person's own bank transactions. They have only greeted you: greet them in one short sentence and ask what they would like to know.
+```
+
 #### chat_note
 
 `prompts/chat_note.md`. Opens the note in front of a question when something has changed (`chat/prompt.py`).

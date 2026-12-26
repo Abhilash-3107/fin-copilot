@@ -21,6 +21,7 @@ import ulid
 
 from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.chat.cancel import Cancel
+from finance_copilot.chat.greeting import is_greeting
 from finance_copilot.db.connection import MIGRATIONS_DIR, write_transaction
 from finance_copilot.db.queries.app_settings import _get
 
@@ -185,6 +186,10 @@ def add_question(
     message_id, now = f"msg_{ulid.ULID()}", _now()
     title = " ".join(text.split())[:TITLE_LENGTH]
     with _writing(conn, memory, since) as db:
+        # A conversation is named by its first real question, not by the greeting before it.
+        found = db.execute("SELECT title FROM chat_conversations WHERE id = ?", (conversation_id,)).fetchone()
+        if found and is_greeting(found["title"]) and not is_greeting(title):
+            db.execute("UPDATE chat_conversations SET title = ? WHERE id = ?", (title, conversation_id))
         db.execute("INSERT INTO chat_messages (id, conversation_id, role, text, turn_json, created_at) "
                    "VALUES (?, ?, 'user', ?, ?, ?)", (message_id, conversation_id, text, noted, now))
         db.execute("UPDATE chat_conversations SET updated_at = ?, title = CASE title WHEN '' THEN ? ELSE title END "

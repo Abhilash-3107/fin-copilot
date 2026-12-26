@@ -21,6 +21,7 @@ from finance_copilot.chat import asked as changed
 from finance_copilot.chat import cancel, measure, prompt, shown, store, tools
 from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.fit import Fitted
+from finance_copilot.chat.greeting import is_greeting
 from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.types import (
@@ -35,6 +36,7 @@ from finance_copilot.chat.types import (
 from finance_copilot.db.connection import get_connection
 from finance_copilot.db.queries.app_settings import get_dev_mode
 from finance_copilot.pipeline.llm import LLMRequestRejected, LLMUnavailableError
+from finance_copilot.prompts import load
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ STOPPED = {
 }
 
 
+_GREETED = load("chat_greeting")
 _ONLY_ANSWERS = ('Not run: this conversation is set to "Only answers", so nothing was changed. If the '
                  'person wants the change, they can switch "Only answers" off in the app.')
 
@@ -180,13 +183,15 @@ def history(system: str, turns: list[list[Message]], question: str | None = None
     return [Message("system", system), *said]
 
 
-def _noting(conn: sqlite3.Connection, conversation_id: str) -> str | None:
+def _noting(conn: sqlite3.Connection, conversation_id: str, question: str) -> str | None:
     """What a new question is stored with: the ledger's facts when they differ from the last
     told, and how earlier changes stand when that does."""
     found = store.get(conn, conversation_id)
     if found is None:
         return None
     conversation, rows = found
+    if not any(row["role"] == "user" for row in rows) and is_greeting(question):
+        return None  # nothing of the ledger goes with a greeting: the next question starts it
     kept = _kept(rows)
     last = next((noted["facts"] for noted, _, _ in reversed(kept) if noted.get("facts")), None)
     now = prompt.facts(conn, clock.today(), answers_only=conversation["mode"] == "answer")
@@ -262,11 +267,14 @@ class Turn:
         failure = None
         try:
             with cancel.scope(self.cancel):
-                offered = [replace(t, allowed=t.name in allowed) for t in tools.chat_tools(conn)]
                 hide = names.hide_text if self.hide else str
                 asking = self.question is not None
                 start, turns = past_turns(messages, hide, asking=asking)
-                system = prompt.system_text(start or prompt.facts(conn, clock.today()), hide)
+                greeted = asking and len(asked) == 1 and is_greeting(self.question)
+                offered = [] if greeted else [
+                    replace(t, allowed=t.name in allowed) for t in tools.chat_tools(conn)]
+                system = _GREETED if greeted else prompt.system_text(
+                    start or prompt.facts(conn, clock.today()), hide)
                 if asking:
                     *told, question = turns[-1]
                     sent = history(system, [*turns[:-1], told], question.content)
@@ -475,7 +483,7 @@ def begin(
             _ask_again(conn, turn)
         else:
             store.add_question(conn, conversation_id, question, memory=turn.memory, since=turn.since,
-                               noted=_noting(conn, conversation_id))
+                               noted=_noting(conn, conversation_id, question))
         threading.Thread(target=turn._work, name="fc-chat-turn", daemon=True).start()
     except BaseException:
         store.unwatch(turn.cancel)
