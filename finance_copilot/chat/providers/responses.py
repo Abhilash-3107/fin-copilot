@@ -242,19 +242,18 @@ class ResponsesProvider(OpenAIProvider):
                 _arguments(c) if cut and not _arguments(c).strip() else common.arguments_of(_arguments(c)),
                 c.get("call_id"))
             for i, c in enumerate(item for item in made if item.get("type") == "function_call"))
-        def said(phase: str | None = None) -> str:
+        def said(*, commentary: bool = True) -> str:
             return "\n\n".join("".join(found) for (i, _), found in words.items()
-                               if phase is None or items.get(i, {}).get("phase") == phase)
+                               if commentary or items.get(i, {}).get("phase") != "commentary")
 
         if calls:
             answer = said()
         else:
-            passed_on = "".join(shown)
-            if cut and not passed_on:  # asked again, it would be paid for again and end the same way
+            if cut and not shown:  # asked again, it would be paid for again and end the same way
                 raise llm.LLMRequestRejected(f"provider stopped before answering ({cut})")
             # What was said on the way to the answer is not part of it.
-            answer = said("final_answer") or passed_on or said()
-            if answer and not passed_on:
+            answer = said(commentary=False) or said()
+            if answer and not shown:
                 yield TextDelta(answer)
             if cut:
                 answer += common.CUT_OFF

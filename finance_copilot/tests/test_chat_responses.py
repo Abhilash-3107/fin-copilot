@@ -262,6 +262,9 @@ def test_without_a_call_the_final_answer_is_the_answer(server, last, text):
     ((None, None), "Done.", "Looking.\n\nDone."),
     (("commentary", None), "Done.", "Done."),
     (("commentary", "final_answer"), "", "Looking."),  # all that was said, once it is whole
+    ((None, "final_answer"), "Done.", "Looking.\n\nDone."),  # only what is marked commentary goes
+    (("final_answer", None), "Done.", "Looking.\n\nDone."),
+    (("final_answer", "commentary"), "Done.", "Looking."),
 ])
 def test_an_answer_is_never_only_shortened_to_nothing(server, phases, second, text):
     server.responses.append({"lines": events(
