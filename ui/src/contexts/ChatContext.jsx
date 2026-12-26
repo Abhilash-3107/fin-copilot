@@ -52,9 +52,6 @@ export const askedLast = thread => {
   return last && !last.at_once ? last.id : null
 }
 
-// The first of the last answer's changes to be answered, which the pane opens with.
-export const askedFirst = thread => (askedLast(thread) ? changesOf(thread.messages.at(-1)).find(c => !c.at_once).id : null)
-
 const said = (id, role, text, rest) => ({
   id, role, text, figures: [], steps: [], blocks: [], stopped: null, ...rest,
 })

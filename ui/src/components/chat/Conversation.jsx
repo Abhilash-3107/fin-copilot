@@ -43,9 +43,10 @@ function useElsewhere({ running, turn }, look) {
   return waiting
 }
 
-function Sheet({ threadKey, from, onOpen, onClose }) {
+function Sheet({ threadKey, from, toHead, onOpen, onClose }) {
   const box = useRef(null)
-  useEffect(() => { box.current.querySelector('[data-pane-title]')?.focus() }, [])
+  // Opened from a line, the keyboard is on that change already.
+  useEffect(() => { if (!toHead) box.current.querySelector('[data-pane-title]')?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   function onKeyDown(event) {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
     // The panel under it stays open.
@@ -62,7 +63,7 @@ function Sheet({ threadKey, from, onOpen, onClose }) {
         onKeyDown={onKeyDown}
         className="absolute inset-x-0 bottom-0 z-dropdown flex max-h-[88%] flex-col rounded-t-panel border-t border-rule bg-ground motion-safe:animate-fade"
       >
-        <ChangePane threadKey={threadKey} from={from} sheet onOpen={onOpen} onClose={onClose} />
+        <ChangePane threadKey={threadKey} from={from} toHead={toHead} sheet onOpen={onOpen} onClose={onClose} />
       </div>
     </>
   )
@@ -97,9 +98,10 @@ const HERO = 'text-[1.5625rem] font-medium tracking-[-0.015em] text-ink @min-[35
 export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
   // Where the screen has no room beside it, the changes are answered in a sheet over it.
   const [sheet, setSheet] = useState(null)
+  const [expanded, setExpanded] = useState(null)
   useEffect(() => { setSheet(null) }, [threadKey])
   const closeSheet = () => {
-    const from = sheet
+    const from = sheet?.from
     setSheet(null)
     // Once the conversation under it can take the keyboard again.
     requestAnimationFrame(() => document.querySelector(`[data-change="${from}"]`)?.focus())
@@ -118,9 +120,9 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       thread={thread}
       threadKey={threadKey}
       panel={panel}
-      pane={pane ?? { open: sheet, show: setSheet }}
+      pane={pane ?? { open: sheet && expanded, shown: Boolean(sheet), show: (from, line) => setSheet({ from, line }) }}
       sheet={pane ? null : sheet}
-      onSheet={setSheet}
+      onSheet={setExpanded}
       onCloseSheet={closeSheet}
       focusRequest={focusRequest}
       onNotNow={onNotNow}
@@ -364,7 +366,7 @@ function Open({
     <div className="@container relative flex min-h-0 flex-1 flex-col">
       {/* Behind the sheet, nothing is reached. */}
       <div ref={behind} className="flex min-h-0 flex-1 flex-col">{body}</div>
-      {sheet && <Sheet threadKey={threadKey} from={sheet} onOpen={onSheet} onClose={onCloseSheet} />}
+      {sheet && <Sheet threadKey={threadKey} from={sheet.from} toHead={sheet.line} onOpen={onSheet} onClose={onCloseSheet} />}
       <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
     </div>
   )

@@ -11,6 +11,16 @@ const show = (props, hidden = false) => {
 const figure = (text, part, found = true) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length, found })
 
 describe('AnswerText', () => {
+  it.each(['- אחד\n- שתיים', '1. خوراک\n2. کرایہ'])('lays out a right-to-left list from the right: %s', source => {
+    const { container } = show({ text: source, figures: null })
+    expect(container.querySelector('ul, ol')).toHaveAttribute('dir', 'rtl')
+  })
+
+  it('leaves a list that reads from the left as it is', () => {
+    const { container } = show({ text: '- ₹5 for tea\n- אחד', figures: null })
+    expect(container.querySelector('ul')).not.toHaveAttribute('dir')
+  })
+
   it('draws bold, lists and tables', () => {
     const { container } = show({
       text: 'You spent **a lot**.\n\n- Food\n- Rent\n\n1. one\n2. two\n\n| Name | Spent |\n| --- | ---: |\n| Food | 12 |',

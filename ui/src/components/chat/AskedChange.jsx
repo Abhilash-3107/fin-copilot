@@ -55,7 +55,8 @@ export function nameOf(block, request) {
 
 /**
  * The changes an answer asked for, a line each. They are answered beside the conversation
- * (`pane`: { open, show }), so there is one prompt for each. Those made at once stand here.
+ * (`pane`: { open: the change open there, shown, show(id, fromItsLine) }), so there is one
+ * prompt for each. Those made at once stand here.
  */
 export default function ChangeLines({ blocks, pane, review }) {
   const { hidden } = usePrivacy()
@@ -81,7 +82,7 @@ export default function ChangeLines({ blocks, pane, review }) {
                   type="button"
                   data-change={block.id}
                   aria-expanded={pane.open === block.id}
-                  onClick={() => pane.show(block.id)}
+                  onClick={() => pane.show(block.id, true)}
                   className="flex min-h-12 w-full items-center gap-4 px-4 py-2.5 text-left transition-colors duration-base -outline-offset-2 hover:bg-hover"
                 >
                   <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{said(nameOf(block, state(block.id)), hidden)}</bdi>
@@ -91,7 +92,7 @@ export default function ChangeLines({ blocks, pane, review }) {
             ))}
           </ul>
           {/* One button for the conversation, under the last answer that has one waiting. */}
-          {review > 0 && waiting.length > 0 && pane.open == null && (
+          {review > 0 && waiting.length > 0 && !pane.shown && (
             <Button variant="primary" className="mt-3 w-full @min-[35rem]:w-auto" onClick={() => pane.show(waiting[0].id)}>
               Review {count(review, 'change')}
             </Button>

@@ -353,12 +353,12 @@ html, body {
 .md ul { list-style: disc; }
 .md ol { list-style: decimal; }
 .md ul ul { list-style: circle; }
-.md :where(ul, ol) { padding-left: 1.5rem; }
-.md li { padding-left: 0.25rem; }
+.md :where(ul, ol) { padding-inline-start: 1.5rem; }
+.md li { padding-inline-start: 0.25rem; }
 .md li + li, .md li > :where(ul, ol, p + p) { margin-top: 0.375rem; }
 .md li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
 .md li.task-list-item { list-style: none; }
-.md blockquote { border-left: 2px solid var(--control); padding-left: 1rem; color: var(--muted); }
+.md blockquote { border-inline-start: 2px solid var(--control); padding-inline-start: 1rem; color: var(--muted); }
 .md blockquote > * + * { margin-top: 0.5rem; }
 .md a {
   color: var(--accent);

@@ -82,7 +82,7 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
  * (`sheet`) otherwise. One is open at a time, and each is decided on its own. "Approve all"
  * sends one decision for each, and only once every one of them has been opened and read.
  */
-export default function ChangePane({ threadKey, from, sheet = false, onClose, onOpen }) {
+export default function ChangePane({ threadKey, from, at, toHead = false, sheet = false, onClose, onOpen }) {
   const { threads, decidedChange } = useChat()
   const { waiting, refresh } = useApprovals()
   const messages = threads.get(threadKey)?.messages ?? []
@@ -103,8 +103,12 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
   const heads = useRef(new Map())
   const title = useRef(null)
 
-  // Asked for another one from the conversation.
-  useEffect(() => { show(from) }, [from]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Asked for from the conversation, the same one again too. A line takes the keyboard to
+  // its change.
+  useEffect(() => {
+    show(from)
+    if (toHead) heads.current.get(from)?.focus()
+  }, [from, at]) // eslint-disable-line react-hooks/exhaustive-deps
   function show(id) {
     setOpen(id)
     if (id) setOpened(old => (old.has(id) ? old : new Set(old).add(id)))
@@ -147,6 +151,18 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
   // A button that has just come alive answers nothing until it has been seen.
   const readyAt = useRef(0)
   useEffect(() => { if (ready) readyAt.current = performance.now() }, [ready])
+
+  // The sheet lies over the conversation: it goes once all that waited in it is answered,
+  // and each line there opens its change again, with its Undo. Not where one was not made,
+  // or a report is to be read.
+  const waited = useRef(false)
+  if (pending.length > 0) waited.current = true
+  const answered = blocks.length > 0 && blocks.every(b => ['applied', 'cancelled', 'reverted'].includes(state(b.id)?.status))
+  useEffect(() => {
+    if (!sheet || !waited.current || !answered || busy || report) return
+    waited.current = false
+    onClose()
+  }, [answered, busy]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // One decision for each, and none after the first that is not taken. A no needs only the
   // id, so one that was never opened is declined without it.

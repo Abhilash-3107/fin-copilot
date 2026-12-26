@@ -15,6 +15,8 @@ import CopyButton from './CopyButton.jsx'
 // or when it was cut off. `live` is a text that may stop half way. With amounts hidden
 // every digit is a dot.
 
+// Written from the right: its numbers and bullets go on that side.
+const RTL = /^[^\p{L}]*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
 const WEB = /^https?:\/\//i
 const inApp = url => url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')
 const NUMBER = /^\s*[+\-−]?\s*(?:[₹$€£]|Rs\.?\s?|INR\s?)?\s*[\d•][\d•,.]*\s*%?\s*$/
@@ -80,6 +82,7 @@ function rehypeAnswer(options) {
     if (!node.children) return
     node.children = node.children.flatMap(child => {
       if (child.type === 'text' || child.type === 'raw') return runs({ ...child, type: 'text' }, options)
+      if ((child.tagName === 'ul' || child.tagName === 'ol') && RTL.test(words(child))) child.properties.dir = 'rtl'
       walk(child)
       if (child.tagName === 'ol' && options.hidden) delete child.properties.start
       // Where a link leads is said beside it when its words do not say.

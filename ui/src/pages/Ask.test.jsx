@@ -1024,6 +1024,20 @@ describe('an update that asks for a new check', () => {
     expect(await box()).toBeInTheDocument()
   })
 
+  it('takes the keyboard to the check, and back to the box once the model is ready', async () => {
+    const server = chatServer({ stored })
+    app('/ask/c1')
+    await userEvent.click(await box())
+    server.status = { ...OUTDATED }
+    await refocus()
+    expect(screen.getByRole('button', { name: 'Check this model' })).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Stop' })).toHaveFocus()
+    server.status = { ...READY }
+    await refocus()
+    expect(await box()).toHaveFocus()
+  })
+
   it('leaves an open panel open and keeps what was being typed', async () => {
     const server = chatServer()
     app('/month')

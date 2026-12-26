@@ -392,7 +392,7 @@ describe('what stays with the person', () => {
     const review = line()
     expect(focused()).toBe(review)
     await userEvent.click(review)
-    expect(focused()).toBe(within(pane()).getByRole('heading', { name: '1 change to review' }))
+    expect(focused()).toBe(within(pane()).getByRole('button', { name: /^Put 2 transactions in Home/ }))
   })
 
   it('closes the pane when another conversation is opened', async () => {
@@ -772,6 +772,61 @@ describe('several changes', () => {
       await waitFor(() => expect(report()).toHaveTextContent(
         'No answer came back for Rename the market. It is still waiting.'))
     })
+  })
+
+  it('has each line open its change and take the keyboard there, however the card stands', async () => {
+    await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    // The pane opened by itself: a line still moves the keyboard to its change.
+    await userEvent.click(lines()[0])
+    expect(head('a')).toHaveFocus()
+    await userEvent.click(head('a'))
+    expect(head('a')).toHaveAttribute('aria-expanded', 'false')
+    expect(lines()[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(within(log()).queryByRole('button', { name: /^Review/ })).toBeNull()
+    await userEvent.click(lines()[0])
+    expect(head('a')).toHaveAttribute('aria-expanded', 'true')
+    expect(lines()[0]).toHaveAttribute('aria-expanded', 'true')
+    expect(head('a')).toHaveFocus()
+    await userEvent.click(lines()[2])
+    expect(head('c')).toHaveFocus()
+    expect(lines().map(l => l.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true'])
+  })
+
+  it('shuts the sheet once nothing waits, with Undo a line away', async () => {
+    room = false
+    const server = await three()
+    await userEvent.click(await within(log()).findByRole('button', { name: 'Review 3 changes' }))
+    for (const [i, answer] of ['Approve', 'Approve', 'Decline'].entries()) {
+      expect(screen.getByRole('dialog', { name: 'Changes to review' })).toBeInTheDocument()
+      const open = await screen.findByRole('list', { name: 'What changes' }).then(list => list.closest('[data-change-card]'))
+      later()
+      await userEvent.click(within(open).getByRole('button', { name: answer }))
+      await waitFor(() => expect(decisions(server)).toHaveLength(i + 1))
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await userEvent.click(lines()[0])
+    const sheet = screen.getByRole('dialog', { name: 'Changes to review' })
+    expect(await within(sheet).findByRole('button', { name: 'Undo' })).toBeInTheDocument()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(screen.getByRole('dialog', { name: 'Changes to review' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['all of it declined', { a: 'cancelled', b: 'cancelled' }, false],
+    ['all of it decided', { a: 'applied', b: 'cancelled' }, false],
+    ['one still waiting', { a: 'applied', b: 'pending' }, true],
+  ])('opens the pane by itself only where something waits: %s', async (_, statuses, opens) => {
+    const server = chatServer()
+    for (const [id, status] of Object.entries(statuses)) server.changes[id] = change(id, { status, summary: what[id], request: what[id] })
+    const message = (id, role, rest) => ({ id, role, text: '', created_at: '', figures: [], steps: [], blocks: [], stopped: null, ...rest })
+    server.stored.c9 = { id: 'c9', title: 'Old', mode: 'ask', messages: [
+      message('u', 'user', { text: 'Tidy' }), message('m', 'assistant', { blocks: ['a', 'b'].map(id => block(id, false, what[id])) }),
+    ] }
+    await app('/ask/c9')
+    await waitFor(() => expect(lines()).toHaveLength(2))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(Boolean(pane())).toBe(opens)
   })
 
   it('asked in two answers, have one button that counts them all', async () => {
