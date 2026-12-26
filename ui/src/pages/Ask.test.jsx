@@ -873,3 +873,16 @@ describe('under an answer', () => {
     await waitFor(() => expect(server.turns).toHaveLength(1))
   })
 })
+
+describe('a conversation that began with a greeting', () => {
+  it('is named after the first real question, in its head and in the list', async () => {
+    const server = chatServer()
+    app()
+    await ask('hi')
+    await server.turns[0].done({ text: 'Hello.' }, 'hi')
+    await ask('How much on food?')
+    await server.turns[1].done({ text: 'Some.' }, 'hi')
+    expect(screen.getByRole('heading', { level: 1, name: 'How much on food?' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('recent')).getByRole('link', { name: 'How much on food?' })).toBeInTheDocument()
+  })
+})

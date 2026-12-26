@@ -7,6 +7,7 @@ import { dotDigits } from '../Amount.jsx'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
+import { chatTitle } from '../../lib/chatTitle.js'
 import { couldnt } from '../../lib/errors.js'
 
 const ROW = 'flex min-h-11 items-center rounded-control px-3 text-left text-sm text-muted transition-colors duration-base hover:text-ink'
@@ -14,7 +15,7 @@ const ROW = 'flex min-h-11 items-center rounded-control px-3 text-left text-sm t
 // New chat and the conversations kept, newest first. `onChoose` hears of either being
 // chosen, for a sheet that then closes.
 export default function RecentChats({ className, onChoose }) {
-  const { conversations, conversationsError, loadConversations, currentKey, newChat, remove } = useChat()
+  const { conversations, conversationsError, loadConversations, currentKey, newChat, remove, threads } = useChat()
   const { hidden } = usePrivacy()
   const navigate = useNavigate()
   const onAsk = useMatch('/ask/:id?')
@@ -28,7 +29,8 @@ export default function RecentChats({ className, onChoose }) {
     if (removed) list.current?.focus()
   }, [removed])
   const title = c => {
-    const plain = plainDirection(c.title) || 'Untitled'
+    // One that began with a greeting is named after its first question, where that is known.
+    const plain = plainDirection(chatTitle(c.title, threads.get(c.id)?.messages)) || 'Untitled'
     return hidden ? dotDigits(plain) : plain
   }
 

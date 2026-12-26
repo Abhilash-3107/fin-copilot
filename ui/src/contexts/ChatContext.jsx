@@ -3,6 +3,7 @@ import { api, ApiError, apiStream } from '../lib/api.js'
 import { readEvents } from '../lib/chatStream.js'
 import { couldnt } from '../lib/errors.js'
 import { announceDecided } from '../lib/undone.js'
+import { chatTitle } from '../lib/chatTitle.js'
 import { useApprovals } from './ApprovalsContext.jsx'
 import { useToast } from './ToastContext.jsx'
 
@@ -92,7 +93,7 @@ function keptAs(thread, found) {
   }
   const running = Boolean(found.running)
   return {
-    ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn,
+    ...thread, loaded: true, loadError: null, title: chatTitle(found.title, found.messages), mode: found.mode ?? thread.mode, running, messages, turn,
     goOn: found.go_on ?? null,
   }
 }
@@ -239,7 +240,7 @@ export function ChatProvider({ children }) {
     const last = found.messages.at(-1)
     if (question !== null && last?.role === 'user' && !(now.turn.stored && last.text === question)) {
       put(id, {
-        ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
+        ...now, title: chatTitle(found.title, found.messages), running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
         input: together(now.input, question),
       })
     } else {
@@ -255,7 +256,7 @@ export function ChatProvider({ children }) {
     try {
       const found = await fetched(id)
       update(id, t => ({
-        loaded: true, title: found.title, mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
+        loaded: true, title: chatTitle(found.title, found.messages), mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
         goOn: found.go_on ?? null,
       }))
     } catch (e) {
@@ -384,7 +385,7 @@ export function ChatProvider({ children }) {
               : [...t.steps, data],
           }))
         } else if (event === 'done') {
-          const title = data.title || question
+          const title = chatTitle(data.title || question, held.current.get(id)?.messages)
           update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
           listed(id, title)
           const changes = changesOf(data.message)
