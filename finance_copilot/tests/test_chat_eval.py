@@ -134,30 +134,44 @@ def test_it_writes_the_runs_for_reading(monkeypatch, tmp_path):
     assert json.loads((tmp_path / "a.json").read_text())["runs"][0]["verdict"] == "fail"
 
 
-def asked_of(monkeypatch, tmp_path, *argv) -> dict:
-    """What the script would ask and what it writes, with no request made."""
+def asked_of(monkeypatch, tmp_path, sent: list, *argv) -> dict:
+    """What the script would ask and what it writes, with no request made. `sent` is, for
+    each run, the effort each of its requests carried."""
     used = {}
 
     def run_suite(provider, on_progress, **options):
         used["provider"] = type(provider).__name__
         used["effort"] = settings.llm_reasoning_effort
-        return suite.SuiteResult(1, "openai", "m", True, False, "scored", 0, 0, [])
+        runs = [suite.RunResult(1, "Spending", n, "How much?") for n in range(len(sent))]
+        for n, run in enumerate(runs):
+            provider.efforts_sent += sent[n]
+            on_progress(n + 1, len(runs), run)
+        return suite.SuiteResult(1, "openai", "m", True, False, "scored", 0, 0, runs)
 
     monkeypatch.setattr(chat_eval, "run_suite", run_suite)
     chat_eval.main(["--name", "a", "--provider", "openai", "--model", "m", "--allow-hosted", "--out", str(tmp_path),
-                    *argv])
+                    "--base-url", "https://api.openai.com/v1", *argv])
     data = json.loads((tmp_path / "a.json").read_text())
-    return {**used, "written": (data["api"], data["effort"], data["effort_sent"])}
+    return {**used, "written": (data["api"], data["effort"]), "runs": [r["effort_sent"] for r in data["runs"]]}
 
 
 @pytest.mark.parametrize("argv, expected", [
-    ((), ("OpenAIProvider", "", ("chat", None, None))),
-    (("--api", "responses", "--effort", "low"), ("ResponsesProvider", "low", ("responses", "low", None))),
+    ((), ("OpenAIProvider", "", ("chat", None))),
+    (("--api", "responses", "--effort", "low"), ("ResponsesProvider", "low", ("responses", "low"))),
 ])
 def test_the_api_and_the_effort_are_arguments(monkeypatch, tmp_path, argv, expected):
     monkeypatch.setattr(settings, "llm_reasoning_effort", "high")  # an environment's, which is not used
-    found = asked_of(monkeypatch, tmp_path, "--base-url", "https://api.openai.com/v1", *argv)
+    found = asked_of(monkeypatch, tmp_path, [], *argv)
     assert (found["provider"], found["effort"], found["written"]) == expected
+
+
+@pytest.mark.parametrize("argv, sent, written", [
+    ((), [[None, None], ["none"]], [["not asked"], ["none"]]),
+    (("--effort", "low"), [["low"], [None, "low"], ["none", "none"], []],
+     [["low"], ["refused", "low"], ["none"], []]),
+])
+def test_each_run_says_what_effort_it_was_asked_at(monkeypatch, tmp_path, argv, sent, written):
+    assert asked_of(monkeypatch, tmp_path, sent, *argv)["runs"] == written
 
 
 def test_responses_is_for_openais_own_host(tmp_path):

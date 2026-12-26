@@ -149,6 +149,12 @@ def _line(run: RunResult) -> str:
     return f"{run.case:>4}  {run.wording:>7}  {run.total_s:>7.1f}  {_outcome(run)}"
 
 
+def _efforts(asked: str | None, sent: list[str | None]) -> list[str]:
+    """What a run's requests carried, each once: an effort, "not asked" (none was asked for
+    and none sent) or "refused" (one was asked for and the server would not take it)."""
+    return list(dict.fromkeys(effort or ("refused" if asked else "not asked") for effort in sent))
+
+
 def _fenced(text: str) -> str:
     """As written: a fence longer than any inside, so tables and code stay as they are."""
     fence = "`" * max([3, *(len(ticks) + 1 for ticks in re.findall("`{3,}", text))])
@@ -199,8 +205,19 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"{'case':>4}  {'wording':>7}  {'seconds':>7}  result")
     started = datetime.now(timezone.utc)
+    efforts: dict[tuple[int, int], list[str]] = {}
+    counted = 0
+
+    def progress(done: int, total: int, run: RunResult) -> None:
+        nonlocal counted
+        print(_line(run), flush=True)
+        # One question is asked at a time, so what was sent since the last one is this one's.
+        if (sent := getattr(provider, "efforts_sent", None)) is not None:
+            efforts[run.case, run.wording] = _efforts(args.effort, sent[counted:])
+            counted = len(sent)
+
     result = run_suite(
-        provider, lambda done, total, run: print(_line(run), flush=True), cases=args.cases,
+        provider, progress, cases=args.cases,
         reads_only=args.reads_only, wordings=args.wordings, hide_amounts=args.hide_amounts,
         call_timeout_s=args.call_timeout, turn_timeout_s=args.turn_timeout,
     )
@@ -208,9 +225,10 @@ def main(argv: list[str] | None = None) -> None:
             # Read after the run: an adapter left to decide has decided by now.
             "constrained": True if args.provider == "local" else getattr(provider, "constrained", None),
             "context_tokens": getattr(provider, "context_tokens", None),
-            # The effort asked for, and what the last request carried: a server may refuse one.
-            "api": args.api, "effort": args.effort, "effort_sent": getattr(provider, "effort_sent", None),
-            **result.to_dict()}
+            "api": args.api, "effort": args.effort, **result.to_dict()}
+    for run in data.get("runs", []):
+        if (key := (run["case"], run["wording"])) in efforts:
+            run["effort_sent"] = efforts[key]
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.markdown:
         page.write_text(_page(args.name, result), encoding="utf-8")

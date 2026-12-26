@@ -34,7 +34,7 @@ def is_loopback(url: str) -> bool:
     mean editing sorting's module."""
     try:
         host = httpx.URL(url).host.lower()
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, UnicodeError):  # a name that is no name
         return False
     if host == "localhost":
         return True
@@ -50,10 +50,10 @@ def is_openai(url: str) -> bool:
     the parser that sends the request."""
     try:
         found = httpx.URL(url)
-    except httpx.InvalidURL:
+        scheme, host, port = found.scheme, found.host, found.port
+    except (httpx.InvalidURL, UnicodeError):
         return False
-    return found.scheme == "https" and found.port is None and (
-        found.host == "api.openai.com" or found.host.endswith(".api.openai.com"))
+    return scheme == "https" and port is None and (host == "api.openai.com" or host.endswith(".api.openai.com"))
 
 
 def is_cloud(model: str) -> bool:

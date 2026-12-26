@@ -7,6 +7,8 @@ from finance_copilot.config import settings
 
 # Whether OpenAI's own host is asked over the Responses API. Off until the model check has
 # scored it against chat completions; every other server keeps chat completions.
+# Turning it on needs a new SUITE_VERSION (chat/suite.py): a stored pass is not kept by API,
+# so one earned over chat completions would otherwise vouch for this one.
 USE_RESPONSES = False
 
 

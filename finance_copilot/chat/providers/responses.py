@@ -1,11 +1,13 @@
 """OpenAI's Responses API, for OpenAI's own host (providers/__init__.py says when).
 
 Nothing is stored at OpenAI (`store` is false), so what a reply was made of (its reasoning,
-encrypted, its words and its calls) is held here and sent back as it came while the turn
-asks again. It goes nowhere else: not to the ledger, the log or the developer record.
+encrypted, its words and its calls) is held here and sent back while the turn asks again: as
+it came, but for a call the history now holds differently. It goes nowhere else: not to the
+ledger, the log or the developer record.
 """
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 
@@ -13,7 +15,7 @@ import httpx
 
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.providers.openai import OpenAIProvider
-from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, Usage
+from finance_copilot.chat.types import Message, Reply, TextDelta, Tool, ToolCall, Usage
 from finance_copilot.config import settings
 from finance_copilot.pipeline import llm
 
@@ -61,6 +63,25 @@ def _usage(found) -> Usage:
                         of_input.get("cached_tokens"), of_output.get("reasoning_tokens"))
 
 
+def _arguments(item: dict) -> str:
+    """A call item's arguments as text, whatever it holds."""
+    found = item.get("arguments")
+    return found if isinstance(found, str) else "" if found is None else json.dumps(found, ensure_ascii=False)
+
+
+def _as_held(item: dict, call: ToolCall) -> dict:
+    """`item`, a call of the model's, as the history holds it: what stands above the adapter
+    may have changed it, and the result beside it answers the changed one."""
+    def as_json(name, arguments) -> str:
+        return json.dumps([name, arguments], sort_keys=True)
+
+    came = common.tool_call(0, item.get("name") or "", common.arguments_of(_arguments(item)), call.id)
+    if isinstance(item.get("arguments"), str) and as_json(came.name, came.arguments) == as_json(
+            call.name, call.arguments):
+        return item
+    return {**item, "name": call.name, "arguments": common.arguments_text(call.arguments)}
+
+
 def _said(item: dict) -> str:
     return "".join(part.get("text") or part.get("refusal") or "" for part in item.get("content") or [])
 
@@ -77,10 +98,15 @@ class ResponsesProvider(OpenAIProvider):
             if m.role == "tool":
                 out.append({"type": "function_call_output", "call_id": m.tool_call_id, "output": m.content})
             elif items := self._replies.get(tuple(c.id for c in m.tool_calls)):
-                out += items
+                held = {c.id: c for c in m.tool_calls}
+                out += [_as_held(item, held[item["call_id"]]) if item.get("type") == "function_call" else item
+                        for item in items]
             else:
                 if m.content or not m.tool_calls:
-                    out.append({"role": m.role, "content": m.content})
+                    said = {"role": m.role, "content": m.content}
+                    if m.role == "assistant":  # the history does not keep it, and this says as much
+                        said["phase"] = "commentary" if m.tool_calls else "final_answer"
+                    out.append(said)
                 out += [{"type": "function_call", "call_id": c.id, "name": c.name,
                          "arguments": common.arguments_text(c.arguments)} for c in m.tool_calls]
         return out
@@ -130,6 +156,7 @@ class ResponsesProvider(OpenAIProvider):
         items: dict[int, dict] = {}  # by output_index
         whole: set[int] = set()      # those that arrived complete
         text: list[str] = []
+        of_item: dict[int, list[str]] = {}  # the same words, by the message they are in
         part = None                  # the (item, part) the last words were of
         ended: dict | None = None
         cut = ""
@@ -147,6 +174,7 @@ class ResponsesProvider(OpenAIProvider):
                     here = (index, event.get("content_index"))
                     if text and here != part:
                         delta = "\n\n" + delta
+                    of_item.setdefault(index, []).append(delta if part and part[0] == index else delta.lstrip("\n"))
                     part = here
                     text.append(delta)
                     yield TextDelta(delta)
@@ -157,7 +185,7 @@ class ResponsesProvider(OpenAIProvider):
                             whole.add(index)
                 elif kind == "response.function_call_arguments.delta":
                     if index in items:
-                        items[index]["arguments"] = items[index].get("arguments", "") + (event.get("delta") or "")
+                        items[index]["arguments"] = _arguments(items[index]) + (event.get("delta") or "")
                 elif kind in ("response.completed", "response.incomplete"):
                     ended = event.get("response") or {}
                     if kind == "response.incomplete":
@@ -171,7 +199,7 @@ class ResponsesProvider(OpenAIProvider):
                     common.stream_error({"error": error}, headers)
         finally:
             lines.close()
-        self.effort_sent = (payload.get("reasoning") or {}).get("effort")
+            self.efforts_sent.append((payload.get("reasoning") or {}).get("effort"))
         if ended is None:
             raise llm.LLMUnavailableError("the answer was cut off before it ended")
 
@@ -181,11 +209,14 @@ class ResponsesProvider(OpenAIProvider):
                 i,
                 c.get("name") or "",
                 # A cut call with nothing in it is not a call without arguments.
-                c.get("arguments", "") if cut and not c.get("arguments", "").strip()
-                else common.arguments_of(c.get("arguments", "")),
+                _arguments(c) if cut and not _arguments(c).strip() else common.arguments_of(_arguments(c)),
                 c.get("call_id"))
             for i, c in enumerate(item for item in made if item.get("type") == "function_call"))
         answer = "".join(text)
+        if not calls:
+            # What was said on the way to the answer is not part of it.
+            final = ("".join(of_item.get(i, ())) for i in sorted(items) if items[i].get("phase") == "final_answer")
+            answer = "\n\n".join(filter(None, final)) or answer
         if cut and not calls:
             if not answer:  # asked again, it would be paid for again and end the same way
                 raise llm.LLMRequestRejected(f"provider stopped before answering ({cut})")
@@ -193,6 +224,8 @@ class ResponsesProvider(OpenAIProvider):
             yield TextDelta(common.CUT_OFF)
         # Reasoning goes back only with what it led to, and only as the API can read it.
         if calls and not cut and len(whole) == len(made) and all(
-                item.get("encrypted_content") for item in made if item.get("type") == "reasoning"):
+                item.get("encrypted_content") if item.get("type") == "reasoning"
+                else item.get("call_id") if item.get("type") == "function_call" else True
+                for item in made):
             self._replies[tuple(c.id for c in calls)] = common.sendable(made)
         yield Reply(answer, calls, _usage(ended.get("usage")))

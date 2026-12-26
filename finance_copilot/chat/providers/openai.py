@@ -64,9 +64,6 @@ def _fixes(url: str, model: str):
 class OpenAIProvider:
     provider = "openai"
     context_tokens: int | None = None
-    # The reasoning effort of the last request, after any refusal. None: none was sent.
-    effort_sent: str | None = None
-
     def __init__(self, model: str | None = None):
         if settings.llm_provider != "openai":
             # insecure_key_transport() answers for the openai provider only.
@@ -77,6 +74,8 @@ class OpenAIProvider:
         self._key = settings.llm_api_key
         self._insecure = llm.insecure_key_transport()
         self.hosted = common.is_cloud(self.model) or not common.is_loopback(self._url)
+        # For each request, the reasoning effort it carried after any refusal; None: none.
+        self.efforts_sent: list[str | None] = []
 
     def complete(
         self, messages: list[Message], tools: list[Tool], *, deadline: float
@@ -167,7 +166,7 @@ class OpenAIProvider:
                         cut = cut or reason == "length"
         finally:
             lines.close()
-        self.effort_sent = payload.get("reasoning_effort")
+            self.efforts_sent.append(payload.get("reasoning_effort"))
         if not finished:
             raise llm.LLMUnavailableError("the answer was cut off before it ended")
         answer = "".join(text)

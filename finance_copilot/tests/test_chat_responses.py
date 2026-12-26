@@ -20,7 +20,7 @@ from test_chat_routes import (  # noqa: F401
 )
 
 from finance_copilot.api.routes import chat as routes
-from finance_copilot.chat import amounts, cancel, fit, measure, providers
+from finance_copilot.chat import amounts, cancel, fit, measure, providers, suite
 from finance_copilot.chat.loop import run_turn
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.providers import openai as openai_module
@@ -143,7 +143,7 @@ def test_the_effort_chosen(server, monkeypatch, effort, sent):
     provider = ResponsesProvider()
     give(provider)
     assert {k: v for k, v in bodies(server)[0].items() if k in ("reasoning", "temperature", "seed")} == sent
-    assert provider.effort_sent == (effort or None)
+    assert provider.efforts_sent == [effort or None]
 
 
 @pytest.mark.parametrize("param, chosen", [("reasoning.effort", "low"), ("temperature", "none")])
@@ -198,10 +198,33 @@ def test_odd_usage_is_unknown(server, usage, read):
     assert give(ResponsesProvider())[0].usage == read
 
 
-def test_two_messages_are_two_paragraphs(server):
-    server.responses.append({"lines": events(text_delta("Looking."), text_delta("Done.", index=1), end())})
+def message(index: int, phase: str | None, text: str = "") -> dict:
+    found = {"type": "message", "id": f"msg_{index}", "role": "assistant",
+             "content": [{"type": "output_text", "text": text}] if text else []}
+    return {"type": "response.output_item.added", "output_index": index,
+            "item": found | ({"phase": phase} if phase else {})}
+
+
+@pytest.mark.parametrize("last, text", [
+    (end(), "Done."),
+    (end("incomplete", incomplete_details={"reason": "max_output_tokens"}), "Done." + common.CUT_OFF),
+])
+def test_without_a_call_the_final_answer_is_the_answer(server, last, text):
+    server.responses.append({"lines": events(
+        message(0, "commentary"), text_delta("Looking."), message(1, "final_answer"), text_delta("Done.", index=1),
+        last)})
     reply, streamed = give(ResponsesProvider())
-    assert reply.text == streamed == "Looking.\n\nDone."
+    assert reply.text == text and streamed.startswith("Looking.\n\nDone.")
+
+
+@pytest.mark.parametrize("phases", [(None, None), ("commentary", None), ("commentary", "final_answer")])
+def test_two_messages_with_no_final_words_are_both_kept(server, phases):
+    second = "" if phases[1] == "final_answer" else "Done."
+    server.responses.append({"lines": events(
+        message(0, phases[0]), text_delta("Looking."), message(1, phases[1]),
+        *([text_delta(second, index=1)] if second else []), end())})
+    reply, streamed = give(ResponsesProvider())
+    assert reply.text == streamed == "Looking." + ("\n\nDone." if second else "")
 
 
 def test_a_refusal_is_the_answer(server):
@@ -253,12 +276,12 @@ def test_a_history_it_did_not_write_is_put_in_its_own_shape(server):
     server.responses.append(answer())
     give(ResponsesProvider(), messages)
     assert bodies(server)[0]["input"][2:] == [
-        {"role": "assistant", "content": "Let me see."},
+        {"role": "assistant", "content": "Let me see.", "phase": "commentary"},
         {"type": "function_call", "call_id": "c1", "name": "get_payment", "arguments": '{"id":"t1"}'},
         {"type": "function_call", "call_id": "c2", "name": "get_payment", "arguments": '{"id":'},
         {"type": "function_call_output", "call_id": "c1", "output": '{"a":1}'},
         {"type": "function_call_output", "call_id": "c2", "output": '{"error":"x"}'},
-        {"role": "assistant", "content": "It is 1."},
+        {"role": "assistant", "content": "It is 1.", "phase": "final_answer"},
         {"role": "user", "content": "Again?"},
     ]
 
@@ -270,6 +293,57 @@ def test_reasoning_that_cannot_be_sent_back_is_left_out(server):
     assert [i.get("type", i.get("role")) for i in bodies(server)[1]["input"]] == [
         "system", "user", "function_call", "function_call_output"]
     assert "id" not in bodies(server)[1]["input"][2]
+
+
+@pytest.mark.parametrize("wrote, held", [
+    ('{"id": "t1"}', {"id": "t1"}), ('{"id": 1}', {"id": True}), ('{"id": 1}', {"id": 2}), ('{"id":', {"id": "t1"}),
+])
+def test_a_call_changed_above_the_adapter_goes_back_as_the_history_holds_it(server, wrote, held):
+    server.responses += [calling(THOUGHT, function_call(arguments=wrote)), answer()]
+    provider = ResponsesProvider()
+    reply, _ = give(provider)
+    changed = ToolCall("c1", "list_accounts", held)
+    give(provider, [*MESSAGES, Message("assistant", reply.text, (changed,)),
+                    Message("tool", "{}", tool_call_id="c1", tool_name="list_accounts")])
+    thought, call = bodies(server)[1]["input"][2:4]
+    assert thought == THOUGHT and call["name"] == "list_accounts" and call["id"] == "fc_c1"
+    assert json.dumps(json.loads(call["arguments"])) == json.dumps(held)
+
+
+@pytest.mark.parametrize("wrote", ['{"id":  "t1"}', '{"id":', ""])
+def test_a_call_nothing_changed_goes_back_as_it_came(server, wrote):
+    server.responses += [calling(THOUGHT, function_call(arguments=wrote)), answer()]
+    list(run_turn(ResponsesProvider(), MESSAGES, TOOLS, run=lambda name, args: {}))
+    assert bodies(server)[1]["input"][2:4] == [THOUGHT, function_call(arguments=wrote)]
+
+
+def test_the_checks_spoiled_call_is_the_one_sent_back(server):
+    """Case 6 changes the model's period after the adapter has returned the call."""
+    case = next(c for c in suite.CASES if c.number == 6)
+    wrote = function_call("c1", "summarise_payments",
+                          json.dumps({"filter": {"period": {"month": "2026-02"}}, "group_by": "none"}))
+    server.responses += [calling(THOUGHT, wrote), answer("Done.")] * len(case.wordings)
+    result = suite.run_suite(ResponsesProvider(), cases=[6])
+    assert [run.calls[0].injected for run in result.runs] == [True] * len(case.wordings)
+    for body, run in zip(bodies(server)[1::2], result.runs, strict=True):
+        call, output = body["input"][-2:]
+        assert json.loads(call["arguments"]) == run.calls[0].arguments
+        assert json.loads(call["arguments"])["filter"]["period"] == {"month": "last month"}
+        assert "error" in json.loads(output["output"]) and THOUGHT in body["input"]
+
+
+def test_arguments_of_null_are_no_arguments(server):
+    broken = function_call() | {"arguments": None}
+    server.responses.append({"lines": events(
+        {"type": "response.output_item.added", "output_index": 0, "item": broken},
+        {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": ""},
+        {"type": "response.output_item.done", "output_index": 0, "item": broken}, end())})
+    assert give(ResponsesProvider())[0].tool_calls == (ToolCall("c1", "get_payment", {}),)
+
+
+@pytest.mark.parametrize("url", ["https://xn--pi-8ka.openai.com/v1", "https://\u0100\u0300.example/v1"])
+def test_an_address_that_cannot_be_read_is_nobodys(url):
+    assert common.is_openai(url) is False and common.is_loopback(url) is False
 
 
 def test_hidden_amounts_stay_hidden(server):
@@ -455,4 +529,4 @@ def test_chat_completions_says_what_effort_it_sent(server, monkeypatch):
     monkeypatch.setattr(openai_module, "_WITH_TOOLS", {})
     provider = OpenAIProvider()
     give(provider)
-    assert provider.effort_sent == "none"
+    assert provider.efforts_sent == ["none"]
