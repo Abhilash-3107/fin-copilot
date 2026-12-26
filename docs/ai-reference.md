@@ -13,7 +13,7 @@ Words in braces are filled in when the text is sent.
 
 ### The chat
 
-The system message is `chat_intro`, then the months, accounts and categories of the ledger (put together in `chat/prompt.py`), then `conduct`, `chat_rules` and, in an "Only answers" conversation, `chat_only_answers`.
+The system message is, in this order: `chat_intro`; the months, accounts and categories of the ledger (put together in `chat/prompt.py`); one paragraph of `conduct`, `chat_rules` and, in an "Only answers" conversation, `chat_only_answers`; `chat_hidden_amounts` when amounts are hidden; and, for a model held to a grammar, the instructions and tool list further down.
 
 #### chat_intro
 
@@ -47,6 +47,14 @@ Do no arithmetic. Leave out every argument the person did not ask for. Answer br
 
 ```text
 The person has set this conversation to "Only answers": you cannot change anything. If they ask for a change, say they can switch to "Asks before changes" below the message box.
+```
+
+#### chat_hidden_amounts
+
+`prompts/chat_hidden_amounts.md`. Added when the model is an online one and "Hide amounts from an online model" is on, in a conversation and in the model check (`chat/amounts.py`).
+
+```text
+Amounts and other numbers are hidden from you: each is written as a name such as AMOUNT_1. Write that name, exactly, where the number belongs, and the app shows the person the real one.
 ```
 
 ### Outside assistants (MCP)

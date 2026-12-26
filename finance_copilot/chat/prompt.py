@@ -16,6 +16,7 @@ from finance_copilot.prompts import load
 _MAX_NAME = 60
 
 # What the chat adds to the conduct every assistant is told.
+_INTRO = load("chat_intro")
 _ALSO = load("chat_rules")
 _ONLY_ANSWERS = load("chat_only_answers")
 
@@ -33,7 +34,7 @@ def system_prompt(
     def named(name: str) -> str:
         return hide(clean_name(name))
 
-    parts = [load("chat_intro").format(today=today.isoformat())]
+    parts = [_INTRO.format(today=today.isoformat())]
     months = payment_months(conn)
     if not months:
         parts.append("There are no transactions yet.")

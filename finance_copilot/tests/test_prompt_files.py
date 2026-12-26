@@ -7,30 +7,20 @@ from __future__ import annotations
 
 import re
 from importlib import resources
+from pathlib import Path
 
-import pytest
-from source_tree import NOT_A_CHECKOUT, source_root
-
+import finance_copilot
 from finance_copilot import prompts
 
-NAMES = {
-    "assistant_instructions", "chat_intro", "chat_only_answers", "chat_rules", "conduct",
-    "sorting_closing", "sorting_examples", "sorting_retry", "sorting_system",
-}
+PACKAGE = Path(finance_copilot.__file__).parent
 
 
-def test_the_package_holds_every_prompt_file():
-    found = {f.name[:-3] for f in resources.files(prompts).iterdir() if f.name.endswith(".md")}
-    assert found == NAMES
-    for name in NAMES:
+def test_the_folder_holds_a_file_for_every_text_the_code_loads_and_no_other():
+    # The sources of the package as installed, so a file a wheel left out is missed here.
+    code = "".join(p.read_text(encoding="utf-8") for p in PACKAGE.rglob("*.py") if "tests" not in p.parts)
+    loaded = set(re.findall(r'\bload\("(\w+)"\)', code))
+    there = {f.name[:-3] for f in resources.files(prompts).iterdir() if f.name.endswith(".md")}
+    assert "conduct" in loaded and there == loaded
+    for name in there:
         text = prompts.load(name)
         assert text and text == text.strip(), name
-
-
-def test_every_file_is_loaded_by_the_code_and_every_load_has_a_file():
-    root = source_root()
-    if root is None:
-        pytest.skip(NOT_A_CHECKOUT)
-    code = "".join(p.read_text(encoding="utf-8") for p in (root / "finance_copilot").rglob("*.py")
-                   if "tests" not in p.parts)
-    assert set(re.findall(r'\bload\("(\w+)"\)', code)) == NAMES

@@ -42,14 +42,21 @@ COMMAND = "uv run python scripts/ai_reference.py"
 PROMPTS = (
     (
         "The chat",
-        "The system message is `chat_intro`, then the months, accounts and categories of the "
-        "ledger (put together in `chat/prompt.py`), then `conduct`, `chat_rules` and, in an "
-        "\"Only answers\" conversation, `chat_only_answers`.",
+        "The system message is, in this order: `chat_intro`; the months, accounts and categories "
+        "of the ledger (put together in `chat/prompt.py`); one paragraph of `conduct`, `chat_rules` "
+        "and, in an \"Only answers\" conversation, `chat_only_answers`; `chat_hidden_amounts` when "
+        "amounts are hidden; and, for a model held to a grammar, the instructions and tool list "
+        "further down.",
         (
             ("chat_intro", "Opens the chat's system message (`chat/prompt.py`)."),
             ("conduct", "Told to every assistant: the chat, and programs connected over MCP (`assistant/conduct.py`)."),
             ("chat_rules", "Follows `conduct` in the chat (`chat/prompt.py`)."),
             ("chat_only_answers", "Added to an \"Only answers\" conversation (`chat/prompt.py`)."),
+            (
+                "chat_hidden_amounts",
+                "Added when the model is an online one and \"Hide amounts from an online model\" is on, in a conversation "
+                "and in the model check (`chat/amounts.py`).",
+            ),
         ),
     ),
     (

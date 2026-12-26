@@ -409,6 +409,9 @@ def _response_schema(category_list: list[str]) -> dict:
 
 
 _SYSTEM_PROMPT = load("sorting_system")
+_EXAMPLES_GUIDANCE = load("sorting_examples")  # under the similar transactions
+_CLOSING = load("sorting_closing")  # ends every question
+_RETRY = load("sorting_retry")  # after an answer that could not be read
 
 
 def _llm_view(raw: str, debit_credit: str, stored_note: str | None) -> tuple[str, str | None]:
@@ -456,7 +459,7 @@ def _build_user_prompt(txn: TxnRow, category_list: list[str]) -> str:
     lines.append("Available categories:")
     lines.append(categories_text)
     lines.append("")
-    lines.append(load("sorting_closing").format(catch_all=_catch_all(top_level_categories(category_list))))
+    lines.append(_CLOSING.format(catch_all=_catch_all(top_level_categories(category_list))))
 
     return "\n".join(lines)
 
@@ -496,7 +499,7 @@ def _build_fewshot_user_prompt(
 
     parts.append("\n---\n")
 
-    guidance = [load("sorting_examples")]
+    guidance = [_EXAMPLES_GUIDANCE]
     if majority_category and majority_count > 0:
         guidance.insert(
             0,
@@ -729,7 +732,7 @@ def _call_llm(
                 {"role": "assistant", "content": content},
                 {
                     "role": "user",
-                    "content": load("sorting_retry"),
+                    "content": _RETRY,
                 },
             ]
 
