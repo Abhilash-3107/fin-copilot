@@ -151,11 +151,20 @@ function asked(body) {
   }
 }
 
-/** One reply as Ollama streams it: the words, then the calls, then the counts. */
-function streamed(res, model, { text = '', calls = [] }) {
+/**
+ * One reply as Ollama streams it: the words, then the calls, then the counts. `chunk` sends
+ * the words that many characters at a time, `delay` ms apart; `end` is waited for before
+ * the reply is closed, so that a test can look at an answer that is still arriving.
+ */
+async function streamed(res, model, { text = '', calls = [], chunk, delay = 0, end }) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson' })
   const line = (obj) => res.write(`${JSON.stringify({ model, ...obj })}\n`)
-  if (text) line({ message: { role: 'assistant', content: text }, done: false })
+  const size = chunk ?? text.length
+  for (let at = 0; at < text.length; at += size) {
+    line({ message: { role: 'assistant', content: text.slice(at, at + size) }, done: false })
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+  }
+  await end
   if (calls.length) {
     const toolCalls = calls.map(([name, args]) => ({ function: { name, arguments: args } }))
     line({ message: { role: 'assistant', content: '', tool_calls: toolCalls }, done: false })

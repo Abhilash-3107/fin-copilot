@@ -79,6 +79,62 @@ function held() {
   return { gate, release: () => release() }
 }
 
+const row = (cells) => `| ${cells.join(' | ')} |`
+const table = (head, ...rows) => [head, head.map(() => '---'), ...rows].map(row).join('\n')
+const MONTHS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb']
+// Lakhs and crores with paise and minus signs, in three columns and in twelve.
+const TABLES = [
+  table(['Category', 'April to September', 'October to March', 'Change'],
+    ['Income', '₹12,34,567.89', '₹13,45,678.90', '₹1,11,111.01'],
+    ['Rent', '₹1,53,000.00', '₹1,53,000.00', '−₹0.00'],
+    ['Food & Dining', '₹48,054.50', '-₹52,119.25', '+₹4,064.75']),
+  table(['Month', 'Spent', 'Income'], ['August', '₹1,02,345.50', '₹1,65,000.00'], ['October', '−₹10,09,33,250.25', '₹1,65,000.00']),
+  table(['Payee', ...MONTHS],
+    ['Electricity and water board', ...MONTHS.map(() => '₹12,34,567.89')],
+    ['Supercalifragilistic Associates', ...MONTHS.map(() => '−₹1,23,45,678.90')],
+    ['Last row', ...MONTHS.map(() => '₹5.00')]),
+  // Words after the last table: the server may keep the latest of them back a moment.
+  'These are all the tables there are to show you today.',
+].join('\n\n')
+
+/** What is wrong with the tables on screen: text outside its cell, a split amount, a sideways page. */
+const misdrawn = (page) => page.evaluate(() => {
+  const wrong = []
+  for (const box of document.querySelectorAll('.md-table')) {
+    box.scrollLeft = 0
+    for (const cell of box.querySelectorAll('th, td')) {
+      const bounds = cell.getBoundingClientRect()
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
+      const lines = new Set()
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.parentElement.closest('.sr-only')) continue
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        for (const rect of range.getClientRects()) {
+          lines.add(Math.round(rect.top))
+          if (rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5) wrong.push(`outside its cell: ${cell.textContent}`)
+        }
+      }
+      if (/₹/.test(cell.textContent) && lines.size > 1) wrong.push(`split: ${cell.textContent}`)
+    }
+    const spills = box.scrollWidth > box.clientWidth + 1
+    if (spills && box.getAttribute('role') !== 'region') wrong.push('cut off with no way to scroll')
+    box.scrollLeft = box.scrollWidth
+    const last = box.querySelector('tr > :last-child').getBoundingClientRect()
+    if (last.right > box.getBoundingClientRect().right + 0.5) wrong.push('the last column cannot be reached')
+    const stuck = box.querySelector('tr > :first-child')
+    if (spills && getComputedStyle(stuck).position === 'sticky' && stuck.offsetWidth > box.clientWidth * 0.6) {
+      wrong.push('the first column covers the others')
+    }
+    box.scrollLeft = 0
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) wrong.push('the page scrolls sideways')
+  return [...new Set(wrong)]
+})
+
+const columns = (page) => page.evaluate(() => [...document.querySelectorAll('.md-table thead tr')]
+  .map((tr) => [...tr.children].map((cell) => Math.round(cell.getBoundingClientRect().width))))
+
 test.describe('J14 Ask AI', () => {
   test('a model is checked by its button and nothing else, and one that fails is offered nowhere', async ({ page, app }) => {
     await app.loadDemo()
@@ -522,5 +578,28 @@ test.describe('J14 Ask AI', () => {
     expect(await page.locator('body').innerText()).not.toContain('4,321')
     await log(page).getByRole('button', { name: 'Copy answer' }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toContain('4,321')
+  })
+
+  test('no amount in a table is cut or drawn over another, at any width, arriving or whole', async ({ page, app }) => {
+    await ready(app)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    let finish
+    app.stub.chat.script = () => ({ text: TABLES, chunk: 40, delay: 2, end: finish.gate })
+    const [first, ...rest] = [1440, 1024, 390, 360]
+    for (const [i, width] of [first, ...rest].entries()) {
+      finish = held()
+      await page.setViewportSize({ width, height: 900 })
+      await newChat(page)
+      if (i) await page.getByRole('button', { name: 'New chat' }).first().click()
+      await say(page, `Show the tables at ${width}`)
+      // The last row of the last table has arrived, and the answer is still open.
+      await expect(log(page).getByRole('cell', { name: 'Last row' })).toBeVisible()
+      await expect.poll(() => misdrawn(page), `arriving at ${width}`).toEqual([])
+      const arriving = await columns(page)
+      finish.release()
+      await expect(log(page).getByRole('button', { name: 'Copy answer' })).toBeVisible()
+      await expect.poll(() => misdrawn(page), `whole at ${width}`).toEqual([])
+      expect(await columns(page), `the tables jumped at the end at ${width}`).toEqual(arriving)
+    }
   })
 })

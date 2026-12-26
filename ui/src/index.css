@@ -387,12 +387,13 @@ html, body {
 }
 .md-code pre { overflow-x: auto; padding: 0.25rem 1rem 1rem; outline-offset: -2px; }
 .md-code code { font: 0.84375rem/1.65 var(--font-mono); white-space: pre; overflow-wrap: normal; }
-.md-table { --cw: 7rem; }
+/* A column is as wide as what is in it: headings and words wrap, amounts never do, and the
+   table scrolls where there is no room. */
 .md-table table {
   border-collapse: separate;
   border-spacing: 0;
-  table-layout: fixed;
   width: 100%;
+  font-variant-numeric: tabular-nums;
   font-size: 0.9375rem;
   line-height: 1.4;
   overflow-wrap: break-word;
@@ -405,18 +406,18 @@ html, body {
   font-weight: 400;
 }
 .md-table th { font-size: 0.875rem; color: var(--muted); font-weight: 500; }
-.md-table .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-table .r { text-align: right; }
+.md-table td.r, .md-table .num { white-space: nowrap; }
 .md-table tr > :first-child { padding-left: 0; }
 .md-table tbody tr:last-child td { border-bottom: 0; }
-.md-table.wide { --cw: 6.25rem; padding-bottom: 0.375rem; }
+.md-table.wide { padding-bottom: 0.375rem; }
 .md-table.wide tr > :first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   background: var(--md-behind, var(--ground));
   padding-right: 0.75rem;
+  /* Held in place, it may not grow past its width: a long name breaks instead. */
+  overflow-wrap: anywhere;
 }
 .md-table.wide.moved tr > :first-child { border-right: 1px solid var(--rule); }
-@media (max-width: 40rem) {
-  .md-table:not(.wide) { --cw: 5.5rem; }
-}

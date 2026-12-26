@@ -121,14 +121,10 @@ function Code({ node, children }) {
   )
 }
 
-// A wide table scrolls inside itself with its first column in place. Its widths come from
-// the head alone, so nothing shifts as rows arrive.
+// A table with no room scrolls inside itself; one with many columns holds its first in place.
 function Table({ node, children }) {
   const head = node.children.find(c => c.tagName === 'thead')?.children.find(c => c.tagName === 'tr')
-  const cells = head?.children.filter(c => c.type === 'element') ?? []
-  const right = cells.map(c => c.properties.align === 'right')
-  const wide = cells.length > 5
-  const numbers = right.filter((r, i) => i > 0 && r).length
+  const wide = (head?.children.filter(c => c.type === 'element').length ?? 0) > 5
   const box = useRef(null)
   const [over, setOver] = useState(false)
   const [moved, setMoved] = useState(false)
@@ -149,10 +145,8 @@ function Table({ node, children }) {
       onScroll={event => setMoved(event.currentTarget.scrollLeft > 2)}
       className={cx('md-table relative overflow-x-auto', wide && 'wide', moved && 'moved')}
     >
-      <table style={{ [wide ? 'width' : 'minWidth']: `calc(7rem + ${numbers} * var(--cw))` }}>
-        <colgroup>
-          {cells.map((_, i) => <col key={i} style={i > 0 && right[i] ? { width: 'var(--cw)' } : wide ? { width: '7rem' } : undefined} />)}
-        </colgroup>
+      <table>
+        {wide && <colgroup><col style={{ width: '8rem' }} /></colgroup>}
         {children}
       </table>
     </div>
