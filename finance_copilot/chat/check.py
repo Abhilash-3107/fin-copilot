@@ -91,7 +91,8 @@ def agreed(conn: sqlite3.Connection) -> list[str]:
 
 
 def change_settings(
-    conn: sqlite3.Connection, *, hide: bool | None = None, keep: bool | None = None, agree: bool = False
+    conn: sqlite3.Connection, *, hide: bool | None = None, keep: bool | None = None, agree: bool = False,
+    only_answers: bool | None = None,
 ) -> None:
     now = status(conn)
     with ledger_write(), write_transaction(conn):
@@ -99,6 +100,8 @@ def change_settings(
             _set(conn, _HIDE_KEY, "true" if hide else "false")
         if keep is not None:
             _set(conn, store.SAVE_KEY, "true" if keep else "false")
+        if only_answers is not None:
+            _set(conn, store.ONLY_ANSWERS_KEY, "true" if only_answers else "false")
         if agree and now["hosted"] and now["host"] not in agreed(conn):
             _set(conn, _CONSENT_KEY, json.dumps([*agreed(conn), now["host"]]))
 
@@ -180,6 +183,7 @@ def status(conn: sqlite3.Connection) -> dict:
         "state": state, "reason": reason,
         "model": model.model if model else None, "hosted": hosted, "host": host,
         "hide_amounts": hosted and hide_amounts(conn), "save": save(conn),
+        "only_answers": store.only_answers(conn),
         "consent_needed": hosted and host not in agreed(conn),
         "progress": {"done": job.done, "total": job.total} if job else None,
         "check": found,

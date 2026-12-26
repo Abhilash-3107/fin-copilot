@@ -27,6 +27,7 @@ from finance_copilot.db.queries.app_settings import _get
 
 TITLE_LENGTH = 60
 SAVE_KEY = "chat_save"
+ONLY_ANSWERS_KEY = "chat_only_answers"
 
 
 class Replaced(Exception):
@@ -81,6 +82,11 @@ def ledger_replaced() -> None:
 def saving(conn: sqlite3.Connection) -> bool:
     """Whether the person has conversations saved."""
     return _get(conn, SAVE_KEY) != "false"
+
+
+def only_answers(conn: sqlite3.Connection) -> bool:
+    """Whether the person has set Ask AI to change nothing."""
+    return _get(conn, ONLY_ANSWERS_KEY) == "true"
 
 
 def in_memory(conversation_id: str) -> bool:

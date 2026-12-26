@@ -117,10 +117,29 @@ def stop(conversation_id: str | None = None) -> None:
         turn.cancel.set()
 
 
-def _answers_only(conn: sqlite3.Connection, conversation_id: str) -> bool:
+class Mode:
+    """Whether a turn may ask for changes, settled as its message is taken. A mode sent
+    with the message wins; with none, the app's setting holds, and the conversation's own
+    mode. "Only answers" chosen after that holds too."""
+
+    def __init__(self, conn: sqlite3.Connection, conversation_id: str, sent: str | None = None):
+        self.sent = sent
+        self.setting, self.conversation = _chosen(conn, conversation_id)
+        self.only_answers = sent == "answer" if sent else self.setting or self.conversation
+
+    def holds_now(self, conn: sqlite3.Connection, conversation_id: str) -> bool:
+        setting, conversation = _chosen(conn, conversation_id)
+        if not self.sent:
+            return setting or conversation
+        return self.only_answers or (setting and not self.setting) or (conversation and not self.conversation)
+
+
+def _chosen(conn: sqlite3.Connection, conversation_id: str) -> tuple[bool, bool]:
+    """(the app's setting, the conversation's mode), each as whether it is "Only answers"."""
     found = store.get(conn, conversation_id)
+    setting = store.only_answers(conn)
     conn.rollback()
-    return found is not None and found[0]["mode"] == "answer"
+    return setting, found is not None and found[0]["mode"] == "answer"
 
 
 # --- history -----------------------------------------------------------------------------
@@ -189,7 +208,7 @@ def history(system: str, turns: list[list[Message]], question: str | None = None
 
 
 def _noting(
-    conn: sqlite3.Connection, conversation_id: str, question: str, asked_before: str | None = None,
+    conn: sqlite3.Connection, conversation_id: str, question: str, mode: Mode, asked_before: str | None = None,
 ) -> str | None:
     """What a question is stored with: the ledger's facts when they differ from the last
     told, and how earlier changes stand when that does. `asked_before` is the question's row
@@ -197,14 +216,14 @@ def _noting(
     found = store.get(conn, conversation_id)
     if found is None:
         return None
-    conversation, rows = found
+    _, rows = found
     if asked_before is not None:
         rows = rows[:next(n for n, row in enumerate(rows) if row["id"] == asked_before)]
     if not any(row["role"] == "user" for row in rows) and is_greeting(question):
         return None  # nothing of the ledger goes with a greeting: the next question starts it
     kept = _kept(rows)
     last = next((noted["facts"] for noted, _, _ in reversed(kept) if noted.get("facts")), None)
-    now = prompt.facts(conn, clock.today(), answers_only=conversation["mode"] == "answer")
+    now = prompt.facts(conn, clock.today(), answers_only=mode.only_answers)
     noted = {}
     if now != last:
         noted["facts"] = now
@@ -255,6 +274,7 @@ class Turn:
         self.cancel = cancel.Cancel()
         self.since = store.generation()
         self.memory = False
+        self.mode: Mode | None = None  # set as the message is taken
         self.replaces: list[str] = []  # the answer being asked for again
         self.trace: measure.Trace | None = None  # what the answer used, in developer mode
 
@@ -285,8 +305,7 @@ class Turn:
             return
         conversation, messages = found
         messages = [m for m in messages if m["id"] not in self.replaces]
-        only_answers = conversation["mode"] == "answer"
-        allowed = tools.READS if only_answers else tools.NAMES
+        allowed = tools.READS if self.mode.only_answers else tools.NAMES
         names = Names(json.loads(conversation["amount_names"]))
         for row in messages:
             if row["role"] == "user":
@@ -330,7 +349,7 @@ class Turn:
 
                 def run(name: str, arguments: dict) -> dict:
                     # "Only answers" holds from the moment it is chosen, mid-turn too.
-                    if name in tools.CHANGES and _answers_only(conn, self.conversation_id):
+                    if name in tools.CHANGES and self.mode.holds_now(conn, self.conversation_id):
                         raise ActionError("invalid_input", _ONLY_ANSWERS)
                     result = tools.run(conn, name, arguments, conversation_id=self.conversation_id,
                                        only=allowed)
@@ -512,13 +531,13 @@ def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
     turn.replaces = [m["id"] for m in answers[kept + 1:]]
     if kept < 0:  # asked again as of now: the ledger, the mode and earlier changes may have moved
         asked = messages[questions[-1]]
-        store.set_noted(conn, asked["id"], _noting(conn, turn.conversation_id, asked["text"], asked["id"]),
+        store.set_noted(conn, asked["id"], _noting(conn, turn.conversation_id, asked["text"], turn.mode, asked["id"]),
                         memory=turn.memory, since=turn.since)
 
 
 def begin(
     conn: sqlite3.Connection, conversation_id: str, question: str | None, provider: ChatProvider, *, save: bool,
-    hide: bool, after: str | None = None,
+    hide: bool, after: str | None = None, mode: str | None = None,
 ) -> Turn:
     """Claim the conversation, store the question and start answering. With `after`, a
     change approved, it goes on from that change. With neither the last question is asked
@@ -533,6 +552,7 @@ def begin(
             store.keep_off_disk(conn, conversation_id)
         turn.memory = store.in_memory(conversation_id)
         store.watch(turn.cancel)
+        turn.mode = Mode(conn, conversation_id, mode)
         if after is not None:
             found = store.get(conn, conversation_id)
             messages = found[1] if found else []
@@ -547,7 +567,7 @@ def begin(
                 _keep_start(conn, turn)
         else:
             store.add_question(conn, conversation_id, question, memory=turn.memory, since=turn.since,
-                               noted=_noting(conn, conversation_id, question))
+                               noted=_noting(conn, conversation_id, question, turn.mode))
         threading.Thread(target=turn._work, name="fc-chat-turn", daemon=True).start()
     except BaseException:
         store.unwatch(turn.cancel)

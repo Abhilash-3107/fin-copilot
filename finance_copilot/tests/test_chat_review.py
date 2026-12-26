@@ -40,13 +40,14 @@ def post(client, conversation, body):
 
 
 def test_hiding_and_saving_stay_with_this_computer(hosted, client):
-    client.put("/api/chat/settings", json={"hide_amounts": False, "save": False})
+    client.put("/api/chat/settings", json={"hide_amounts": False, "save": False, "only_answers": False})
     backup = client.get("/api/data/backup").content
-    assert b"chat_hide_amounts" not in backup and b"chat_save" not in backup
-    client.put("/api/chat/settings", json={"hide_amounts": True, "save": True})
+    assert b"chat_hide_amounts" not in backup and b"chat_save" not in backup and b"chat_only_answers" not in backup
+    client.put("/api/chat/settings", json={"hide_amounts": True, "save": True, "only_answers": True})
     assert client.post("/api/data/restore", files={"file": ("b.db", backup)}).status_code == 200
     assert dict(saved("SELECT key, value FROM app_settings WHERE key LIKE 'chat%'")) == {
-        "chat_consent": '["ollama.com"]', "chat_hide_amounts": "true", "chat_save": "true"}
+        "chat_consent": '["ollama.com"]', "chat_hide_amounts": "true", "chat_only_answers": "true",
+        "chat_save": "true"}
 
 
 def test_a_question_is_asked_again_in_place_of_a_failed_answer(model, client):
