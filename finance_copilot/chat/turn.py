@@ -421,8 +421,9 @@ class Turn:
         stopped = failure
         if done:
             stopped = None if done.stopped in ("answered", "waiting") else done.stopped
-            # Beside a change that waits the screen has its own words.
-            text = "" if done.stopped == "waiting" else done.text if stopped is None else text
+            # Beside a change that waits the screen has its own words, and words beside calls
+            # refused at the limit on rounds lead up to what did not happen.
+            text = "" if done.stopped in ("waiting", "too_many_steps") else done.text if stopped is None else text
             added = list(done.messages)
             # Said by the app where the turn ends on them: the model is not asked again. At
             # the limit on rounds its calls are dropped whole, and the note says the rest.

@@ -229,3 +229,17 @@ def test_a_greeting_says_nothing_of_hidden_amounts(client, hosted):  # noqa: F81
     hosted.steps = [says("Hello.")]
     told(client, new(client), text="hello")
     assert "AMOUNT_" not in said(requests[0])
+
+
+def test_words_beside_calls_refused_at_the_limit_are_not_the_answer(client, script):  # noqa: F811
+    from finance_copilot.chat.types import Reply
+
+    requests = watched(script)
+    conversation = new(client)
+    script.steps = [asks(call("list_accounts", id=f"c{n}")) for n in range(8)]
+    script.steps.append(Reply("Let me look once more.", (call("list_accounts", id="last"),)))
+    message = told(client, conversation, text="Look")
+    assert message["text"] == "" and message["stopped"] == turn.STOPPED["too_many_steps"]
+    script.steps = [says("Ok.")]
+    told(client, conversation, text="Again")
+    assert "once more" not in said(requests[-1])
