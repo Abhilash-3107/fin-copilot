@@ -13,11 +13,11 @@ const Conversation = lazy(() => import('./Conversation.jsx'))
 // Ask AI beside another screen, on a wide window. Below 1240px it lies over the page's right
 // edge (under the approval card), above that it takes its own column.
 export default function ChatPanel() {
-  const { ready, panelOpen, panelAsked, closePanel, currentKey, newChat } = useChat()
+  const { offered, panelOpen, panelAsked, closePanel, currentKey, newChat } = useChat()
   const wide = useSideMenu()
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  if (!ready || !panelOpen || !wide || /^\/ask(\/|$)/.test(pathname)) return null
+  if (!offered || !panelOpen || !wide || /^\/ask(\/|$)/.test(pathname)) return null
 
   function onKeyDown(event) {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return

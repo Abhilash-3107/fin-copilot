@@ -5,6 +5,7 @@ import { Button, Card, InlineError, Skeleton, Switch } from './ui'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import AnswerText from './chat/AnswerText.jsx'
 import { dotDigits } from './Amount.jsx'
+import CheckProgress from './chat/CheckProgress.jsx'
 import { useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -104,22 +105,7 @@ function Model({ status }) {
         <p className="max-w-xl text-sm text-muted">{state === 'ready' ? 'Ready to use.' : status.reason}</p>
       </div>
       {state === 'checking' ? (
-        <div>
-          <div
-            role="progressbar"
-            aria-label="Checking this model"
-            aria-valuemin={0}
-            aria-valuemax={progress?.total ?? 0}
-            aria-valuenow={progress?.done ?? 0}
-            className="h-1.5 max-w-xl overflow-hidden rounded-full bg-raised"
-          >
-            <div className="h-full bg-accent" style={{ width: `${progress?.total ? (100 * progress.done) / progress.total : 0}%` }} />
-          </div>
-          <div className="mt-2 flex max-w-xl items-center justify-between gap-3">
-            <p className="num text-sm text-muted">{progress?.done ?? 0} of {progress?.total ?? 0} questions</p>
-            <Button ref={stopButton} size="sm" onClick={() => { follow.current = 'check'; ask(() => api.delete('/chat/check'), 'stop the check') }}>Stop</Button>
-          </div>
-        </div>
+        <CheckProgress progress={progress} stopRef={stopButton} onStop={() => { follow.current = 'check'; ask(() => api.delete('/chat/check'), 'stop the check') }} />
       ) : (
         <>
           {check && <Result check={check} />}

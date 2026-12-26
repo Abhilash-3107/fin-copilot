@@ -15,7 +15,7 @@ import RecentChats from '../components/chat/RecentChats.jsx'
 // Ask AI on the full screen: #/ask is a new chat, #/ask/:id a kept one.
 export default function Ask() {
   const { id } = useParams()
-  const { status, statusError, ready, refreshStatus, currentKey, threads, open, newChat } = useChat()
+  const { status, statusError, offered, refreshStatus, currentKey, threads, open, newChat } = useChat()
   const { hidden } = usePrivacy()
   const wide = useSideMenu()
   const navigate = useNavigate()
@@ -38,14 +38,14 @@ export default function Ask() {
   const opener = useRef(null)
 
   useEffect(() => {
-    if (ready && id) open(id)
-  }, [ready, id, open])
+    if (offered && id) open(id)
+  }, [offered, id, open])
 
   // The conversation in hand has an address of its own. Moved to from here, and not by
   // drawing a redirect, so the screen stays as it is and the keyboard in its box.
   useEffect(() => {
-    if (ready && !id && !isDraft(currentKey)) navigate(askPath(currentKey), { replace: true })
-  }, [ready, id, currentKey, navigate])
+    if (offered && !id && !isDraft(currentKey)) navigate(askPath(currentKey), { replace: true })
+  }, [offered, id, currentKey, navigate])
 
   useEffect(() => {
     const before = document.title
@@ -58,7 +58,7 @@ export default function Ask() {
       ? <InlineError what="Ask AI" error={statusError} onRetry={refreshStatus} className="m-4" />
       : <Skeleton label="Loading the page" lines={3} className="m-4 max-w-xl" />
   }
-  if (!ready) return <Navigate to="/settings/assistant" replace />
+  if (!offered) return <Navigate to="/settings/assistant" replace />
   const plain = plainDirection(threads.get(key)?.title || '')
   const title = hidden ? dotDigits(plain) : plain
   const startNew = () => { newChat(); navigate('/ask') }

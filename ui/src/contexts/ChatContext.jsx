@@ -25,7 +25,7 @@ const chosenMode = () => {
 }
 
 const NONE = {
-  status: null, statusError: null, ready: false, refreshStatus: () => {}, saveStatus: () => {},
+  status: null, statusError: null, ready: false, offered: false, outdated: false, refreshStatus: () => {}, saveStatus: () => {},
   panelOpen: false, threads: new Map(), onScreen: null,
 }
 const ChatContext = createContext(NONE)
@@ -150,8 +150,14 @@ export function ChatProvider({ children }) {
     write(all => (all.has(key) ? new Map(all).set(key, { ...all.get(key), ...change(all.get(key)) }) : all))
   }, [write])
 
+  const [outdated, setOutdated] = useState(false)
+  const outdatedNow = useRef(false)
   const took = useCallback(next => {
     statusNow.current = next
+    // Said once, it holds while that check runs and whatever becomes of it, until the model
+    // is ready again or there is none.
+    outdatedNow.current = !['ready', 'no_model'].includes(next.state) && (Boolean(next.outdated) || outdatedNow.current)
+    setOutdated(outdatedNow.current)
     setStatus(next)
     setStatusError(null)
   }, [])
@@ -184,8 +190,11 @@ export function ChatProvider({ children }) {
   }, [checking, refreshStatus])
 
   const ready = status?.state === 'ready'
+  // Whether Ask AI is on the screens. After an update that asks for a new check it stays,
+  // to be read, with the check where the message box was.
+  const offered = ready || outdated
   // Closed with the rest of chat, and not opened again by its coming back.
-  const unready = Boolean(status) && !ready
+  const unready = Boolean(status) && !offered
   useEffect(() => { if (unready) setPanelOpen(false) }, [unready])
 
   const loadConversations = useCallback(() => {
@@ -195,7 +204,7 @@ export function ChatProvider({ children }) {
       setConversationsError,
     )
   }, [])
-  useEffect(() => { if (ready) loadConversations() }, [ready, loadConversations])
+  useEffect(() => { if (offered) loadConversations() }, [offered, loadConversations])
 
   const listed = useCallback((id, title) => {
     setConversations(list => [
@@ -434,7 +443,8 @@ export function ChatProvider({ children }) {
     const thread = held.current.get(key)
     if (!question || !thread) return false
     const rest = thread.input.trim() === question ? '' : thread.input
-    if (thread.turn?.running) {
+    // While a new check is wanted, the words wait in the box.
+    if (thread.turn?.running || outdatedNow.current) {
       update(key, () => ({ input: together(rest, question) }))
       return false
     }
@@ -455,7 +465,7 @@ export function ChatProvider({ children }) {
   // Goes on from a change approved here, while it is still the last thing said.
   const goOn = useCallback((key, id) => {
     const thread = held.current.get(key)
-    if (!thread || thread.turn?.running || thread.running || askedLast(thread) !== id) return false
+    if (!thread || outdatedNow.current || thread.turn?.running || thread.running || askedLast(thread) !== id) return false
     update(key, () => ({ goOn: null, turn: starting(null, { after: id }) }))
     run(key, null, { after: id })
     return true
@@ -580,13 +590,13 @@ export function ChatProvider({ children }) {
   }, [])
 
   const value = useMemo(() => ({
-    status, statusError, ready, refreshStatus, saveStatus, agree,
+    status, statusError, ready, offered, outdated, refreshStatus, saveStatus, agree,
     conversations, conversationsError, loadConversations,
     threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput, setWaiting,
     notNow, remove, removeAll, onScreen, setOnScreen, subscribe, textOf,
     chosenMode: chosen, onlyAnswers: chosen === 'answer', setOnlyAnswers,
     panelOpen, panelAsked, openPanel, closePanel,
-  }), [status, statusError, ready, refreshStatus, saveStatus, agree, conversations, conversationsError,
+  }), [status, statusError, ready, offered, outdated, refreshStatus, saveStatus, agree, conversations, conversationsError,
     loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput,
     setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf, chosen, setOnlyAnswers])
 

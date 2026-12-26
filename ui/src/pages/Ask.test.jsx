@@ -909,3 +909,60 @@ describe('amounts hidden after an answer was read out', () => {
     expect(said).not.toHaveTextContent('8,404')
   })
 })
+
+describe('an update that asks for a new check', () => {
+  const REASON = 'The check has changed with this update. Check this model again to use Ask AI.'
+  const OUTDATED = { ...READY, state: 'not_checked', reason: REASON, outdated: true }
+  const stored = { c1: { id: 'c1', title: 'Food', mode: 'ask', messages: [
+    { id: 'u1', role: 'user', text: 'First?', created_at: '', blocks: [] },
+    { id: 'a1', role: 'assistant', text: 'First answer.', created_at: '', figures: [], steps: [], blocks: [], stopped: null },
+  ] } }
+  const refocus = () => act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
+
+  it('keeps the conversations readable, with the check where the box would be', async () => {
+    const server = chatServer({ status: OUTDATED, stored })
+    app('/ask/c1')
+    expect(await screen.findByText('First answer.')).toBeInTheDocument()
+    expect(where()).toBe('/ask/c1')
+    expect(screen.getByText(REASON)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Your message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy answer' })).toBeInTheDocument()
+    expect(server.sent('POST /chat/check')).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Check this model' }))
+    expect(server.sent('POST /chat/check')).toHaveLength(1)
+    expect(await screen.findByRole('progressbar', { name: 'Checking this model' })).toBeInTheDocument()
+    expect(screen.getByText('0 of 24 questions')).toBeInTheDocument()
+
+    // The server may say nothing of it while the check runs.
+    server.status = { ...server.status, outdated: false }
+    await refocus()
+    expect(screen.getByRole('progressbar', { name: 'Checking this model' })).toBeInTheDocument()
+
+    server.status = { ...READY }
+    await refocus()
+    expect(await box()).toBeInTheDocument()
+  })
+
+  it('leaves an open panel open and keeps what was being typed', async () => {
+    const server = chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.type(await box(), 'half a question')
+    server.status = { ...OUTDATED }
+    await refocus()
+    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    expect(within(panel).getByRole('button', { name: 'Check this model' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
+    server.status = { ...READY }
+    await refocus()
+    expect(await box()).toHaveValue('half a question')
+  })
+
+  it('changes nothing where the server does not say so', async () => {
+    chatServer({ status: { ...OUTDATED, outdated: undefined }, stored })
+    app('/ask/c1')
+    expect(await screen.findByText('Assistant settings')).toBeInTheDocument()
+  })
+})

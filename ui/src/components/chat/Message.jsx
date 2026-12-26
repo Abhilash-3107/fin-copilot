@@ -25,7 +25,7 @@ export default function Message({ message, pane, review, latest, onRetry }) {
     )
   }
   // An answer that asked for a change stays, as the server keeps it.
-  const again = latest && !message.blocks?.some(b => b.kind === 'change')
+  const again = latest && onRetry && !message.blocks?.some(b => b.kind === 'change')
   return (
     <div className="group">
       <span className="sr-only">Answer: </span>

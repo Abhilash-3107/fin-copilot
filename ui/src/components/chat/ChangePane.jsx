@@ -26,7 +26,7 @@ function listed(messages, from, waiting, kept) {
 }
 
 function Change({ block, request, expanded, mounted, onToggle, threadKey, onDecided, handle, onSelection, headRef }) {
-  const { suggest } = useChat()
+  const { suggest, outdated } = useChat()
   const { hidden } = usePrivacy()
   const titleId = useId()
   // Read again after it was declined from here.
@@ -62,7 +62,7 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
             handle={handle}
             onSelection={onSelection}
             onDecided={() => onDecided(block.id)}
-            onSuggest={async text => {
+            onSuggest={outdated ? undefined : async text => {
               // The field goes with the words: the keyboard goes on to the message box.
               document.querySelector('[data-composer]')?.focus()
               await suggest(threadKey, block.id, text)

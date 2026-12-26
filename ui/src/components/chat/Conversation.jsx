@@ -8,6 +8,7 @@ import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
 import Turn from './Turn.jsx'
+import CheckAgain from './CheckAgain.jsx'
 import ChangePane from './ChangePane.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
@@ -103,7 +104,7 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
     // Once the conversation under it can take the keyboard again.
     requestAnimationFrame(() => document.querySelector(`[data-change="${from}"]`)?.focus())
   }
-  const { status, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
+  const { status, outdated, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
   const drawn = Boolean(thread?.loaded && !thread.loadError)
   useEffect(() => {
@@ -124,6 +125,7 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       focusRequest={focusRequest}
       onNotNow={onNotNow}
       consent={Boolean(status?.consent_needed)}
+      outdated={outdated}
       send={send}
       retry={retry}
       goOn={goOn}
@@ -134,7 +136,7 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
 }
 
 function Open({
-  thread, threadKey, panel, pane, sheet, onSheet, onCloseSheet, focusRequest, onNotNow, consent, send, retry, goOn, refresh, reload,
+  thread, threadKey, panel, pane, sheet, onSheet, onCloseSheet, focusRequest, onNotNow, consent, outdated, send, retry, goOn, refresh, reload,
 }) {
   const box = useRef(null)
   const scroll = useRef(null)
@@ -255,9 +257,11 @@ function Open({
 
   const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
   const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
-  const composer = consent
+  // Nothing is asked of a model that waits to be checked again.
+  let composer = consent
     ? <Consent threadKey={threadKey} waiting={thread.waiting} onNotNow={onNotNow} />
     : <Composer ref={box} threadKey={threadKey} thread={thread} />
+  if (outdated) composer = <CheckAgain />
 
   let body
   if (thread.loadError) {
@@ -277,7 +281,7 @@ function Open({
         <div className={cx('mb-auto mt-auto flex shrink-0 flex-col text-center @max-[35rem]:min-h-full', column)}>
           <h2 className={cx(HERO, 'mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6')}>What would you like to know?</h2>
           <div className="@max-[35rem]:order-2">{composer}</div>
-          {!consent && <div className="mt-4 @max-[35rem]:mb-3 @max-[35rem]:mt-0"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
+          {!consent && !outdated && <div className="mt-4 @max-[35rem]:mb-3 @max-[35rem]:mt-0"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
       </div>
     )
@@ -292,7 +296,7 @@ function Open({
           className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
         >
           <div className={cx('flex flex-col gap-6', column, !started && !consent && 'min-h-full')}>
-            {!started && !consent && (
+            {!started && !consent && !outdated && (
               <>
                 <h2 className={cx(HERO, 'mb-auto mt-auto text-center')}>What would you like to know?</h2>
                 <Examples mode={mode} onPick={text => send(text, threadKey)} />
@@ -300,7 +304,7 @@ function Open({
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest ? again : undefined} />
+              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest && !outdated ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
@@ -308,13 +312,13 @@ function Open({
                 An answer is still being written.
               </p>
             )}
-            {unanswered && (
+            {unanswered && !outdated && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-muted">This question was not answered.</p>
                 <Button size="sm" onClick={() => { retry(threadKey); box.current?.focus() }}>Try again</Button>
               </div>
             )}
-            {!turn && !thread.running && thread.goOn && thread.goOn === askedLast(thread) && (
+            {!turn && !thread.running && !outdated && thread.goOn && thread.goOn === askedLast(thread) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-muted">
                   {changesOf(messages.at(-1)).filter(c => !c.at_once).length > 1
@@ -330,7 +334,7 @@ function Open({
                 turn={turn}
                 // The kept answer above may say it already.
                 said={messages.at(-1)?.stopped}
-                onRetry={again}
+                onRetry={outdated ? undefined : again}
                 onGrow={grew}
               />
             )}

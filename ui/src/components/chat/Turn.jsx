@@ -50,7 +50,7 @@ function Turn({ threadKey, turn, said, onRetry, onGrow }) {
       {turn.error && (turn.error !== said || turn.canRetry) && (
         <div role="alert" className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           {turn.error !== said && <p className="text-ink [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>}
-          {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
+          {turn.canRetry && onRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
         </div>
       )}
     </div>
