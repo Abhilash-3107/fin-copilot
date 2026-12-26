@@ -7,6 +7,7 @@ import { chatServer, READY } from '../test/chatServer.js'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { ChatProvider } from '../contexts/ChatContext.jsx'
+import { DevModeProvider } from '../contexts/DevModeContext.jsx'
 import { useOpenAsk } from '../lib/useOpenAsk.js'
 import ChatPanel from '../components/chat/ChatPanel.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
@@ -90,7 +91,7 @@ describe('the empty state', () => {
   ])('says where the model runs at a click on its name, %o', async (more, words) => {
     chatServer({ status: { ...READY, ...more } })
     app()
-    const button = await screen.findByRole('button', { name: `Model: ${READY.model}` })
+    const button = await screen.findByRole('button', { name: 'Model: GPT-6 Luna' })
     expect(screen.queryByText(words)).toBeNull()
     await userEvent.click(button)
     const menu = screen.getByRole('dialog', { name: 'Model' })
@@ -554,6 +555,36 @@ describe('after a stop or an error', () => {
   })
 })
 
+describe('the model’s name', () => {
+  it('is its proper name where we know it, and its id where not', async () => {
+    const server = chatServer()
+    app()
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: GPT-6 Luna' }))
+    const popover = screen.getByRole('dialog', { name: 'Model' })
+    expect(popover).toHaveTextContent('GPT-6 Luna')
+    expect(popover).not.toHaveTextContent('gpt-6-luna')
+    await userEvent.click(within(popover).getByRole('button', { name: 'What is sent' }))
+    expect(screen.getByText('What is sent to GPT-6 Luna')).toBeInTheDocument()
+
+    server.status = { ...server.status, model: 'mistral:7b' }
+    await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
+    expect(screen.getByRole('button', { name: 'Model: mistral:7b' })).toBeInTheDocument()
+  })
+
+  it('has its id under it in developer mode', async () => {
+    chatServer().found['/config'] = { dev_mode: true }
+    render(
+      <DevModeProvider>
+        <PrivacyProvider><ToastProvider><ChatProvider><MemoryRouter initialEntries={['/ask']}>
+          <Routes><Route path="/ask/:id?" element={<Ask />} /></Routes>
+        </MemoryRouter></ChatProvider></ToastProvider></PrivacyProvider>
+      </DevModeProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: GPT-6 Luna' }))
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('gpt-6-luna'))
+  })
+})
+
 describe('two tabs', () => {
   it('says an answer is being written elsewhere, without Try again, and shows it on coming back', async () => {
     const server = chatServer({ stored: { c1: { ...kept([msg('1', 'user', 'Hi')]), running: true } } })
@@ -598,7 +629,7 @@ describe('two tabs', () => {
     await box()
     server.status = { ...READY, hosted: false, host: null }
     await focusWindow()
-    await userEvent.click(screen.getByRole('button', { name: `Model: ${READY.model}` }))
+    await userEvent.click(screen.getByRole('button', { name: 'Model: GPT-6 Luna' }))
     expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('On this computer')
   })
 })

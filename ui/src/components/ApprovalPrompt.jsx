@@ -342,7 +342,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         <p className="mt-2 text-sm text-muted">Finance Copilot may categorise similar transactions again because of this.</p>
       )}
       {rows.length > 0 && (
-        <ul aria-label="What changes" className="mt-3 divide-y divide-rule">
+        <ul aria-label="What changes" className={cx('divide-y divide-rule', folded ? 'border-t border-rule' : 'mt-3')}>
           {shown.map((row, i) => (
             <ChangeRow
               key={row.transaction_id ?? `${row.name}-${i}`}
@@ -390,7 +390,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         if (folded) {
           return (
             <>
-              {onSuggest && <div data-wider className={cx(row, 'justify-start! [&>button]:-ml-3 [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>}
+              {onSuggest && <div data-wider className={cx(row, 'mt-1! justify-start! [&>button]:-ml-4 [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>}
               {detail.can_always && <Others>{<>{covered}<div data-wider className={row}>{allow}</div></>}</Others>}
             </>
           )
@@ -411,7 +411,8 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
       })()}
 
       {/* In a dialog with the height for it, the last line stays at the foot while the rest scrolls. */}
-      <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
+      {/* Folded, the other answers bring their own rule. */}
+      <div data-foot className={cx('in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5', folded ? 'pt-1' : 'mt-3 border-t border-rule pt-3')}>
         {pending ? (
           <>
             {failure}
@@ -451,7 +452,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
 function Others({ children }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="mt-3 border-t border-rule">
+    <div className="mt-1 border-t border-rule">
       <button
         type="button"
         aria-expanded={open}

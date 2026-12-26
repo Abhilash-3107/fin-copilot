@@ -47,7 +47,7 @@ export default function ResultBlock({ block }) {
   const named = text => words(text.replaceAll('Uncategorized', categoryName('Uncategorized')))
   const title = plainDirection(block.title).replaceAll('Uncategorized', categoryName('Uncategorized'))
   const link = place && (
-    <Link to={block.link} className="ml-auto rounded-control py-2 font-medium text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:content-center">
+    <Link to={block.link} className="rounded-control py-2 font-medium text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:content-center">
       {place}
     </Link>
   )
