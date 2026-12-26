@@ -81,14 +81,14 @@ export default function Ask() {
           {/* A narrow window has no menu at the side for these. */}
           {!wide && (
             <div className="ml-auto flex shrink-0 gap-1">
-              <Button size="sm" variant="ghost" onClick={event => { event.currentTarget.focus(); setListOpen(true) }}>Recent</Button>
+              <Button size="sm" variant="ghost" onClick={event => { event.currentTarget.focus(); setListOpen(true) }}>Chats</Button>
               {!isDraft(key) && <Button size="sm" variant="ghost" onClick={startNew}>New chat</Button>}
             </div>
           )}
         </header>
         {/* On a phone the keyboard would cover the screen, so the box waits to be tapped. */}
         <Conversation threadKey={key} pane={pane} focusRequest={wide ? 1 : 0} onNotNow={() => navigate('/month')} />
-        <Drawer open={!wide && listOpen} side="bottom" title="Conversations" onClose={() => setListOpen(false)}>
+        <Drawer open={!wide && listOpen} side="bottom" title="Chats" onClose={() => setListOpen(false)}>
           <RecentChats onChoose={() => setListOpen(false)} />
         </Drawer>
       </div>

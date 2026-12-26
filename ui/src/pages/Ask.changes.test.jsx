@@ -438,7 +438,7 @@ describe('what stays with the person', () => {
     const said = []
     const watch = new MutationObserver(() => { if (card()) said.push(card().textContent) })
     watch.observe(document.body, { childList: true, subtree: true })
-    await userEvent.click(screen.getByRole('button', { name: 'Recent' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Chats' }))
     await userEvent.click(await screen.findByRole('button', { name: /Delete A title/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(server.sent('DELETE /chat/conversations/c1')).toHaveLength(1))

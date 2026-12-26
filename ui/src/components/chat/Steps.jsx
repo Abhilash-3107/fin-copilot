@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react'
 import { dotDigits } from '../Amount.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { plainDirection } from '../../lib/bidi.js'
@@ -13,9 +14,10 @@ export default function Steps({ steps }) {
   const [first, ...rest] = steps
   if (!rest.length) return <p className="mb-2 text-sm text-muted">{words(first)}</p>
   return (
-    <details className="mb-2 text-sm text-muted">
-      <summary className="w-fit cursor-pointer rounded-control py-0.5 pointer-coarse:min-h-11 pointer-coarse:content-center">
-        {words(first)} and {rest.length} more
+    <details className="group/steps mb-2 text-sm text-muted">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-control py-0.5 hover:text-ink pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        <span>{words(first)} and {rest.length} more</span>
+        <ChevronRight size={16} aria-hidden="true" className="shrink-0 group-open/steps:rotate-90" />
       </summary>
       <ol className="mt-1.5 border-l border-rule pl-4">
         {steps.map((step, i) => <li key={i} className="py-0.5">{words(step)}</li>)}
