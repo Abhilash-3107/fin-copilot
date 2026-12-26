@@ -44,7 +44,7 @@ def _drop_phase(payload: dict) -> bool:
     return had
 
 
-def _as_to_one_without_effort(payload: dict, refused: set[str]) -> None:
+def _as_to_one_without_effort(payload: dict, refused: set[str] | tuple[str, ...]) -> None:
     if "temperature" not in refused:
         payload["temperature"] = 0
     _drop_phase(payload)  # newer than any such model
@@ -188,7 +188,7 @@ class ResponsesProvider(OpenAIProvider):
         url = f"{self._url}/responses"
         payload = self._payload(messages, tools)
         key = (url, self.model, settings.llm_reasoning_effort)
-        refused = _REFUSED.get(key, set())
+        refused = tuple(_REFUSED.get(key, ()))  # a copy: other threads add to it
         for setting in refused:
             payload.pop(setting, None)
         if "phase" in refused:

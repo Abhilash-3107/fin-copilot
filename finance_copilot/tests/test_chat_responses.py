@@ -225,6 +225,27 @@ def test_a_refusal_of_phase_with_none_sent_is_not_retried(server):
     assert len(server.requests) == 1
 
 
+class Busy(str):
+    """A refused setting that lets another thread's refusal arrive while the rest are read."""
+
+    others: set | None = None
+
+    def __hash__(self):
+        if self.others is not None:
+            self.others.add(f"another {len(self.others)}")
+        return str.__hash__(self)
+
+
+def test_a_refusal_learned_by_another_thread_meanwhile_ends_nothing(server):
+    """The check asks four questions at once, and they share what was refused."""
+    first = Busy("temperature")
+    refused = {first}
+    first.others = refused
+    responses_module._REFUSED[f"{server.url}/v1/responses", "m", ""] = refused
+    server.responses.append(answer())
+    assert give(ResponsesProvider())[0].text == "ok"
+
+
 def test_another_refusal_is_not_retried(server):
     server.responses.append(refusing("input", None, "a reasoning item is missing"))
     with pytest.raises(llm.LLMRequestRejected):
