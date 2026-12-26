@@ -69,6 +69,11 @@ def _fixes(key: tuple[str, str, str]):
         if setting not in payload:
             return False
         del payload[setting]
+        if setting == "reasoning" and code == "invalid_value":
+            # A value nobody takes, mistyped: it says nothing of the model. Neither it nor
+            # the provider's words, which quote it, go to the log.
+            logger.warning("chat | the reasoning effort asked for is not one; sending this request without it")
+            return True
         refused = _REFUSED.setdefault(key, set())
         refused.add(setting)
         # A refused value is a model that takes others; anything else, one that takes none.

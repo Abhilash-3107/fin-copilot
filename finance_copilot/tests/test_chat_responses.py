@@ -246,6 +246,21 @@ def test_a_refusal_learned_by_another_thread_meanwhile_ends_nothing(server):
     assert give(ResponsesProvider())[0].text == "ok"
 
 
+def test_a_mistyped_effort_is_dropped_for_the_request_and_not_remembered(server, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="finance_copilot")
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "lwo")
+    refusal = refusing("reasoning.effort", "invalid_value", "Invalid value: 'lwo'.")
+    server.responses += [refusal, answer(), refusal, answer()]
+    said = [*MESSAGES, Message("assistant", "Yes."), Message("user", "Sure?")]
+    give(ResponsesProvider(), said)
+    give(ResponsesProvider(), said)
+    for asked, again in zip(bodies(server)[::2], bodies(server)[1::2], strict=True):
+        assert asked["reasoning"] == {"effort": "lwo"}
+        assert "reasoning" not in again and "temperature" not in again
+        assert again["input"][2]["phase"] == "final_answer"  # not a model that takes no effort
+    assert "reasoning effort" in caplog.text and "lwo" not in caplog.text
+
+
 def test_another_refusal_is_not_retried(server):
     server.responses.append(refusing("input", None, "a reasoning item is missing"))
     with pytest.raises(llm.LLMRequestRejected):
