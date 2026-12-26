@@ -217,9 +217,11 @@ def set_noted(
 def add_answer(
     conn: sqlite3.Connection, conversation_id: str, *, text: str, turn: list, shown: dict, stopped: str | None,
     names: dict | None, memory: bool, since: int, replaces: list[str] = (), trace: str | None = None,
+    noted: tuple[str, str | None] | None = None,
 ) -> tuple[dict, str] | None:
     """The answer in one write: (the stored message, the title). None when the
-    conversation was deleted meanwhile."""
+    conversation was deleted meanwhile. `replaces` are the answers it takes the place of,
+    and `noted` is (the question's row, what was told with it) when it was asked again."""
     now = _now()
     row = {
         "id": f"msg_{ulid.ULID()}", "conversation_id": conversation_id, "role": "assistant", "text": text,
@@ -232,6 +234,8 @@ def add_answer(
         if found is None:
             return None
         db.executemany("DELETE FROM chat_messages WHERE id = ?", [(i,) for i in replaces])
+        if noted:
+            db.execute("UPDATE chat_messages SET turn_json = ? WHERE id = ?", (noted[1], noted[0]))
         db.execute(f"INSERT INTO chat_messages ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                    list(row.values()))
         db.execute("UPDATE chat_conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))

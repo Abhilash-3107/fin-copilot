@@ -276,6 +276,9 @@ class Turn:
         self.memory = False
         self.mode: Mode | None = None  # set as the message is taken
         self.replaces: list[str] = []  # the answer being asked for again
+        # What the question is told when asked again, written with the new answer.
+        self.noted: tuple[str, str | None] | None = None
+        self.keeps_old = False  # the answer replaced is whole, and stays unless this one is
         self.trace: measure.Trace | None = None  # what the answer used, in developer mode
 
     def _emit(self, event: str, data: dict) -> None:
@@ -305,6 +308,8 @@ class Turn:
             return
         conversation, messages = found
         messages = [m for m in messages if m["id"] not in self.replaces]
+        if self.noted:
+            messages = [{**m, "turn_json": self.noted[1]} if m["id"] == self.noted[0] else m for m in messages]
         allowed = tools.READS if self.mode.only_answers else tools.NAMES
         names = Names(json.loads(conversation["amount_names"]))
         for row in messages:
@@ -435,6 +440,14 @@ class Turn:
             self._emit("error", {"message": STOPPED["replaced"], "can_retry": True})
             return
 
+        # An answer asked again is let go only for a whole one, or for one the person
+        # stopped in the middle of its words. A change asked for is never left unseen.
+        if self.keeps_old and stopped and not (stopped == "stopped" and text) \
+                and not any(b["kind"] == "change" for b in shown.blocks(made, [])):
+            there = store.get(conn, self.conversation_id) is not None
+            conn.rollback()
+            self._emit("error", {"message": STOPPED[stopped], "can_retry": there, "kept": there})
+            return
         figures = shown.money_figures(text, results + earlier + asked)
         added = [*added_before, *added]
         stored = self._store(
@@ -467,7 +480,7 @@ class Turn:
                     store.keep_off_disk(conn, self.conversation_id)
                     self.memory = True
                 return store.add_answer(conn, self.conversation_id, memory=self.memory, since=self.since,
-                                        replaces=self.replaces, **answer)
+                                        replaces=self.replaces, noted=self.noted, **answer)
             except store.Replaced:
                 return None
             except (ActionError, sqlite3.OperationalError):
@@ -520,7 +533,10 @@ def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
         raise Busy("There is no question to ask again.")
     answers = messages[questions[-1] + 1:]
     if answers and not answers[-1]["stopped"]:
-        raise Busy("That answer is complete.")
+        # A whole answer: asked afresh, unless it made or asked for a change.
+        if any(changed.of_answer(m) for m in answers):
+            raise Busy("That answer holds a change, so it is not asked for again.")
+        turn.keeps_old = True
     # An answer that holds a change is kept, with what came before it: asking the question
     # again would ask for the change again. The turn goes on from it instead.
     kept = max((n for n, m in enumerate(answers) if changed.of_answer(m)), default=-1)
@@ -531,8 +547,7 @@ def _ask_again(conn: sqlite3.Connection, turn: Turn) -> None:
     turn.replaces = [m["id"] for m in answers[kept + 1:]]
     if kept < 0:  # asked again as of now: the ledger, the mode and earlier changes may have moved
         asked = messages[questions[-1]]
-        store.set_noted(conn, asked["id"], _noting(conn, turn.conversation_id, asked["text"], turn.mode, asked["id"]),
-                        memory=turn.memory, since=turn.since)
+        turn.noted = asked["id"], _noting(conn, turn.conversation_id, asked["text"], turn.mode, asked["id"])
 
 
 def begin(
@@ -541,7 +556,7 @@ def begin(
 ) -> Turn:
     """Claim the conversation, store the question and start answering. With `after`, a
     change approved, it goes on from that change. With neither the last question is asked
-    again, and its failed or stopped answer replaced. Raises Busy, store.Replaced,
+    again, and its answer replaced: a failed or stopped one, or a whole one with no change. Raises Busy, store.Replaced,
     ActionError (a restore has its turn) and sqlite3.OperationalError."""
     turn = Turn(conversation_id, question, provider, hide)
     _claim(turn)

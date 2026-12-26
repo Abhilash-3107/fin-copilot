@@ -63,8 +63,8 @@ def test_a_question_is_asked_again_in_place_of_a_failed_answer(model, client):
     assert [(m["role"], m["text"]) for m in messages] == [
         ("user", "one"), ("assistant", "First."), ("user", "two"), ("assistant", "Second.")]
     assert [m["content"] for m in model.requests[-1][1]["messages"][1:]] == ["one", "First.", "two"]
-    refused = post(client, conversation, {"retry": True})
-    assert (refused.status_code, refused.json()["detail"]) == (409, "That answer is complete.")
+    model.responses.append(answer("Third."))
+    assert events(post(client, conversation, {"retry": True}).text)[-1][0] == "done"
 
 
 def test_one_of_text_and_retry(model, client):
