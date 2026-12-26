@@ -255,6 +255,9 @@ function Open({
     box.current?.focus()
   }, [retry, threadKey])
 
+  // A whole answer is not asked for again where one to the same question asked for a change.
+  const holdsChange = messages.slice(messages.findLastIndex(m => m.role === 'user') + 1).some(m => changesOf(m).length > 0)
+
   const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
   const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
   // Nothing is asked of a model that waits to be checked again.
@@ -304,7 +307,7 @@ function Open({
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest && !outdated ? again : undefined} />
+              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">

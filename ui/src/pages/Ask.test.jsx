@@ -880,6 +880,85 @@ describe('under an answer', () => {
     expect(await box()).toHaveFocus()
   })
 
+  describe('Try again at a finished answer', () => {
+    async function asked() {
+      const server = chatServer({ stored: stored() })
+      app('/ask/c1')
+      await screen.findByText('First answer.')
+      await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(server.turns).toHaveLength(1))
+      return server
+    }
+    const old = () => within(screen.getByTestId('chat-log')).queryByText('You spent ₹8,404.')
+
+    it('puts the new one in its place', async () => {
+      const server = await asked()
+      await server.turns[0].send('text', { delta: 'Looking again.' })
+      expect(old()).toBeNull()
+      await server.turns[0].done({ id: 'a3', text: 'You spent ₹9,000.' })
+      expect(await within(screen.getByTestId('chat-log')).findByText('You spent ₹9,000.')).toBeInTheDocument()
+      expect(old()).toBeNull()
+    })
+
+    it.each([
+      ['fails', { message: 'The model could not be reached.', can_retry: true, kept: true }, ''],
+      ['fails after some words', { message: 'The model could not be reached.', can_retry: true, kept: true }, 'Half of '],
+    ])('keeps the old one, saying why, where the new one %s', async (_, error, words) => {
+      const server = await asked()
+      if (words) await server.turns[0].send('text', { delta: words })
+      await server.turns[0].send('error', error)
+      await server.turns[0].close()
+      expect(old()).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'Food & Dining, March 2026' })).toBeInTheDocument()
+      expect(within(screen.getByTestId('chat-log')).getByRole('alert')).toHaveTextContent('The model could not be reached.')
+      expect(within(screen.getByTestId('chat-log')).queryByText(/Half of/)).toBeNull()
+      await userEvent.click(within(within(screen.getByTestId('chat-log')).getByRole('alert')).getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(server.turns).toHaveLength(2))
+      expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ retry: true }, { retry: true }])
+    })
+
+    it('keeps the old one, and asks again the same way, where the request is refused', async () => {
+      const server = chatServer({ stored: stored() })
+      app('/ask/c1')
+      await screen.findByText('First answer.')
+      server.refuse = { status: 500, detail: 'Something broke.' }
+      await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(within(screen.getByTestId('chat-log')).getByRole('alert')).toHaveTextContent('Something broke.'))
+      expect(old()).toBeInTheDocument()
+      await userEvent.click(within(within(screen.getByTestId('chat-log')).getByRole('alert')).getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(server.turns).toHaveLength(1))
+      expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ retry: true }, { retry: true }])
+    })
+
+    it('keeps the old one where it is stopped before a word', async () => {
+      await asked()
+      await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+      await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+      expect(old()).toBeInTheDocument()
+      expect(within(screen.getByTestId('chat-log')).queryByText('You stopped this answer.')).toBeNull()
+    })
+
+    it('keeps what was on screen where it is stopped after some words, though the server still holds the old one', async () => {
+      const server = await asked()
+      await server.turns[0].send('text', { delta: 'Half of ' })
+      await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+      await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+      expect(within(screen.getByTestId('chat-log')).getByText('You stopped this answer.')).toBeInTheDocument()
+      expect(within(screen.getByTestId('chat-log')).getByText(/Half of/)).toBeInTheDocument()
+      expect(old()).toBeNull()
+    })
+
+    it('is not offered where an earlier answer to the same question asked for a change', async () => {
+      const found = stored()
+      const [first, , second, last] = found.c1.messages
+      found.c1.messages = [first, second, { ...last, id: 'a0', blocks: [{ kind: 'change', id: 'x', at_once: true, summary: 'Done' }] }, last]
+      chatServer({ stored: found })
+      app('/ask/c1')
+      await waitFor(() => expect(actions()).toHaveLength(2))
+      expect(buttons(actions()[1])).not.toContain('Try again')
+    })
+  })
+
   it('offers no other try at an answer that asked for a change', async () => {
     chatServer({ stored: stored({ blocks: [{ kind: 'change', id: 'x', at_once: true, summary: 'Done' }] }) })
     app('/ask/c1')

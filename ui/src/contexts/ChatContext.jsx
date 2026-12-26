@@ -41,8 +41,8 @@ const empty = uid => ({
 
 // `stored`: the server has kept the question, so asking again needs no words. A turn that
 // goes on after a change has no question, and `after` is that change.
-const starting = (question, { stored = false, after = null, goingOn = Boolean(after) } = {}) => ({
-  question, stored, after, goingOn, running: true, text: '', steps: [], error: null, canRetry: false,
+const starting = (question, { stored = false, after = null, goingOn = Boolean(after), old = null } = {}) => ({
+  question, stored, after, goingOn, old, running: true, text: '', steps: [], error: null, canRetry: false,
 })
 
 export const changesOf = message => (message?.blocks ?? []).filter(b => b.kind === 'change')
@@ -86,9 +86,11 @@ function keptAs(thread, found) {
     turn = fresh && !last.stopped ? null : { ...turn, stored: turn.stored || fresh, text: '', steps: [] }
   } else if (turn) {
     const kept = asked(found.messages) >= asked(thread.messages) && question?.text === turn.question
+    // Asked again and failed, the answer kept is the one there was: the turn still says why.
+    const again = turn.old?.some(m => m.id === last?.id)
     if (!kept && turn.stored) turn = null
     else if (!kept) messages = [...messages, thread.messages.findLast(m => m.role === 'user')]
-    else if (last.role === 'assistant' && !last.stopped) turn = null
+    else if (last.role === 'assistant' && !last.stopped && !again) turn = null
     else turn = { ...turn, stored: true, text: '', steps: [] }
   } else if (asked(found.messages) < asked(thread.messages)) {
     return thread
@@ -231,9 +233,11 @@ export function ChatProvider({ children }) {
   }, [fetched, put])
 
   // The server keeps a stopped answer a moment after the request is closed.
-  const settle = useCallback(async (id, question) => {
+  // `old` are answers asked again: the server may still hold them for that moment.
+  const settle = useCallback(async (id, question, old = []) => {
     const before = held.current.get(id)?.messages ?? []
     const kept = question === null ? answeredSince(before) : found => found.messages.at(-1)?.role === 'assistant'
+      && !old.some(m => m.id === found.messages.at(-1).id)
       && found.messages.findLast(m => m.role === 'user')?.text === question
     for (let tries = 0; tries < SETTLE_TRIES; tries++) {
       if (await reload(id, { until: kept })) return
@@ -344,7 +348,11 @@ export function ChatProvider({ children }) {
     controllers.current.set(key, controller)
     let id = key
     const turn = change => update(id, t => (t.turn ? { turn: { ...t.turn, ...change(t.turn) } } : {}))
-    const fail = (error, canRetry) => turn(() => ({ running: false, error, canRetry }))
+    // A whole answer asked again comes back where the new one does not.
+    const fail = (error, canRetry) => update(id, t => (t.turn ? {
+      messages: t.turn.old ? [...t.messages, ...t.turn.old] : t.messages,
+      turn: { ...t.turn, running: false, error, canRetry, ...(t.turn.old && { text: '', steps: [] }) },
+    } : {}))
     try {
       if (isDraft(key)) {
         const made = await api.post('/chat/conversations', { mode: chosenMode() ?? held.current.get(key).mode })
@@ -482,10 +490,14 @@ export function ChatProvider({ children }) {
     const change = messages.findLastIndex(m => changesOf(m).length > 0)
     const goingOn = change > question
     const stored = turn ? turn.stored : true
+    const cut = Math.max(question, change) + 1
+    // A whole answer asked again stays, as the server keeps it, until the new one is whole.
+    const dropped = messages.slice(cut)
+    const old = dropped.length && !dropped.at(-1).stopped ? dropped : null
     const next = turn && !turn.stored && turn.after
       ? starting(null, { after: turn.after })
-      : starting(goingOn ? null : turn?.question ?? messages[question]?.text, { stored, goingOn })
-    update(key, t => ({ messages: t.messages.slice(0, Math.max(question, change) + 1), running: false, turn: next }))
+      : starting(goingOn ? null : turn?.question ?? messages[question]?.text, { stored, goingOn, old })
+    update(key, t => ({ messages: t.messages.slice(0, cut), running: false, turn: next }))
     run(key, next.question, { again: stored, after: next.after })
   }, [run, update])
 
@@ -521,13 +533,19 @@ export function ChatProvider({ children }) {
     if (!turn?.running) return
     controllers.current.get(key)?.abort()
     controllers.current.delete(key)
+    // Stopped before a word, the answer asked again is still the answer.
+    if (turn.old && !turn.text) {
+      update(key, t => ({ turn: null, messages: [...t.messages, ...turn.old] }))
+      settle(key, turn.question, turn.old)
+      return
+    }
     const stopped = said(`local-${++counter.current}`, 'assistant', turn.text, {
       figures: null,
       steps: turn.steps.map(s => ({ label: s.label, failed: s.state === 'failed' })),
       stopped: 'You stopped this answer.',
     })
     update(key, t => ({ turn: null, messages: [...t.messages, stopped] }))
-    if (!isDraft(key)) settle(key, turn.question)
+    if (!isDraft(key)) settle(key, turn.question, turn.old ?? [])
   }, [update, settle])
 
   const setInput = useCallback((key, input) => update(key, () => ({ input })), [update])
