@@ -11,14 +11,13 @@ from finance_copilot.db.queries.accounts import list_accounts
 from finance_copilot.db.queries.categories import get_category_tree
 from finance_copilot.db.queries.coverage import statement_spans
 from finance_copilot.db.queries.transactions import payment_months
+from finance_copilot.prompts import load
 
 _MAX_NAME = 60
 
 # What the chat adds to the conduct every assistant is told.
-_ALSO = ("Do no arithmetic. Leave out every argument the person did not ask for. Answer briefly. "
-         "If no tool can answer, say so. Ask when the question is unclear.")
-_ONLY_ANSWERS = ('The person has set this conversation to "Only answers": you cannot change anything. If they ask '
-                 'for a change, say they can switch to "Asks before changes" below the message box.')
+_ALSO = load("chat_rules")
+_ONLY_ANSWERS = load("chat_only_answers")
 
 
 def clean_name(name: str) -> str:
@@ -34,12 +33,7 @@ def system_prompt(
     def named(name: str) -> str:
         return hide(clean_name(name))
 
-    parts = [
-        "You are the assistant inside Finance Copilot, an app on the person's computer that keeps "
-        "their bank transactions.",
-        f"Today is {today.isoformat()}. Amounts are in Indian rupees (INR). "
-        "A financial year runs from 1 April to 31 March.",
-    ]
+    parts = [load("chat_intro").format(today=today.isoformat())]
     months = payment_months(conn)
     if not months:
         parts.append("There are no transactions yet.")

@@ -22,6 +22,7 @@ from finance_copilot.config import settings
 from finance_copilot.models.transaction import TxnRow
 from finance_copilot.parsers.description import is_known_shape, parse_description
 from finance_copilot.pipeline.merchant_catalog import strip_payment_app
+from finance_copilot.prompts import load
 
 logger = logging.getLogger(__name__)
 
@@ -407,26 +408,7 @@ def _response_schema(category_list: list[str]) -> dict:
     return schema
 
 
-_SYSTEM_PROMPT = (
-    "You are a personal finance categorizer for Indian bank transactions. "
-    "Classify each transaction into the provided categories. "
-    "Return ONLY valid JSON matching this schema:\n"
-    '{"category": "...", "subcategory": "...", "merchant": "...", "tags": [...], "confidence": 0.0, "reasoning": "..."}\n'
-    "confidence must be between 0 and 1. subcategory and merchant may be null. "
-    "tags is a list of short lowercase strings. "
-    "reasoning is ONE short sentence explaining why you chose this category.\n"
-    "When example transactions are provided, they are confirmed categorizations of "
-    "transactions similar to this one and are your primary signal — weigh them above "
-    "your own prior knowledge.\n"
-    "Confidence guidelines:\n"
-    "- 0.95: Exact merchant match, unambiguous category (e.g. 'Netflix' → Entertainment)\n"
-    "- 0.85: Strong match with minor ambiguity (e.g. generic 'food' description)\n"
-    "- 0.70: Reasonable guess but multiple categories are plausible\n"
-    "- 0.50: Weak signal, essentially guessing\n"
-    "Be conservative — only use 0.9+ when you are very certain.\n"
-    "A payee that is a person's name is a person, not a business. Use Self "
-    "Transfers only when the examples show this payee as a self transfer."
-)
+_SYSTEM_PROMPT = load("sorting_system")
 
 
 def _llm_view(raw: str, debit_credit: str, stored_note: str | None) -> tuple[str, str | None]:
@@ -474,11 +456,7 @@ def _build_user_prompt(txn: TxnRow, category_list: list[str]) -> str:
     lines.append("Available categories:")
     lines.append(categories_text)
     lines.append("")
-    lines.append(
-        "If you do not recognise the payee, do not guess a business type from its name: "
-        f"answer {_catch_all(top_level_categories(category_list))} with low confidence."
-    )
-    lines.append("Respond with JSON only.")
+    lines.append(load("sorting_closing").format(catch_all=_catch_all(top_level_categories(category_list))))
 
     return "\n".join(lines)
 
@@ -518,12 +496,7 @@ def _build_fewshot_user_prompt(
 
     parts.append("\n---\n")
 
-    guidance = [
-        "Prefer a category that appears among the examples above. Only choose a "
-        "category that none of the examples use if this transaction is clearly "
-        "different from every one of them (e.g. a merchant name you recognize that "
-        "contradicts them)."
-    ]
+    guidance = [load("sorting_examples")]
     if majority_category and majority_count > 0:
         guidance.insert(
             0,
@@ -756,8 +729,7 @@ def _call_llm(
                 {"role": "assistant", "content": content},
                 {
                     "role": "user",
-                    "content": "Your previous response was not valid JSON for the schema. "
-                    "Return ONLY the corrected JSON object, nothing else.",
+                    "content": load("sorting_retry"),
                 },
             ]
 
