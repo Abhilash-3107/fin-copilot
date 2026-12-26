@@ -3,7 +3,6 @@ import { ArrowDown, MessageSquare } from 'lucide-react'
 import { Button, IconButton, InlineError, Skeleton } from '../ui'
 import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
 import { cx } from '../ui/cx.js'
-import { ConversationTrace } from './AnswerTrace.jsx'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
@@ -241,7 +240,6 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   } else {
     body = (
       <>
-        <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} column={column} />
         <div className="relative flex min-h-0 flex-1">
         <div
           ref={stayAtEnd}

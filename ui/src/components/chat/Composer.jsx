@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowUp, Plus, Square } from 'lucide-react'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { cx } from '../ui/cx.js'
+import ContextButton from './ContextPanel.jsx'
 import ModelButton from './ModelButton.jsx'
 
 const ROUND = 'inline-flex size-10 shrink-0 items-center justify-center rounded-full transition-colors duration-base pointer-coarse:size-11'
@@ -70,13 +71,15 @@ const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
           <Plus size={20} aria-hidden="true" />
         </Link>
         <ModelButton />
+        <span className="ml-auto" />
+        <ContextButton threadKey={threadKey} messages={thread.messages} />
         {running ? (
           <button
             key="stop"
             type="button"
             aria-label="Stop"
             onClick={() => { stop(threadKey); box.current.focus() }}
-            className={cx(ROUND, 'ml-auto bg-raised text-ink hover:bg-hover')}
+            className={cx(ROUND, 'bg-raised text-ink hover:bg-hover')}
           >
             <Square size={16} fill="currentColor" aria-hidden="true" />
           </button>
@@ -86,7 +89,7 @@ const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
             type="submit"
             aria-label="Send"
             disabled={!value.trim()}
-            className={cx(ROUND, 'ml-auto bg-accent text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted')}
+            className={cx(ROUND, 'bg-accent text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted')}
           >
             <ArrowUp size={20} aria-hidden="true" />
           </button>
