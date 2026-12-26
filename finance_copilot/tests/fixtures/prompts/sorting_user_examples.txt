@@ -1,0 +1,38 @@
+Here are similar transactions that were previously categorized:
+
+
+Example 1:
+  Date: 2026-03-02
+  Description: CARD CORNER STALL
+  Amount: 199.0 (debit)
+  Category: Food & Dining > Cafe & Snacks
+  Merchant: Corner Stall
+
+Example 2:
+  Date: 2026-03-02
+  Description: CARD NORTH FUELS
+  Amount: 199.0 (debit)
+  Category: Transport
+
+
+---
+
+
+Note: 1 of the examples above were categorized as "Food & Dining".
+Prefer a category that appears among the examples above. Only choose a category that none of the examples use if this transaction is clearly different from every one of them (e.g. a merchant name you recognize that contradicts them).
+
+Now classify this transaction:
+
+Date: 2026-04-03
+Amount: 250.0
+Direction: debit
+Description: CARD CORNER STALL
+
+Available categories:
+  - Food & Dining > Food Delivery
+  - Food & Dining > Groceries
+  - Miscellaneous
+  - Transport
+
+If you do not recognise the payee, do not guess a business type from its name: answer Miscellaneous with low confidence.
+Respond with JSON only.
