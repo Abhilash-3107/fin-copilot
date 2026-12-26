@@ -55,7 +55,7 @@ def test_schemas_are_self_contained_and_are_the_shared_doors(conn):
     for tool in tools.chat_tools(conn):
         text = json.dumps(tool.schema)
         assert "$ref" not in text and "$defs" not in text, tool.name
-        assert tool.schema["type"] == "object" and tool.schema["additionalProperties"] is False
+        assert tool.schema["type"] == "object" and tool.grammar["additionalProperties"] is False
         assert tool.description == door[tool.name].summary
         assert list(tool.schema["properties"]) == list(door[tool.name].input_schema["properties"]), tool.name
     for name, field in [("rename_payee", "name"), ("rename_transaction", "name"),
@@ -306,3 +306,36 @@ def test_a_category_name_as_the_prompt_shows_it_is_the_ledgers(conn, real, sent)
     offered = next(t for t in tools.chat_tools(conn) if t.name == "create_rule")
     choices = offered.grammar["properties"]["category"]["enum"]
     assert sent in choices and (sent == real or real not in choices)
+
+
+def test_the_tools_are_small_but_still_above_what_a_provider_caches():
+    """By the app's count, which runs at about 1.7 of OpenAI's: what is sent with every
+    request is about half what it was (5,900), and above the 1,024 real tokens under which
+    nothing is cached."""
+    from finance_copilot.chat import fit
+
+    with fixture_ledger() as conn:
+        offered = tools.chat_tools(conn)
+    size = fit.tokens(json.dumps([[t.name, t.description, t.schema] for t in offered], ensure_ascii=False), 3)
+    assert 2_000 <= size <= 3_200, size
+
+
+def test_the_filter_is_described_once_and_the_grammar_keeps_its_limits():
+    with fixture_ledger() as conn:
+        offered = {t.name: t for t in tools.chat_tools(conn)}
+    full = offered["search_payments"].schema["properties"]["filter"]
+    assert full["properties"]["state"]["description"]
+    for name in ("summarise_payments", "set_category"):
+        short = offered[name].schema["properties"]["filter"]
+        assert "search_payments" in short["description"]
+        assert "properties" not in short
+        assert all(name in short["description"] for name in full["properties"])
+    period = json.dumps(full["properties"]["period"])
+    assert "only one" in period.lower() and "above max" in json.dumps(full["properties"]["amount"])
+    # What the model is not told, a grammar still holds it to.
+    held = offered["search_payments"].grammar
+    assert held["additionalProperties"] is False
+    assert held["properties"]["filter"]["properties"]["period"]["properties"]["month"]["pattern"]
+    # An outside assistant reads each tool alone.
+    door = {t.name: t for t in agent.tools("mcp")}
+    assert '"description"' in json.dumps(door["set_category"].input_schema["$defs"]["TransactionFilter"])
