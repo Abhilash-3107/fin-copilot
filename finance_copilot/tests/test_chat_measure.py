@@ -596,10 +596,9 @@ def test_calls_the_loop_refused_are_listed_with_why(client, scripted, many, roun
     assert [s["ran"] for s in steps] == sorted((s["ran"] for s in steps), reverse=True)  # in their order
 
 
-def test_a_call_after_a_waiting_change_is_listed(client, scripted):  # noqa: F811
+def test_a_call_after_a_waiting_change_is_run_and_listed(client, scripted):  # noqa: F811
     dev(client)
     one, two, _ = payments()
     scripted.steps = [asks(moves(one, two), call("list_accounts", id="c2"))]
     steps = told(client, new(client), text="Move those")["trace"]["steps"]
-    assert [(s["kind"], s.get("ran")) for s in steps] == [("model", None), ("tool", True), ("tool", False)]
-    assert "one change at a time" in steps[-1]["error"]
+    assert [(s["kind"], s.get("ran")) for s in steps] == [("model", None), ("tool", True), ("tool", True)]

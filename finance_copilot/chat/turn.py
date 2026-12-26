@@ -466,7 +466,10 @@ def begin(
         store.watch(turn.cancel)
         if after is not None:
             found = store.get(conn, conversation_id)
-            if not changed.can_go_on_from(conn, found[1] if found else [], after):
+            messages = found[1] if found else []
+            if changed.others_wait(conn, messages, after):
+                raise Busy("Decide the other changes too, then I will go on.")
+            if not changed.can_go_on_from(conn, messages, after):
                 raise Busy("There is nothing to go on with there.")
         elif question is None:
             _ask_again(conn, turn)

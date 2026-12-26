@@ -179,7 +179,7 @@ def kept() -> dict[str, str]:
 
 # Fixed replies kept in a constant: when a model reads each, and its words.
 REPLIES = (
-    ("A call that followed a change which waits for the person", "chat/loop.py", loop._AFTER_WAITING),
+    ("A call of a tool that is not to be called now", "chat/loop.py", loop._NOT_ALLOWED),
     ("A change asked for in an \"Only answers\" conversation", "chat/turn.py", turn._ONLY_ANSWERS),
     ("A change of an earlier turn that there is no record of any more", "chat/asked.py", asked._GONE),
     ("On a `search_payments` result that does not show every row, when changes are offered", "chat/tools.py",

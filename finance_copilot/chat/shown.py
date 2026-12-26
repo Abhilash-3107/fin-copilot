@@ -216,13 +216,13 @@ _TOTALS = ("summarise_payments", "get_overview", "get_sort_queue", "list_people"
 
 
 def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict]) -> list[dict]:
-    """The changes asked for, if any: each waits, or was made at once. Otherwise the rows of the last read that has any, unless the answer is only one figure from an
+    """The changes asked for, if any: those made at once, then those that wait. Otherwise the rows of the last read that has any, unless the answer is only one figure from an
     overview. `calls` are this turn's (name, arguments, result) that did not fail."""
     asked = [{"kind": "change", "id": result["change_id"], "at_once": result["status"] == "applied",
               "summary": result["summary"]}
              for name, _, result in calls if name in CHANGES and result["change_id"]]
-    if asked:
-        return asked
+    if asked:  # the screens go on from the last one, which has to be one that was decided
+        return sorted(asked, key=lambda block: not block["at_once"])
     for name, arguments, result in reversed(calls):
         if name not in _PAYMENTS + _TOTALS or not result.get("rows"):
             continue

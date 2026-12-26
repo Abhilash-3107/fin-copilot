@@ -79,20 +79,37 @@ def news(conn: sqlite3.Connection, said: list[Message]) -> list[Message]:
     return [Message("assistant", "", tuple(calls)), *results] if calls else []
 
 
+def _decided(conn: sqlite3.Connection, blocks: list[dict]) -> list[str] | None:
+    """How the changes of an answer that were asked for stand. None while one waits."""
+    found = [outcome(conn, b["id"])["status"] for b in blocks if not b["at_once"]]
+    return None if "waiting" in found else found
+
+
+def _asked_last(messages: list[dict]) -> list[dict]:
+    return of_answer(messages[-1]) if messages and messages[-1]["role"] == "assistant" else []
+
+
 def to_go_on_from(conn: sqlite3.Connection, messages: list[dict]) -> str | None:
-    """The change the conversation can be gone on from: the one it ends on, once approved."""
-    blocks = of_answer(messages[-1]) if messages and messages[-1]["role"] == "assistant" else []
-    if not blocks or not can_go_on_from(conn, messages, blocks[-1]["id"]):
-        return None
-    return blocks[-1]["id"]
+    """The change the conversation can be gone on from: the last of those it ends on, once
+    all are decided and one is approved."""
+    blocks = _asked_last(messages)
+    return blocks[-1]["id"] if blocks and can_go_on_from(conn, messages, blocks[-1]["id"]) else None
 
 
 def can_go_on_from(conn: sqlite3.Connection, messages: list[dict], change_id: str) -> bool:
-    """Whether `change_id` is what the conversation ends on, asked for here and approved."""
-    blocks = of_answer(messages[-1]) if messages and messages[-1]["role"] == "assistant" else []
-    if not blocks or blocks[-1]["id"] != change_id or blocks[-1]["at_once"]:
+    """Whether the conversation can be gone on: `change_id` is one it ends on, asked for
+    here, every one of them is decided and one of them is approved."""
+    blocks = _asked_last(messages)
+    if not any(b["id"] == change_id and not b["at_once"] for b in blocks):
         return False
-    return outcome(conn, change_id)["status"] == "approved"
+    return "approved" in (_decided(conn, blocks) or ())
+
+
+def others_wait(conn: sqlite3.Connection, messages: list[dict], change_id: str) -> bool:
+    """Whether `change_id` is one the conversation ends on and another of them still waits."""
+    blocks = _asked_last(messages)
+    return any(b["id"] == change_id for b in blocks) and _decided(
+        conn, [b for b in blocks if b["id"] != change_id]) is None
 
 
 def decline(conn: sqlite3.Connection, change_id: str) -> None:

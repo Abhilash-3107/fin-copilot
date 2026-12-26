@@ -32,8 +32,6 @@ logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 8
 MAX_CALLS = 8  # of one reply; the rest are refused
-_AFTER_WAITING = ("Not run: one change at a time. Call this again, if it is still wanted, after the person has "
-                  "decided on the change before it.")
 _NOT_ALLOWED = "Not run: this tool is not to be called now. Nothing was changed."
 CALL_TIMEOUT_S = 60.0
 TURN_TIMEOUT_S = 180.0
@@ -95,8 +93,8 @@ def run_turn(
     the outcome of a change they approved.
 
     With `end_on_waiting`, which the app sets, a change that waits for the person ends the
-    turn (stopped "waiting"): the model is not asked again, and calls after it are not run.
-    The model check leaves it off and lets the model answer, which is what it was scored on.
+    turn (stopped "waiting") once the reply's other calls are run, each change a request of
+    its own: the model is not asked again. The model check leaves it off and lets the model answer, which is what it was scored on.
 
     A provider that cannot be used raises (LLMUnavailableError, LLMRequestRejected); every
     other ending is a TurnDone."""
@@ -167,11 +165,6 @@ def run_turn(
         failed_now = False
         waiting = False
         for number, call in enumerate(reply.tool_calls):
-            if waiting:
-                later = {"error": _AFTER_WAITING}
-                added.append(Message("tool", compact_json(later), tool_call_id=call.id, tool_name=call.name))
-                yield ToolRefused(call, later["error"])
-                continue
             if number >= MAX_CALLS:
                 refused = {"error": f"Not run: at most {MAX_CALLS} calls are run at a time."}
                 added.append(Message("tool", compact_json(refused), tool_call_id=call.id, tool_name=call.name))
@@ -184,8 +177,8 @@ def run_turn(
                 result, failed = _run_tool(call, offered, run, barred, not_allowed)
                 yield ToolFinished(call, result, failed)
                 failed_now = failed_now or failed
-                waiting = (end_on_waiting and not failed and result.get("status") == "waiting"
-                           and bool(result.get("change_id")))
+                waiting = waiting or (end_on_waiting and not failed and result.get("status") == "waiting"
+                                      and bool(result.get("change_id")))
                 if failed and failed_before:
                     stopped = "bad_tool_calls"
             else:
