@@ -309,10 +309,7 @@ test.describe('J14 Ask AI', () => {
     await say(page, 'Move my Uber rides, meanwhile')
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
     await onlyAnswers()
-    await expect.poll(async () => {
-      const [{ id }] = await app.api.get('/chat/conversations')
-      return (await app.api.get(`/chat/conversations/${id}`)).mode
-    }).toBe('answer')
+    await expect.poll(async () => (await app.api.get('/chat/status')).only_answers).toBe(true)
     stop.release()
     await expect(log(page).getByText('I can only answer in this conversation.')).toBeVisible()
     expect(refused).toContain('Only answers')
@@ -536,9 +533,10 @@ test.describe('J14 Ask AI', () => {
     const reason = 'The check has changed with this update. Check this model again to use Ask AI.'
     let checks = 0
     await page.route('**/api/chat/status', async (route) => {
-      if (checks) return route.fallback()
       const response = await route.fetch()
-      await route.fulfill({ response, json: { ...await response.json(), state: 'not_checked', reason, outdated: true } })
+      const real = await response.json()
+      const asked = checks ? {} : { state: 'not_checked', reason }
+      await route.fulfill({ response, json: { ...real, ...asked, outdated: (asked.state ?? real.state) !== 'ready' } })
     })
     page.on('request', (request) => {
       if (request.method() === 'POST' && request.url().endsWith('/api/chat/check')) checks += 1
@@ -557,35 +555,37 @@ test.describe('J14 Ask AI', () => {
     await expect(log(page).getByText('Kept for later.')).toBeVisible()
   })
 
-  test('Try again at a finished answer keeps it until there is a new one', async ({ page, app }) => {
+  test('Try again at a finished answer keeps it until there is a whole new one', async ({ page, app }) => {
     await ready(app)
-    app.stub.chat.script = () => ({ text: 'Mostly rent and food.' })
+    // The second arrives slowly enough to be stopped half way.
+    const replies = [
+      { text: 'Mostly rent and food.' },
+      { text: `Half of another answer, ${'and more of it, '.repeat(30)}`, chunk: 8, delay: 100 },
+      { text: 'Rent, then food.' },
+    ]
+    app.stub.chat.script = () => replies.shift()
     await newChat(page)
     await say(page, 'Where did October go?')
     await expect(log(page).getByText('Mostly rent and food.')).toBeVisible()
 
-    // The server of this branch still refuses a finished answer: these are the replies it
-    // is to give. To be taken out, to meet the real one, when that is merged.
-    const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
-    const answer = { id: 'm-again', role: 'assistant', text: 'Rent, then food.', figures: [], steps: [], blocks: [], stopped: null, created_at: `${TODAY}T12:00:00Z` }
-    const replies = [
-      event('error', { message: 'The model could not be reached.', can_retry: true, kept: true }),
-      event('done', { title: 'Where did October go?', message: answer }),
-    ]
-    const bodies = []
-    await page.route('**/api/chat/conversations/*/messages', (route) => {
-      bodies.push(route.request().postDataJSON())
-      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: replies.shift() })
-    })
+    await log(page).getByRole('button', { name: 'Try again' }).click()
+    await expect(log(page).getByText(/Half of another/)).toBeVisible()
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    await expect(log(page).getByRole('alert')).toContainText('Stopped. The earlier answer stays.')
+    await expect(log(page).getByText('Mostly rent and food.')).toBeVisible()
+    await expect(log(page).getByText(/Half of another/)).toHaveCount(0)
+    // The server has it so too.
+    await expect.poll(async () => {
+      const [{ id }] = await app.api.get('/chat/conversations')
+      return (await app.api.get(`/chat/conversations/${id}`)).running
+    }).toBe(false)
+    await page.reload()
+    await expect(log(page).getByText('Mostly rent and food.')).toBeVisible()
+    await expect(log(page).getByText(/Half of another/)).toHaveCount(0)
 
     await log(page).getByRole('button', { name: 'Try again' }).click()
-    await expect(log(page).getByRole('alert')).toContainText('The model could not be reached.')
-    await expect(log(page).getByText('Mostly rent and food.')).toBeVisible()
-
-    await log(page).getByRole('alert').getByRole('button', { name: 'Try again' }).click()
     await expect(log(page).getByText('Rent, then food.')).toBeVisible()
     await expect(log(page).getByText('Mostly rent and food.')).toHaveCount(0)
-    expect(bodies).toEqual([{ retry: true }, { retry: true }])
   })
 
   test('words are drawn as they are written, and can be copied without amounts', async ({ page, app, context }) => {

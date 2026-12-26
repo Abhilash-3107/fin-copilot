@@ -132,7 +132,7 @@ describe('a change from chat', () => {
     await userEvent.click(await approveButton('Approve 1 of 2'))
     await waitFor(() => expect(posts(server)).toHaveLength(2))
     expect(decisions(server)).toEqual([['/changes/ch1/decide', { approve: true, without: ['t2'] }]])
-    expect(posts(server)[1]).toEqual({ after: 'ch1' })
+    expect(posts(server)[1]).toEqual({ after: 'ch1', mode: 'ask' })
     await server.turns[1].done({ id: 'a2', text: 'One is in Home now.' })
     expect(within(log()).getByText('One is in Home now.')).toBeInTheDocument()
     expect(within(log()).getAllByText('Move both to Home')).toHaveLength(1)
@@ -160,7 +160,7 @@ describe('a change from chat', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Suggest something else' }), 'Only the internet one{Enter}')
     await waitFor(() => expect(posts(server)).toHaveLength(2))
     expect(decisions(server)).toEqual([['/changes/ch1/decide', { approve: false, without: [] }]])
-    expect(posts(server)[1]).toEqual({ text: 'Only the internet one' })
+    expect(posts(server)[1]).toEqual({ text: 'Only the internet one', mode: 'ask' })
   })
 
   it('is answered in a sheet where there is no room for the pane, and in the panel', async () => {
@@ -224,7 +224,7 @@ describe('a change from chat', () => {
     await server.turns[1].send('error', { message: 'The model could not be reached.', can_retry: true })
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(posts(server)).toHaveLength(3))
-    expect(posts(server)[2]).toEqual({ retry: true })
+    expect(posts(server)[2]).toEqual({ retry: true, mode: 'ask' })
     expect(line()).toBeInTheDocument()
   })
 })
@@ -251,20 +251,17 @@ describe('what the review found no test for', () => {
     await userEvent.click(await approveButton())
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(posts(server)).toHaveLength(3))
-    expect(posts(server)[2]).toEqual({ after: 'ch1' })
+    expect(posts(server)[2]).toEqual({ after: 'ch1', mode: 'ask' })
   })
 })
 
 describe('"Only answers"', () => {
-  it('is not in the message box, and the one set in Settings makes new chats answer only', async () => {
-    localStorage.setItem('fc-chat-mode', 'answer')
-    const server = chatServer()
+  it('is not in the message box, and the app’s setting decides what it offers', async () => {
+    chatServer({ status: { ...READY, only_answers: true } })
     await app()
     expect(await box()).toHaveAttribute('placeholder', 'Ask about your money')
     expect(screen.queryByRole('button', { name: /^Mode:/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Make a group called Holiday' })).toBeNull()
-    await userEvent.type(await box(), 'Hi{Enter}')
-    expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'answer' })
   })
 
   it('offers a change among the examples when changes can be asked for', async () => {
@@ -272,6 +269,38 @@ describe('"Only answers"', () => {
     await app()
     expect(await screen.findByRole('button', { name: 'Make a group called Holiday' })).toBeInTheDocument()
     expect(await box()).toHaveAttribute('placeholder', 'Ask about your money, or ask for a change')
+  })
+
+  it('moves what the browser remembered to the app, once', async () => {
+    localStorage.setItem('fc-chat-mode', 'answer')
+    const server = chatServer()
+    await app()
+    await waitFor(() => expect(localStorage.getItem('fc-chat-mode')).toBeNull())
+    expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ only_answers: true }])
+    expect(await box()).toHaveAttribute('placeholder', 'Ask about your money')
+  })
+
+  it('has nothing to move where the browser remembered that changes are asked for', async () => {
+    localStorage.setItem('fc-chat-mode', 'ask')
+    const server = chatServer({ status: { ...READY, only_answers: true } })
+    await app()
+    await waitFor(() => expect(localStorage.getItem('fc-chat-mode')).toBeNull())
+    expect(server.sent('PUT /chat/settings')).toHaveLength(0)
+  })
+
+  it('still asks for answers only while the app has not been told', async () => {
+    localStorage.setItem('fc-chat-mode', 'answer')
+    const server = chatServer()
+    const real = fetch
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url === '/api/chat/settings'
+      ? Promise.resolve(new Response('{"detail":"Your data is busy."}', { status: 409 }))
+      : real(url, options))))
+    await app()
+    await userEvent.type(await box(), 'Hi{Enter}')
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+    expect(localStorage.getItem('fc-chat-mode')).toBe('answer')
+    expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'answer' })
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'Hi', mode: 'answer' })
   })
 })
 
@@ -297,7 +326,7 @@ describe('a change decided somewhere else', () => {
     expect(posts(server)).toHaveLength(1)
     await userEvent.click(on)
     await waitFor(() => expect(posts(server)).toHaveLength(2))
-    expect(posts(server)[1]).toEqual({ after: 'ch1' })
+    expect(posts(server)[1]).toEqual({ after: 'ch1', mode: 'ask' })
     expect(within(log()).queryByRole('button', { name: 'Continue' })).toBeNull()
   })
 
@@ -485,40 +514,15 @@ describe('the card and the conversation on screen', () => {
   })
 })
 
-describe('a conversation from before the switch moved', () => {
-  const old = server => {
-    server.stored.c1 = kept(server, { mode: 'ask', messages: [question, { id: 'a', role: 'assistant', text: 'Hello.', blocks: [], stopped: null }] })
-  }
-
-  it('is switched before the next question, and nothing goes if it cannot be', async () => {
-    localStorage.setItem('fc-chat-mode', 'answer')
+describe('a conversation left answering only', () => {
+  it('is asked like any other, so that the setting alone decides', async () => {
     const server = chatServer()
-    old(server)
-    await app('/ask/c1')
-    await screen.findByText('Hello.')
-    const real = fetch
-    let refuse = true
-    vi.stubGlobal('fetch', vi.fn((url, options) => (refuse && options?.method === 'PATCH'
-      ? Promise.resolve(new Response('{"detail":"Your data is busy."}', { status: 409 }))
-      : real(url, options))))
-    await userEvent.type(await box(), 'Again{Enter}')
-    expect(await within(log()).findByText('Couldn\'t switch to "Only answers", so nothing was sent.')).toBeInTheDocument()
-    expect(posts(server)).toHaveLength(0)
-
-    refuse = false
-    await userEvent.click(within(log()).getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(posts(server)).toHaveLength(1))
-    expect(server.sent('PATCH /chat/conversations/c1')[0].body).toEqual({ mode: 'answer' })
-  })
-
-  it('keeps its own mode where the switch was never used', async () => {
-    const server = chatServer()
-    old(server)
-    server.stored.c1.mode = 'answer'
+    server.stored.c1 = kept(server, { mode: 'answer', messages: [question, { id: 'a', role: 'assistant', text: 'Hello.', blocks: [], stopped: null }] })
     await app('/ask/c1')
     await screen.findByText('Hello.')
     await userEvent.type(await box(), 'Again{Enter}')
-    await waitFor(() => expect(posts(server)).toHaveLength(1))
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'Again', mode: 'ask' })
     expect(server.sent('PATCH /chat/conversations/c1')).toHaveLength(0)
   })
 })
@@ -566,7 +570,7 @@ describe('several changes', () => {
       ['/changes/c/decide', { approve: true, without: [] }],
     ])
     await waitFor(() => expect(posts(server)).toHaveLength(2))
-    expect(posts(server)[1]).toEqual({ after: 'c' })
+    expect(posts(server)[1]).toEqual({ after: 'c', mode: 'ask' })
     await waitFor(() => expect(lines().map(l => l.textContent)).toEqual(['a', 'b', 'c'].map(id => `${what[id]}Approved`)))
   })
 
@@ -601,7 +605,7 @@ describe('several changes', () => {
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(posts(server)).toHaveLength(2))
-    expect(posts(server)[1]).toEqual({ after: 'c' })
+    expect(posts(server)[1]).toEqual({ after: 'c', mode: 'ask' })
   })
 
   it.each([
@@ -623,7 +627,7 @@ describe('several changes', () => {
     }
     if (times) await waitFor(() => expect(posts(server)).toHaveLength(2))
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    expect(posts(server).slice(1)).toEqual(times ? [{ after: 'c' }] : [])
+    expect(posts(server).slice(1)).toEqual(times ? [{ after: 'c', mode: 'ask' }] : [])
   })
 
   it('goes on by the server’s word when others were approved elsewhere and the last is declined here', async () => {
@@ -634,7 +638,7 @@ describe('several changes', () => {
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Decline' }))
     await waitFor(() => expect(posts(server)).toHaveLength(2))
-    expect(posts(server)[1]).toEqual({ after: 'c' })
+    expect(posts(server)[1]).toEqual({ after: 'c', mode: 'ask' })
   })
 
   /** GET /changes/{id} answers as `how(real)` says, for the ids it covers. */

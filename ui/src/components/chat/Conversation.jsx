@@ -160,8 +160,8 @@ function Open({
     if (behind.current) behind.current.inert = open
   }, [open])
   const { messages, turn } = thread
-  const { chosenMode } = useChat()
-  const mode = chosenMode ?? thread.mode
+  const { onlyAnswers } = useChat()
+  const mode = onlyAnswers ? 'answer' : 'ask'
   const elsewhere = useElsewhere(thread, () => refresh(threadKey))
   // Asked, and no answer is coming: the server ended on the way.
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'

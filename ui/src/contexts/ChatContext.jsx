@@ -14,18 +14,18 @@ export const CHECK_POLL_MS = 1000
 // How long after a stop the server is waited for to have kept the answer.
 const SETTLE_MS = 300
 const SETTLE_TRIES = 20
-// "Only answers", the switch in Settings: 'ask' (asks before changes) or 'answer'. Null
-// where it was never used: each conversation then keeps the mode it has.
+// "Only answers" was once remembered by the browser. The app holds it now, and this is kept
+// only until it has been told.
 const MODE_KEY = 'fc-chat-mode'
-const chosenMode = () => {
-  try {
-    const kept = localStorage.getItem(MODE_KEY)
-    return kept === 'answer' || kept === 'ask' ? kept : null
-  } catch { return null }
+const browserMode = () => {
+  try { return localStorage.getItem(MODE_KEY) } catch { return null }
 }
+// The app's setting decides, so every message asks: that also frees a conversation left
+// answering only.
+const sendMode = () => (browserMode() === 'answer' ? 'answer' : 'ask')
 
 const NONE = {
-  status: null, statusError: null, ready: false, offered: false, outdated: false, refreshStatus: () => {}, saveStatus: () => {},
+  status: null, statusError: null, ready: false, offered: false, outdated: false, onlyAnswers: false, refreshStatus: () => {}, saveStatus: () => {},
   panelOpen: false, threads: new Map(), onScreen: null,
 }
 const ChatContext = createContext(NONE)
@@ -35,7 +35,7 @@ export const isDraft = key => key.startsWith('draft-')
 // `running`: the server says a turn is being run here, which may be another tab's. `goOn`:
 // the change it can be gone on from, one approved somewhere else.
 const empty = uid => ({
-  uid, title: '', mode: chosenMode() ?? 'ask', messages: [], loaded: true, loadError: null, turn: null, input: '', waiting: null,
+  uid, title: '', messages: [], loaded: true, loadError: null, turn: null, input: '', waiting: null,
   running: false, goOn: null,
 })
 
@@ -94,7 +94,7 @@ function keptAs(thread, found) {
   }
   const running = Boolean(found.running)
   return {
-    ...thread, loaded: true, loadError: null, title: found.title, mode: found.mode ?? thread.mode, running, messages, turn,
+    ...thread, loaded: true, loadError: null, title: found.title, running, messages, turn,
     goOn: found.go_on ?? null,
   }
 }
@@ -118,7 +118,6 @@ export function ChatProvider({ children }) {
   const opener = useRef(null)
   const latestStatus = useRef(0)
   const statusNow = useRef(status)
-  const modeSaves = useRef(new Map())
   // The conversation now drawn, so that its changes are not also said by the card.
   const [onScreen, setOnScreen] = useState(null)
   const { waiting: asking = [], refresh: refreshApprovals = () => {} } = useApprovals()
@@ -149,14 +148,8 @@ export function ChatProvider({ children }) {
     write(all => (all.has(key) ? new Map(all).set(key, { ...all.get(key), ...change(all.get(key)) }) : all))
   }, [write])
 
-  const [outdated, setOutdated] = useState(false)
-  const outdatedNow = useRef(false)
   const took = useCallback(next => {
     statusNow.current = next
-    // Said once, it holds while that check runs and whatever becomes of it, until the model
-    // is ready again or there is none.
-    outdatedNow.current = !['ready', 'no_model'].includes(next.state) && (Boolean(next.outdated) || outdatedNow.current)
-    setOutdated(outdatedNow.current)
     setStatus(next)
     setStatusError(null)
   }, [])
@@ -189,6 +182,27 @@ export function ChatProvider({ children }) {
   }, [checking, refreshStatus])
 
   const ready = status?.state === 'ready'
+  const outdated = !ready && Boolean(status?.outdated)
+
+  // Only answers, as the app holds it.
+  const [kept, setKept] = useState(browserMode)
+  const forgetKept = useCallback(() => {
+    try { localStorage.removeItem(MODE_KEY) } catch { /* nothing to move, then */ }
+    setKept(null)
+  }, [])
+  const moving = useRef(false)
+  useEffect(() => {
+    if (!status || kept == null || moving.current) return
+    moving.current = true
+    const moved = kept === 'answer' && !status.only_answers ? saveStatus({ only_answers: true }) : Promise.resolve()
+    // Not told: it stays, and is tried again when the status is next heard.
+    moved.then(forgetKept, () => {}).finally(() => { moving.current = false })
+  }, [status, kept, saveStatus, forgetKept])
+  const onlyAnswers = Boolean(status?.only_answers) || kept === 'answer'
+  const setOnlyAnswers = useCallback(async only => {
+    await saveStatus({ only_answers: only })
+    forgetKept()
+  }, [saveStatus, forgetKept])
   // Whether Ask AI is on the screens. After an update that asks for a new check it stays,
   // to be read, with the check where the message box was.
   const offered = ready || outdated
@@ -267,8 +281,8 @@ export function ChatProvider({ children }) {
     update(id, () => ({ loaded: false, loadError: null }))
     try {
       const found = await fetched(id)
-      update(id, t => ({
-        loaded: true, title: found.title, mode: found.mode ?? t.mode, running: Boolean(found.running), messages: found.messages,
+      update(id, () => ({
+        loaded: true, title: found.title, running: Boolean(found.running), messages: found.messages,
         goOn: found.go_on ?? null,
       }))
     } catch (e) {
@@ -312,33 +326,6 @@ export function ChatProvider({ children }) {
     setCurrentKey(key)
   }, [put])
 
-  const saveMode = useCallback((id, mode) => api.patch(`/chat/conversations/${encodeURIComponent(id)}`, { mode }).catch(e => {
-    update(id, () => ({ mode: mode === 'ask' ? 'answer' : 'ask' }))
-    toast(couldnt('switch that', e), 'error')
-  }), [update, toast])
-
-  const setMode = useCallback((key, mode) => {
-    update(key, () => ({ mode }))
-    // One after the other, so that the last one switched to is the one kept.
-    if (!isDraft(key)) modeSaves.current.set(key, Promise.resolve(modeSaves.current.get(key)).then(() => saveMode(key, mode)))
-  }, [update, saveMode])
-
-  const [chosen, setChosen] = useState(chosenMode)
-  useEffect(() => {
-    const changed = () => setChosen(chosenMode())
-    window.addEventListener('storage', changed)
-    return () => window.removeEventListener('storage', changed)
-  }, [])
-  // A conversation being answered hears of it at once, the others before their next question.
-  const setOnlyAnswers = useCallback(only => {
-    const mode = only ? 'answer' : 'ask'
-    try { localStorage.setItem(MODE_KEY, mode) } catch { /* kept until the app is closed */ }
-    setChosen(mode)
-    for (const [key, thread] of held.current) {
-      if ((thread.turn?.running || thread.running) && thread.mode !== mode) setMode(key, mode)
-    }
-  }, [setMode])
-
   const run = useCallback(async (key, question, { again = false, after = null } = {}) => {
     const controller = new AbortController()
     const { signal } = controller
@@ -352,16 +339,13 @@ export function ChatProvider({ children }) {
     } : {}))
     try {
       if (isDraft(key)) {
-        const made = await api.post('/chat/conversations', { mode: chosenMode() ?? held.current.get(key).mode })
+        const made = await api.post('/chat/conversations', { mode: sendMode() })
         id = made.id
         write(all => {
           if (!all.has(key)) return all
           const now = all.get(key)
           const next = new Map(all).set(id, now)
           next.delete(key)
-          // Switched while it was being made.
-          const wanted = chosenMode() ?? now.mode
-          if (wanted !== made.mode) modeSaves.current.set(id, saveMode(id, wanted))
           return next
         })
         controllers.current.delete(key)
@@ -371,23 +355,8 @@ export function ChatProvider({ children }) {
         if (signal.aborted) return
         controllers.current.set(id, controller)
       }
-      // A switch of mode just made holds for this turn.
-      await modeSaves.current.get(id)
-      if (signal.aborted) return
-      // Nothing is asked in a mode the person has switched away from.
-      const wanted = chosenMode()
-      if (wanted && held.current.get(id)?.mode !== wanted) {
-        try {
-          await api.patch(`/chat/conversations/${encodeURIComponent(id)}`, { mode: wanted })
-        } catch {
-          fail(`Couldn't switch to ${wanted === 'answer' ? '"Only answers"' : 'asking before changes'}, so nothing was sent.`, true)
-          return
-        }
-        update(id, () => ({ mode: wanted }))
-        if (signal.aborted) return
-      }
       const path = `/chat/conversations/${encodeURIComponent(id)}/messages`
-      const body = again ? { retry: true } : after ? { after } : { text: question }
+      const body = { ...(again ? { retry: true } : after ? { after } : { text: question }), mode: sendMode() }
       const response = await apiStream(path, body, signal)
       turn(() => ({ stored: true }))
       for await (const { event, data } of readEvents(response.body)) {
@@ -440,7 +409,7 @@ export function ChatProvider({ children }) {
     } finally {
       if (controllers.current.get(id) === controller) controllers.current.delete(id)
     }
-  }, [update, write, say, listed, refreshStatus, refreshApprovals, reload, refused, saveMode])
+  }, [update, write, say, listed, refreshStatus, refreshApprovals, reload, refused])
 
   // True when the message was taken. What else is in the box stays there.
   const send = useCallback((text, key = current.current) => {
@@ -449,7 +418,7 @@ export function ChatProvider({ children }) {
     if (!question || !thread) return false
     const rest = thread.input.trim() === question ? '' : thread.input
     // While a new check is wanted, the words wait in the box.
-    if (thread.turn?.running || outdatedNow.current) {
+    if (thread.turn?.running || statusNow.current?.outdated) {
       update(key, () => ({ input: together(rest, question) }))
       return false
     }
@@ -470,7 +439,7 @@ export function ChatProvider({ children }) {
   // Goes on from a change approved here, while it is still the last thing said.
   const goOn = useCallback((key, id) => {
     const thread = held.current.get(key)
-    if (!thread || outdatedNow.current || thread.turn?.running || thread.running || askedLast(thread) !== id) return false
+    if (!thread || statusNow.current?.outdated || thread.turn?.running || thread.running || askedLast(thread) !== id) return false
     update(key, () => ({ goOn: null, turn: starting(null, { after: id }) }))
     run(key, null, { after: id })
     return true
@@ -530,9 +499,13 @@ export function ChatProvider({ children }) {
     if (!turn?.running) return
     controllers.current.get(key)?.abort()
     controllers.current.delete(key)
-    // Stopped before a word, the answer asked again is still the answer.
-    if (turn.old && !turn.text) {
-      update(key, t => ({ turn: null, messages: [...t.messages, ...turn.old] }))
+    // Asked again and stopped, the answer there was stays, as the server keeps it. A new one
+    // is read only where it asked for a change.
+    if (turn.old) {
+      update(key, t => ({
+        messages: [...t.messages, ...turn.old],
+        turn: { ...t.turn, running: false, text: '', steps: [], error: 'Stopped. The earlier answer stays.', canRetry: true },
+      }))
       settle(key, turn.question, turn.old)
       return
     }
@@ -542,7 +515,7 @@ export function ChatProvider({ children }) {
       stopped: 'You stopped this answer.',
     })
     update(key, t => ({ turn: null, messages: [...t.messages, stopped] }))
-    if (!isDraft(key)) settle(key, turn.question, turn.old ?? [])
+    if (!isDraft(key)) settle(key, turn.question)
   }, [update, settle])
 
   const setInput = useCallback((key, input) => update(key, () => ({ input })), [update])
@@ -609,11 +582,11 @@ export function ChatProvider({ children }) {
     conversations, conversationsError, loadConversations,
     threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput, setWaiting,
     notNow, remove, removeAll, onScreen, setOnScreen, subscribe, textOf,
-    chosenMode: chosen, onlyAnswers: chosen === 'answer', setOnlyAnswers,
+    onlyAnswers, setOnlyAnswers,
     panelOpen, panelAsked, openPanel, closePanel,
   }), [status, statusError, ready, offered, outdated, refreshStatus, saveStatus, agree, conversations, conversationsError,
     loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput,
-    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf, chosen, setOnlyAnswers])
+    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf, onlyAnswers, setOnlyAnswers])
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
 }

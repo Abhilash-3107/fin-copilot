@@ -5,7 +5,7 @@ import { act } from '@testing-library/react'
 // sends each answer's events itself, in whatever pieces it likes.
 export const READY = {
   state: 'ready', reason: null, model: 'gpt-6-luna', hosted: true, host: 'api.openai.com',
-  hide_amounts: true, save: true, consent_needed: false, progress: null, check: null,
+  hide_amounts: true, save: true, consent_needed: false, progress: null, check: null, only_answers: false, outdated: false,
 }
 
 const enc = new TextEncoder()

@@ -154,19 +154,19 @@ describe('Ask AI in Settings', () => {
     await waitFor(() => expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ hide_amounts: false }, { save: false }]))
   })
 
-  it('has the switch for a model that only answers', async () => {
+  it('has the switch for a model that only answers, which the app holds', async () => {
     localStorage.clear()
     const server = chatServer()
     show()
     const only = await screen.findByRole('switch', { name: 'Only answers' })
     expect(only).not.toBeChecked()
     await userEvent.click(only)
-    expect(only).toBeChecked()
-    expect(localStorage.getItem('fc-chat-mode')).toBe('answer')
-    expect(server.sent('PUT /chat/settings')).toHaveLength(0)
+    await waitFor(() => expect(only).toBeChecked())
     await userEvent.click(only)
-    expect(localStorage.getItem('fc-chat-mode')).toBe('ask')
-    localStorage.clear()
+    await waitFor(() => expect(only).not.toBeChecked())
+    expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ only_answers: true }, { only_answers: false }])
+    expect(localStorage.getItem('fc-chat-mode')).toBeNull()
+    expect(screen.queryByText(/Remembered in this browser/)).toBeNull()
   })
 
   it('deletes all conversations only once confirmed', async () => {

@@ -12,12 +12,12 @@ const QUIET = 'rounded-full text-muted hover:bg-hover hover:text-ink'
 // The message box. Enter sends and Shift+Enter makes a new line; while an input method is
 // composing, Enter is its own.
 const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
-  const { send, stop, setInput, chosenMode } = useChat()
+  const { send, stop, setInput, onlyAnswers } = useChat()
   const box = useRef(null)
   useImperativeHandle(ref, () => box.current)
   const running = Boolean(thread.turn?.running)
   const value = thread.input
-  const answers = (chosenMode ?? thread.mode) === 'answer'
+  const answers = onlyAnswers
 
   useLayoutEffect(() => {
     const el = box.current

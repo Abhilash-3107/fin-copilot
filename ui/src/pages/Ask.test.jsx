@@ -109,7 +109,7 @@ describe('the empty state', () => {
     app()
     await userEvent.click(await screen.findByRole('button', { name: 'Which payments repeat every month?' }))
     await waitFor(() => expect(server.turns).toHaveLength(1))
-    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'Which payments repeat every month?' })
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'Which payments repeat every month?', mode: 'ask' })
     expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'ask' })
   })
 
@@ -221,7 +221,7 @@ describe('an answer', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
     await userEvent.click(within(log()).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(server.turns).toHaveLength(2))
-    expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ text: 'How much on food?' }, { retry: true }])
+    expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ text: 'How much on food?', mode: 'ask' }, { retry: true, mode: 'ask' }])
     expect(within(log()).getAllByText('How much on food?')).toHaveLength(1)
     expect(within(log()).queryByText('The model could not be reached.')).toBeNull()
   })
@@ -467,7 +467,7 @@ describe('try again', () => {
     expect(within(log()).getAllByText(failed)).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await box()).toHaveFocus()
-    expect(posts(server)).toEqual([{ text: 'Hi' }, { retry: true }])
+    expect(posts(server)).toEqual([{ text: 'Hi', mode: 'ask' }, { retry: true, mode: 'ask' }])
     expect(log().textContent).not.toContain('Half an ans')
     expect(within(log()).queryByText(failed)).toBeNull()
     await server.turns[1].done({ text: 'Whole.' })
@@ -481,7 +481,7 @@ describe('try again', () => {
     server.stored.c1 = kept([])
     await ask('Hi')
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(posts(server)).toEqual([{ text: 'Hi' }, { text: 'Hi' }]))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'Hi', mode: 'ask' }, { text: 'Hi', mode: 'ask' }]))
     expect(within(log()).getAllByText('Hi')).toHaveLength(1)
   })
 })
@@ -531,7 +531,7 @@ describe('two tabs', () => {
     expect(await screen.findByText('This question was not answered.')).toBeInTheDocument()
     expect(screen.queryByText('An answer is still being written.')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(posts(server)).toEqual([{ retry: true }]))
+    await waitFor(() => expect(posts(server)).toEqual([{ retry: true, mode: 'ask' }]))
     await server.turns[0].done({ text: 'Answered now.' })
     expect(within(log()).getByText('Answered now.')).toBeInTheDocument()
     expect(within(log()).getAllByText('Hi')).toHaveLength(1)
@@ -569,7 +569,7 @@ describe('a question from search', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
     await userEvent.type(await box(), 'half written')
     await fromSearch('zzq')
-    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq' }]))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq', mode: 'ask' }]))
     expect(await box()).toHaveValue('half written')
   })
 
@@ -705,7 +705,7 @@ describe('the first time with a hosted model', () => {
     await userEvent.type(question, ' edited')
     expect(server.turns).toHaveLength(0)
     await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
-    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq edited' }]))
+    await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq edited', mode: 'ask' }]))
   })
 
   it('drops the waiting question on Not now, and puts its words back in the box', async () => {
@@ -877,7 +877,7 @@ describe('under an answer', () => {
     await screen.findByText('First answer.')
     await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(server.turns).toHaveLength(1))
-    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ retry: true })
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ retry: true, mode: 'ask' })
     expect(await box()).toHaveFocus()
   })
 
@@ -915,7 +915,7 @@ describe('under an answer', () => {
       expect(within(screen.getByTestId('chat-log')).queryByText(/Half of/)).toBeNull()
       await userEvent.click(within(within(screen.getByTestId('chat-log')).getByRole('alert')).getByRole('button', { name: 'Try again' }))
       await waitFor(() => expect(server.turns).toHaveLength(2))
-      expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ retry: true }, { retry: true }])
+      expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ retry: true, mode: 'ask' }, { retry: true, mode: 'ask' }])
     })
 
     it('keeps the old one, and asks again the same way, where the request is refused', async () => {
@@ -928,24 +928,28 @@ describe('under an answer', () => {
       expect(old()).toBeInTheDocument()
       await userEvent.click(within(within(screen.getByTestId('chat-log')).getByRole('alert')).getByRole('button', { name: 'Try again' }))
       await waitFor(() => expect(server.turns).toHaveLength(1))
-      expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ retry: true }, { retry: true }])
+      expect(server.sent('POST /chat/conversations/c1/messages').map(c => c.body)).toEqual([{ retry: true, mode: 'ask' }, { retry: true, mode: 'ask' }])
     })
 
-    it('keeps the old one where it is stopped before a word', async () => {
-      await asked()
-      await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
-      await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-      expect(old()).toBeInTheDocument()
-      expect(within(screen.getByTestId('chat-log')).queryByText('You stopped this answer.')).toBeNull()
-    })
-
-    it('keeps what was on screen where it is stopped after some words, though the server still holds the old one', async () => {
+    it.each([['before a word', ''], ['after some words', 'Half of ']])('keeps the old one, saying it stopped, where it is stopped %s', async (_, words) => {
       const server = await asked()
-      await server.turns[0].send('text', { delta: 'Half of ' })
+      if (words) await server.turns[0].send('text', { delta: words })
       await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
       await act(async () => { await new Promise(r => setTimeout(r, 30)) })
-      expect(within(screen.getByTestId('chat-log')).getByText('You stopped this answer.')).toBeInTheDocument()
-      expect(within(screen.getByTestId('chat-log')).getByText(/Half of/)).toBeInTheDocument()
+      const log = within(screen.getByTestId('chat-log'))
+      expect(old()).toBeInTheDocument()
+      expect(log.queryByText(/Half of/)).toBeNull()
+      expect(log.getByRole('alert')).toHaveTextContent('Stopped. The earlier answer stays.')
+      await userEvent.click(log.getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(server.turns).toHaveLength(2))
+    })
+
+    it('shows the new one where stopping it found a change already asked for', async () => {
+      const server = await asked()
+      const found = stored().c1
+      server.stored.c1 = { ...found, messages: [...found.messages.slice(0, -1), { ...found.messages.at(-1), id: 'a3', text: 'Asked for.', blocks: [], stopped: 'You stopped this answer.' }] }
+      await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+      expect(await within(screen.getByTestId('chat-log')).findByText('Asked for.')).toBeInTheDocument()
       expect(old()).toBeNull()
     })
 
@@ -1015,8 +1019,6 @@ describe('an update that asks for a new check', () => {
     expect(await screen.findByRole('progressbar', { name: 'Checking this model' })).toBeInTheDocument()
     expect(screen.getByText('0 of 24 questions')).toBeInTheDocument()
 
-    // The server may say nothing of it while the check runs.
-    server.status = { ...server.status, outdated: false }
     await refocus()
     expect(screen.getByRole('progressbar', { name: 'Checking this model' })).toBeInTheDocument()
 
@@ -1052,6 +1054,15 @@ describe('an update that asks for a new check', () => {
     server.status = { ...READY }
     await refocus()
     expect(await box()).toHaveValue('half a question')
+  })
+
+  it('keeps nothing of it once the server no longer says so', async () => {
+    const server = chatServer({ status: OUTDATED, stored })
+    app('/ask/c1')
+    await screen.findByText('First answer.')
+    server.status = { ...server.status, outdated: false }
+    await refocus()
+    expect(where()).toBe('/settings/assistant')
   })
 
   it('changes nothing where the server does not say so', async () => {

@@ -146,6 +146,14 @@ function Choices({ status }) {
     }
   }
 
+  async function only(value) {
+    try {
+      await setOnlyAnswers(value)
+    } catch (e) {
+      toast(couldnt('save that', e), 'error')
+    }
+  }
+
   async function deleteAll() {
     if (deleting) return
     setDeleting(true)
@@ -174,7 +182,7 @@ function Choices({ status }) {
     <>
       {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, value => save({ hide_amounts: value }))}
       {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, value => save({ save: value }))}
-      {toggle(onlyId, 'Only answers', 'Ask AI answers questions and never prepares a change. Remembered in this browser.', onlyAnswers, setOnlyAnswers)}
+      {toggle(onlyId, 'Only answers', 'Ask AI answers questions and never prepares a change.', onlyAnswers, only)}
       <div className="border-t border-rule pt-4">
         <Button onClick={() => { setRefused(null); setAsking(true) }}>Delete all conversations</Button>
       </div>
