@@ -193,6 +193,38 @@ def test_a_refused_temperature_is_left_out(server, monkeypatch, code):
     assert all(b["reasoning"] == {"effort": "none"} for b in bodies(server))
 
 
+PHASE = refusing("input[2].phase", "unknown_parameter", "Unknown parameter: 'input[2].phase'.")
+
+
+@pytest.mark.parametrize("refusal", [PHASE, refusing(None, None, "Unknown parameter: 'input[2].phase'.")])
+def test_a_model_that_refuses_phase_is_sent_none(server, refusal):
+    said = [*MESSAGES, Message("assistant", "Yes."), Message("user", "Sure?")]
+    server.responses += [refusal, answer(), answer()]
+    assert give(ResponsesProvider(), said)[0].text == "ok"
+    give(ResponsesProvider(), said)
+    first, second, third = bodies(server)
+    assert first["input"][2]["phase"] == "final_answer"
+    for body in (second, third):
+        assert body["input"][2] == {"role": "assistant", "content": "Yes."}
+        assert body["reasoning"] == {"effort": "low"} and "temperature" not in body
+
+
+def test_phase_is_left_off_replayed_messages_too(server):
+    preamble = {"type": "message", "id": "msg_1", "role": "assistant", "phase": "commentary", "content": []}
+    server.responses += [calling(preamble, function_call()), PHASE, answer(), answer()]
+    provider = ResponsesProvider()
+    list(run_turn(provider, MESSAGES, TOOLS, run=lambda name, args: {}))
+    sent = bodies(server)[2]["input"]
+    assert [i.get("phase") for i in sent] == [None] * len(sent) and sent[2]["id"] == "msg_1"
+
+
+def test_a_refusal_of_phase_with_none_sent_is_not_retried(server):
+    server.responses.append(PHASE)
+    with pytest.raises(llm.LLMRequestRejected):
+        give(ResponsesProvider())
+    assert len(server.requests) == 1
+
+
 def test_another_refusal_is_not_retried(server):
     server.responses.append(refusing("input", None, "a reasoning item is missing"))
     with pytest.raises(llm.LLMRequestRejected):
