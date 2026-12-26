@@ -629,6 +629,24 @@ describe('several changes', () => {
     expect(within(log()).getAllByRole('button', { name: /^Review/ })).toHaveLength(1)
   })
 
+  it('asked in two answers, both stay in the pane once they are approved together', async () => {
+    const server = chatServer()
+    await app()
+    for (const [i, id] of ['a', 'b'].entries()) {
+      await userEvent.type(await box(), `${id}{Enter}`)
+      server.changes[id] = change(id, { summary: what[id], request: what[id] })
+      await server.turns[i].done({ id: `m-${id}`, text: '', blocks: [block(id, false, what[id])] })
+    }
+    await userEvent.click(await within(pane()).findByRole('button', { name: new RegExp(`^${what.a}`) }))
+    await within(pane()).findAllByRole('list', { name: 'What changes' })
+    later()
+    await userEvent.click(all())
+    await waitFor(() => expect(decisions(server)).toHaveLength(2))
+    await waitFor(() => expect(within(pane()).getByRole('heading', { name: 'Changes' })).toBeInTheDocument())
+    expect(head('a')).toHaveTextContent('Approved')
+    expect(head('b')).toHaveTextContent('Approved')
+  })
+
   it('cannot approve all where one has nothing ticked', async () => {
     await three()
     for (const tick of await within(pane()).findAllByRole('checkbox')) await userEvent.click(tick)

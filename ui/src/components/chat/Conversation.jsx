@@ -67,15 +67,19 @@ function Sheet({ threadKey, from, onOpen, onClose }) {
   )
 }
 
+// A list in a narrow column, above the box. With room (`wide`), a few rounded ones under it.
 function Examples({ onPick, wide, mode }) {
   return (
-    <ul aria-label="Examples" className={cx('grid gap-2 text-left', wide && 'sm:grid-cols-2')}>
+    <ul aria-label="Examples" className={cx('text-left', wide && '@min-[35rem]:flex @min-[35rem]:flex-wrap @min-[35rem]:justify-center @min-[35rem]:gap-2')}>
       {examples(mode).map(example => (
-        <li key={example} className="flex">
+        <li key={example} className={cx('border-b border-rule', wide && '@min-[35rem]:border-0')}>
           <button
             type="button"
             onClick={() => onPick(example)}
-            className="min-h-11 w-full rounded-[0.625rem] border border-rule px-3.5 py-2.5 text-left text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink"
+            className={cx(
+              'min-h-11 w-full px-1 py-2 text-left text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink',
+              wide && '@min-[35rem]:rounded-full @min-[35rem]:border @min-[35rem]:border-rule @min-[35rem]:px-4',
+            )}
           >
             {example}
           </button>
@@ -84,6 +88,8 @@ function Examples({ onPick, wide, mode }) {
     </ul>
   )
 }
+
+const HERO = 'text-[1.5625rem] font-medium tracking-[-0.015em] text-ink @min-[35rem]:text-[1.875rem]'
 
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
@@ -267,13 +273,11 @@ function Open({
   } else if (!started && !panel) {
     body = (
       <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
-        <div className={cx('mt-auto mb-auto text-center', column)}>
-          <MessageSquare size={34} strokeWidth={1.8} aria-hidden="true" className="mx-auto text-accent" />
-          <h2 className="mb-6 mt-3.5 text-[1.5625rem] font-medium tracking-[-0.015em] text-ink sm:text-[1.875rem]">
-            What would you like to know?
-          </h2>
-          {composer}
-          {!consent && <div className="mt-4"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
+        {/* In a narrow window the box stays at the foot, with the examples above it. */}
+        <div className={cx('mb-auto mt-auto flex shrink-0 flex-col text-center @max-[35rem]:min-h-full', column)}>
+          <h2 className={cx(HERO, 'mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6')}>What would you like to know?</h2>
+          <div className="@max-[35rem]:order-2">{composer}</div>
+          {!consent && <div className="mt-4 @max-[35rem]:mb-3 @max-[35rem]:mt-0"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
       </div>
     )
@@ -287,14 +291,10 @@ function Open({
           data-testid="chat-log"
           className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
         >
-          <div className={cx('flex flex-col gap-6', column)}>
+          <div className={cx('flex flex-col gap-6', column, !started && !consent && 'min-h-full')}>
             {!started && !consent && (
               <>
-                <p className="text-muted">
-                  {mode === 'answer'
-                    ? 'Ask about your transactions.'
-                    : 'Ask about your transactions, or ask for a change. Nothing changes without your approval.'}
-                </p>
+                <h2 className={cx(HERO, 'mb-auto mt-auto text-center')}>What would you like to know?</h2>
                 <Examples mode={mode} onPick={text => send(text, threadKey)} />
               </>
             )}

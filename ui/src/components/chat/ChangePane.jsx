@@ -15,13 +15,13 @@ const FOOT = cx(
   '[&_[data-foot]]:-mb-4 [&_[data-foot]]:bg-surface [&_[data-foot]]:pb-4 [&_[data-foot]]:pt-2',
 )
 
-// The changes of the answer the pane was opened from, and any other that still waits in
-// this conversation, in the order they were asked.
-function listed(messages, from, waiting) {
+// The changes of the answer the pane was opened from, any other that still waits in this
+// conversation, and those already listed (`kept`), in the order they were asked.
+function listed(messages, from, waiting, kept) {
   const waits = new Set(waiting.map(w => w.id))
   return messages.flatMap(message => {
     const asked = changesOf(message).filter(c => !c.at_once)
-    return asked.some(c => c.id === from) ? asked : asked.filter(c => waits.has(c.id))
+    return asked.some(c => c.id === from) ? asked : asked.filter(c => waits.has(c.id) || kept.has(c.id))
   })
 }
 
@@ -84,7 +84,10 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
   const { threads, decidedChange } = useChat()
   const { waiting } = useApprovals()
   const messages = threads.get(threadKey)?.messages ?? []
-  const blocks = listed(messages, from, waiting)
+  // One that has been answered here stays in sight.
+  const kept = useRef(new Set())
+  const blocks = listed(messages, from, waiting, kept.current)
+  for (const block of blocks) kept.current.add(block.id)
   const state = useChangeStates(blocks.map(b => b.id))
   const pending = blocks.filter(b => state(b.id)?.status === 'pending')
   const [open, setOpen] = useState(from)

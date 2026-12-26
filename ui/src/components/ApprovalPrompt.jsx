@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } 
 import { AlertTriangle, ChevronRight } from 'lucide-react'
 import ChangeRow from './ChangeRows.jsx'
 import { Button, InlineError, Input, Skeleton } from './ui'
+import { cx } from './ui/cx.js'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
@@ -375,7 +376,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         if (folded) {
           return (
             <>
-              {onSuggest && <div data-wider className={row}><Suggest onSuggest={onSuggest} /></div>}
+              {onSuggest && <div data-wider className={cx(row, 'justify-start! [&>button]:-ml-3')}><Suggest onSuggest={onSuggest} /></div>}
               {detail.can_always && <Others>{<>{covered}<div data-wider className={row}>{allow}</div></>}</Others>}
             </>
           )
