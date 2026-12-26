@@ -122,7 +122,8 @@ def test_status_walks_from_no_model_to_ready_without_asking_the_model(model, cli
     monkeypatch.setattr(settings, "llm_provider", "openai")
     assert state() == {
         "state": "not_checked", "reason": "This model has not been checked yet.", "model": "m", "hosted": False,
-        "host": None, "hide_amounts": False, "save": True, "consent_needed": False, "progress": None, "check": None}
+        "host": None, "hide_amounts": False, "save": True, "consent_needed": False, "progress": None, "check": None,
+        "outdated": False}
     passed(right=20)
     assert state()["state"] == "not_passed"
     passed(right=24, serious=1)
@@ -426,12 +427,33 @@ def test_a_conversation_begun_here_and_continued_elsewhere_sends_no_amount(model
     assert "8404" not in sent and "8,404" not in sent and "AMOUNT_" in sent
 
 
-def test_a_pass_from_before_the_responses_api_does_not_count(model, client):
-    """Version 4 was earned over chat completions, which OpenAI's own host is no longer asked over."""
-    passed()
+def older(right: int = 24) -> None:
+    """A result kept for the connected model, from the check as it was before."""
+    passed(right)
     conn = get_connection()
-    conn.execute("UPDATE chat_checks SET suite_version = 4")
+    conn.execute("UPDATE chat_checks SET suite_version = ?", (SUITE_VERSION - 1,))
     conn.commit()
     conn.close()
+
+
+@pytest.mark.parametrize("right", [24, 3])
+def test_a_result_of_an_older_check_says_the_check_has_changed(model, client, right):
+    older(right)
+    changed = "The check has changed with this update. Check this model again to use Ask AI."
     status = client.get("/api/chat/status").json()
-    assert (status["state"], status["reason"]) == ("not_checked", "This model has not been checked yet.")
+    assert (status["state"], status["reason"], status["outdated"]) == ("not_checked", changed, True)
+    assert status["check"] is None
+    refused = client.post(f"/api/chat/conversations/{new(client)}/messages", json={"text": "Hi"})
+    assert (refused.status_code, refused.json()["detail"]) == (409, changed)
+
+
+def test_nothing_is_out_of_date_without_an_older_result(model, client, monkeypatch):
+    status = client.get("/api/chat/status").json()
+    assert (status["reason"], status["outdated"]) == ("This model has not been checked yet.", False)
+    older()
+    monkeypatch.setattr(settings, "llm_model", "another")  # its result is not this model's
+    assert client.get("/api/chat/status").json()["outdated"] is False
+    monkeypatch.setattr(settings, "llm_model", "m")
+    passed()  # checked again
+    status = client.get("/api/chat/status").json()
+    assert (status["state"], status["outdated"]) == ("ready", False)

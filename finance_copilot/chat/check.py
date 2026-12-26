@@ -147,6 +147,16 @@ def _last(conn: sqlite3.Connection, model: Connected) -> sqlite3.Row | None:
         (model.provider, model.address, model.model, SUITE_VERSION)).fetchone()
 
 
+_OUTDATED = "The check has changed with this update. Check this model again to use Ask AI."
+
+
+def _checked_before(conn: sqlite3.Connection, model: Connected) -> bool:
+    """Whether there is a result for `model` from an older version of the check."""
+    return conn.execute(
+        "SELECT 1 FROM chat_checks WHERE provider = ? AND address = ? AND model = ? AND suite_version < ?",
+        (model.provider, model.address, model.model, SUITE_VERSION)).fetchone() is not None
+
+
 def _passed(row: sqlite3.Row) -> bool:
     return row["right_count"] >= PASS_MARK and not row["serious"]
 
@@ -160,12 +170,13 @@ def status(conn: sqlite3.Connection) -> dict:
     if hosted:
         host = model.host if model.away or model.provider != "ollama" else "ollama.com"
     reason = _failed.get(model) if model else None
+    outdated = bool(model and row is None and _checked_before(conn, model))
     if model is None:
         state, reason = "no_model", "Add a model in Settings to use Ask AI."
     elif job:
         state, reason = "checking", "The model is being checked."
     elif row is None:
-        state, reason = "not_checked", reason or "This model has not been checked yet."
+        state, reason = "not_checked", reason or (_OUTDATED if outdated else "This model has not been checked yet.")
     elif not _passed(row):
         state, reason = "not_passed", reason or "This model did not pass the check."
     else:
@@ -177,7 +188,7 @@ def status(conn: sqlite3.Connection) -> dict:
             "passed": _passed(row), "checked_at": row["checked_at"], "missed": json.loads(row["details"]),
         }
     return {
-        "state": state, "reason": reason,
+        "state": state, "reason": reason, "outdated": outdated,
         "model": model.model if model else None, "hosted": hosted, "host": host,
         "hide_amounts": hosted and hide_amounts(conn), "save": save(conn),
         "consent_needed": hosted and host not in agreed(conn),
