@@ -258,7 +258,10 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
                 <Examples mode={mode} onPick={text => send(text, threadKey)} />
               </>
             )}
-            {messages.map(message => <Message key={message.id} message={message} threadKey={threadKey} pane={pane} />)}
+            {messages.map((message, i) => {
+              const latest = i === messages.length - 1 && !turn && !thread.running
+              return <Message key={message.id} message={message} threadKey={threadKey} pane={pane} latest={latest} onRetry={latest ? again : undefined} />
+            })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
                 <MessageSquare size={20} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-pulse" />

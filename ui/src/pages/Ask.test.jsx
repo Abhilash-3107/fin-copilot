@@ -800,3 +800,76 @@ describe('conversations', () => {
     expect(screen.getByRole('heading', { name: 'What would you like to know?' })).toBeInTheDocument()
   })
 })
+
+describe('under an answer', () => {
+  const written = []
+  beforeEach(() => {
+    written.length = 0
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { written.push(t) } } })
+  })
+  const stored = (more = {}) => {
+    const message = (id, role, text, rest) => ({ id, role, text, created_at: '', figures: [], steps: [], blocks: [], stopped: null, ...rest })
+    return { c1: { id: 'c1', title: 'Food', mode: 'ask', messages: [
+      message('u1', 'user', 'First?'), message('a1', 'assistant', 'First answer.'),
+      message('u2', 'user', 'Second?'), message('a2', 'assistant', 'You spent ₹8,404.', { blocks: [BLOCK], ...more }),
+    ] } }
+  }
+  const actions = () => [...document.querySelectorAll('[data-actions]')]
+  const buttons = el => within(el).queryAllByRole('button').map(b => b.getAttribute('aria-label'))
+
+  it('has Copy and Try again on the latest, always in sight, and Copy on older ones when asked for', async () => {
+    chatServer({ stored: stored() })
+    app('/ask/c1')
+    await screen.findByText('First answer.')
+    const [older, latest] = actions()
+    expect(buttons(older)).toEqual(['Copy answer'])
+    expect(buttons(latest)).toEqual(['Copy answer', 'Try again'])
+    expect(older).toHaveClass('opacity-0', 'group-hover:opacity-100', 'group-focus-within:opacity-100', 'pointer-coarse:opacity-100')
+    expect(latest).not.toHaveClass('opacity-0')
+  })
+
+  it('copies the words with the rows under them', async () => {
+    chatServer({ stored: stored() })
+    app('/ask/c1')
+    await screen.findByText('First answer.')
+    await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Copy answer' }))
+    await waitFor(() => expect(written).toHaveLength(1))
+    expect(written[0]).toBe('You spent ₹8,404.\n\nFood & Dining, March 2026\n4 Mar 2026\tCorner Bakery\tFood & Dining\t₹240.00\n2 Mar 2026\tRefund\tFood & Dining\t+₹350.00\n12 more')
+  })
+
+  it('copies no amount while amounts are hidden', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    chatServer({ stored: stored() })
+    app('/ask/c1')
+    await screen.findByText('First answer.')
+    await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Copy answer' }))
+    await waitFor(() => expect(written).toHaveLength(1))
+    expect(written[0]).not.toMatch(/240|350|8,?404/)
+    expect(written[0]).toContain('••••')
+    localStorage.clear()
+  })
+
+  it('asks the question again from the latest', async () => {
+    const server = chatServer({ stored: stored() })
+    app('/ask/c1')
+    await screen.findByText('First answer.')
+    await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ retry: true })
+    expect(await box()).toHaveFocus()
+  })
+
+  it('offers no other try at an answer that asked for a change', async () => {
+    chatServer({ stored: stored({ blocks: [{ kind: 'change', id: 'x', at_once: true, summary: 'Done' }] }) })
+    app('/ask/c1')
+    await screen.findByText('First answer.')
+    expect(buttons(actions()[1])).not.toContain('Try again')
+  })
+
+  it('offers another try beside an answer that was stopped, after a reload too', async () => {
+    const server = chatServer({ stored: stored({ stopped: 'You stopped this answer.', blocks: [] }) })
+    app('/ask/c1')
+    await userEvent.click(await within(await screen.findByTestId('chat-log')).findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(server.turns).toHaveLength(1))
+  })
+})
