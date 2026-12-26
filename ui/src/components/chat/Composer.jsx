@@ -11,13 +11,12 @@ const QUIET = 'rounded-full text-muted hover:bg-hover hover:text-ink'
 // The message box. Enter sends and Shift+Enter makes a new line; while an input method is
 // composing, Enter is its own.
 const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
-  const { send, stop, setInput, setMode } = useChat()
+  const { send, stop, setInput, chosenMode } = useChat()
   const box = useRef(null)
   useImperativeHandle(ref, () => box.current)
   const running = Boolean(thread.turn?.running)
   const value = thread.input
-  const answers = thread.mode === 'answer'
-  const mode = answers ? 'Only answers' : 'Asks before changes'
+  const answers = (chosenMode ?? thread.mode) === 'answer'
 
   useLayoutEffect(() => {
     const el = box.current
@@ -70,14 +69,6 @@ const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
         <Link to="/add" aria-label="Add a statement" title="Add a statement" className={cx(ROUND, QUIET)}>
           <Plus size={20} aria-hidden="true" />
         </Link>
-        <button
-          type="button"
-          aria-label={`Mode: ${mode}. Click to switch`}
-          onClick={() => setMode(threadKey, answers ? 'ask' : 'answer')}
-          className={cx('min-h-10 shrink-0 whitespace-nowrap px-3 text-sm pointer-coarse:min-h-11', QUIET)}
-        >
-          {mode}
-        </button>
         <ModelButton />
         {running ? (
           <button

@@ -112,6 +112,8 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
   const { messages, turn } = thread
+  const { chosenMode } = useChat()
+  const mode = chosenMode ?? thread.mode
   const elsewhere = useElsewhere(thread, () => refresh(threadKey))
   // Asked, and no answer is coming: the server ended on the way.
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
@@ -232,7 +234,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
             What would you like to know?
           </h2>
           {composer}
-          {!consent && <div className="mt-4"><Examples wide mode={thread.mode} onPick={text => send(text, threadKey)} /></div>}
+          {!consent && <div className="mt-4"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
       </div>
     )
@@ -251,11 +253,11 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
             {!started && !consent && (
               <>
                 <p className="text-muted">
-                  {thread.mode === 'answer'
+                  {mode === 'answer'
                     ? 'Ask about your transactions.'
                     : 'Ask about your transactions, or ask for a change. Nothing changes without your approval.'}
                 </p>
-                <Examples mode={thread.mode} onPick={text => send(text, threadKey)} />
+                <Examples mode={mode} onPick={text => send(text, threadKey)} />
               </>
             )}
             {messages.map(message => <Message key={message.id} message={message} threadKey={threadKey} pane={pane} />)}

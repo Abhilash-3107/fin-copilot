@@ -143,13 +143,14 @@ function Model({ status }) {
 }
 
 function Choices({ status }) {
-  const { saveStatus, removeAll } = useChat()
+  const { saveStatus, removeAll, onlyAnswers, setOnlyAnswers } = useChat()
   const toast = useToast()
   const [asking, setAsking] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [refused, setRefused] = useState(null)
   const hideId = useId()
   const saveId = useId()
+  const onlyId = useId()
 
   async function save(json) {
     try {
@@ -173,20 +174,21 @@ function Choices({ status }) {
     }
   }
 
-  const toggle = (id, label, hint, checked, key) => (
+  const toggle = (id, label, hint, checked, change) => (
     <div className={ROW}>
       <div>
         <label htmlFor={id} className="text-base text-ink">{label}</label>
         <p id={`${id}-hint`} className="mt-0.5 max-w-xl text-sm text-muted">{hint}</p>
       </div>
-      <Switch id={id} aria-describedby={`${id}-hint`} checked={checked} onChange={event => save({ [key]: event.target.checked })} />
+      <Switch id={id} aria-describedby={`${id}-hint`} checked={checked} onChange={event => change(event.target.checked)} />
     </div>
   )
 
   return (
     <>
-      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, 'hide_amounts')}
-      {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, 'save')}
+      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, value => save({ hide_amounts: value }))}
+      {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, value => save({ save: value }))}
+      {toggle(onlyId, 'Only answers', 'Ask AI answers questions and never prepares a change. Remembered in this browser.', onlyAnswers, setOnlyAnswers)}
       <div className="border-t border-rule pt-4">
         <Button onClick={() => { setRefused(null); setAsking(true) }}>Delete all conversations</Button>
       </div>

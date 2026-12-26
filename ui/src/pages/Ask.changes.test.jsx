@@ -243,20 +243,16 @@ describe('what the review found no test for', () => {
   })
 })
 
-describe('the mode', () => {
-  it('is a button in the box, kept, and the default for the next chat', async () => {
+describe('"Only answers"', () => {
+  it('is not in the message box, and the one set in Settings makes new chats answer only', async () => {
+    localStorage.setItem('fc-chat-mode', 'answer')
     const server = chatServer()
     await app()
-    await userEvent.click(await screen.findByRole('button', { name: 'Mode: Asks before changes. Click to switch' }))
-    expect(screen.getByRole('button', { name: 'Mode: Only answers. Click to switch' })).toHaveTextContent('Only answers')
-    expect(screen.queryByRole('button', { name: 'Make a group called Holiday' })).toBeNull()
     expect(await box()).toHaveAttribute('placeholder', 'Ask about your money')
+    expect(screen.queryByRole('button', { name: /^Mode:/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Make a group called Holiday' })).toBeNull()
     await userEvent.type(await box(), 'Hi{Enter}')
     expect(server.sent('POST /chat/conversations')[0].body).toEqual({ mode: 'answer' })
-    await server.turns[0].done({ text: 'Hello.' })
-    await userEvent.click(screen.getByRole('button', { name: /Mode: Only answers/ }))
-    expect(server.sent('PATCH /chat/conversations/c1')[0].body).toEqual({ mode: 'ask' })
-    expect(localStorage.getItem('fc-chat-mode')).toBe('ask')
   })
 
   it('offers a change among the examples when changes can be asked for', async () => {
@@ -477,37 +473,40 @@ describe('the card and the conversation on screen', () => {
   })
 })
 
-describe('a switch of mode', () => {
-  const answering = method => {
-    const real = fetch
-    const held = {}
-    vi.stubGlobal('fetch', vi.fn((url, options) => (options?.method === 'PATCH'
-      ? new Promise(resolve => { held.go = () => resolve(method(real, url, options)) })
-      : real(url, options))))
-    return held
+describe('a conversation from before the switch moved', () => {
+  const old = server => {
+    server.stored.c1 = kept(server, { mode: 'ask', messages: [question, { id: 'a', role: 'assistant', text: 'Hello.', blocks: [], stopped: null }] })
   }
 
-  it('is put back when it could not be saved', async () => {
+  it('is switched before the next question, and nothing goes if it cannot be', async () => {
+    localStorage.setItem('fc-chat-mode', 'answer')
     const server = chatServer()
-    await app()
-    await userEvent.type(await box(), 'Hi{Enter}')
-    await server.turns[0].done({ text: 'Hello.' })
-    const held = answering(() => new Response('{"detail":"Your data is busy."}', { status: 409 }))
-    await userEvent.click(screen.getByRole('button', { name: /Mode: Asks before changes/ }))
-    await act(async () => { held.go() })
-    expect(await screen.findByRole('button', { name: /Mode: Asks before changes/ })).toBeInTheDocument()
+    old(server)
+    await app('/ask/c1')
+    await screen.findByText('Hello.')
+    const real = fetch
+    let refuse = true
+    vi.stubGlobal('fetch', vi.fn((url, options) => (refuse && options?.method === 'PATCH'
+      ? Promise.resolve(new Response('{"detail":"Your data is busy."}', { status: 409 }))
+      : real(url, options))))
+    await userEvent.type(await box(), 'Again{Enter}')
+    expect(await within(log()).findByText('Couldn\'t switch to "Only answers", so nothing was sent.')).toBeInTheDocument()
+    expect(posts(server)).toHaveLength(0)
+
+    refuse = false
+    await userEvent.click(within(log()).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts(server)).toHaveLength(1))
+    expect(server.sent('PATCH /chat/conversations/c1')[0].body).toEqual({ mode: 'answer' })
   })
 
-  it('is kept before the next question goes', async () => {
+  it('keeps its own mode where the switch was never used', async () => {
     const server = chatServer()
-    await app()
-    await userEvent.type(await box(), 'Hi{Enter}')
-    await server.turns[0].done({ text: 'Hello.' })
-    const held = answering((real, url, options) => real(url, options))
-    await userEvent.click(screen.getByRole('button', { name: /Mode: Asks before changes/ }))
+    old(server)
+    server.stored.c1.mode = 'answer'
+    await app('/ask/c1')
+    await screen.findByText('Hello.')
     await userEvent.type(await box(), 'Again{Enter}')
-    expect(posts(server)).toHaveLength(1)
-    await act(async () => { held.go() })
-    await waitFor(() => expect(posts(server)).toHaveLength(2))
+    await waitFor(() => expect(posts(server)).toHaveLength(1))
+    expect(server.sent('PATCH /chat/conversations/c1')).toHaveLength(0)
   })
 })
