@@ -30,9 +30,10 @@ _REACH = "The same filter in set_category reaches all of them; ids reach only th
 # Said to the grammar and checked by the action; a model reads a description instead.
 _UNREAD = frozenset({"additionalProperties", "default", "format", "maxLength", "minLength", "maximum", "minimum", "pattern"})
 # Arguments whose name, choices or format say all their description does.
-_SAYS_ITSELF = frozenset({"direction", "tags", "sort", "limit", "from", "to", "min", "max"})
+_SAYS_ITSELF = frozenset({"direction", "tags"})
 # Tools that take search_payments' filter are not told its fields again.
-_SAME_FILTER = {"summarise_payments": "", "set_category": " Every transaction it matches: this or transaction_ids."}
+_SAME_FILTER = {"summarise_payments": " Left out: all.",
+                "set_category": " Every transaction it matches: this or transaction_ids, not both."}
 # In place of the door's words, which say "always allows" of a permission for one conversation too.
 _ALLOWED = "Done at once: the person has allowed this, so it was not asked again. Change id {}."
 MAX_ROWS_GIVEN = 40  # more would push the prompt out of a small model's window
@@ -69,7 +70,8 @@ def _told(schema: dict, tool: str) -> dict:
         fields = ", ".join(told["properties"]["filter"]["properties"])
         told["properties"]["filter"] = {
             "type": "object",
-            "description": f"As search_payments' filter ({fields}).{_SAME_FILTER[tool]}"}
+            "description": f"As search_payments' filter ({fields}). Dates are YYYY-MM-DD; no period is all "
+                           f"time.{_SAME_FILTER[tool]}"}
     return told
 
 
