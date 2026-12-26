@@ -26,9 +26,12 @@ function useSlow(running, progress) {
 // already says of it; `onGrow` hears that it got longer.
 function Turn({ threadKey, turn, said, onRetry, onGrow }) {
   const { hidden } = usePrivacy()
-  const { subscribe, textOf } = useChat()
+  const { subscribe, textOf, noteShown } = useChat()
   const whole = useSyncExternalStore(subscribe, () => textOf(threadKey))
-  const text = usePaced(whole)
+  const text = usePaced(whole, turn.ending)
+  // How much of it is on the screen: Stop keeps that, and the kept answer waits for the rest.
+  useLayoutEffect(() => { noteShown(threadKey, text.length) }, [noteShown, threadKey, text])
+  useLayoutEffect(() => () => noteShown(threadKey, null), [noteShown, threadKey])
   const current = turn.steps.findLast(s => s.state === 'started')
   const done = turn.steps.filter(s => s !== current).map(s => ({ label: s.label, failed: s.state === 'failed' }))
   const slow = useSlow(turn.running && !text, turn.steps.map(s => `${s.id}${s.state}`).join())

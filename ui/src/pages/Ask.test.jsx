@@ -499,6 +499,43 @@ describe('after a stop or an error', () => {
     expect(server.turns[0].signal.aborted).toBe(true)
   })
 
+  // Motion that is not reduced: the words are drawn at a pace, behind what has arrived.
+  const moving = () => {
+    window.matchMedia = query => ({ matches: query.includes('reduced') ? false : wide, media: query, addEventListener: () => {}, removeEventListener: () => {} })
+  }
+  const LONG = `${'word '.repeat(400)}THE-END`
+  const answered = () => [...log().querySelectorAll('.md')].map(each => each.textContent).join('')
+
+  it('draws the rest at its pace, and quickly, before the kept answer takes its place', async () => {
+    moving()
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: LONG })
+    const sent = Date.now()
+    await server.turns[0].done({ id: 'm1', text: LONG })
+    expect(answered()).not.toContain('THE-END')
+    await waitFor(() => expect(within(log()).getByRole('button', { name: 'Copy answer' })).toBeInTheDocument(), { timeout: 2000 })
+    expect(Date.now() - sent).toBeLessThan(1500)
+    expect(answered()).toContain('THE-END')
+  })
+
+  it('adds nothing after Stop to what was on screen, whatever the server kept', async () => {
+    moving()
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: LONG })
+    await waitFor(() => expect(answered()).toContain('word word'))
+    server.stored.c1 = { ...kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', LONG, { stopped: 'You stopped this answer.' })]), title: 'The kept title' }
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    const shown = answered()
+    expect(shown).not.toContain('THE-END')
+    // The kept answer has been read.
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('The kept title'))
+    expect(answered()).toBe(shown)
+  })
+
   it('waits for the server to have kept the stopped answer', async () => {
     const server = chatServer()
     app()
@@ -509,7 +546,11 @@ describe('after a stop or an error', () => {
     await waitFor(() => expect(server.sent('GET /chat/conversations/c1')).not.toHaveLength(0))
     expect(within(log()).getByText('Partly')).toBeInTheDocument()
     server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'Partly kept', { stopped: 'You stopped this answer.' })])
-    expect(await within(log()).findByText('Partly kept', {}, { timeout: 3000 })).toBeInTheDocument()
+    await waitFor(() => expect(server.sent('GET /chat/conversations/c1').length).toBeGreaterThan(1), { timeout: 3000 })
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    // Kept longer than it was shown: what was on screen stays.
+    expect(within(log()).getByText('Partly')).toBeInTheDocument()
+    expect(within(log()).queryByText('Partly kept')).toBeNull()
   })
 })
 

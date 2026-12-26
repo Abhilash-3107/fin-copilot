@@ -60,6 +60,7 @@ const said = (id, role, text, rest) => ({
 const together = (draft, question) => [...new Set([draft.trim(), question.trim()].filter(Boolean))].join('\n')
 
 const asked = messages => messages.filter(m => m.role === 'user').length
+const STOPPED = 'You stopped this answer.'
 
 // Whether the server has an answer that was not on the screen when `messages` were.
 const answeredSince = messages => {
@@ -68,6 +69,24 @@ const answeredSince = messages => {
     const last = found.messages.at(-1)
     return last?.role === 'assistant' && !known.has(last.id)
   }
+}
+
+// `cuts`: by the number of the question, how much of its answer was on the screen when it
+// was stopped. The server may have kept more; nothing is added to what the person saw.
+function asShown(messages, cuts) {
+  let n = 0
+  return messages.map((message, i) => {
+    if (message.role === 'user') n++
+    const shown = cuts[n]
+    const last = messages[i + 1]?.role !== 'assistant'
+    if (shown == null || message.role !== 'assistant' || !last || message.text.length <= shown.length || !message.text.startsWith(shown)) return message
+    return {
+      ...message,
+      text: shown,
+      figures: (message.figures ?? []).filter(f => f.end <= shown.length),
+      stopped: message.stopped ?? STOPPED,
+    }
+  })
 }
 
 // The thread with the conversation as the server keeps it. Nothing the person asked is taken
@@ -93,6 +112,7 @@ function keptAs(thread, found) {
     return thread
   }
   const running = Boolean(found.running)
+  messages = asShown(messages, thread.cuts ?? {})
   return {
     ...thread, loaded: true, loadError: null, title: found.title, running, messages, turn,
     goOn: found.go_on ?? null,
@@ -129,6 +149,12 @@ export function ChatProvider({ children }) {
     return () => listeners.current.delete(listener)
   }, [])
   const textOf = useCallback(key => held.current.get(key)?.turn?.text ?? '', [])
+  // How much of the answer being written is on the screen, by conversation.
+  const onPage = useRef(new Map())
+  const noteShown = useCallback((key, length) => {
+    if (length == null) onPage.current.delete(key)
+    else onPage.current.set(key, length)
+  }, [])
   const tell = useCallback(() => { for (const listener of listeners.current) listener() }, [])
   const write = useCallback(change => {
     held.current = change(held.current)
@@ -370,6 +396,13 @@ export function ChatProvider({ children }) {
               : [...t.steps, data],
           }))
         } else if (event === 'done') {
+          // The words on the screen reach the end before the kept answer takes their place.
+          const behind = () => (onPage.current.get(id) ?? Infinity) < textOf(id).length
+          if (data.message.text && behind()) {
+            turn(() => ({ ending: true }))
+            for (let tries = 0; tries < 16 && behind(); tries++) await new Promise(resolve => setTimeout(resolve, 30))
+            if (signal.aborted) return
+          }
           const title = data.title || question
           update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
           listed(id, title)
@@ -409,7 +442,7 @@ export function ChatProvider({ children }) {
     } finally {
       if (controllers.current.get(id) === controller) controllers.current.delete(id)
     }
-  }, [update, write, say, listed, refreshStatus, refreshApprovals, reload, refused])
+  }, [update, write, say, listed, refreshStatus, refreshApprovals, reload, refused, textOf])
 
   // True when the message was taken. What else is in the box stays there.
   const send = useCallback((text, key = current.current) => {
@@ -463,7 +496,7 @@ export function ChatProvider({ children }) {
     const next = turn && !turn.stored && turn.after
       ? starting(null, { after: turn.after })
       : starting(goingOn ? null : turn?.question ?? messages[question]?.text, { stored, goingOn, old })
-    update(key, t => ({ messages: t.messages.slice(0, cut), running: false, turn: next }))
+    update(key, t => ({ messages: t.messages.slice(0, cut), running: false, turn: next, cuts: { ...t.cuts, [asked(t.messages)]: null } }))
     run(key, next.question, { again: stored, after: next.after })
   }, [run, update])
 
@@ -509,12 +542,15 @@ export function ChatProvider({ children }) {
       settle(key, turn.question, turn.old)
       return
     }
-    const stopped = said(`local-${++counter.current}`, 'assistant', turn.text, {
+    // Kept as it stood on the screen.
+    const length = onPage.current.get(key)
+    const text = length == null ? turn.text : turn.text.slice(0, length)
+    const stopped = said(`local-${++counter.current}`, 'assistant', text, {
       figures: null,
       steps: turn.steps.map(s => ({ label: s.label, failed: s.state === 'failed' })),
-      stopped: 'You stopped this answer.',
+      stopped: STOPPED,
     })
-    update(key, t => ({ turn: null, messages: [...t.messages, stopped] }))
+    update(key, t => ({ turn: null, messages: [...t.messages, stopped], cuts: { ...t.cuts, [asked(t.messages)]: text } }))
     if (!isDraft(key)) settle(key, turn.question)
   }, [update, settle])
 
@@ -581,12 +617,12 @@ export function ChatProvider({ children }) {
     status, statusError, ready, offered, outdated, refreshStatus, saveStatus, agree,
     conversations, conversationsError, loadConversations,
     threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput, setWaiting,
-    notNow, remove, removeAll, onScreen, setOnScreen, subscribe, textOf,
+    notNow, remove, removeAll, onScreen, setOnScreen, subscribe, textOf, noteShown,
     onlyAnswers, setOnlyAnswers,
     panelOpen, panelAsked, openPanel, closePanel,
   }), [status, statusError, ready, offered, outdated, refreshStatus, saveStatus, agree, conversations, conversationsError,
     loadConversations, threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput,
-    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf, onlyAnswers, setOnlyAnswers])
+    setWaiting, notNow, remove, removeAll, onScreen, panelOpen, panelAsked, openPanel, closePanel, subscribe, textOf, noteShown, onlyAnswers, setOnlyAnswers])
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
 }
