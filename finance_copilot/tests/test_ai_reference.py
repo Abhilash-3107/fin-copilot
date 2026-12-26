@@ -83,8 +83,14 @@ def test_every_chat_tool_has_its_section(reference):
     # A method the handler calls on its own class.
     ("set_category", ("apply",), "db.queries.annotations.insert_annotation"),
 ])
-def test_what_a_tool_runs_leaves_nothing_out(reference, tool, methods, runs):
+def test_what_a_tool_runs_includes_what_a_plain_read_would_miss(reference, tool, methods, runs):
     assert runs in reference.reached(get_action(tool).handler, *methods)
+
+
+def test_a_tool_that_comes_to_no_function_of_the_app_stops_the_page(reference, monkeypatch):
+    monkeypatch.setattr(reference, "reached", lambda handler, *names: [])
+    with pytest.raises(LookupError, match="comes to no function"):
+        reference.build()
 
 
 def test_work_after_a_change_has_to_be_described(reference, monkeypatch):

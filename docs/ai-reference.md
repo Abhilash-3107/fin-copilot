@@ -7,11 +7,13 @@ This page is generated from them by `scripts/ai_reference.py`: do not edit it, r
 - [Assembled examples](#assembled-examples)
 - [Fixed replies](#fixed-replies)
 - [Chat tools](#chat-tools)
+- [Described once](#described-once)
+- [The tools one by one](#the-tools-one-by-one)
 - [Tools only for outside assistants](#tools-only-for-outside-assistants)
 
 ## Prompts
 
-Words in braces are filled in when the text is sent.
+A name in braces, such as `{today}`, is filled in when the text is sent. The braces in `sorting_system` are part of its text.
 
 ### The chat
 
@@ -324,6 +326,7 @@ Left out, because each is written in the line that sends it:
 
 Each runs Python functions of the app on the ledger on this computer, and none is a wrapper on a web API. The one model a tool reaches is the matching model, after some changes.
 A change is made only after the person approves it, unless Always allow covers it, and the rows it writes are recorded so that it can be undone (`finance_copilot/changes/`).
+Which changes can be always allowed is said for each, from the registry. A permission covers at most one payee and one other thing, such as a group, so a change to more than that still asks.
 What a tool runs is read from the source: every function of the app it mentions, directly or through a helper of the actions, some of them only for some inputs.
 
 The chat gives a model at most 40 rows of a result and counts the rest in `more`.
@@ -347,18 +350,75 @@ Size is the app's own careful estimate, in tokens, of what a tool's name, descri
 | [`get_person`](#get_person) | read | 100 | One person: their balance, the groups that make it up, and what was sent and received |
 | [`list_groups`](#list_groups) | read | 55 | Groups of shared transactions, with the user's share and what is owed in each |
 | [`get_group`](#get_group) | read | 134 | One group: its transactions, who shared each, and who owes what |
-| [`set_category`](#set_category) | change | 1082 | Categorise transactions |
-| [`confirm_guess`](#confirm_guess) | change | 112 | Confirm the category a transaction was given |
-| [`rename_payee`](#rename_payee) | change | 126 | Name a payee, for every transaction to it |
-| [`rename_transaction`](#rename_transaction) | change | 117 | Name one transaction |
-| [`add_note`](#add_note) | change | 116 | Write, change or clear the note on one transaction |
-| [`set_tags`](#set_tags) | change | 126 | Set the tags on one transaction |
-| [`create_rule`](#create_rule) | change | 182 | Add a rule that sorts transactions by a word or phrase |
-| [`create_subcategory`](#create_subcategory) | change | 108 | Add a subcategory under a category |
-| [`create_group`](#create_group) | change | 129 | Make a group of transactions |
-| [`add_to_group`](#add_to_group) | change | 257 | Add a transaction to a group |
-| [`pair_movements`](#pair_movements) | change | 137 | Pair a debit and a credit as a transfer between the person's own accounts |
+| [`set_category`](#set_category) | change, can be always allowed | 1082 | Categorise transactions |
+| [`confirm_guess`](#confirm_guess) | change, can be always allowed | 112 | Confirm the category a transaction was given |
+| [`rename_payee`](#rename_payee) | change, can be always allowed | 126 | Name a payee, for every transaction to it |
+| [`rename_transaction`](#rename_transaction) | change, can be always allowed | 117 | Name one transaction |
+| [`add_note`](#add_note) | change, can be always allowed | 116 | Write, change or clear the note on one transaction |
+| [`set_tags`](#set_tags) | change, can be always allowed | 126 | Set the tags on one transaction |
+| [`create_rule`](#create_rule) | change, asks every time | 182 | Add a rule that sorts transactions by a word or phrase |
+| [`create_subcategory`](#create_subcategory) | change, asks every time | 108 | Add a subcategory under a category |
+| [`create_group`](#create_group) | change, asks every time | 129 | Make a group of transactions |
+| [`add_to_group`](#add_to_group) | change, can be always allowed | 257 | Add a transaction to a group |
+| [`pair_movements`](#pair_movements) | change, can be always allowed | 137 | Pair a debit and a credit as a transfer between the person's own accounts |
 | **All 25** | | **5925** | |
+
+## Described once
+
+### The payment filter
+
+Which payments. Every field given has to hold; in a field that takes a list, any one
+of its values is enough. A field left out, null or an empty list does not limit anything.
+
+- `period`: object, optional. When. Left out: the whole ledger. Fields: [the period](#the-period)
+- `accounts`: list of string (each 1 to 200 characters), optional. Account ids, from list_accounts
+- `direction`: one of `in`, `out`, optional. Money in or money out
+- `categories`: list of string (each 1 to 200 characters), optional. Category names, from list_categories. Uncategorized is what has no category yet
+- `subcategories`: list of string (each 1 to 200 characters), optional. Subcategory names. Other also matches transactions with no subcategory
+- `payee`: string (1 to 200 characters), optional. Part of the name of who was paid, or who paid
+- `person`: string (1 to 200 characters), optional. A person's id, from list_people
+- `text`: string (1 to 200 characters), optional. Part of the transaction's note or of the line the bank printed
+- `amount`: object, optional. Smallest and largest amount
+  - `min`: number (at least 0), optional. Smallest amount in rupees, included
+  - `max`: number (at least 0), optional. Largest amount in rupees, included
+- `state`: one of `sorted`, `unsorted`, `guessed`, optional. Leave out unless asked about: each value hides the other transactions. unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest
+- `tags`: list of string (each 1 to 200 characters), optional. Tags on the transaction
+
+A range of amounts the wrong way round is refused: "min is more than max".
+
+### The period
+
+One of: a month, a financial year, or a range of days (either end may be left open).
+
+- `month`: string (matching `^(19|20)[0-9]{2}-(0[1-9]|1[0-2])$`), optional. A calendar month, as YYYY-MM
+- `from`: string (format date), optional. First day, as YYYY-MM-DD, included
+- `to`: string (format date), optional. Last day, as YYYY-MM-DD, included
+- `financial_year`: integer (at least 1990, at most 2100), optional. The year an Indian financial year starts in: 2026 is 1 April 2026 to 31 March 2027
+
+Refused: none or more than one of the three, with "give a month, a financial_year, or from and to, and only one of the three"; and a range the wrong way round, with "from is after to".
+
+### What every read answers with
+
+`facts` are about everything the question covers, never only the rows returned, and
+are the figures to quote. `rows` are capped, and `more` is how many were left out.
+`link` opens the same thing in the app. `link_omits` names the arguments the
+linked screen cannot open yet: when it is not empty, the link does not show exactly this.
+
+- `more`: integer
+- `link`: string or null
+- `link_omits`: list of string
+- `ref`: string. An id made for this one answer
+
+### What every change answers
+
+What asking for a change answers, at once, without waiting for the person.
+
+- `status`: one of `waiting`, `applied`, `unchanged`
+- `change_id`: string or null
+- `summary`: string
+- `message`: string
+
+## The tools one by one
 
 ### get_overview
 
@@ -369,11 +429,7 @@ Read. Defined in `actions/read_payments.py`, class `GetOverview`.
 **Input**
 
 - `account`: string (1 to 200 characters), optional. One account's id, from list_accounts. Left out: every account
-- `period`: object, optional. Left out: the latest month with transactions
-  - `month`: string (matching `^(19|20)[0-9]{2}-(0[1-9]|1[0-2])$`), optional. A calendar month, as YYYY-MM
-  - `from`: string (format date), optional. First day, as YYYY-MM-DD, included
-  - `to`: string (format date), optional. Last day, as YYYY-MM-DD, included
-  - `financial_year`: integer (at least 1990, at most 2100), optional. The year an Indian financial year starts in: 2026 is 1 April 2026 to 31 March 2027
+- `period`: object, optional. Left out: the latest month with transactions. Fields: [the period](#the-period)
 
 **Output**
 
@@ -420,10 +476,7 @@ Read. Defined in `actions/read_payments.py`, class `GetOverview`.
   - `count`: integer
   - `previous`: number or null
   - `change`: number or null
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -442,24 +495,7 @@ Read. Defined in `actions/read_payments.py`, class `SearchPayments`.
 
 **Input**
 
-- `filter`: object, optional. Which transactions. Left out: all of them
-  - `period`: object, optional. When. Left out: the whole ledger
-    - `month`: string (matching `^(19|20)[0-9]{2}-(0[1-9]|1[0-2])$`), optional. A calendar month, as YYYY-MM
-    - `from`: string (format date), optional. First day, as YYYY-MM-DD, included
-    - `to`: string (format date), optional. Last day, as YYYY-MM-DD, included
-    - `financial_year`: integer (at least 1990, at most 2100), optional. The year an Indian financial year starts in: 2026 is 1 April 2026 to 31 March 2027
-  - `accounts`: list of string (each 1 to 200 characters), optional. Account ids, from list_accounts
-  - `direction`: one of `in`, `out`, optional. Money in or money out
-  - `categories`: list of string (each 1 to 200 characters), optional. Category names, from list_categories. Uncategorized is what has no category yet
-  - `subcategories`: list of string (each 1 to 200 characters), optional. Subcategory names. Other also matches transactions with no subcategory
-  - `payee`: string (1 to 200 characters), optional. Part of the name of who was paid, or who paid
-  - `person`: string (1 to 200 characters), optional. A person's id, from list_people
-  - `text`: string (1 to 200 characters), optional. Part of the transaction's note or of the line the bank printed
-  - `amount`: object, optional. Smallest and largest amount
-    - `min`: number (at least 0), optional. Smallest amount in rupees, included
-    - `max`: number (at least 0), optional. Largest amount in rupees, included
-  - `state`: one of `sorted`, `unsorted`, `guessed`, optional. Leave out unless asked about: each value hides the other transactions. unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest
-  - `tags`: list of string (each 1 to 200 characters), optional. Tags on the transaction
+- `filter`: object, optional. Which transactions. Left out: all of them. Fields: [the payment filter](#the-payment-filter)
 - `sort`: one of `newest`, `largest`, optional, default `newest`. Which come first
 - `limit`: integer (at least 1, at most 100), optional, default `20`. How many rows to return at most
 
@@ -483,10 +519,7 @@ Read. Defined in `actions/read_payments.py`, class `SearchPayments`.
   - `category`: string
   - `subcategory`: string or null
   - `account`: string or null
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -506,24 +539,7 @@ Read. Defined in `actions/read_payments.py`, class `SummarisePayments`.
 
 **Input**
 
-- `filter`: object, optional. Which transactions. Left out: all of them
-  - `period`: object, optional. When. Left out: the whole ledger
-    - `month`: string (matching `^(19|20)[0-9]{2}-(0[1-9]|1[0-2])$`), optional. A calendar month, as YYYY-MM
-    - `from`: string (format date), optional. First day, as YYYY-MM-DD, included
-    - `to`: string (format date), optional. Last day, as YYYY-MM-DD, included
-    - `financial_year`: integer (at least 1990, at most 2100), optional. The year an Indian financial year starts in: 2026 is 1 April 2026 to 31 March 2027
-  - `accounts`: list of string (each 1 to 200 characters), optional. Account ids, from list_accounts
-  - `direction`: one of `in`, `out`, optional. Money in or money out
-  - `categories`: list of string (each 1 to 200 characters), optional. Category names, from list_categories. Uncategorized is what has no category yet
-  - `subcategories`: list of string (each 1 to 200 characters), optional. Subcategory names. Other also matches transactions with no subcategory
-  - `payee`: string (1 to 200 characters), optional. Part of the name of who was paid, or who paid
-  - `person`: string (1 to 200 characters), optional. A person's id, from list_people
-  - `text`: string (1 to 200 characters), optional. Part of the transaction's note or of the line the bank printed
-  - `amount`: object, optional. Smallest and largest amount
-    - `min`: number (at least 0), optional. Smallest amount in rupees, included
-    - `max`: number (at least 0), optional. Largest amount in rupees, included
-  - `state`: one of `sorted`, `unsorted`, `guessed`, optional. Leave out unless asked about: each value hides the other transactions. unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest
-  - `tags`: list of string (each 1 to 200 characters), optional. Tags on the transaction
+- `filter`: object, optional. Which transactions. Left out: all of them. Fields: [the payment filter](#the-payment-filter)
 - `group_by`: one of `category`, `payee`, `month`, `account`, `person`, required. By person, a transaction that matches two people is counted under both
 - `sort`: one of `largest`, `most`, optional, default `largest`. Which groups come first, and are kept when the list is cut: largest is the most money (months: the newest), most is the most transactions
 - `limit`: integer (at least 1, at most 100), optional, default `20`. How many rows to return at most
@@ -545,10 +561,7 @@ Read. Defined in `actions/read_payments.py`, class `SummarisePayments`.
   - `count`: integer
   - `total_in`: number
   - `total_out`: number
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -598,10 +611,7 @@ Read. Defined in `actions/read_payments.py`, class `GetPayment`.
     - `at`: string
     - `what`: one of `added`, `sorted`
     - `by`: string. Who or what did it, in the words the app uses
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -641,10 +651,7 @@ Read. Defined in `actions/read_payments.py`, class `ListRecurring`.
   - `last_paid`: string
   - `paid_this_month`: string or null. The day it was paid in the month, if it has been
   - `usual_day`: integer. The day of the month it usually falls on
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -673,10 +680,7 @@ Nothing.
   - `subcategories`: list of string
   - `subcategory_ids`: object. Each subcategory's id, by name
   - `missing_subcategories`: list of string. Names transactions are filed under that are not in the list: map_orphan files them
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -722,10 +726,7 @@ Nothing.
     - `from`: string
     - `to`: string
   - `balanced`: boolean or null. Whether every statement's running balance adds up. None: they print no balances to check
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -761,10 +762,7 @@ Nothing.
   - `direction`: one of `in`, `out` or null. The transactions it is for. None: both
   - `enabled`: boolean
   - `times_sorted`: integer or null. How often the user chose this for the payee
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -805,10 +803,7 @@ Read. Defined in `actions/read_ledger.py`, class `GetSortQueue`.
     - `subcategory`: string or null
     - `reason`: string
     - `pair_with`: string or null. The transaction this would be paired with, as one move between accounts
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -849,10 +844,7 @@ Read. Defined in `actions/read_ledger.py`, class `GetMonthStatus`.
   - `covered_from`: string or null
   - `covered_through`: string or null
   - `balanced`: boolean or null
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -885,10 +877,7 @@ Nothing.
   - `payments`: integer
   - `sent`: number. Paid to them, over all time. Not a balance
   - `received`: number
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -920,10 +909,7 @@ Read. Defined in `actions/read_people.py`, class `GetPerson`.
   - `group_id`: string
   - `group`: string
   - `balance`: number. What they owe the user. Negative: the user owes them
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -959,10 +945,7 @@ Nothing.
   - `your_share`: number. What the group cost the user, after what came back and what is still owed
   - `owed_to_you`: number
   - `you_owe`: number
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -1006,10 +989,7 @@ Read. Defined in `actions/read_people.py`, class `GetGroup`.
   - `direction`: one of `in`, `out`
   - `type`: string or null. split, reimbursement, refund, transfer or event
   - `people`: list of string
-- `more`: integer
-- `link`: string or null
-- `link_omits`: list of string
-- `ref`: string
+- and [what every read answers with](#what-every-read-answers-with)
 
 **Runs**
 
@@ -1022,28 +1002,11 @@ Read. Defined in `actions/read_people.py`, class `GetGroup`.
 
 Categorise transactions.
 
-Change. Defined in `actions/write_labels.py`, class `SetCategory`.
+Change that can be always allowed. Defined in `actions/write_labels.py`, class `SetCategory`.
 
 **Input**
 
-- `filter`: object, optional. Every transaction this matches. Give it or transaction_ids, not both
-  - `period`: object, optional. When. Left out: the whole ledger
-    - `month`: string (matching `^(19|20)[0-9]{2}-(0[1-9]|1[0-2])$`), optional. A calendar month, as YYYY-MM
-    - `from`: string (format date), optional. First day, as YYYY-MM-DD, included
-    - `to`: string (format date), optional. Last day, as YYYY-MM-DD, included
-    - `financial_year`: integer (at least 1990, at most 2100), optional. The year an Indian financial year starts in: 2026 is 1 April 2026 to 31 March 2027
-  - `accounts`: list of string (each 1 to 200 characters), optional. Account ids, from list_accounts
-  - `direction`: one of `in`, `out`, optional. Money in or money out
-  - `categories`: list of string (each 1 to 200 characters), optional. Category names, from list_categories. Uncategorized is what has no category yet
-  - `subcategories`: list of string (each 1 to 200 characters), optional. Subcategory names. Other also matches transactions with no subcategory
-  - `payee`: string (1 to 200 characters), optional. Part of the name of who was paid, or who paid
-  - `person`: string (1 to 200 characters), optional. A person's id, from list_people
-  - `text`: string (1 to 200 characters), optional. Part of the transaction's note or of the line the bank printed
-  - `amount`: object, optional. Smallest and largest amount
-    - `min`: number (at least 0), optional. Smallest amount in rupees, included
-    - `max`: number (at least 0), optional. Largest amount in rupees, included
-  - `state`: one of `sorted`, `unsorted`, `guessed`, optional. Leave out unless asked about: each value hides the other transactions. unsorted has no category yet, guessed has a guess waiting to be checked, sorted is the rest
-  - `tags`: list of string (each 1 to 200 characters), optional. Tags on the transaction
+- `filter`: object, optional. Every transaction this matches. Give it or transaction_ids, not both. Fields: [the payment filter](#the-payment-filter)
 - `transaction_ids`: list of string, optional. The transactions, by id from search_payments. Give them or a filter, not both
 - `category`: string, required. The category name, from list_categories
 - `subcategory`: string, optional. A subcategory name under that category. Empty text leaves none
@@ -1052,10 +1015,7 @@ Change. Defined in `actions/write_labels.py`, class `SetCategory`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1091,7 +1051,7 @@ The new labels are embedded (when matching is on), so that similar transactions 
 
 Confirm the category a transaction was given.
 
-Change. Defined in `actions/write_labels.py`, class `ConfirmGuess`.
+Change that can be always allowed. Defined in `actions/write_labels.py`, class `ConfirmGuess`.
 
 **Input**
 
@@ -1099,10 +1059,7 @@ Change. Defined in `actions/write_labels.py`, class `ConfirmGuess`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1129,7 +1086,7 @@ The confirmed transactions are embedded (when matching is on), and the machine l
 
 Name a payee, for every transaction to it.
 
-Change. Defined in `actions/write_payees.py`, class `RenamePayee`.
+Change that can be always allowed. Defined in `actions/write_payees.py`, class `RenamePayee`.
 
 **Input**
 
@@ -1138,10 +1095,7 @@ Change. Defined in `actions/write_payees.py`, class `RenamePayee`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1156,7 +1110,7 @@ Nothing more.
 
 Name one transaction.
 
-Change. Defined in `actions/write_transactions.py`, class `RenameTransaction`.
+Change that can be always allowed. Defined in `actions/write_transactions.py`, class `RenameTransaction`.
 
 **Input**
 
@@ -1165,10 +1119,7 @@ Change. Defined in `actions/write_transactions.py`, class `RenameTransaction`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1183,7 +1134,7 @@ Nothing more.
 
 Write, change or clear the note on one transaction.
 
-Change. Defined in `actions/write_transactions.py`, class `AddNote`.
+Change that can be always allowed. Defined in `actions/write_transactions.py`, class `AddNote`.
 
 **Input**
 
@@ -1192,10 +1143,7 @@ Change. Defined in `actions/write_transactions.py`, class `AddNote`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1210,7 +1158,7 @@ Nothing more.
 
 Set the tags on one transaction.
 
-Change. Defined in `actions/write_labels.py`, class `SetTags`.
+Change that can be always allowed. Defined in `actions/write_labels.py`, class `SetTags`.
 
 **Input**
 
@@ -1219,10 +1167,7 @@ Change. Defined in `actions/write_labels.py`, class `SetTags`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1248,7 +1193,7 @@ The transaction is embedded again (when matching is on) with its label, and the 
 
 Add a rule that sorts transactions by a word or phrase.
 
-Change. Defined in `actions/write_rules.py`, class `CreateRule`.
+Change that asks every time. Defined in `actions/write_rules.py`, class `CreateRule`.
 
 **Input**
 
@@ -1259,10 +1204,7 @@ Change. Defined in `actions/write_rules.py`, class `CreateRule`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1276,7 +1218,7 @@ Nothing more.
 
 Add a subcategory under a category.
 
-Change. Defined in `actions/write_categories.py`, class `CreateSubcategory`.
+Change that asks every time. Defined in `actions/write_categories.py`, class `CreateSubcategory`.
 
 **Input**
 
@@ -1285,10 +1227,7 @@ Change. Defined in `actions/write_categories.py`, class `CreateSubcategory`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1302,7 +1241,7 @@ Nothing more.
 
 Make a group of transactions.
 
-Change. Defined in `actions/write_groups.py`, class `CreateGroup`.
+Change that asks every time. Defined in `actions/write_groups.py`, class `CreateGroup`.
 
 **Input**
 
@@ -1312,10 +1251,7 @@ Change. Defined in `actions/write_groups.py`, class `CreateGroup`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1330,7 +1266,7 @@ Nothing more.
 
 Add a transaction to a group.
 
-Change. Defined in `actions/write_groups.py`, class `AddToGroup`.
+Change that can be always allowed. Defined in `actions/write_groups.py`, class `AddToGroup`.
 
 **Input**
 
@@ -1342,10 +1278,7 @@ Change. Defined in `actions/write_groups.py`, class `AddToGroup`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1363,7 +1296,7 @@ Nothing more.
 
 Pair a debit and a credit as a transfer between the person's own accounts.
 
-Change. Defined in `actions/write_labels.py`, class `PairMovements`.
+Change that can be always allowed. Defined in `actions/write_labels.py`, class `PairMovements`.
 
 **Input**
 
@@ -1372,10 +1305,7 @@ Change. Defined in `actions/write_labels.py`, class `PairMovements`.
 
 **Output**
 
-- `status`: one of `waiting`, `applied`, `unchanged`
-- `change_id`: string or null
-- `summary`: string
-- `message`: string
+Exactly [what every change answers](#what-every-change-answers).
 
 **Runs when asked and when made**
 
@@ -1390,52 +1320,52 @@ Nothing more.
 
 ## Tools only for outside assistants
 
-A program connected over MCP is offered the chat's tools and these.
+A program connected over MCP is offered the chat's tools and these. With its access set to read only, it is offered the reads alone.
 
 | Tool | Kind | Defined in | What it does |
 |---|---|---|---|
-| `add_person` | change | `actions/write_people.py`, class `AddPerson` | Add a person |
-| `add_statement` | change | `actions/write_outside.py`, class `AddStatement` | Add a bank statement from a file on this computer |
-| `apply_rule` | change | `actions/write_rules.py`, class `ApplyRule` | Label the transactions a rule matches today |
-| `apply_to_similar` | change | `actions/write_labels.py`, class `ApplyToSimilar` | Copy one label onto similar transactions |
-| `clear_memory` | change | `actions/write_outside.py`, class `ClearMemory` | Empty matching memory, the store of past transactions to match |
-| `clear_statement_labels` | change | `actions/write_statements.py`, class `ClearStatementLabels` | Start over with a statement's categories |
-| `close_month` | change | `actions/write_months.py`, class `CloseMonth` | Close a month |
-| `create_backup` | change | `actions/write_outside.py`, class `CreateBackup` | Save a restore point of the records as they are now |
-| `create_category` | change | `actions/write_categories.py`, class `CreateCategory` | Add a category |
-| `create_policy` | change | `actions/write_rules.py`, class `CreatePolicy` | Sort every small payment to a person the same way |
-| `delete_all_data` | change | `actions/write_outside.py`, class `DeleteAllData` | Delete all the person's data |
-| `delete_group` | change | `actions/write_groups.py`, class `DeleteGroup` | Delete a group; its transactions stay |
-| `delete_person` | change | `actions/write_people.py`, class `DeletePerson` | Delete a person; groups keep the name |
-| `delete_policy` | change | `actions/write_rules.py`, class `DeletePolicy` | Delete the rule for small payments to people |
-| `delete_rule` | change | `actions/write_rules.py`, class `DeleteRule` | Delete a rule; what it already labelled keeps its label |
-| `delete_statement` | change | `actions/write_statements.py`, class `DeleteStatement` | Delete a statement with everything on it |
-| `dismiss_lookalike` | change | `actions/write_categories.py`, class `DismissLookalike` | Keep two look-alike subcategories apart |
-| `forget_payee` | change | `actions/write_labels.py`, class `ForgetPayee` | Stop giving a payee the category remembered for it |
+| `add_person` | change, asks every time | `actions/write_people.py`, class `AddPerson` | Add a person |
+| `add_statement` | change, asks every time | `actions/write_outside.py`, class `AddStatement` | Add a bank statement from a file on this computer |
+| `apply_rule` | change, asks every time | `actions/write_rules.py`, class `ApplyRule` | Label the transactions a rule matches today |
+| `apply_to_similar` | change, asks every time | `actions/write_labels.py`, class `ApplyToSimilar` | Copy one label onto similar transactions |
+| `clear_memory` | change, asks every time | `actions/write_outside.py`, class `ClearMemory` | Empty matching memory, the store of past transactions to match |
+| `clear_statement_labels` | change, asks every time | `actions/write_statements.py`, class `ClearStatementLabels` | Start over with a statement's categories |
+| `close_month` | change, asks every time | `actions/write_months.py`, class `CloseMonth` | Close a month |
+| `create_backup` | change, asks every time | `actions/write_outside.py`, class `CreateBackup` | Save a restore point of the records as they are now |
+| `create_category` | change, asks every time | `actions/write_categories.py`, class `CreateCategory` | Add a category |
+| `create_policy` | change, asks every time | `actions/write_rules.py`, class `CreatePolicy` | Sort every small payment to a person the same way |
+| `delete_all_data` | change, asks every time | `actions/write_outside.py`, class `DeleteAllData` | Delete all the person's data |
+| `delete_group` | change, asks every time | `actions/write_groups.py`, class `DeleteGroup` | Delete a group; its transactions stay |
+| `delete_person` | change, asks every time | `actions/write_people.py`, class `DeletePerson` | Delete a person; groups keep the name |
+| `delete_policy` | change, asks every time | `actions/write_rules.py`, class `DeletePolicy` | Delete the rule for small payments to people |
+| `delete_rule` | change, asks every time | `actions/write_rules.py`, class `DeleteRule` | Delete a rule; what it already labelled keeps its label |
+| `delete_statement` | change, asks every time | `actions/write_statements.py`, class `DeleteStatement` | Delete a statement with everything on it |
+| `dismiss_lookalike` | change, asks every time | `actions/write_categories.py`, class `DismissLookalike` | Keep two look-alike subcategories apart |
+| `forget_payee` | change, can be always allowed | `actions/write_labels.py`, class `ForgetPayee` | Stop giving a payee the category remembered for it |
 | `get_change` | read | `actions/read_app.py`, class `GetChange` | How a change you asked for stands |
 | `get_job` | read | `actions/read_app.py`, class `GetJob` | Progress of a job: categorising, or rebuilding matching memory |
 | `get_settings` | read | `actions/read_app.py`, class `GetSettings` | The settings: when to ask, the model, matching and access |
 | `list_permissions` | read | `actions/read_app.py`, class `ListPermissions` | What is always allowed: each is one kind of change to one payee or thing, made without asking |
 | `list_restore_points` | read | `actions/read_app.py`, class `ListRestorePoints` | The saved copies of the records that can be gone back to |
-| `map_orphan` | change | `actions/write_categories.py`, class `MapOrphan` | File transactions with a missing subcategory under a real one |
-| `merge_subcategories` | change | `actions/write_categories.py`, class `MergeSubcategories` | Merge one subcategory into another |
-| `move_statement` | change | `actions/write_statements.py`, class `MoveStatement` | Move a statement to another account |
-| `rebuild_memory` | change | `actions/write_outside.py`, class `RebuildMemory` | Bring matching memory up to date with the matching model |
-| `remove_from_group` | change | `actions/write_groups.py`, class `RemoveFromGroup` | Take a transaction out of a group |
-| `rename_account` | change | `actions/write_accounts.py`, class `RenameAccount` | Name an account |
-| `rename_subcategory` | change | `actions/write_categories.py`, class `RenameSubcategory` | Rename a subcategory |
-| `reopen_month` | change | `actions/write_months.py`, class `ReopenMonth` | Reopen a closed month |
-| `restore_backup` | change | `actions/write_outside.py`, class `RestoreBackup` | Take all the records back to a restore point |
-| `set_assistant_access` | change | `actions/write_outside.py`, class `SetAssistantAccess` | Change what assistants may do: read, ask for changes or off, or remove what is always allowed |
-| `set_model` | change | `actions/write_outside.py`, class `SetModel` | Change which AI model the app asks, and where |
+| `map_orphan` | change, asks every time | `actions/write_categories.py`, class `MapOrphan` | File transactions with a missing subcategory under a real one |
+| `merge_subcategories` | change, asks every time | `actions/write_categories.py`, class `MergeSubcategories` | Merge one subcategory into another |
+| `move_statement` | change, asks every time | `actions/write_statements.py`, class `MoveStatement` | Move a statement to another account |
+| `rebuild_memory` | change, asks every time | `actions/write_outside.py`, class `RebuildMemory` | Bring matching memory up to date with the matching model |
+| `remove_from_group` | change, can be always allowed | `actions/write_groups.py`, class `RemoveFromGroup` | Take a transaction out of a group |
+| `rename_account` | change, can be always allowed | `actions/write_accounts.py`, class `RenameAccount` | Name an account |
+| `rename_subcategory` | change, can be always allowed | `actions/write_categories.py`, class `RenameSubcategory` | Rename a subcategory |
+| `reopen_month` | change, asks every time | `actions/write_months.py`, class `ReopenMonth` | Reopen a closed month |
+| `restore_backup` | change, asks every time | `actions/write_outside.py`, class `RestoreBackup` | Take all the records back to a restore point |
+| `set_assistant_access` | change, asks every time | `actions/write_outside.py`, class `SetAssistantAccess` | Change what assistants may do: read, ask for changes or off, or remove what is always allowed |
+| `set_model` | change, asks every time | `actions/write_outside.py`, class `SetModel` | Change which AI model the app asks, and where |
 | `show` | read | `actions/read_app.py`, class `Show` | A link to a screen of the app, for the person to open |
-| `skip_item` | change | `actions/write_labels.py`, class `SkipItem` | Set one transaction aside, out of Check |
-| `start_sorting` | change | `actions/write_outside.py`, class `StartSorting` | Categorise what is still uncategorised in a month or statement |
-| `unpair_movements` | change | `actions/write_labels.py`, class `UnpairMovements` | Take a transfer apart |
-| `unsnooze` | change | `actions/write_labels.py`, class `Unsnooze` | Bring every transaction set aside back into Check |
-| `update_group` | change | `actions/write_groups.py`, class `UpdateGroup` | Rename a group or change its note or labels |
-| `update_group_member` | change | `actions/write_groups.py`, class `UpdateGroupMember` | Change one transaction's part in a group |
-| `update_person` | change | `actions/write_people.py`, class `UpdatePerson` | Change a person's name, match or relationship |
-| `update_policy` | change | `actions/write_rules.py`, class `UpdatePolicy` | Change the rule for small payments to people |
-| `update_rule` | change | `actions/write_rules.py`, class `UpdateRule` | Change a rule, or switch it on or off |
-| `update_settings` | change | `actions/write_outside.py`, class `UpdateSettings` | Change when to ask about a guess, or developer mode |
+| `skip_item` | change, can be always allowed | `actions/write_labels.py`, class `SkipItem` | Set one transaction aside, out of Check |
+| `start_sorting` | change, asks every time | `actions/write_outside.py`, class `StartSorting` | Categorise what is still uncategorised in a month or statement |
+| `unpair_movements` | change, can be always allowed | `actions/write_labels.py`, class `UnpairMovements` | Take a transfer apart |
+| `unsnooze` | change, asks every time | `actions/write_labels.py`, class `Unsnooze` | Bring every transaction set aside back into Check |
+| `update_group` | change, can be always allowed | `actions/write_groups.py`, class `UpdateGroup` | Rename a group or change its note or labels |
+| `update_group_member` | change, can be always allowed | `actions/write_groups.py`, class `UpdateGroupMember` | Change one transaction's part in a group |
+| `update_person` | change, can be always allowed | `actions/write_people.py`, class `UpdatePerson` | Change a person's name, match or relationship |
+| `update_policy` | change, asks every time | `actions/write_rules.py`, class `UpdatePolicy` | Change the rule for small payments to people |
+| `update_rule` | change, can be always allowed | `actions/write_rules.py`, class `UpdateRule` | Change a rule, or switch it on or off |
+| `update_settings` | change, asks every time | `actions/write_outside.py`, class `UpdateSettings` | Change when to ask about a guess, or developer mode |

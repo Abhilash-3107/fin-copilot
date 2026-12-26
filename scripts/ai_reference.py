@@ -31,9 +31,13 @@ sys.path.insert(0, str(ROOT))
 os.environ["FC_IGNORE_DOTENV"] = "1"
 os.environ.setdefault("FC_DATA_DIR", tempfile.gettempdir())
 
+from pydantic import ValidationError
+
 from finance_copilot import prompts
-from finance_copilot.actions import agent, get_action
+from finance_copilot.actions import Period, Result, TransactionFilter, agent, get_action
+from finance_copilot.actions.filters import AmountRange
 from finance_copilot.assistant import server
+from finance_copilot.changes import permissions
 from finance_copilot.chat import amounts, asked, fit, loop, turn
 from finance_copilot.chat import tools as chat_tools
 from finance_copilot.chat.prompt import system_prompt
@@ -299,7 +303,12 @@ def reached(handler: type, *names: str) -> list[str]:
     """The app's functions that the handler's methods `names` come to, outside the actions
     themselves. Helpers of the actions are walked into; anything else is named and left.
     A function counts when it is mentioned at all, so one handed to another to be called,
-    or imported inside a function, is not missed."""
+    or imported inside a function, is counted.
+
+    It reads source and runs nothing, so it has limits. It does not see a function looked
+    up by its name in a string or out of a dict or list, or a method called on an object it
+    was handed (a change, a connection), except a method of a model the action takes. And
+    it does not follow what an app function outside the actions calls in its turn."""
     models: set[type] = set()
     for attribute in ("Input", "AgentInput"):
         _models(getattr(handler, attribute, None), models)
@@ -374,6 +383,15 @@ def reached(handler: type, *names: str) -> list[str]:
     return sorted(found)
 
 
+def _runs(handler: type, *names: str) -> list[str]:
+    """What a call of a tool comes to. Every tool works through the app, so none found means
+    the walk has lost its way, and the page would say something untrue."""
+    found = reached(handler, *names)
+    if not found:
+        raise LookupError(f"{handler.__name__} comes to no function of the app: see reached() in {Path(__file__).name}")
+    return found
+
+
 def follow_up_words(handler: type) -> str | None:
     at = _method(handler, "follow_up")
     if at is None:
@@ -441,8 +459,12 @@ def _inside(schema: dict, defs: dict) -> dict:
     return {}
 
 
-def _fields(schema: dict, defs: dict, *, given: bool, indent: str = "") -> list[str]:
-    """One line a field. `given` is for an input, where being required and a default matter."""
+def _fields(
+    schema: dict, defs: dict, *, given: bool, indent: str = "", shared: tuple = (),
+) -> list[str]:
+    """One line a field. `given` is for an input, where being required and a default matter.
+    `shared` holds (lines, link) for objects described once: one whose fields read exactly
+    like that is linked instead."""
     lines = []
     required = schema.get("required", [])
     for name, raw in schema.get("properties", {}).items():
@@ -456,9 +478,86 @@ def _fields(schema: dict, defs: dict, *, given: bool, indent: str = "") -> list[
         line = f"{indent}- `{name}`: {said}"
         if words := one.get("description"):
             line += f". {' '.join(words.split())}"
+        below = _fields(_inside(one, defs), defs, given=given, shared=shared)
+        link = next((link for same, link in shared if below == same), None)
+        if link:
+            line = f"{line.rstrip('.')}. Fields: {link}"
+            below = []
         lines.append(line)
-        lines += _fields(_inside(one, defs), defs, given=given, indent=indent + "  ")
+        lines += [f"{indent}  {inner}" for inner in below]
     return lines
+
+
+# --- described once --------------------------------------------------------------------
+
+_FILTER_LINK = "[the payment filter](#the-payment-filter)"
+_PERIOD_LINK = "[the period](#the-period)"
+_READ_ANSWER = ("more", "link", "link_omits", "ref")  # actions/results.py, Result
+_READ_LINK = "[what every read answers with](#what-every-read-answers-with)"
+_CHANGE_LINK = "[what every change answers](#what-every-change-answers)"
+
+
+def _refused(model: type, values: dict) -> str:
+    """The words a model is refused with for `values`, which break a rule across fields."""
+    try:
+        model.model_validate(values)
+    except ValidationError as error:
+        return error.errors()[0]["msg"].removeprefix("Value error, ")
+    raise LookupError(f"{model.__name__} now takes {values}: the reference states a rule it no longer has")
+
+
+def _shared_shapes(sent) -> tuple[tuple, list[str]]:
+    """((lines, link) for each shared object, the section that describes them)."""
+    tools = {tool.name: tool for tool in sent}
+    filtered = tools["search_payments"].schema["properties"]["filter"]
+    period_lines = _fields(filtered["properties"]["period"], {}, given=True)
+    shared = ((period_lines, _PERIOD_LINK),)
+    filter_lines = _fields(filtered, {}, given=True, shared=shared)
+    shared += ((filter_lines, _FILTER_LINK),)
+    read = get_action("search_payments").output_schema
+    read_fields = {"properties": {name: dict(read["properties"][name]) for name in _READ_ANSWER}}
+    read_fields["properties"]["ref"]["description"] = "An id made for this one answer"
+    change = agent.WriteAnswer.model_json_schema()
+    lines = [
+        "## Described once",
+        "",
+        "### The payment filter",
+        "",
+        inspect.cleandoc(TransactionFilter.__doc__),
+        "",
+        *filter_lines,
+        "",
+        "A range of amounts the wrong way round is refused: "
+        f"\"{_refused(AmountRange, {'min': 2, 'max': 1})}\".",
+        "",
+        "### The period",
+        "",
+        inspect.cleandoc(Period.__doc__),
+        "",
+        *period_lines,
+        "",
+        "Refused: none or more than one of the three, with "
+        f"\"{_refused(Period, {})}\"; and a range the wrong way round, with "
+        f"\"{_refused(Period, {'from': '2026-02-01', 'to': '2026-01-01'})}\".",
+        "",
+        "### What every read answers with",
+        "",
+        inspect.cleandoc(Result.__doc__),
+        "",
+        *_fields(read_fields, {}, given=False),
+        "",
+        "### What every change answers",
+        "",
+        inspect.cleandoc(agent.WriteAnswer.__doc__ or ""),
+        "",
+        *_fields(change, change.get("$defs", {}), given=False),
+        "",
+    ]
+    return shared, lines
+
+
+def _always(found) -> str:
+    return "can be always allowed" if permissions._allowable(found) else "asks every time"
 
 
 # --- the page --------------------------------------------------------------------------
@@ -478,7 +577,7 @@ def _place(handler: type) -> str:
 
 
 def _bullets(names: list[str]) -> list[str]:
-    return [f"- `{name}`" for name in names] or ["- Nothing outside the actions."]
+    return [f"- `{name}`" for name in names] or ["- No function of the app outside the actions."]
 
 
 def _prompt_section() -> list[str]:
@@ -486,7 +585,13 @@ def _prompt_section() -> list[str]:
     there = {path.stem for path in Path(prompts.__file__).parent.glob("*.md")}
     if listed != there:
         raise LookupError(f"PROMPTS in {Path(__file__).name} and the folder differ: {sorted(listed ^ there)}")
-    lines = ["## Prompts", "", "Words in braces are filled in when the text is sent.", ""]
+    lines = [
+        "## Prompts",
+        "",
+        "A name in braces, such as `{today}`, is filled in when the text is sent. "
+        "The braces in `sorting_system` are part of its text.",
+        "",
+    ]
     for title, order, files in PROMPTS:
         lines += [f"### {title}", "", order, ""]
         for name, used in files:
@@ -503,19 +608,25 @@ def _prompt_section() -> list[str]:
     return lines
 
 
-def _tool_section(name: str, sent) -> list[str]:
+def _tool_section(name: str, sent, shared: tuple) -> list[str]:
     found = get_action(name)
     handler = found.handler
     lines = [f"### {name}", "", sent.description.rstrip(".") + ".", ""]
-    lines += [f"{'Read' if found.effect == 'read' else 'Change'}. Defined in {_place(handler)}.", ""]
+    kind = "Read" if found.effect == "read" else f"Change that {_always(found)}"
+    lines += [f"{kind}. Defined in {_place(handler)}.", ""]
     lines += ["**Input**", ""]
-    lines += _fields(sent.schema, {}, given=True) or ["Nothing."]
-    output = found.output_schema if found.effect == "read" else agent.WriteAnswer.model_json_schema()
-    lines += ["", "**Output**", "", *_fields(output, output.get("$defs", {}), given=False), ""]
+    lines += _fields(sent.schema, {}, given=True, shared=shared) or ["Nothing."]
+    lines += ["", "**Output**", ""]
     if found.effect == "read":
-        lines += ["**Runs**", "", *_bullets(reached(handler, "run")), ""]
+        output = found.output_schema
+        own = {**output, "properties": {k: v for k, v in output["properties"].items() if k not in _READ_ANSWER}}
+        lines += [*_fields(own, output.get("$defs", {}), given=False), f"- and {_READ_LINK}", ""]
+    else:
+        lines += [f"Exactly {_CHANGE_LINK}.", ""]
+    if found.effect == "read":
+        lines += ["**Runs**", "", *_bullets(_runs(handler, "run")), ""]
         return lines
-    lines += ["**Runs when asked and when made**", "", *_bullets(reached(handler, "from_agent", "apply")), ""]
+    lines += ["**Runs when asked and when made**", "", *_bullets(_runs(handler, "from_agent", "apply")), ""]
     lines += ["**Runs after the change is made**", ""]
     words = follow_up_words(handler)
     if words is None:
@@ -541,6 +652,8 @@ def build() -> str:
         "- [Assembled examples](#assembled-examples)",
         "- [Fixed replies](#fixed-replies)",
         "- [Chat tools](#chat-tools)",
+        "- [Described once](#described-once)",
+        "- [The tools one by one](#the-tools-one-by-one)",
         "- [Tools only for outside assistants](#tools-only-for-outside-assistants)",
         "",
         *_prompt_section(),
@@ -552,6 +665,8 @@ def build() -> str:
         "on a web API. The one model a tool reaches is the matching model, after some changes.",
         "A change is made only after the person approves it, unless Always allow covers it, and "
         "the rows it writes are recorded so that it can be undone (`finance_copilot/changes/`).",
+        "Which changes can be always allowed is said for each, from the registry. A permission covers at most "
+        "one payee and one other thing, such as a group, so a change to more than that still asks.",
         "What a tool runs is read from the source: every function of the app it mentions, directly "
         "or through a helper of the actions, some of them only for some inputs.",
         "",
@@ -567,24 +682,29 @@ def build() -> str:
         "|---|---|---|---|",
     ]
     for tool in sent:
-        kind = "read" if get_action(tool.name).effect == "read" else "change"
+        found = get_action(tool.name)
+        kind = "read" if found.effect == "read" else f"change, {_always(found)}"
         lines.append(
             f"| [`{tool.name}`](#{tool.name}) | {kind} | {fit.tools_size([tool], hosted)} | {_cell(tool.description)} |")
     lines += [f"| **All {len(sent)}** | | **{fit.tools_size(sent, hosted)}** | |", ""]
+    shared, described = _shared_shapes(sent)
+    lines += described
+    lines += ["## The tools one by one", ""]
     for tool in sent:
-        lines += _tool_section(tool.name, tool)
+        lines += _tool_section(tool.name, tool, shared)
 
     lines += [
         "## Tools only for outside assistants",
         "",
-        "A program connected over MCP is offered the chat's tools and these.",
+        "A program connected over MCP is offered the chat's tools and these. With its access set to read "
+        "only, it is offered the reads alone.",
         "",
         "| Tool | Kind | Defined in | What it does |",
         "|---|---|---|---|",
     ]
     for tool in agent.tools("mcp", "change"):
         if tool.name not in chat_tools.NAMES:
-            kind = "read" if tool.read_only else "change"
+            kind = "read" if tool.read_only else f"change, {_always(tool.action)}"
             lines.append(f"| `{tool.name}` | {kind} | {_place(tool.action.handler)} | {_cell(tool.summary)} |")
     return "\n".join(lines) + "\n"
 
