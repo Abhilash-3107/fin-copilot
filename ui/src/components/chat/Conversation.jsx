@@ -210,7 +210,7 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
   const composer = consent
     ? <Consent threadKey={threadKey} waiting={thread.waiting} onNotNow={onNotNow} />
-    : <Composer ref={box} threadKey={threadKey} thread={thread} canAdd={!panel} />
+    : <Composer ref={box} threadKey={threadKey} thread={thread} />
 
   let body
   if (thread.loadError) {
@@ -307,9 +307,9 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   }
 
   return (
-    <>
+    <div className="@container flex min-h-0 flex-1 flex-col">
       {body}
       <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
-    </>
+    </div>
   )
 }

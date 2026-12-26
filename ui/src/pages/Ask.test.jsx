@@ -78,15 +78,30 @@ describe('the empty state', () => {
     const examples = within(screen.getByRole('list', { name: 'Examples' })).getAllByRole('button')
     expect(examples).toHaveLength(4)
     for (const example of examples) expect(example.textContent).not.toMatch(/\bI\b|\bmy\b|January|February|March|April|May|June|July|August|September|October|November|December/)
-    expect(screen.getByRole('link', { name: 'api.openai.com' })).toHaveAttribute('href', '/settings/assistant')
+    expect(screen.queryByText('api.openai.com')).toBeNull()
     expect(await box()).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
-  it('says On this computer for a model that runs here', async () => {
-    chatServer({ status: { ...READY, hosted: false, host: null } })
+  it.each([
+    [{}, 'Online, by OpenAI'],
+    [{ host: 'ollama.com' }, 'Online, at ollama.com'],
+    [{ hosted: false, host: null }, 'On this computer'],
+  ])('says where the model runs at a click on its name, %o', async (more, words) => {
+    chatServer({ status: { ...READY, ...more } })
     app()
-    expect(await screen.findByRole('link', { name: 'On this computer' })).toBeInTheDocument()
+    const button = await screen.findByRole('button', { name: `Model: ${READY.model}` })
+    expect(screen.queryByText(words)).toBeNull()
+    await userEvent.click(button)
+    const menu = screen.getByRole('dialog', { name: 'Model' })
+    expect(menu).toHaveFocus()
+    expect(menu).toHaveTextContent(words)
+    await userEvent.click(within(menu).getByRole('button', { name: 'What is sent' }))
+    const sent = screen.getByRole('dialog', { name: 'What is sent' })
+    expect(within(sent).getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings/assistant')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(button).toHaveFocus()
   })
 
   it('sends an example as it is', async () => {
@@ -361,6 +376,8 @@ describe('hidden amounts', () => {
   const readable = () => {
     const copy = document.body.cloneNode(true)
     copy.querySelector('[data-testid="where"]')?.remove()
+    // A model's name is not an amount, whatever digits are in it.
+    for (const button of copy.querySelectorAll('[aria-label^="Model: "]')) button.remove()
     return copy.textContent + [...copy.querySelectorAll('[aria-label]')].map(n => n.getAttribute('aria-label')).join(' ')
   }
 
@@ -539,7 +556,8 @@ describe('two tabs', () => {
     await box()
     server.status = { ...READY, hosted: false, host: null }
     await focusWindow()
-    expect(screen.getByRole('link', { name: 'On this computer' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: `Model: ${READY.model}` }))
+    expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('On this computer')
   })
 })
 
