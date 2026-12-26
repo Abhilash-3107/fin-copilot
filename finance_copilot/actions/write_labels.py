@@ -447,6 +447,10 @@ class SetCategory:
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
+        """The new labels are embedded (when matching is on), so that similar transactions
+        are compared with them. Then the machine labels they could change are decided again,
+        by the rules and those stored comparisons, never by the sorting model. When an
+        assistant's one change covers several payees, nothing is decided again."""
         if not out.updated or (inp.how == "new" and inp.source != "manual"):
             if inp.how == "new":
                 embed_transaction(conn, inp.transaction_ids[0])
@@ -484,6 +488,8 @@ class SetTags:
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
+        """The transaction is embedded again (when matching is on) with its label, and the
+        machine labels it could change are decided again, never by the sorting model."""
         _teach(conn, out, change, _taught_one(inp.transaction_id, change))
 
 
@@ -582,6 +588,9 @@ class ConfirmGuess:
 
     @staticmethod
     def follow_up(conn, inp, out, change) -> None:
+        """The confirmed transactions are embedded (when matching is on), and the machine
+        labels they could change are decided again, never by the sorting model. When an
+        assistant's one change covers several payees, nothing is decided again."""
         if not inp.guesses_only:
             _teach(conn, out, change, _taught_one(out.updated[0], change))
             return

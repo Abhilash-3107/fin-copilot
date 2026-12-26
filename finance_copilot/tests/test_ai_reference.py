@@ -1,0 +1,81 @@
+"""docs/ai-reference.md says what the code says.
+
+The page is what a reviewer reads to see a prompt or a tool change, so it may not fall
+behind the code, and what it says a tool runs may not leave anything out.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+
+import pytest
+from source_tree import NOT_A_CHECKOUT, source_root
+
+from finance_copilot.actions import get_action
+from finance_copilot.chat import tools
+
+ROOT = source_root()
+if ROOT is None:
+    pytest.skip(NOT_A_CHECKOUT, allow_module_level=True)
+
+SCRIPT = ROOT / "scripts" / "ai_reference.py"
+
+
+@pytest.fixture(scope="module")
+def reference():
+    spec = importlib.util.spec_from_file_location("ai_reference", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    before = dict(os.environ)
+    spec.loader.exec_module(module)
+    os.environ.clear()
+    os.environ.update(before)
+    return module
+
+
+def test_the_committed_page_is_what_the_code_says():
+    # A process of its own: the page must not depend on what another test has set.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FC_")}
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), "--check"], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_stale_page_fails_and_says_what_to_run(reference, monkeypatch, tmp_path, capsys):
+    stale = tmp_path / "ai-reference.md"
+    stale.write_text("# old\n", encoding="utf-8")
+    monkeypatch.setattr(reference, "PAGE", stale)
+    monkeypatch.setattr(reference, "ROOT", tmp_path)
+    assert reference.main(["--check"]) == 1
+    assert reference.COMMAND in capsys.readouterr().err
+    assert stale.read_text(encoding="utf-8") == "# old\n"
+
+
+def test_every_chat_tool_has_its_section(reference):
+    page = reference.PAGE.read_text(encoding="utf-8")
+    for name in tools.NAMES:
+        assert f"\n### {name}\n" in page, name
+
+
+@pytest.mark.parametrize("tool, methods, runs", [
+    # A method of an argument's model: inp.filter.query(conn).
+    ("search_payments", ("run",), "db.queries.people.get_person"),
+    # Imported inside a function that is inside a helper of a helper.
+    ("set_category", ("follow_up",), "api.routes.annotations._embed_in_background"),
+    # Reached only through a function handed to another to be called.
+    ("set_category", ("follow_up",), "pipeline.embed.embed_transactions"),
+    # A method the handler calls on its own class.
+    ("set_category", ("apply",), "db.queries.annotations.insert_annotation"),
+])
+def test_what_a_tool_runs_leaves_nothing_out(reference, tool, methods, runs):
+    assert runs in reference.reached(get_action(tool).handler, *methods)
+
+
+def test_work_after_a_change_has_to_be_described(reference, monkeypatch):
+    handler = get_action("set_tags").handler
+    at = reference._method(handler, "follow_up")
+    node = reference._source(at[0])[at[1]]
+    monkeypatch.setattr(node, "body", node.body[1:])  # without its docstring
+    with pytest.raises(LookupError):
+        reference.follow_up_words(handler)

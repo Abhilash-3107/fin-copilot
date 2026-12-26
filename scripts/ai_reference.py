@@ -1,0 +1,465 @@
+"""Write docs/ai-reference.md: every prompt in full and every tool a model is offered.
+
+    uv run python scripts/ai_reference.py           # write the page
+    uv run python scripts/ai_reference.py --check   # exit 1 when the committed page is stale
+
+Nothing about a tool is typed here. Names, descriptions, inputs and outputs come from the
+action registry as a model is sent them; what a tool runs is read from the source of its
+handler. Only where each prompt is used is said below.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib
+import inspect
+import os
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+# The page is about the code: no .env and nobody's data folder may change it.
+os.environ["FC_IGNORE_DOTENV"] = "1"
+os.environ.setdefault("FC_DATA_DIR", tempfile.gettempdir())
+
+from finance_copilot import prompts
+from finance_copilot.actions import agent, get_action
+from finance_copilot.chat import fit
+from finance_copilot.chat import tools as chat_tools
+from finance_copilot.chat.providers import constrained
+from finance_copilot.db.connection import init_db
+
+PAGE = ROOT / "docs" / "ai-reference.md"
+PACKAGE = "finance_copilot"
+ACTIONS = f"{PACKAGE}.actions"
+COMMAND = "uv run python scripts/ai_reference.py"
+
+# The files of finance_copilot/prompts/, grouped by who reads them, in the order sent.
+PROMPTS = (
+    (
+        "The chat",
+        "The system message is `chat_intro`, then the months, accounts and categories of the "
+        "ledger (put together in `chat/prompt.py`), then `conduct`, `chat_rules` and, in an "
+        "\"Only answers\" conversation, `chat_only_answers`.",
+        (
+            ("chat_intro", "Opens the chat's system message (`chat/prompt.py`)."),
+            ("conduct", "Told to every assistant: the chat, and programs connected over MCP (`assistant/conduct.py`)."),
+            ("chat_rules", "Follows `conduct` in the chat (`chat/prompt.py`)."),
+            ("chat_only_answers", "Added to an \"Only answers\" conversation (`chat/prompt.py`)."),
+        ),
+    ),
+    (
+        "Outside assistants (MCP)",
+        "The server's instructions are `assistant_instructions` with `conduct` in it.",
+        (("assistant_instructions", "The MCP server's instructions (`assistant/server.py`)."),),
+    ),
+    (
+        "The sorting model",
+        "All in `pipeline/llm.py`. The system message is `sorting_system`. The question holds, "
+        "when there are any, similar transactions with `sorting_examples` under them, then the "
+        "transaction and the category list, then `sorting_closing`.",
+        (
+            ("sorting_system", "The system message of every sorting request."),
+            ("sorting_examples", "Under the similar transactions, when there are any."),
+            ("sorting_closing", "Ends every sorting question."),
+            ("sorting_retry", "Sent after an answer that could not be read as JSON."),
+        ),
+    ),
+)
+
+
+# --- what a tool runs ------------------------------------------------------------------
+
+
+def _short(found) -> str:
+    return f"{found.__module__.removeprefix(PACKAGE + '.')}.{found.__qualname__}"
+
+
+def _source(module: str) -> dict[str, ast.AST]:
+    """Every function of a module, by qualified name."""
+    if module not in _SOURCES:
+        found: dict[str, ast.AST] = {}
+
+        def index(body, prefix: str) -> None:
+            for node in body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found[prefix + node.name] = node
+                elif isinstance(node, ast.ClassDef):
+                    index(node.body, f"{prefix}{node.name}.")
+
+        index(ast.parse(inspect.getsource(importlib.import_module(module))).body, "")
+        _SOURCES[module] = found
+    return _SOURCES[module]
+
+
+_SOURCES: dict[str, dict[str, ast.AST]] = {}
+
+
+def _method(cls: type, name: str) -> tuple[str, str] | None:
+    """(module, qualified name) of the function behind cls.name. The registry wraps a
+    write's methods, so the source is asked first and the object only when the class takes
+    the method from another one."""
+    if f"{cls.__qualname__}.{name}" in _source(cls.__module__):
+        return cls.__module__, f"{cls.__qualname__}.{name}"
+    value = inspect.getattr_static(cls, name, None)
+    value = getattr(value, "__func__", value)
+    if not inspect.isfunction(value):
+        return None
+    if "<locals>" in value.__qualname__:
+        raise LookupError(f"the source of {cls.__qualname__}.{name} cannot be found")
+    return value.__module__, value.__qualname__
+
+
+def _models(annotation, seen: set[type]) -> None:
+    """The models of this package's actions that a type holds, however deep."""
+    from typing import get_args
+
+    from pydantic import BaseModel
+
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if annotation in seen or not annotation.__module__.startswith(ACTIONS):
+            return
+        seen.add(annotation)
+        for field in annotation.model_fields.values():
+            _models(field.annotation, seen)
+    for inner in get_args(annotation):
+        _models(inner, seen)
+
+
+def _bound_here(node: ast.AST) -> set[str]:
+    """Names the function makes for itself, which are not the module's."""
+    out = set()
+    for one in ast.walk(node):
+        if isinstance(one, ast.arg):
+            out.add(one.arg)
+        elif isinstance(one, ast.Name) and isinstance(one.ctx, ast.Store):
+            out.add(one.id)
+    return out
+
+
+def _imports(node: ast.AST) -> dict[str, object]:
+    """What the function imports for itself."""
+    out: dict[str, object] = {}
+    for one in ast.walk(node):
+        if isinstance(one, ast.ImportFrom) and one.module and one.module.startswith(PACKAGE):
+            module = importlib.import_module(one.module)
+            for alias in one.names:
+                value = getattr(module, alias.name, None)
+                if value is None:
+                    value = importlib.import_module(f"{one.module}.{alias.name}")
+                out[alias.asname or alias.name] = value
+    return out
+
+
+def reached(handler: type, *names: str) -> list[str]:
+    """The app's functions that the handler's methods `names` come to, outside the actions
+    themselves. Helpers of the actions are walked into; anything else is named and left.
+    A function counts when it is mentioned at all, so one handed to another to be called,
+    or imported inside a function, is not missed."""
+    models: set[type] = set()
+    for attribute in ("Input", "AgentInput"):
+        _models(getattr(handler, attribute, None), models)
+    queue = [at for name in names if (at := _method(handler, name)) is not None]
+    walked: set[tuple[str, str]] = set()
+    found: set[str] = set()
+    methods: set[str] = set()  # attribute names that could be methods of a model
+
+    def take(value) -> None:
+        if inspect.ismethod(value):
+            value = value.__func__
+        if isinstance(value, type):
+            if value.__module__.startswith(ACTIONS):
+                _models(value, models)
+            return
+        if not callable(value):
+            return
+        value = inspect.unwrap(value)
+        if not inspect.isfunction(value) or not value.__module__.startswith(PACKAGE):
+            return
+        if value.__module__.startswith(ACTIONS):
+            queue.append((value.__module__, value.__qualname__))
+        else:
+            found.add(_short(value))
+
+    while queue:
+        while queue:
+            module, qualname = at = queue.pop()
+            if at in walked:
+                continue
+            walked.add(at)
+            # A function inside a function is read with the one that holds it.
+            node = _source(module)[qualname.split(".<locals>")[0]]
+            imports = _imports(node)
+            globals_ = vars(importlib.import_module(module))
+            local = _bound_here(node) - set(imports)
+
+            def resolve(expr, imports=imports, globals_=globals_, local=local):
+                if isinstance(expr, ast.Name):
+                    if expr.id in imports:
+                        return imports[expr.id]
+                    return None if expr.id in local else globals_.get(expr.id)
+                if isinstance(expr, ast.Attribute):
+                    base = resolve(expr.value)
+                    if base is None:
+                        return None
+                    if isinstance(base, type):
+                        if not base.__module__.startswith(PACKAGE):
+                            return None
+                        if at_method := _method(base, expr.attr):
+                            if at_method[0].startswith(ACTIONS):
+                                queue.append(at_method)
+                                return None
+                    elif not (inspect.ismodule(base) and base.__name__.startswith(PACKAGE)
+                              or type(base).__module__.startswith(PACKAGE)):
+                        return None
+                    return getattr(base, expr.attr, None)
+                return None
+
+            for one in ast.walk(node):
+                if isinstance(one, ast.Name) and isinstance(one.ctx, ast.Load):
+                    take(resolve(one))
+                elif isinstance(one, ast.Attribute):
+                    methods.add(one.attr)
+                    take(resolve(one))
+        # `inp.filter.query(conn)`: a method of a model the function holds.
+        for model in list(models):
+            for name in methods:
+                value = vars(model).get(name)
+                if inspect.isfunction(value) and (model.__module__, value.__qualname__) not in walked:
+                    queue.append((model.__module__, value.__qualname__))
+    return sorted(found)
+
+
+def follow_up_words(handler: type) -> str | None:
+    at = _method(handler, "follow_up")
+    if at is None:
+        return None
+    words = ast.get_docstring(_source(at[0])[at[1]])
+    if not words:
+        raise LookupError(f"{at[1]} has to say in its docstring what it does: the reference prints it")
+    return " ".join(words.split())
+
+
+# --- schemas ---------------------------------------------------------------------------
+
+
+def _deref(schema: dict, defs: dict) -> dict:
+    while "$ref" in schema:
+        rest = {k: v for k, v in schema.items() if k != "$ref"}
+        schema = {**defs[schema["$ref"].rsplit("/", 1)[-1]], **rest}
+    return schema
+
+
+def _type(schema: dict, defs: dict) -> str:
+    schema = _deref(schema, defs)
+    if "anyOf" in schema:
+        return " or ".join(_type(one, defs) for one in schema["anyOf"])
+    if "enum" in schema:
+        return "one of " + ", ".join(f"`{v}`" for v in schema["enum"])
+    if "const" in schema:
+        return f"always `{schema['const']}`"
+    if schema.get("type") == "array":
+        each = _limits(schema.get("items", {}))
+        return f"list of {_type(schema.get('items', {}), defs)}{each.replace(' (', ' (each ', 1)}"
+    return schema.get("type", "any")
+
+
+_LIMITS = (
+    ("minimum", "at least {}"), ("maximum", "at most {}"),
+    ("minItems", "{} items or more"), ("maxItems", "{} items or fewer"),
+    ("pattern", "matching `{}`"), ("format", "format {}"),
+)
+
+
+def _limits(schema: dict) -> str:
+    """A value's limits, those of each form it may take included."""
+    said = []
+    for one in (schema, *schema.get("anyOf", [])):
+        low, high = one.get("minLength"), one.get("maxLength")
+        if low is not None and high is not None:
+            said.append(f"{low} to {high} characters")
+        elif low is not None:
+            said.append(f"shortest length {low}")
+        elif high is not None:
+            said.append(f"longest length {high}")
+        said += [words.format(one[key]) for key, words in _LIMITS if key in one]
+    return f" ({', '.join(said)})" if said else ""
+
+
+def _inside(schema: dict, defs: dict) -> dict:
+    """The object a value holds, itself or in a list, with its fields."""
+    schema = _deref(schema, defs)
+    if "properties" in schema:
+        return schema
+    for one in [*schema.get("anyOf", []), *([schema["items"]] if "items" in schema else [])]:
+        if found := _inside(one, defs):
+            return found
+    return {}
+
+
+def _fields(schema: dict, defs: dict, *, given: bool, indent: str = "") -> list[str]:
+    """One line a field. `given` is for an input, where being required and a default matter."""
+    lines = []
+    required = schema.get("required", [])
+    for name, raw in schema.get("properties", {}).items():
+        one = _deref(raw, defs)
+        said = _type(one, defs) + _limits(one)
+        if given:
+            said += ", required" if name in required else ", optional"
+            if "default" in one and one["default"] is not None:
+                default = one["default"]
+                said += f", default `{str(default).lower() if isinstance(default, bool) else default}`"
+        line = f"{indent}- `{name}`: {said}"
+        if words := one.get("description"):
+            line += f". {' '.join(words.split())}"
+        lines.append(line)
+        lines += _fields(_inside(one, defs), defs, given=given, indent=indent + "  ")
+    return lines
+
+
+# --- the page --------------------------------------------------------------------------
+
+
+def _fenced(text: str) -> list[str]:
+    return ["```text", text, "```", ""]
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def _place(handler: type) -> str:
+    path = handler.__module__.removeprefix(PACKAGE + ".").replace(".", "/") + ".py"
+    return f"`{path}`, class `{handler.__name__}`"
+
+
+def _bullets(names: list[str]) -> list[str]:
+    return [f"- `{name}`" for name in names] or ["- Nothing outside the actions."]
+
+
+def _prompt_section() -> list[str]:
+    listed = {name for _, _, files in PROMPTS for name, _ in files}
+    there = {path.stem for path in Path(prompts.__file__).parent.glob("*.md")}
+    if listed != there:
+        raise LookupError(f"PROMPTS in {Path(__file__).name} and the folder differ: {sorted(listed ^ there)}")
+    lines = ["## Prompts", "", "Words in braces are filled in when the text is sent.", ""]
+    for title, order, files in PROMPTS:
+        lines += [f"### {title}", "", order, ""]
+        for name, used in files:
+            lines += [f"#### {name}", "", f"`prompts/{name}.md`. {used}", "", *_fenced(prompts.load(name))]
+    lines += [
+        "### A model that cannot call tools itself",
+        "",
+        "A model held to a grammar (the built-in one, and Ollama models without tool support) gets "
+        "this after the chat's system message, followed by a line for each tool. "
+        "It is in `chat/providers/constrained.py`, not in the prompts folder.",
+        "",
+        *_fenced(constrained.describe([]).strip()),
+    ]
+    return lines
+
+
+def _tool_section(name: str, sent) -> list[str]:
+    found = get_action(name)
+    handler = found.handler
+    lines = [f"### {name}", "", sent.description.rstrip(".") + ".", ""]
+    lines += [f"{'Read' if found.effect == 'read' else 'Change'}. Defined in {_place(handler)}.", ""]
+    lines += ["**Input**", ""]
+    lines += _fields(sent.schema, {}, given=True) or ["Nothing."]
+    output = found.output_schema if found.effect == "read" else agent.WriteAnswer.model_json_schema()
+    lines += ["", "**Output**", "", *_fields(output, output.get("$defs", {}), given=False), ""]
+    if found.effect == "read":
+        lines += ["**Runs**", "", *_bullets(reached(handler, "run")), ""]
+        return lines
+    lines += ["**Runs when asked and when made**", "", *_bullets(reached(handler, "from_agent", "apply")), ""]
+    lines += ["**Runs after the change is made**", ""]
+    words = follow_up_words(handler)
+    if words is None:
+        return [*lines, "Nothing more.", ""]
+    return [*lines, words, "", *_bullets(reached(handler, "follow_up")), ""]
+
+
+def build() -> str:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    init_db(conn)
+    sent = chat_tools.chat_tools(conn)  # as a model is sent them
+    conn.close()
+    hosted = SimpleNamespace(provider="openai")
+
+    lines = [
+        "# AI reference",
+        "",
+        "Tools are defined in `finance_copilot/actions/` and prompts in `finance_copilot/prompts/`.",
+        f"This page is generated from them by `scripts/ai_reference.py`: do not edit it, run `{COMMAND}`.",
+        "",
+        "- [Prompts](#prompts)",
+        "- [Chat tools](#chat-tools)",
+        "- [Tools only for outside assistants](#tools-only-for-outside-assistants)",
+        "",
+        *_prompt_section(),
+        "## Chat tools",
+        "",
+        "Each runs Python functions of the app on the ledger on this computer, and none is a wrapper "
+        "on a web API. The one model a tool reaches is the matching model, after some changes.",
+        "A change is made only after the person approves it, unless Always allow covers it, and "
+        "the rows it writes are recorded so that it can be undone (`finance_copilot/changes/`).",
+        "What a tool runs is read from the source: every function of the app it mentions, directly "
+        "or through a helper of the actions, some of them only for some inputs.",
+        "",
+        f"The chat gives a model at most {chat_tools.MAX_ROWS_GIVEN} rows of a result and counts the rest in `more`.",
+        "When not every row of `search_payments` is shown and changes are offered, the result also has "
+        f"`note`: \"{chat_tools._REACH}\"",
+        "When a change was made at once because it is always allowed, `message` is: "
+        f"\"{chat_tools._ALLOWED.format('<id>')}\"",
+        "",
+        "Size is the app's own careful estimate, in tokens, of what a tool's name, description and "
+        "input schema add to a request. Providers count fewer, and a model held to a grammar is sent "
+        "a shorter form.",
+        "",
+        "| Tool | Kind | Size | What it does |",
+        "|---|---|---|---|",
+    ]
+    for tool in sent:
+        kind = "read" if get_action(tool.name).effect == "read" else "change"
+        lines.append(
+            f"| [`{tool.name}`](#{tool.name}) | {kind} | {fit.tools_size([tool], hosted)} | {_cell(tool.description)} |")
+    lines += [f"| **All {len(sent)}** | | **{fit.tools_size(sent, hosted)}** | |", ""]
+    for tool in sent:
+        lines += _tool_section(tool.name, tool)
+
+    lines += [
+        "## Tools only for outside assistants",
+        "",
+        "A program connected over MCP is offered the chat's tools and these.",
+        "",
+        "| Tool | Kind | Defined in | What it does |",
+        "|---|---|---|---|",
+    ]
+    for tool in agent.tools("mcp", "change"):
+        if tool.name not in chat_tools.NAMES:
+            kind = "read" if tool.read_only else "change"
+            lines.append(f"| `{tool.name}` | {kind} | {_place(tool.action.handler)} | {_cell(tool.summary)} |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", action="store_true", help="write nothing; fail when the page is stale")
+    args = parser.parse_args(argv)
+    page = build()
+    if not args.check:
+        PAGE.write_text(page, encoding="utf-8")
+        return 0
+    if PAGE.is_file() and PAGE.read_text(encoding="utf-8") == page:
+        return 0
+    print(f"{PAGE.relative_to(ROOT)} is out of date. Run: {COMMAND}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
