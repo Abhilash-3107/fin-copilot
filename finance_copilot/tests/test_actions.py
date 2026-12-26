@@ -160,7 +160,7 @@ class TestRegistry:
             "show": ("read", ["filter", "view"]),
             "get_group": ("read", ["id", "limit"]),
             "get_month_status": ("read", ["month"]),
-            "get_overview": ("read", ["account", "period"]),
+            "get_overview": ("read", ["account", "by_month", "period"]),
             "get_payment": ("read", ["id"]),
             "get_person": ("read", ["id"]),
             "get_sort_queue": ("read", ["limit"]),

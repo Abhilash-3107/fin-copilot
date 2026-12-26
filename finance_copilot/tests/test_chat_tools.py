@@ -317,7 +317,7 @@ def test_the_tools_are_small_but_still_above_what_a_provider_caches():
     with fixture_ledger() as conn:
         offered = tools.chat_tools(conn)
     size = fit.tokens(json.dumps([[t.name, t.description, t.schema] for t in offered], ensure_ascii=False), 3)
-    assert 2_000 <= size <= 3_200, size
+    assert 2_000 <= size <= 3_300, size
 
 
 def test_the_filter_is_described_once_and_the_grammar_keeps_its_limits():

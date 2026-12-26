@@ -1162,6 +1162,24 @@ def summarize_insights(
     }
 
 
+def summarize_months(
+    conn: sqlite3.Connection, months: list[tuple[str, str, str]], account_id: str | None = None
+) -> list[dict]:
+    """[{month, verdict, categories: {name: net}}] for each (month, first day, last day),
+    by the definitions a month's and a stretch's figures have."""
+    cat_offsets, _settled = spend_offsets(conn)
+    out = []
+    for month, first, last in months:
+        windows = [(account_id or ALL_ACCOUNTS, first, last)]
+        spent = spend_by_category(conn, windows, cat_offsets)
+        out.append({
+            "month": month,
+            "verdict": cash_verdict(conn, windows),
+            "categories": {name: data["net"] for name, data in sorted(spent.items(), key=lambda c: -c[1]["net"])},
+        })
+    return out
+
+
 def summarize_days(
     conn: sqlite3.Connection, start: str, end: str, account_id: str | None = None
 ) -> dict:

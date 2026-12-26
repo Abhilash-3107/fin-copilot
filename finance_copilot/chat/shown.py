@@ -106,7 +106,8 @@ def step_label(name: str, arguments, result: dict | None = None) -> str:
     about = f" for {subject}" if subject else ""
     when = f" in {period}" if period else ""
     if name == "get_overview":
-        return f"Looked at {period or 'the latest month'}"
+        by_month = ", month by month" if args.get("by_month") else ""
+        return f"Looked at {period or 'the latest month'}{by_month}"
     if name == "search_payments":
         return f"Searched your transactions{about}{when}"
     if name == "summarise_payments":
@@ -177,6 +178,13 @@ def _totals(name: str, arguments, result: dict) -> dict | None:
         by = _GROUPED.get(str(_asked(arguments)[0].get("group_by")), "group")
         subject = _subject(_asked(arguments)[1])
         title = ", ".join(filter(None, (f"{subject or 'Transactions'} by {by}", period)))
+    elif name == "get_overview" and "month" in rows[0]:  # by_month
+        spent: dict[str, float] = {}
+        for row in rows:
+            for category, amount in row["categories"]:
+                spent[category] = spent.get(category, 0) + amount
+        made = [(category, round(amount, 2), None) for category, amount in sorted(spent.items(), key=lambda c: -c[1])]
+        title = ", ".join(filter(None, ("Spending by category", period)))
     elif name == "get_overview":
         made = [(r["category"], r["spent"], r["count"]) for r in rows]
         title = ", ".join(filter(None, ("Spending by category", period)))
