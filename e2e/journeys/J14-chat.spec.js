@@ -466,6 +466,38 @@ test.describe('J14 Ask AI', () => {
     })
   }
 
+  test('an update that asks for a new check keeps Ask AI, with the check where the box was', async ({ page, app }) => {
+    await ready(app)
+    app.stub.chat.script = () => ({ text: 'Kept for later.' })
+    await newChat(page)
+    await say(page, 'Say something')
+    await expect(log(page).getByText('Kept for later.')).toBeVisible()
+
+    // As the server will say it, until the check is asked for.
+    const reason = 'The check has changed with this update. Check this model again to use Ask AI.'
+    let checks = 0
+    await page.route('**/api/chat/status', async (route) => {
+      if (checks) return route.fallback()
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), state: 'not_checked', reason, outdated: true } })
+    })
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/chat/check')) checks += 1
+    })
+    await page.reload()
+    await expect(log(page).getByText('Kept for later.')).toBeVisible()
+    await expect(page.getByText(reason)).toBeVisible()
+    await expect(box(page)).toHaveCount(0)
+    if (!narrow(page)) await expect(askLink(page)).toBeVisible()
+    expect(checks, 'the check started by itself').toBe(0)
+
+    app.stub.chat.script = exam
+    await page.getByRole('button', { name: 'Check this model' }).click()
+    await expect(box(page)).toBeVisible({ timeout: 60_000 })
+    expect(checks).toBe(1)
+    await expect(log(page).getByText('Kept for later.')).toBeVisible()
+  })
+
   test('words are drawn as they are written, and can be copied without amounts', async ({ page, app, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await ready(app)
