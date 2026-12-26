@@ -167,7 +167,8 @@ def test_the_api_and_the_effort_are_arguments(monkeypatch, tmp_path, argv, expec
 
 
 @pytest.mark.parametrize("argv, sent, written", [
-    ((), [[None, None], ["none"]], [["not asked"], ["none"]]),
+    (("--api", "chat"), [[None, None], ["none"]], [["not asked"], ["none"]]),
+    ((), [["low"], [None]], [["low"], ["refused"]]),  # Responses asks for low by itself
     (("--effort", "low"), [["low"], [None, "low"], ["none", "none"], []],
      [["low"], ["refused", "low"], ["none"], []]),
 ])

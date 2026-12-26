@@ -44,6 +44,8 @@ def server(monkeypatch):
     fake = FakeServer()
     monkeypatch.setattr(llm, "_backoff", lambda state: 0.01)
     monkeypatch.setattr(responses_module, "_REFUSED", {})
+    monkeypatch.setattr(responses_module, "_NO_EFFORT", set())
+    monkeypatch.setattr(llm, "_REFUSED_SETTINGS", {})
     monkeypatch.setattr(settings, "llm_max_attempts", 3)
     monkeypatch.setattr(settings, "llm_provider", "openai")
     monkeypatch.setattr(settings, "llm_base_url", fake.url + "/v1")
@@ -119,7 +121,7 @@ def test_what_is_asked(server):
     path, body, headers = server.requests[0]
     assert path == "/v1/responses" and headers["Authorization"] == "Bearer k"
     assert body == {
-        "model": "m", "stream": True, "store": False,
+        "model": "m", "stream": True, "store": False, "reasoning": {"effort": "low"},
         "input": [{"role": "system", "content": "You help."}, {"role": "user", "content": "Hi"}],
         "tools": [{"type": "function", "name": t.name, "description": t.description, "parameters": t.schema,
                    "strict": False} for t in TOOLS],
@@ -134,29 +136,68 @@ def test_without_tools_none_are_named(server):
 
 
 @pytest.mark.parametrize("effort, sent", [
-    ("", {}), ("low", {"reasoning": {"effort": "low"}}),
+    ("", {"reasoning": {"effort": "low"}}), ("high", {"reasoning": {"effort": "high"}}),
     ("none", {"reasoning": {"effort": "none"}, "temperature": 0}),
 ])
-def test_the_effort_chosen(server, monkeypatch, effort, sent):
+def test_the_effort_asked_for(server, monkeypatch, effort, sent):
+    """Light reasoning where the person set nothing; what they set wins."""
     monkeypatch.setattr(settings, "llm_reasoning_effort", effort)
     server.responses.append(answer())
     provider = ResponsesProvider()
     give(provider)
     assert {k: v for k, v in bodies(server)[0].items() if k in ("reasoning", "temperature", "seed")} == sent
-    assert provider.efforts_sent == [effort or None]
+    assert provider.efforts_sent == [effort or "low"]
 
 
-@pytest.mark.parametrize("param, chosen", [("reasoning.effort", "low"), ("temperature", "none")])
-def test_a_refused_setting_is_learned(server, monkeypatch, param, chosen):
-    monkeypatch.setattr(settings, "llm_reasoning_effort", chosen)
-    refused = {"status": 400, "body": {"error": {"code": "unsupported_parameter", "param": param}}}
-    server.responses += [refused, answer(), answer()]
+def refusing(param, code, message="no") -> dict:
+    return {"status": 400, "body": {"error": {"code": code, "param": param, "message": message}}}
+
+
+@pytest.mark.parametrize("refusal", [
+    refusing("reasoning.effort", "unsupported_parameter"), refusing("reasoning.effort", None),
+    refusing(None, None, "Unsupported parameter: 'reasoning.effort' is not supported with this model."),
+])
+def test_a_model_that_takes_no_effort_is_asked_as_chat_completions_asks_it(server, refusal):
+    server.responses += [refusal, answer(), answer()]
     provider = ResponsesProvider()
-    give(provider)
-    give(provider)
-    key = param.split(".")[0]
-    assert [key in b for b in bodies(server)] == [True, False, False]
-    assert all(b["store"] is False for b in bodies(server))
+    said = [*MESSAGES, Message("assistant", "Yes."), Message("user", "Sure?")]
+    assert give(provider, said)[0].text == "ok"
+    give(ResponsesProvider(), said)  # learned for the model, not for the question
+    first, second, third = bodies(server)
+    assert first["reasoning"] == {"effort": "low"} and "temperature" not in first
+    for body in (second, third):
+        assert "reasoning" not in body and body["temperature"] == 0 and body["store"] is False
+        assert body["input"][2] == {"role": "assistant", "content": "Yes."}  # nor a phase, newer than it
+    assert provider.efforts_sent == [None]
+    assert llm._REFUSED_SETTINGS == {}
+    assert "reasoning_effort" not in llm._build_provider_request([{"role": "user", "content": "x"}], ["Food"])[2]
+
+
+def test_a_refused_value_is_not_a_model_that_takes_none(server, monkeypatch):
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "minimal")
+    server.responses += [refusing("reasoning.effort", "unsupported_value"), answer(), answer()]
+    give(ResponsesProvider())
+    assert "reasoning" not in bodies(server)[1] and "temperature" not in bodies(server)[1]
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "")  # another choice is tried again
+    give(ResponsesProvider())
+    assert bodies(server)[2]["reasoning"] == {"effort": "low"}
+
+
+@pytest.mark.parametrize("code", ["unsupported_parameter", None])
+def test_a_refused_temperature_is_left_out(server, monkeypatch, code):
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "none")
+    server.responses += [refusing("temperature", code), answer(), answer()]
+    give(ResponsesProvider())
+    give(ResponsesProvider())
+    assert ["temperature" in b for b in bodies(server)] == [True, False, False]
+    assert all(b["reasoning"] == {"effort": "none"} for b in bodies(server))
+
+
+def test_another_refusal_is_not_retried(server):
+    server.responses.append(refusing("input", None, "a reasoning item is missing"))
+    with pytest.raises(llm.LLMRequestRejected):
+        give(ResponsesProvider())
+    assert len(server.requests) == 1
 
 
 @pytest.mark.parametrize("allowed, choice", [

@@ -59,7 +59,8 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--api-key-env", help="openai: the name of the environment variable holding the key")
     parser.add_argument("--api", choices=["chat", "responses"],
                         help="openai: left out, what the app uses: Responses for OpenAI's own host, else chat")
-    parser.add_argument("--effort", help="openai: the reasoning effort; the model's own when left out")
+    parser.add_argument("--effort",
+                        help="openai: the reasoning effort; left out, low over Responses and none named over chat")
     parser.add_argument("--allow-hosted", action="store_true", help="the model is not on this computer: ask it anyway")
     parser.add_argument("--call-timeout", type=float, default=_CALL_TIMEOUT_S, help="seconds for one model call")
     parser.add_argument("--turn-timeout", type=float, default=_TURN_TIMEOUT_S, help="seconds for one question")
@@ -213,7 +214,8 @@ def main(argv: list[str] | None = None) -> None:
         print(_line(run), flush=True)
         # One question is asked at a time, so what was sent since the last one is this one's.
         if (sent := getattr(provider, "efforts_sent", None)) is not None:
-            efforts[run.case, run.wording] = _efforts(args.effort, sent[counted:])
+            asked = args.effort or getattr(provider, "default_effort", None)
+            efforts[run.case, run.wording] = _efforts(asked, sent[counted:])
             counted = len(sent)
 
     result = run_suite(

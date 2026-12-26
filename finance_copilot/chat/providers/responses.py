@@ -24,24 +24,41 @@ logger = logging.getLogger(__name__)
 # In the developer view, where an item of reasoning was sent.
 _REASONING_SHOWN = "(encrypted reasoning, not kept)"
 
-# For a (url, model): the settings it refused, which are not sent to it again.
-_REFUSED: dict[tuple[str, str], set[str]] = {}
+# For a (url, model, the person's effort): the settings it refused, not sent to it again.
+_REFUSED: dict[tuple[str, str, str], set[str]] = {}
+# Those of them that take no reasoning effort at all. They are asked as chat completions asks.
+_NO_EFFORT: set[tuple[str, str, str]] = set()
 _SETTINGS = {"temperature": "temperature", "reasoning.effort": "reasoning"}  # its name for one: ours
 
 
-def _fixes(url: str, model: str):
+def _as_to_one_without_effort(payload: dict, refused: set[str]) -> None:
+    if "temperature" not in refused:
+        payload["temperature"] = 0
+    for item in payload["input"]:  # newer than any such model
+        if item.get("role") == "assistant":
+            item.pop("phase", None)
+
+
+def _fixes(key: tuple[str, str, str]):
     def fix(payload: dict, response: httpx.Response) -> bool:
         try:
             error = response.json()["error"]
-            code, param = error["code"], str(error["param"])
-        except (ValueError, KeyError, TypeError):
+            code, param, message = error.get("code"), error.get("param"), str(error.get("message"))
+        except (ValueError, KeyError, TypeError, AttributeError):
             return False
-        setting = _SETTINGS.get(param)
-        if code not in ("unsupported_parameter", "unsupported_value") or setting not in payload:
+        setting = _SETTINGS.get(str(param))
+        if setting is None and "reasoning.effort" in message:
+            setting = "reasoning"
+        if setting not in payload:
             return False
         del payload[setting]
-        _REFUSED.setdefault((url, model), set()).add(setting)
-        logger.info("chat | model=%s refuses %r; resending without it", model, param)
+        refused = _REFUSED.setdefault(key, set())
+        refused.add(setting)
+        # A refused value is a model that takes others; anything else, one that takes none.
+        if setting == "reasoning" and code != "unsupported_value":
+            _NO_EFFORT.add(key)
+            _as_to_one_without_effort(payload, refused)
+        logger.info("chat | model=%s refuses %r; resending without it", key[1], setting)
         return True
 
     return fix
@@ -87,6 +104,9 @@ def _said(item: dict) -> str:
 
 
 class ResponsesProvider(OpenAIProvider):
+    # The effort asked for when the person set none: enough to choose tools well, and quick.
+    default_effort = "low"
+
     def __init__(self, model: str | None = None):
         super().__init__(model)
         # By the ids of a reply's calls: the items it was made of.
@@ -138,10 +158,10 @@ class ResponsesProvider(OpenAIProvider):
             if len(allowed) < len(tools):
                 payload["tool_choice"] = (
                     {"type": "allowed_tools", "mode": "auto", "tools": allowed} if allowed else "none")
-        if effort := settings.llm_reasoning_effort:
-            payload["reasoning"] = {"effort": effort}
-            if effort == "none":  # a model that reasons takes no temperature
-                payload["temperature"] = 0
+        effort = settings.llm_reasoning_effort or self.default_effort
+        payload["reasoning"] = {"effort": effort}
+        if effort == "none":  # a model that reasons takes no temperature
+            payload["temperature"] = 0
         return payload
 
     def _complete(
@@ -150,8 +170,12 @@ class ResponsesProvider(OpenAIProvider):
         headers = self._headers()
         url = f"{self._url}/responses"
         payload = self._payload(messages, tools)
-        for setting in _REFUSED.get((url, self.model), ()):
+        key = (url, self.model, settings.llm_reasoning_effort)
+        refused = _REFUSED.get(key, set())
+        for setting in refused:
             payload.pop(setting, None)
+        if key in _NO_EFFORT:
+            _as_to_one_without_effort(payload, refused)
 
         items: dict[int, dict] = {}  # by output_index
         whole: set[int] = set()      # those that arrived complete
@@ -161,7 +185,7 @@ class ResponsesProvider(OpenAIProvider):
         ended: dict | None = None
         cut = ""
         lines = common.stream_lines(url, payload, headers, deadline=deadline, log_prefix="chat",
-                                    fix=_fixes(url, self.model))
+                                    fix=_fixes(key))
         try:
             for line in lines:
                 if not line.startswith("data:"):
