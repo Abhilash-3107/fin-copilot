@@ -28,7 +28,7 @@ const FROM_NOW_ON = { always: 'always allowed from now on', conversation: 'allow
 
 // How a request that is no longer waiting reads. `reason` is the server's own.
 // `remembered` is { how, covers }.
-function endedWords({ status, answered, remembered, undone, reason, decidedBy }) {
+export function endedWords({ status, answered, remembered, undone, reason, decidedBy }) {
   if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered.how]} for ${remembered.covers}.` : 'Undone.'
   if (answered === 'applied') {
     if (!remembered) return 'Done.'
@@ -66,7 +66,9 @@ function lateMessage(toast, undo, { id, ...ended }) {
  * - folded: the two ways of allowing go under "Other answers".
  * - active: false while it is mounted out of sight. Shown again, it waits to be seen again.
  * - handle: a ref given { decide(approve) } and onSelection(nothing ticked), for answering
- *   several together. decide answers as the buttons do and returns { ok, why }.
+ *   several together. decide answers as the buttons do and returns { ok, why, unheard }.
+ *   A yes is refused until the request has been read.
+ * - onShown(bool): whether what it asks for has been read and been on screen.
  *
  * Gone from the screen before the answer arrives, it says how it ended in a toast.
  *
@@ -77,7 +79,7 @@ export default function ApprovalPrompt({ change, ...props }) {
   return <Prompt key={change.id} id={change.id} {...props} />
 }
 
-function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = true, folded = false, active = true, handle, onSelection }) {
+function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = true, folded = false, active = true, handle, onSelection, onShown }) {
   const { hidden } = usePrivacy()
   const { waiting, refresh } = useApprovals()
   const undo = useUndo()
@@ -172,6 +174,14 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
     }
   }, [status, pending])
 
+  // Read and put in front of the person: folding it away afterwards takes nothing back.
+  const readNothing = !detail
+  useEffect(() => {
+    if (readNothing) onShown?.(false)
+    else if (active) onShown?.(true)
+  }, [readNothing, active]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onShown?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const rows = detail?.rows ?? []
   const ids = rows.map(r => r.transaction_id).filter(Boolean)
 
@@ -190,13 +200,15 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   // `together`: several at once, by a button that waited to be seen itself.
   async function answer(key, approve, remember, together = false) {
     if (sending.current || lost || (!together && performance.now() - shownAt.current < SEEN_MS)) return { ok: false, why: 'It is not ready.' }
+    // Whoever asks: nothing is approved that has not been read.
+    if (approve && !detail) return { ok: false, why: 'It could not be read.' }
     const wanted = approve ? 'applied' : 'cancelled'
     let outcome = { ok: false, why: 'No answer came back.' }
     sending.current = true
     setBusy(key)
     setRefusal(null)
     onSending?.(true)
-    hadFocus.current = root.current.contains(document.activeElement)
+    hadFocus.current = Boolean(root.current?.contains(document.activeElement))
     const kept = remember ? { how: remember, covers: detail.always_covers } : null
     try {
       const body = { approve, without: approve ? [...without] : [], ...(remember && { remember }) }
@@ -220,7 +232,8 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         if (!alive.current) lateMessage(toast, undo, { id, status: now.status, canUndo: now.can_undo, reason: now.reason })
       } else {
         const words = e.status && e.status < 500 ? e.message : couldnt('do that', e)
-        outcome = { ok: false, why: words }
+        // `unheard`: no reply says what happened; `unread`: nothing else does either.
+        outcome = { ok: false, why: words, unheard, unread: !now }
         if (!alive.current) toast(words, 'error', { duration: 0 })
         else if (!now && unheard) setLost(true)
         else setRefusal(words)

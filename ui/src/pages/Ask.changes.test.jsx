@@ -637,15 +637,141 @@ describe('several changes', () => {
     expect(posts(server)[1]).toEqual({ after: 'c' })
   })
 
-  it('declines all without their being opened', async () => {
+  /** GET /changes/{id} answers as `how(real)` says, for the ids it covers. */
+  function reading(ids, how) {
+    const real = fetch
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      const one = !options?.method || options.method === 'GET' ? url.match(/^\/api\/changes\/([abc])$/) : null
+      return one && ids.includes(one[1]) ? how(() => real(url, options), one[1]) : real(url, options)
+    }))
+  }
+  it.each([
+    ['could not be read', () => Promise.resolve(new Response('{"detail":"Broken."}', { status: 500 }))],
+    ['is still loading', () => new Promise(() => {})],
+  ])('does not count as opened one whose content %s', async (_, how) => {
     const server = await three()
     await within(pane()).findByRole('list', { name: 'What changes' })
-    // Only those that are loaded can be told: each is opened as it is declined.
+    reading(['b', 'c'], how)
     await openAll()
+    expect(all()).toBeDisabled()
+    later()
+    await userEvent.click(all())
+    expect(decisions(server)).toEqual([])
+    expect(within(pane()).getByText('Open each change to approve them together.')).toBeInTheDocument()
+  })
+
+  it('counts it once it has been read and shown, and not while it is folded away', async () => {
+    await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    const late = []
+    reading(['b', 'c'], real => new Promise(resolve => late.push(() => resolve(real()))))
+    await openAll()
+    // Both have arrived, but only the one that is open has been shown.
+    await act(async () => { late.forEach(go => go()); await new Promise(r => setTimeout(r, 0)) })
+    expect(all()).toBeDisabled()
+    await userEvent.click(head('b'))
+    expect(all()).toBeEnabled()
+  })
+
+  it('counts one whose reading failed only once Retry has read it', async () => {
+    await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    let broken = true
+    reading(['c'], real => (broken ? Promise.resolve(new Response('{"detail":"Broken."}', { status: 500 })) : real()))
+    await openAll()
+    expect(all()).toBeDisabled()
+    broken = false
+    await userEvent.click(within(pane()).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(all()).toBeEnabled())
+  })
+
+  it('asks for them to be read again after the pane is shut and opened', async () => {
+    await three()
+    await openAll()
+    expect(all()).toBeEnabled()
+    await userEvent.click(within(pane()).getByRole('button', { name: 'Close' }))
+    reading(['a', 'b', 'c'], () => new Promise(() => {}))
+    await userEvent.click(lines()[0])
+    await openAll()
+    expect(all()).toBeDisabled()
+  })
+
+  it('declines all by their ids, with nothing opened', async () => {
+    const server = await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
     await waitFor(() => expect(decisions(server)).toHaveLength(3))
-    expect(decisions(server).map(d => d[1].approve)).toEqual([false, false, false])
+    expect(decisions(server)).toEqual(['a', 'b', 'c'].map(id => [`/changes/${id}/decide`, { approve: false, without: [] }]))
+    await waitFor(() => expect(lines().map(l => l.textContent)).toEqual(['a', 'b', 'c'].map(id => `${what[id]}Declined`)))
+    expect(within(pane()).queryByRole('alert')).toBeNull()
     expect(posts(server)).toHaveLength(1)
+  })
+
+  it('declines all while their content is still loading, and can be used again after', async () => {
+    const server = chatServer()
+    await app()
+    // The first reading of each never comes back.
+    const asked = new Set()
+    reading(['a', 'b', 'c'], (real, id) => (asked.has(id) ? real() : (asked.add(id), new Promise(() => {}))))
+    await userEvent.type(await box(), 'Tidy up{Enter}')
+    for (const id of ['a', 'b', 'c']) server.changes[id] = change(id, { summary: what[id], request: what[id] })
+    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, what[id])) })
+    await within(pane()).findAllByText('Loading the request')
+    later()
+    await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
+    await waitFor(() => expect(decisions(server)).toHaveLength(3))
+    await waitFor(() => expect(within(pane()).queryByRole('button', { name: 'Decline all' })).toBeNull())
+  })
+
+  describe('where the reply to one is lost', () => {
+    // The server hears b's decision; the reply, and every read of it, is lost until `back`.
+    function losing() {
+      const real = fetch
+      const link = { back: false }
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url === '/api/changes/b/decide' && !link.back) {
+          await real(url, options)
+          throw new TypeError('Failed to fetch')
+        }
+        if (url === '/api/changes/b' && !link.back) throw new TypeError('Failed to fetch')
+        return real(url, options)
+      }))
+      return link
+    }
+    const report = () => within(pane()).queryAllByRole('alert').at(-1)
+
+    it.each([
+      ['Approve all 3', 'approved', 'Approved'],
+      ['Decline all', 'declined', 'Declined'],
+    ])('%s says no answer came back, then says what the card says', async (button, how, How) => {
+      await three()
+      await openAll()
+      const link = losing()
+      later()
+      await userEvent.click(within(pane()).getByRole('button', { name: button }))
+      await waitFor(() => expect(report()).toHaveTextContent(
+        `${How}: Move 2 payments to Home. No answer came back for Rename the market. It may or may not have been ${how}. Not tried: Make a group.`))
+      expect(report()).not.toHaveTextContent('Not approved')
+      expect(report()).not.toHaveTextContent('Not declined')
+      link.back = true
+      await waitFor(() => expect(report()).toHaveTextContent(
+        `${How}: Move 2 payments to Home, Rename the market. Not tried: Make a group.`), { timeout: 5000 })
+      expect(report()).not.toHaveTextContent('No answer')
+    }, 10000)
+
+    it('says it still waits, where the decision never arrived', async () => {
+      await three()
+      await openAll()
+      const real = fetch
+      vi.stubGlobal('fetch', vi.fn((url, options) => (url === '/api/changes/b/decide'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : real(url, options))))
+      later()
+      await userEvent.click(all())
+      await waitFor(() => expect(report()).toHaveTextContent(
+        'No answer came back for Rename the market. It is still waiting.'))
+    })
   })
 
   it('asked in two answers, have one button that counts them all', async () => {

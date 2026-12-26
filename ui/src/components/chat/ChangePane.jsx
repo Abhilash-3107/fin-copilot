@@ -9,6 +9,7 @@ import { count } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
 import { ChangeState, NARROW, nameOf } from './AskedChange.jsx'
 import { useChangeStates } from './useChangeStates.js'
+import BatchReport, { declineById } from './BatchReport.jsx'
 
 const FOOT = cx(
   '[@media(min-height:30rem)]:[&_[data-foot]]:sticky [&_[data-foot]]:-bottom-4 [&_[data-foot]]:z-10',
@@ -25,7 +26,7 @@ function listed(messages, from, waiting, kept) {
   })
 }
 
-function Change({ block, request, expanded, mounted, onToggle, threadKey, onDecided, handle, onSelection, headRef }) {
+function Change({ block, request, expanded, mounted, onToggle, threadKey, onDecided, handle, onSelection, onShown, headRef }) {
   const { suggest, outdated } = useChat()
   const { hidden } = usePrivacy()
   const titleId = useId()
@@ -61,6 +62,7 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
             active={expanded}
             handle={handle}
             onSelection={onSelection}
+            onShown={onShown}
             onDecided={() => onDecided(block.id)}
             onSuggest={outdated ? undefined : async text => {
               // The field goes with the words: the keyboard goes on to the message box.
@@ -78,11 +80,11 @@ function Change({ block, request, expanded, mounted, onToggle, threadKey, onDeci
 /**
  * Where changes are answered: beside the conversation on a wide screen, over it as a sheet
  * (`sheet`) otherwise. One is open at a time, and each is decided on its own. "Approve all"
- * sends one decision for each, and only once every one of them has been opened.
+ * sends one decision for each, and only once every one of them has been opened and read.
  */
 export default function ChangePane({ threadKey, from, sheet = false, onClose, onOpen }) {
   const { threads, decidedChange } = useChat()
-  const { waiting } = useApprovals()
+  const { waiting, refresh } = useApprovals()
   const messages = threads.get(threadKey)?.messages ?? []
   // One that has been answered here stays in sight.
   const kept = useRef(new Set())
@@ -91,7 +93,9 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
   const state = useChangeStates(blocks.map(b => b.id))
   const pending = blocks.filter(b => state(b.id)?.status === 'pending')
   const [open, setOpen] = useState(from)
-  const [seen, setSeen] = useState(() => new Set([from]))
+  // `opened` is mounted; `read` has had its content put on screen.
+  const [opened, setOpened] = useState(() => new Set([from]))
+  const [read, setRead] = useState(() => new Set())
   const [nothing, setNothing] = useState(() => new Set())
   const [busy, setBusy] = useState(false)
   const [report, setReport] = useState(null)
@@ -103,7 +107,7 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
   useEffect(() => { show(from) }, [from]) // eslint-disable-line react-hooks/exhaustive-deps
   function show(id) {
     setOpen(id)
-    if (id) setSeen(old => (old.has(id) ? old : new Set(old).add(id)))
+    if (id) setOpened(old => (old.has(id) ? old : new Set(old).add(id)))
     onOpen?.(id)
   }
 
@@ -130,13 +134,22 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
     }
   }
 
-  const allSeen = pending.every(b => seen.has(b.id))
+  const put = (set, id, on) => set(old => {
+    if (old.has(id) === on) return old
+    const next = new Set(old)
+    if (on) next.add(id)
+    else next.delete(id)
+    return next
+  })
+
+  const allSeen = pending.every(b => read.has(b.id))
   const ready = allSeen && !pending.some(b => nothing.has(b.id))
   // A button that has just come alive answers nothing until it has been seen.
   const readyAt = useRef(0)
   useEffect(() => { if (ready) readyAt.current = performance.now() }, [ready])
 
-  // One decision for each, and none after the first that is not taken.
+  // One decision for each, and none after the first that is not taken. A no needs only the
+  // id, so one that was never opened is declined without it.
   async function every(approve) {
     if (busy || (approve && (!ready || performance.now() - readyAt.current < SEEN_MS))) return
     const these = pending.map(b => ({ id: b.id, name: said(nameOf(b, state(b.id)), false) }))
@@ -145,21 +158,25 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
     const done = []
     let stopped
     for (const one of these) {
-      const outcome = await handleOf(one.id).current?.decide(approve)
+      const card = handleOf(one.id).current
+      let outcome
+      if (card) outcome = await card.decide(approve)
+      else if (!approve) {
+        outcome = await declineById(one.id)
+        if (outcome.ok) {
+          refresh()
+          decidedChange(threadKey)
+        }
+      }
       if (!outcome?.ok) {
-        stopped = { ...one, why: outcome?.why ?? 'It could not be read.' }
+        stopped = { ...one, why: outcome?.why ?? 'It could not be read.', unheard: outcome?.unheard, unread: outcome?.unread }
         break
       }
       done.push(one.name)
     }
     setBusy(false)
     if (stopped) {
-      const left = these.slice(done.length + 1).map(t => t.name)
-      setReport([
-        done.length > 0 && `${approve ? 'Approved' : 'Declined'}: ${done.join(', ')}.`,
-        `Not ${approve ? 'approved' : 'declined'}: ${stopped.name}. ${stopped.why}`,
-        left.length > 0 && `Not tried: ${left.join(', ')}.`,
-      ].filter(Boolean).join(' '))
+      setReport({ approve, done, stopped, left: these.slice(done.length + 1).map(t => t.name) })
       show(stopped.id)
     } else if (sheet) {
       onClose()
@@ -168,7 +185,6 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
     }
   }
 
-  const { hidden } = usePrivacy()
   const heading = pending.length ? `${count(pending.length, 'change')} to review` : 'Changes'
   return (
     <>
@@ -183,17 +199,13 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
             block={block}
             request={state(block.id)}
             expanded={open === block.id}
-            mounted={seen.has(block.id)}
+            mounted={opened.has(block.id)}
             onToggle={() => show(open === block.id ? null : block.id)}
             threadKey={threadKey}
             onDecided={decided}
             handle={handleOf(block.id)}
-            onSelection={none => setNothing(old => {
-              const next = new Set(old)
-              if (none) next.add(block.id)
-              else next.delete(block.id)
-              return next
-            })}
+            onSelection={none => put(setNothing, block.id, none)}
+            onShown={shown => put(setRead, block.id, shown)}
             headRef={el => { if (el) heads.current.set(block.id, el) }}
           />
         ))}
@@ -203,7 +215,7 @@ export default function ChangePane({ threadKey, from, sheet = false, onClose, on
       </div>
       {(pending.length > 1 || report) && (
         <div className="shrink-0 border-t border-rule px-4 py-3">
-          {report && <p role="alert" className="mb-2 text-sm text-ink [overflow-wrap:anywhere]">{said(report, hidden)}</p>}
+          {report && <BatchReport report={report} request={state(report.stopped.id)} onFound={() => { refresh(); decidedChange(threadKey) }} />}
           {pending.length > 1 && !allSeen && <p className="mb-2 text-sm text-muted">Open each change to approve them together.</p>}
           {pending.length > 1 && (
             <div className="flex gap-2">
