@@ -19,9 +19,7 @@ def _wire(message: Message) -> dict:
     if message.tool_calls:
         out["tool_calls"] = [
             {"id": c.id, "type": "function", "function": {
-                "name": c.name,
-                "arguments": c.arguments if isinstance(c.arguments, str)
-                else json.dumps(c.arguments, ensure_ascii=False, separators=(",", ":")),
+                "name": c.name, "arguments": common.arguments_text(c.arguments),
             }}
             for c in message.tool_calls
         ]
@@ -66,6 +64,8 @@ def _fixes(url: str, model: str):
 class OpenAIProvider:
     provider = "openai"
     context_tokens: int | None = None
+    # The reasoning effort of the last request, after any refusal. None: none was sent.
+    effort_sent: str | None = None
 
     def __init__(self, model: str | None = None):
         if settings.llm_provider != "openai":
@@ -83,15 +83,18 @@ class OpenAIProvider:
     ) -> Iterator[TextDelta | Reply]:
         return common.whole(self._complete(messages, tools, deadline=deadline))
 
-    def _complete(
-        self, messages: list[Message], tools: list[Tool], *, deadline: float
-    ) -> Iterator[TextDelta | Reply]:
+    def _headers(self) -> dict:
         if self._insecure:
             raise llm.LLMUnavailableError(
                 "Refusing to send the API key over cleartext http to a remote host. "
                 "Use https, or a localhost endpoint.")
+        return common.bearer(self._key)
+
+    def _complete(
+        self, messages: list[Message], tools: list[Tool], *, deadline: float
+    ) -> Iterator[TextDelta | Reply]:
+        headers = self._headers()
         url = f"{self._url}/chat/completions"
-        headers = common.bearer(self._key)
         payload = {
             "model": self.model,
             "temperature": 0,
@@ -164,6 +167,7 @@ class OpenAIProvider:
                         cut = cut or reason == "length"
         finally:
             lines.close()
+        self.effort_sent = payload.get("reasoning_effort")
         if not finished:
             raise llm.LLMUnavailableError("the answer was cut off before it ended")
         answer = "".join(text)

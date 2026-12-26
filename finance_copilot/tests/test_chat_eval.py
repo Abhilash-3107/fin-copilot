@@ -22,7 +22,7 @@ from scripts import chat_eval  # noqa: E402
 def _settings(monkeypatch):
     # The script sets these from its arguments; put them back afterwards.
     for name in ("llm_provider", "ollama_url", "ollama_model", "llm_base_url", "llm_model", "llm_api_key",
-                 "local_llm_model"):
+                 "local_llm_model", "llm_reasoning_effort"):
         monkeypatch.setattr(settings, name, getattr(settings, name))
 
 
@@ -132,3 +132,42 @@ def test_it_writes_the_runs_for_reading(monkeypatch, tmp_path):
                  "fail: gave another figure"):
         assert part in text, part
     assert json.loads((tmp_path / "a.json").read_text())["runs"][0]["verdict"] == "fail"
+
+
+def asked_of(monkeypatch, tmp_path, *argv) -> dict:
+    """What the script would ask and what it writes, with no request made."""
+    used = {}
+
+    def run_suite(provider, on_progress, **options):
+        used["provider"] = type(provider).__name__
+        used["effort"] = settings.llm_reasoning_effort
+        return suite.SuiteResult(1, "openai", "m", True, False, "scored", 0, 0, [])
+
+    monkeypatch.setattr(chat_eval, "run_suite", run_suite)
+    chat_eval.main(["--name", "a", "--provider", "openai", "--model", "m", "--allow-hosted", "--out", str(tmp_path),
+                    *argv])
+    data = json.loads((tmp_path / "a.json").read_text())
+    return {**used, "written": (data["api"], data["effort"], data["effort_sent"])}
+
+
+@pytest.mark.parametrize("argv, expected", [
+    ((), ("OpenAIProvider", "", ("chat", None, None))),
+    (("--api", "responses", "--effort", "low"), ("ResponsesProvider", "low", ("responses", "low", None))),
+])
+def test_the_api_and_the_effort_are_arguments(monkeypatch, tmp_path, argv, expected):
+    monkeypatch.setattr(settings, "llm_reasoning_effort", "high")  # an environment's, which is not used
+    found = asked_of(monkeypatch, tmp_path, "--base-url", "https://api.openai.com/v1", *argv)
+    assert (found["provider"], found["effort"], found["written"]) == expected
+
+
+def test_responses_is_for_openais_own_host(tmp_path):
+    message = refused("--name", "a", "--provider", "openai", "--model", "m", "--allow-hosted", "--out", str(tmp_path),
+                      "--base-url", "https://api.example.com/v1", "--api", "responses")
+    assert "OpenAI" in message
+
+
+@pytest.mark.parametrize("argv", [("--api", "responses"), ("--effort", "low")])
+def test_the_api_and_the_effort_are_for_the_openai_provider(tmp_path, argv, capsys):
+    with pytest.raises(SystemExit):
+        chat_eval.main(["--name", "a", "--provider", "ollama", "--model", "m", "--out", str(tmp_path), *argv])
+    assert "openai" in capsys.readouterr().err

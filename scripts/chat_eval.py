@@ -6,6 +6,9 @@ It runs on the invented ledger only. Everything about the model comes from the a
 never from a .env. It writes <out>/<name>.json (and, with --markdown, the same runs as
 <name>.md) and prints one line a run. It never downloads
 or pulls a model, and asks a hosted one (which may cost money) only with --allow-hosted.
+
+To compare OpenAI's two APIs, run one arm with --api chat and one with --api responses, and
+--effort for how hard the model thinks.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ os.environ["FC_IGNORE_DOTENV"] = "1"  # before the settings are read
 
 import httpx  # noqa: E402
 
+from finance_copilot.chat.providers import common, openai_provider  # noqa: E402
 from finance_copilot.chat.suite import (  # noqa: E402
     CASES,
     WORDING_SETS,
@@ -53,6 +57,9 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--ollama-url", default="http://localhost:11434")
     parser.add_argument("--base-url", help="openai: the endpoint, ending in /v1")
     parser.add_argument("--api-key-env", help="openai: the name of the environment variable holding the key")
+    parser.add_argument("--api", choices=["chat", "responses"],
+                        help="openai: chat completions (the default) or Responses, for OpenAI's own host")
+    parser.add_argument("--effort", help="openai: the reasoning effort; the model's own when left out")
     parser.add_argument("--allow-hosted", action="store_true", help="the model is not on this computer: ask it anyway")
     parser.add_argument("--call-timeout", type=float, default=_CALL_TIMEOUT_S, help="seconds for one model call")
     parser.add_argument("--turn-timeout", type=float, default=_TURN_TIMEOUT_S, help="seconds for one question")
@@ -61,6 +68,10 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--model is needed")
     if args.constrained and args.provider != "ollama":
         parser.error("--constrained is for ollama; the built-in model is always constrained")
+    if args.provider != "openai" and (args.api or args.effort):
+        parser.error("--api and --effort are for the openai provider")
+    if args.provider == "openai":
+        args.api = args.api or "chat"
     if args.cases:
         try:
             args.cases = [int(n) for n in args.cases.split(",")]
@@ -111,9 +122,10 @@ def _provider(args: argparse.Namespace):
         if args.api_key_env and not key:
             sys.exit(f"The environment variable {args.api_key_env} is empty")
         settings.llm_base_url, settings.llm_model, settings.llm_api_key = args.base_url, args.model, key
-        from finance_copilot.chat.providers.openai import OpenAIProvider
-
-        return OpenAIProvider()
+        settings.llm_reasoning_effort = args.effort or ""  # never an environment's: the file says which
+        if args.api == "responses" and not common.is_openai(args.base_url):
+            sys.exit("--api responses is for OpenAI's own host over https")
+        return openai_provider(responses=args.api == "responses")
 
     from finance_copilot.local_llm import MODEL_MANIFEST, model_path
 
@@ -195,7 +207,10 @@ def main(argv: list[str] | None = None) -> None:
     data = {"name": args.name, "started": started.isoformat(timespec="seconds"),
             # Read after the run: an adapter left to decide has decided by now.
             "constrained": True if args.provider == "local" else getattr(provider, "constrained", None),
-            "context_tokens": getattr(provider, "context_tokens", None), **result.to_dict()}
+            "context_tokens": getattr(provider, "context_tokens", None),
+            # The effort asked for, and what the last request carried: a server may refuse one.
+            "api": args.api, "effort": args.effort, "effort_sent": getattr(provider, "effort_sent", None),
+            **result.to_dict()}
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.markdown:
         page.write_text(_page(args.name, result), encoding="utf-8")
