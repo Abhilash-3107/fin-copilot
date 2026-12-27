@@ -31,7 +31,7 @@ from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy
 from finance_copilot.db.queries.months import MONTH_PATTERN, ids_touching_closed
-from finance_copilot.db.queries.payee import payee_groups, payee_labels, with_payee
+from finance_copilot.db.queries.payee import name_groups, payee_groups, payee_labels, with_payee
 from finance_copilot.models.annotation import (
     Annotation,
     AnnotationCreate,
@@ -755,11 +755,7 @@ def review_queue(month: str | None = _QUEUE_MONTH, conn: sqlite3.Connection = De
         group_review_queue(list_review_queue(conn, get_confidence_threshold(conn), month), payees.keys),
         REVIEW_QUEUE_PAGE,
     )
-    with_payee(conn, items)
-    # A group with no UPI payee is still called one thing (what "the same for all" names).
-    for item in items:
-        if item["group_size"] > 1 and item["payee_all"] is None:
-            item["payee_all"] = payees.labels[payees.keys[item["transaction_id"]]]
+    name_groups(conn, items, payees)
     with_account(conn, items)
     attach_suggestions(conn, items)
     for item in items:
