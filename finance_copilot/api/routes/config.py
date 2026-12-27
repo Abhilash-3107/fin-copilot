@@ -12,11 +12,12 @@ from finance_copilot.db.queries.app_settings import (
     get_confidence_threshold,
     get_dev_mode,
     get_llm_config,
+    remove_llm_key,
     set_confidence_threshold,
     set_dev_mode,
     set_llm_config,
 )
-from finance_copilot.model_config import choice_problem
+from finance_copilot.model_config import choice_problem, origin
 
 router = APIRouter()
 
@@ -62,7 +63,8 @@ class LlmConfigPatch(BaseModel):
     ollama_model: str | None = None
     llm_base_url: str | None = None
     llm_model: str | None = None
-    # Blank means "keep the stored key"; a real value replaces it. Never echoed back.
+    # Blank means "keep the stored key", unless the address moves to another host: the key
+    # belongs to the address it was saved for. A real value replaces it. Never echoed back.
     llm_api_key: str | None = None
     embedding_provider: str | None = None
     local_embedding_model: str | None = None
@@ -87,6 +89,9 @@ def update_llm(body: LlmConfigPatch, conn: sqlite3.Connection = Depends(get_db))
     from finance_copilot.config import current_embedding_model
 
     model_before = current_embedding_model()
+    address = values.get("llm_base_url")
+    if address is not None and origin(address) != origin(get_llm_config(conn)["llm_base_url"]):
+        remove_llm_key(conn)  # a new key in `values` is stored below
     set_llm_config(conn, values)
     conn.commit()
     out = get_llm_config(conn)

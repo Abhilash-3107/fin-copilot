@@ -59,9 +59,10 @@ class Settings(BaseSettings):
     # --- BYOM: pluggable LLM provider ---
     # "ollama": native Ollama API (default; structured output + logprobs).
     # "openai": any OpenAI-compatible endpoint (LM Studio, vLLM, OpenRouter, OpenAI
-    #           itself) via llm_base_url + llm_api_key. Both are asked over
-    #           /chat/completions, but for the chat with OpenAI's own host, which is
-    #           asked over /responses (chat/providers).
+    #           itself) via llm_base_url + llm_api_key, asked over /chat/completions.
+    #           Two hosts are asked their own way: OpenAI's, by the chat, over
+    #           /responses (chat/providers), and Claude's (https://api.anthropic.com/v1),
+    #           by sorting, over Claude's own API (pipeline/llm.py _is_claude).
     # "none":   AI disabled; the pipeline degrades to rules + RAG-direct and
     #           routes everything else to the review queue.
     # "local":  llama-cpp-python running a GGUF in-process (pip extra
