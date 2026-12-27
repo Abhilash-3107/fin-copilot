@@ -61,7 +61,10 @@ export function chatServer({ status = READY, conversations = [], stored = {}, ch
     const body = options.body ? JSON.parse(options.body) : undefined
     server.calls.push({ method, path, body })
     if (path === '/changes/waiting') {
-      return json(Object.values(server.changes).filter(c => c.status === 'pending'))
+      // As the server lists them: neither the rows nor how each stands. Only GET /changes/{id}
+      // says that.
+      return json(Object.values(server.changes).filter(c => c.status === 'pending')
+        .map(({ rows: _rows, more: _more, status: _status, can_undo: _undo, ...listed }) => listed))
     }
     const change = path.match(/^\/changes\/([^/]+?)(\/decide)?$/)
     if (change) {

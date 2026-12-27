@@ -642,4 +642,20 @@ test.describe('J14 Ask AI', () => {
       await expect(wide).not.toHaveClass(/\bmore\b/)
     }
   })
+
+  test('changes that read the same are told apart by their dates, waiting, decided and reported', async ({ page, app }) => {
+    await ready(app)
+    app.stub.chat.script = ({ turn }) => (turn.length
+      ? { text: 'They wait for you.' }
+      : { calls: UBER.map((id) => ['set_category', { transaction_ids: [id], category: 'Travel' }]) })
+    await newChat(page)
+    await say(page, 'Put my Uber rides in Travel, one at a time')
+    const named = ['19 Oct', '15 Oct', '04 Oct'].map((day) => new RegExp(`Put a transaction to Uber in Travel, ${day}`))
+    await expect(lines(page)).toHaveText(named)
+    await review(page)
+    await expect(page.locator('[data-head]')).toHaveText(named)
+    await page.getByRole('button', { name: 'Decline all' }).click()
+    await expect(lines(page)).toHaveText(named)
+    await expect.poll(() => waiting(app)).toBe(0)
+  })
 })

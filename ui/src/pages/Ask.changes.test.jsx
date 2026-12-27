@@ -715,13 +715,14 @@ describe('several changes', () => {
   it('declines all while their content is still loading, and can be used again after', async () => {
     const server = chatServer()
     await app()
-    // The first reading of each never comes back.
-    const asked = new Set()
-    reading(['a', 'b', 'c'], (real, id) => (asked.has(id) ? real() : (asked.add(id), new Promise(() => {}))))
+    // No reading made before the answer ever comes back.
+    let stalled = true
+    reading(['a', 'b', 'c'], real => (stalled ? new Promise(() => {}) : real()))
     await userEvent.type(await box(), 'Tidy up{Enter}')
     for (const id of ['a', 'b', 'c']) server.changes[id] = change(id, { summary: what[id], request: what[id] })
     await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, what[id])) })
     await within(pane()).findAllByText('Loading the request')
+    stalled = false
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
     await waitFor(() => expect(decisions(server)).toHaveLength(3))
