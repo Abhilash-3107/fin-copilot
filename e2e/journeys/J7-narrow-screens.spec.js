@@ -86,6 +86,8 @@ test.describe('J7 narrow screens', () => {
     await expect(page.getByRole('region', { name: 'Table, scrolls sideways' })).toBeVisible()
     await noSidewaysScroll(page)
 
+    // The box sends nothing while the answer is still being drawn.
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
     await box.fill('Move my last Uber ride to Travel')
     await box.press('Enter')
     const review = page.getByRole('button', { name: 'Review 1 change' })
@@ -303,8 +305,9 @@ test.describe('J7 narrow screens', () => {
     await open(page, '/transactions')
     const filter = page.getByRole('button', { name: /^Filter(,|$)/ })
     if (page.viewportSize().width >= 640) {
-      const tops = await Promise.all([page.getByRole('searchbox'), page.getByRole('combobox', { name: 'Period' }), filter].map(async (c) => Math.round((await c.boundingBox()).y)))
-      expect(new Set(tops).size, 'the bar is one line').toBe(1)
+      const bar = [page.getByRole('searchbox'), page.getByRole('combobox', { name: 'Period' }), filter]
+      // Polled: the three are measured one by one, and the page above them may still be growing.
+      await expect.poll(async () => new Set(await Promise.all(bar.map(async (c) => Math.round((await c.boundingBox()).y)))).size, { message: 'the bar is one line' }).toBe(1)
     }
     await filter.click()
     const sheet = page.getByRole('dialog', { name: 'Filter' })
