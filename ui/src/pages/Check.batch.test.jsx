@@ -39,8 +39,14 @@ beforeEach(() => {
   queue = sixAndMore()
   served = 0
   mockApi.get.mockImplementation(path => {
-    if (path === '/annotations/review-queue') { served += 1; return Promise.resolve(queue) }
-    if (path === '/annotations/review-queue/counts') return Promise.resolve({ unsorted: 1, guesses: queue.length - 1, set_aside: 0 })
+    const [where, month] = path.split('?month=')
+    const listed = queue.filter(it => !month || it.txn_date.startsWith(month))
+    if (where === '/annotations/review-queue') { served += 1; return Promise.resolve(listed) }
+    if (where === '/annotations/review-queue/counts') {
+      const months = {}
+      for (const it of queue) months[it.txn_date.slice(0, 7)] = (months[it.txn_date.slice(0, 7)] ?? 0) + 1
+      return Promise.resolve({ unsorted: 0, guesses: listed.length, set_aside: 0, months })
+    }
     if (path === '/transactions?limit=1') return Promise.resolve([{ id: 't' }])
     if (path === '/categories') return Promise.resolve([{ id: 1, name: 'Food', parent_id: null }])
     if (path === '/config') return Promise.resolve({ ai_active: false })
@@ -49,8 +55,8 @@ beforeEach(() => {
   mockApi.post.mockResolvedValue({ updated: 0, reevaluated: [], reevaluation_failed: false, change_id: 'u1' })
 })
 
-async function renderCheck() {
-  render(<MemoryRouter><ReviewQueue /></MemoryRouter>)
+async function renderCheck(at = '/check') {
+  render(<MemoryRouter initialEntries={[at]}><ReviewQueue /></MemoryRouter>)
   await screen.findByRole('heading', { level: 1, name: /to check/ })
   await act(async () => {})
 }
@@ -90,6 +96,35 @@ describe('Check with more than five waiting', () => {
     expect(row('MOREAU')).toBeInTheDocument()
     expect(row('MYSTERY')).toBeInTheDocument()
     expect(toast.mock.calls.at(-1)[0]).toBe('Confirmed 3 transactions')
+  })
+
+  it('lists every payment the button confirms, and only holds back the ones that need a look', async () => {
+    queue = [
+      ...Array.from({ length: 12 }, (_, i) => card(`SURE${i}`)),
+      ...Array.from({ length: 10 }, (_, i) => card(`WEAK${i}`, { confidence: 0.3 })),
+    ]
+    await renderCheck()
+    expect(screen.getByRole('button', { name: 'Confirm 12' })).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem', { name: /^SURE/ })).toHaveLength(12)
+    expect(screen.getAllByRole('listitem', { name: /^WEAK/ })).toHaveLength(8)
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(screen.getAllByRole('listitem', { name: /^WEAK/ })).toHaveLength(10)
+  })
+
+  it('says the subcategory Yes would save', async () => {
+    queue = [card('DINER', { subcategory: 'Restaurants' }), ...sixAndMore()]
+    await renderCheck()
+    expect(row('DINER')).toHaveTextContent('Food › Restaurants?')
+  })
+
+  it.each([
+    ['another name', 'ETERNAL LIMITE', {}, true],
+    ['the same name, longer', 'ZOMATO LTD', {}, false],
+    ['a name the person chose', 'ETERNAL LIMITE', { payee_name: 'Zomato' }, false],
+  ])("gives the bank's name for a payee: %s", async (_case, printed, extra, said) => {
+    queue = [card('Zomato', { printed, ...extra }), ...sixAndMore()]
+    await renderCheck()
+    expect(Boolean(within(row('Zomato')).queryByText(`${printed} on your statement`))).toBe(said)
   })
 
   it('shows it is working while a large answer is saved', async () => {
@@ -189,6 +224,49 @@ describe('Check with more than five waiting', () => {
     fireEvent.keyDown(window, { key: 'Enter' })
     fireEvent.keyDown(window, { key: 's' })
     expect(mockApi.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('Check on one month', () => {
+  const twoMonths = () => [
+    ...sixAndMore(),
+    ...Array.from({ length: 6 }, (_, i) => card(`JULY${i}`, { txn_date: '2026-07-04' })),
+  ]
+  const choice = () => screen.getByRole('combobox', { name: 'Month to check' })
+
+  it('lists, counts and confirms that month alone', async () => {
+    queue = twoMonths()
+    await renderCheck('/check?month=2026-07')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('6 transactions to check')
+    expect(choice()).toHaveValue('2026-07')
+    expect(within(choice()).getAllByRole('option').map(o => o.textContent)).toEqual(['All months (12)', expect.stringMatching(/^October.* \(6\)$/), expect.stringMatching(/^July.* \(6\)$/)])
+    expect(screen.queryByRole('listitem', { name: 'BAKERY' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 6' }))
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1))
+    expect(mockApi.post.mock.calls[0][1].items.map(it => it.transaction_id)).toEqual(queue.slice(6).map(it => it.transaction_id))
+    expect(screen.getByRole('link', { name: 'Finish later' })).toHaveAttribute('href', '/month/2026-07')
+  })
+
+  it('goes from every month to one, and the keyboard stays on the choice', async () => {
+    queue = twoMonths()
+    await renderCheck()
+    expect(choice()).toHaveValue('')
+    await act(async () => { fireEvent.change(choice(), { target: { value: '2026-07' } }) })
+    await waitFor(() => expect(screen.queryByRole('listitem', { name: 'BAKERY' })).not.toBeInTheDocument())
+    expect(row('JULY0')).toBeInTheDocument()
+    expect(choice()).toHaveFocus()
+  })
+
+  it('offers no choice when one month is all there is', async () => {
+    await renderCheck()
+    expect(screen.queryByRole('combobox', { name: 'Month to check' })).not.toBeInTheDocument()
+  })
+
+  it('says a month has nothing left, and leads to the others', async () => {
+    queue = sixAndMore()
+    render(<MemoryRouter initialEntries={['/check?month=2026-07']}><ReviewQueue /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Nothing to check in July' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Check the other months' })).toHaveAttribute('href', '/check')
   })
 })
 

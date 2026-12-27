@@ -31,6 +31,15 @@ function reasonOf(item) {
   return [guess?.why, guess?.reason].find(line => line && TELLS.test(line)) ?? null
 }
 
+// The bank's name for the payee, where the name shown is another: two rows called Zomato may be
+// printed ZOMATO LTD and ETERNAL LIMITED. Not where the person chose the name themselves.
+const letters = text => (text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+function printedOf(item, name) {
+  if (item.payee_name || item.display_name) return null
+  const [bank, shown] = [letters(item.printed), letters(name)]
+  return !bank || bank.includes(shown) || shown.includes(bank) ? null : item.printed
+}
+
 export function checkGroups(queue) {
   const groups = []
   for (const item of queue) {
@@ -41,9 +50,11 @@ export function checkGroups(queue) {
   return groups.map(({ items }) => {
     const [first] = items
     const pair = items.some(it => (it.suggestions ?? []).some(s => s.pair_with))
+    const name = items.length > 1 ? groupName(first) : payeeName(first)
     return {
       key: `${first.group_key}|${first.category ?? ''}|${first.subcategory ?? ''}`,
-      name: items.length > 1 ? groupName(first) : payeeName(first),
+      name,
+      printed: printedOf(first, name),
       items,
       total: items.reduce((t, it) => t + Math.abs(it.amount), 0),
       category: isRealCategory(first.category) ? first.category : null,

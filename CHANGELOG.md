@@ -71,6 +71,15 @@ On our own check, GPT-6 Luna was sent about 30% less and answered about a quarte
 
 ### Changed
 
+- Check lists every transaction that "Confirm" would confirm.
+  Those that need a look come after them, a few at first.
+- Check can be about one month: choose it at the top, or open Check from that month.
+- A row in Check says the whole category it would save, and the name on your statement where that is a different one.
+- A refund from a shop the app knows is filed as a refund without asking.
+- A Zomato payment of 1,000 rupees or more through Razorpay is taken to be a restaurant bill, and asked about, instead of being filed as food delivery.
+  This applies to statements added from now on.
+  Transactions you already have keep their category.
+
 - "Only answers" is now a setting for the whole app, in Settings > Assistant.
   It holds in every window.
   A conversation that had it on by itself follows the setting now.

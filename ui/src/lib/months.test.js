@@ -29,6 +29,6 @@ describe('closeBlocker', () => {
   })
   it('names the transactions with no category, in the singular too', () => {
     expect(blocker({ uncategorised: { done: false, count: 1, amount: 5 } }))
-      .toEqual({ text: 'October can close once 1 transaction has a category.', to: '/check', action: 'Categorise it' })
+      .toEqual({ text: 'October can close once 1 transaction has a category.', to: '/check?month=2026-10', action: 'Categorise it' })
   })
 })

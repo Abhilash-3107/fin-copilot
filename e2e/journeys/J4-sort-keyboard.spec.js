@@ -252,8 +252,8 @@ test.describe('J4 sort from the keyboard', () => {
     await page.keyboard.press('/')
     await page.keyboard.type('shop') // S is a shortcut on the card, and plain text in the filter
     await expect(page.getByRole('combobox', { name: 'Choose a category' })).toHaveValue('shop')
-    await page.getByRole('option').first().waitFor()
-    expect(await page.getByRole('option').first().innerText()).toMatch(/^Shopping/)
+    await page.getByRole('listbox').getByRole('option').first().waitFor()
+    expect(await page.getByRole('listbox').getByRole('option').first().innerText()).toMatch(/^Shopping/)
     // Nothing was skipped by the S, and the card is still the one that was on screen.
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${first.payee ?? first.raw_description}`)
     expect((await app.api.get('/annotations/review-queue/counts')).set_aside).toBe(0)
@@ -458,6 +458,36 @@ test.describe('J4 many waiting, by payee', () => {
     await expect.poll(async () => (await app.api.get('/annotations/review-queue')).length).toBe(queue.length)
     expect(await app.api.get('/annotations/review-queue/counts')).toEqual(countsBefore)
     await expect(list(page).getByRole('button', { name: `Confirm ${many}` })).toBeVisible()
+  })
+
+  // What the button confirms can be read first, and a month is checked without the others.
+  test('a month is checked on its own, with every transaction the button confirms on the list', async ({ page, app }) => {
+    // The demo's guesses are all in its latest month: asked to be surer, the app has some in others.
+    await app.api.put('/config', { confidence_threshold: 0.95 })
+    const { months } = await app.api.get('/annotations/review-queue/counts')
+    expect(Object.keys(months).length, 'months with something waiting in the demo').toBeGreaterThan(1)
+    const [month, waiting] = Object.entries(months).sort((a, b) => b[1] - a[1])[0]
+    const total = Object.values(months).reduce((t, n) => t + n, 0)
+
+    await open(page, '/check')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${total} transactions to check`)
+    await page.getByLabel('Month to check').selectOption(month)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${waiting} transactions to check`)
+    await expect(page.getByLabel('Month to check')).toBeFocused()
+
+    const all = list(page).getByRole('button', { name: /^Confirm \d+$/ })
+    const many = Number((await all.innerText()).match(/\d+/)[0])
+    // The rows above "These need a look" are the ones the button takes, one or several each.
+    const above = await list(page).locator('ul').first().getByRole('listitem').allInnerTexts()
+    const listed = above.reduce((t, text) => t + Number(text.match(/(\d+) transactions/)?.[1] ?? 1), 0)
+    expect(listed, 'transactions on the list above the rest').toBe(many)
+
+    await all.click()
+    await expect(page.getByText(new RegExp(`^Confirmed ${many} transaction`)).first()).toBeVisible()
+    const after = (await app.api.get('/annotations/review-queue/counts')).months
+    expect(after[month] ?? 0).toBeLessThanOrEqual(waiting - many)
+    await page.getByRole('link', { name: 'Finish later' }).click()
+    await expect(page).toHaveURL(new RegExp(`#/month/${month}$`))
   })
 
   test('one Yes answers for a payee, and Z takes it back', async ({ page, app }) => {

@@ -678,7 +678,7 @@ describe('answering and undoing', () => {
     stubGet(n => (n === 0 ? [makeCard()] : []))
     await renderQueue()
     key('Enter')
-    expect(await backOnTheMonth()).toEqual({ count: 1, tokens: ['tok-1'], newRules: 0, remembered: false })
+    expect(await backOnTheMonth()).toEqual({ count: 1, month: null, tokens: ['tok-1'], newRules: 0, remembered: false })
   })
 
   it('adds how many other payments the server sorted as a result', async () => {

@@ -76,7 +76,7 @@ from finance_copilot.pipeline.llm import (
     annotate_transaction_llm_with_examples,
     top_level_categories,
 )
-from finance_copilot.pipeline.rules import apply_rules
+from finance_copilot.pipeline.rules import RULE_CONFIDENCE, apply_rules
 from finance_copilot.pipeline.sources import MACHINE_SOURCES
 from finance_copilot.pipeline.sources import TRUSTED_SOURCES as _TRUSTED_SOURCES
 
@@ -254,7 +254,9 @@ def rule_annotation(
     # keyword rules didn't fire: a counterparty the user has verified enough times
     # at high purity gets a deterministic label with no embedding/LLM call. Causal
     # (bounded by this txn's date, excludes self) so production == eval.
-    if result is None and settings.learned_rule_enabled:
+    # A keyword rule that is less than certain (a guess, a refund) gives way to it too.
+    gives_way = result is None or (person_result is None and result.confidence < RULE_CONFIDENCE)
+    if gives_way and settings.learned_rule_enabled:
         learned = lookup_learned_rule(
             conn, txn["counterparty_key"], txn["debit_credit"],
             before_txn_date=as_of, exclude_transaction_id=txn["id"],
@@ -282,7 +284,7 @@ def rule_annotation(
                     "learned_rule_min_support", "learned_rule_purity",
                     "learned_rule_confidence", "confidence_threshold",
                 ),
-                skips=["rule: no person/keyword match"],
+                skips=["rule: no person/keyword match" if result is None else "rule: gave way to what you taught"],
             )
             return ann, trace
 

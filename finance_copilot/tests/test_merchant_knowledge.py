@@ -10,6 +10,7 @@ import pytest
 from finance_copilot.config import settings
 from finance_copilot.db.connection import init_db
 from finance_copilot.parsers.upi import parse_upi_description
+from finance_copilot.pipeline.annotate import rule_annotation
 from finance_copilot.pipeline.counterparty import normalize_identity
 from finance_copilot.pipeline.merchant_catalog import (
     DISAMBIGUATION_RULES,
@@ -31,14 +32,14 @@ def _conn() -> sqlite3.Connection:
     return conn
 
 
-def _txn(desc: str, dc: str = "debit") -> dict:
-    return {"id": "t", "raw_description": desc, "debit_credit": dc,
+def _txn(desc: str, dc: str = "debit", amount: float = 100.0) -> dict:
+    return {"id": "t", "amount": amount, "raw_description": desc, "debit_credit": dc,
             "upi_meta": parse_upi_description(desc, settings.upi_noise_keywords),
             "counterparty_key": normalize_identity(desc)}
 
 
-def _rule(desc, dc="debit"):
-    return apply_rules(_txn(desc, dc))
+def _rule(desc, dc="debit", amount=100.0):
+    return apply_rules(_txn(desc, dc, amount))
 
 
 class TestCatalogIntegrity:
@@ -108,14 +109,72 @@ class TestMatching:
 
 
 class TestDirections:
-    def test_refund_from_a_merchant_is_not_spending(self):
-        assert _rule("UPI/Practo technolo/400200007919/Refund", "credit") is None
+    @pytest.mark.parametrize(("desc", "merchant"), [
+        ("UPI/Practo technolo/900000000001/Refund", "Practo"),
+        ("UPI/ZOMATO LTD/HDFC/900000000002/Refund for Z", "Zomato"),
+        ("REV-UPI/Amazon India/900000000003/Refund for yo", "Amazon"),
+    ])
+    def test_a_refund_from_a_known_merchant_is_a_refund(self, desc, merchant):
+        ann = _rule(desc, "credit")
+        assert (ann.category, ann.subcategory, ann.merchant) == ("Income", "Refund", merchant)
+        assert ann.confidence >= settings.confidence_threshold
+
+    @pytest.mark.parametrize(("desc", "dc"), [
+        ("UPI/Practo technolo/900000000001/UPI", "credit"),   # money in, and nothing says why
+        ("UPI/RAVI KUMAR/HDFC/900000000004/Refund", "credit"),  # not a known merchant
+    ])
+    def test_other_money_in_is_not_taken_for_a_refund(self, desc, dc):
+        assert _rule(desc, dc) is None
+
+    def test_money_out_is_never_a_refund(self):
+        assert _rule("UPI/ZOMATO/900000000004/refund due", "debit").category == "Food & Dining"
 
     def test_paying_someone_a_salary_is_not_income(self):
         assert _rule("UPI/SURESH MAID/123456789012/salary oct", "debit") is None
 
     def test_salary_credit_is_income(self):
         assert _rule("NEFT SALARY ACME CORP", "credit").category == "Income"
+
+
+class TestZomatoRestaurantBills:
+    @pytest.mark.parametrize(("desc", "amount"), [
+        ("UPI/RAZORPAY ZOMAT/HDFC/900000000005/Pay via Razo", 1950.5),
+        ("UPI/RAZORPAY ZOMAT/HDFC/900000000005/Pay via Razo", 90.0),
+        ("UPI/ZOMATO LTD/HDFC/900000000006/Pay via Razo", 3800.5),
+        ("UPI/Zomato Online O/900000000007/PayviaRazorpay", 1000.0),
+    ])
+    def test_is_guessed_and_asked_about(self, desc, amount):
+        ann = _rule(desc, amount=amount)
+        assert (ann.category, ann.subcategory, ann.merchant) == ("Food & Dining", "Restaurants", "Zomato")
+        assert ann.confidence < 0.7  # "Ask me less" in Settings still asks
+
+    @pytest.mark.parametrize(("desc", "amount"), [
+        ("UPI/ZOMATO LTD/HDFC/900000000008/Pay via Razo", 999.0),
+        ("UPI/Zomato/HDFC/900000000009/UPIIntent", 1180.25),
+    ])
+    def test_any_other_zomato_payment_is_delivery(self, desc, amount):
+        ann = _rule(desc, amount=amount)
+        assert (ann.subcategory, ann.confidence) == ("Food Delivery", 0.95)
+
+    @pytest.mark.parametrize(("desc", "dc", "taught"), [
+        ("UPI/RAZORPAY ZOMAT/HDFC/{}/Pay via Razo", "debit", ("Food & Dining", "Restaurants")),
+        ("UPI/Practo technolo/{}/Refund", "credit", ("Health", None)),
+    ])
+    def test_what_the_user_taught_comes_before_a_guess_or_a_refund(self, desc, dc, taught):
+        conn = _conn()
+        for i in range(settings.learned_rule_min_support):
+            line = desc.format(100000000000 + i)
+            conn.execute(
+                "INSERT INTO transactions (id, statement_id, txn_date, amount, debit_credit, raw_description, counterparty_key) "
+                "VALUES (?, 's', '2026-06-01', 1500, ?, ?, ?)", (f"t{i}", dc, line, normalize_identity(line)),
+            )
+            conn.execute(
+                "INSERT INTO annotations (id, transaction_id, category, subcategory, confidence, source) "
+                "VALUES (?, ?, ?, ?, 1, 'manual')", (f"a{i}", f"t{i}", *taught),
+            )
+        txn = {**_txn(desc.format(200000000000), dc, 1500.0), "id": "new", "txn_date": "2026-06-20"}
+        ann, _ = rule_annotation(conn, txn, [], as_of="2026-06-20")
+        assert (ann.source, ann.category, ann.subcategory) == ("learned_rule", *taught)
 
 
 class TestPaymentApps:
