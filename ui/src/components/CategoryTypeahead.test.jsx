@@ -33,6 +33,19 @@ describe('CategoryTypeahead', () => {
     }
   })
 
+  it('creates nothing while the categories are still on their way, and matches the words once they are here', async () => {
+    const handlers = { onPick: vi.fn(), onCreate: vi.fn().mockResolvedValue(true) }
+    const user = userEvent.setup()
+    const { rerender } = render(<CategoryTypeahead tree={[]} chosenCategory="" {...handlers} />)
+    await user.type(screen.getByRole('combobox'), 'groc{Enter}')
+    expect(handlers.onCreate).not.toHaveBeenCalled()
+    expect(screen.queryByRole('option')).toBeNull()
+    rerender(<CategoryTypeahead tree={TREE} chosenCategory="" {...handlers} />)
+    await user.keyboard('{Enter}')
+    expect(handlers.onPick).toHaveBeenCalledWith({ category: 'Food & Dining', subcategory: 'Groceries' })
+    expect(handlers.onCreate).not.toHaveBeenCalled()
+  })
+
   it('caps the list to the room left below it', async () => {
     const real = Element.prototype.getBoundingClientRect
     Element.prototype.getBoundingClientRect = function rect() {
