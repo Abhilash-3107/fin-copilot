@@ -521,6 +521,28 @@ describe('after a stop or an error', () => {
     expect(answered()).toContain('THE-END')
   })
 
+  it('takes a finished answer as finished where Stop is pressed while it is still being drawn', async () => {
+    moving()
+    const server = chatServer()
+    app()
+    let decided = 0
+    const hear = () => { decided++ }
+    window.addEventListener('fc:undone', hear)
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: LONG })
+    await server.turns[0].done({ id: 'm1', text: LONG, blocks: [{ kind: 'change', id: 'x', at_once: true, summary: 'Put it in Travel' }] })
+    // Said at once, however long the words take to be drawn.
+    expect(decided).toBe(1)
+    expect(answered()).not.toContain('THE-END')
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(answered()).toContain('THE-END')
+    expect(screen.queryByText('You stopped this answer.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    expect(within(log()).getByRole('button', { name: 'Copy answer' })).toBeInTheDocument()
+    expect(decided).toBe(1)
+    window.removeEventListener('fc:undone', hear)
+  })
+
   it('adds nothing after Stop to what was on screen, whatever the server kept', async () => {
     moving()
     const server = chatServer()
@@ -963,6 +985,26 @@ describe('under an answer', () => {
       return server
     }
     const old = () => within(screen.getByTestId('chat-log')).queryByText('You spent ₹8,404.')
+
+    it('says it is being written where another window has just asked for it, and shows it', async () => {
+      const server = chatServer({ stored: stored() })
+      app('/ask/c1')
+      await screen.findByText('First answer.')
+      server.stored.c1 = { ...stored().c1, running: true }
+      server.refuse = { status: 409, detail: 'This conversation is still answering.' }
+      await userEvent.click(within(actions()[1]).getByRole('button', { name: 'Try again' }))
+      expect(await screen.findByText('An answer is still being written.')).toBeInTheDocument()
+      expect(old()).toBeInTheDocument()
+      expect(within(screen.getByTestId('chat-log')).queryByRole('alert')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+      const after = stored().c1
+      after.messages = [...after.messages.slice(0, -1), msg('a3', 'assistant', 'You spent ₹9,000.')]
+      server.stored.c1 = after
+      await focusWindow()
+      expect(within(screen.getByTestId('chat-log')).getByText('You spent ₹9,000.')).toBeInTheDocument()
+      expect(old()).toBeNull()
+      expect(screen.queryByText('An answer is still being written.')).toBeNull()
+    })
 
     it('puts the new one in its place', async () => {
       const server = await asked()

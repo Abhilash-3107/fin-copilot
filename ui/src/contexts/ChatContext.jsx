@@ -290,16 +290,19 @@ export function ChatProvider({ children }) {
     const now = held.current.get(id)
     if (!found || !now || now.turn !== before?.turn) return
     const last = found.messages.at(-1)
+    // Refused because another window is already going on, or asking the same again: it is
+    // being written, as anywhere else, and is read once it is.
+    if (found.running && (question === null || (now.turn?.stored && found.messages.findLast(m => m.role === 'user')?.text === question))) {
+      put(id, { ...now, title: found.title, running: true, messages: found.messages, turn: null, goOn: found.go_on ?? null })
+      return
+    }
     if (question !== null && last?.role === 'user' && !(now.turn.stored && last.text === question)) {
       put(id, {
         ...now, title: found.title, running: Boolean(found.running), messages: found.messages, turn: null, goOn: found.go_on ?? null,
         input: together(now.input, question),
       })
     } else {
-      const next = keptAs(now, found)
-      // Refused to go on because another tab is doing so: with no turn of its own here, the
-      // conversation is looked at again until that answer is there.
-      put(id, question === null && next.running ? { ...next, turn: null } : next)
+      put(id, keptAs(now, found))
     }
   }, [fetched, put])
 
@@ -396,22 +399,28 @@ export function ChatProvider({ children }) {
               : [...t.steps, data],
           }))
         } else if (event === 'done') {
-          // The words on the screen reach the end before the kept answer takes their place.
-          const behind = () => (onPage.current.get(id) ?? Infinity) < textOf(id).length
-          if (data.message.text && behind()) {
-            turn(() => ({ ending: true }))
-            for (let tries = 0; tries < 16 && behind(); tries++) await new Promise(resolve => setTimeout(resolve, 30))
-            if (signal.aborted) return
-          }
-          const title = data.title || question
-          update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
-          listed(id, title)
+          // The answer is whole: what it asked for is heard at once, however long its words
+          // then take to be drawn.
           const changes = changesOf(data.message)
           if (changes.length) refreshApprovals()
           // Made already, because the person allows it: the screens read again.
           if (changes.some(c => c.at_once)) announceDecided()
-          // An answer stopped just before is still the copy made here: its figures are not marked.
-          if (held.current.get(id)?.messages.some(m => m.figures === null)) reload(id)
+          const title = data.title || question
+          const keep = () => {
+            update(id, t => ({ title, turn: null, running: false, goOn: null, messages: [...t.messages, data.message] }))
+            listed(id, title)
+            // An answer stopped just before is still the copy made here: its figures are not marked.
+            if (held.current.get(id)?.messages.some(m => m.figures === null)) reload(id)
+          }
+          // The words on the screen reach the end before the kept answer takes their place.
+          const behind = () => (onPage.current.get(id) ?? Infinity) < textOf(id).length
+          if (data.message.text && behind()) {
+            turn(() => ({ ending: true, keep }))
+            for (let tries = 0; tries < 16 && behind(); tries++) await new Promise(resolve => setTimeout(resolve, 30))
+            // Stop has kept it already.
+            if (signal.aborted) return
+          }
+          keep()
           return
         } else if (event === 'error') {
           fail(data.message, Boolean(data.can_retry))
@@ -532,6 +541,11 @@ export function ChatProvider({ children }) {
     if (!turn?.running) return
     controllers.current.get(key)?.abort()
     controllers.current.delete(key)
+    // Finished, and only still being drawn: nothing is left to stop.
+    if (turn.keep) {
+      turn.keep()
+      return
+    }
     // Asked again and stopped, the answer there was stays, as the server keeps it. A new one
     // is read only where it asked for a change.
     if (turn.old) {
