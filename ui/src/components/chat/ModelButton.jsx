@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import Popover from './Popover.jsx'
-import { useDevMode } from '../../contexts/DevModeContext.jsx'
 import { modelName } from '../../lib/modelName.js'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { cx } from '../ui/cx.js'
@@ -13,7 +12,6 @@ const LINK = 'inline-flex min-h-9 items-center rounded-control font-medium text-
 // The button says how it answers, whichever model that is; a click names the model and says what it is sent.
 export default function ModelButton() {
   const { status } = useChat()
-  const devMode = useDevMode()
   const [open, setOpen] = useState(null)
   const trigger = useRef(null)
   if (!status?.model) return null
@@ -36,7 +34,6 @@ export default function ModelButton() {
       {open === 'model' && (
         <Popover key="model" label="Model" trigger={trigger} onClose={close} className="left-0 w-64 max-w-full px-4 pb-1.5 pt-3.5 @min-[35rem]:left-11">
           <p className="font-medium [overflow-wrap:anywhere]">{name}</p>
-          {devMode && name !== status.model && <p className="font-mono text-sm text-muted [overflow-wrap:anywhere]">{status.model}</p>}
           <button type="button" className={cx(LINK, 'text-sm')} onClick={() => setOpen('sent')}>What is sent</button>
         </Popover>
       )}

@@ -7,7 +7,6 @@ import { chatServer, READY } from '../test/chatServer.js'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { ChatProvider } from '../contexts/ChatContext.jsx'
-import { DevModeProvider } from '../contexts/DevModeContext.jsx'
 import { useOpenAsk } from '../lib/useOpenAsk.js'
 import ChatPanel from '../components/chat/ChatPanel.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
@@ -612,19 +611,6 @@ describe('the model’s name', () => {
     server.status = { ...server.status, model: 'mistral:7b' }
     await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
     expect(screen.getByText('What is sent to mistral:7b')).toBeInTheDocument()
-  })
-
-  it('has its id under it in developer mode', async () => {
-    chatServer().found['/config'] = { dev_mode: true }
-    render(
-      <DevModeProvider>
-        <PrivacyProvider><ToastProvider><ChatProvider><MemoryRouter initialEntries={['/ask']}>
-          <Routes><Route path="/ask/:id?" element={<Ask />} /></Routes>
-        </MemoryRouter></ChatProvider></ToastProvider></PrivacyProvider>
-      </DevModeProvider>,
-    )
-    await userEvent.click(await screen.findByRole('button', { name: 'Model: Fast' }))
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('gpt-6-luna'))
   })
 })
 
