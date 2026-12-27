@@ -12,7 +12,7 @@ import words from './bannedWords.json'
 const DEVELOPER_MODE_ONLY = [
   '../components/ReasoningPanel.jsx',
   '../components/RunSummary.jsx',
-  '../components/chat/AnswerTrace.jsx',
+  '../components/chat/ContextPanel.jsx',
 ]
 
 // One list for the interface and the server (finance_copilot/tests/test_server_words.py):

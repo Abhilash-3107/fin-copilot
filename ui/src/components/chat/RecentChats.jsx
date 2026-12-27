@@ -57,6 +57,7 @@ export default function RecentChats({ className, onChoose }) {
       {conversationsError && (
         <InlineError what="your conversations" error={conversationsError} onRetry={loadConversations} compact className="px-3" />
       )}
+      {!conversationsError && conversations.length === 0 && <p className="px-3 pt-3 text-sm text-muted">Your chats will be kept here.</p>}
       {conversations.length > 0 && (
         <>
           <h2 className="px-3 pb-1 pt-3 text-sm font-medium text-muted">Recent</h2>

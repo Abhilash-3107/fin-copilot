@@ -5,12 +5,14 @@ import { Button, Card, InlineError, Skeleton, Switch } from './ui'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import AnswerText from './chat/AnswerText.jsx'
 import { dotDigits } from './Amount.jsx'
+import CheckProgress from './chat/CheckProgress.jsx'
 import { useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { api } from '../lib/api.js'
 import { couldnt } from '../lib/errors.js'
 import { plainDirection } from '../lib/bidi.js'
+import { modelName } from '../lib/modelName.js'
 import { count } from '../lib/plural.js'
 
 // A model that passed the check, named to someone whose model did not.
@@ -33,7 +35,7 @@ function Missed({ missed }) {
         {missed.map((m, i) => (
           <li key={i} className="border-l border-rule pl-4 text-sm [overflow-wrap:anywhere]">
             <p dir="auto" className="font-medium text-ink">{words(m.question)}</p>
-            <div className="mt-1 text-ink"><AnswerText text={m.answer} figures={[]} /></div>
+            <div className="mt-1 text-ink [--md-behind:var(--surface)]"><AnswerText text={m.answer} figures={[]} /></div>
             <p dir="auto" className="mt-1 text-muted">
               {m.serious && <span className="font-medium text-negative">Serious. </span>}
               {words(m.why)}
@@ -99,27 +101,12 @@ function Model({ status }) {
     <div className="space-y-3">
       <div aria-live="polite">
         <p className="text-base font-medium text-ink [overflow-wrap:anywhere]">
-          {status.model}, {hosted ? `online at ${status.host}` : 'on this computer'}
+          {modelName(status.model)}, {hosted ? `online at ${status.host}` : 'on this computer'}
         </p>
         <p className="max-w-xl text-sm text-muted">{state === 'ready' ? 'Ready to use.' : status.reason}</p>
       </div>
       {state === 'checking' ? (
-        <div>
-          <div
-            role="progressbar"
-            aria-label="Checking this model"
-            aria-valuemin={0}
-            aria-valuemax={progress?.total ?? 0}
-            aria-valuenow={progress?.done ?? 0}
-            className="h-1.5 max-w-xl overflow-hidden rounded-full bg-raised"
-          >
-            <div className="h-full bg-accent" style={{ width: `${progress?.total ? (100 * progress.done) / progress.total : 0}%` }} />
-          </div>
-          <div className="mt-2 flex max-w-xl items-center justify-between gap-3">
-            <p className="num text-sm text-muted">{progress?.done ?? 0} of {progress?.total ?? 0} questions</p>
-            <Button ref={stopButton} size="sm" onClick={() => { follow.current = 'check'; ask(() => api.delete('/chat/check'), 'stop the check') }}>Stop</Button>
-          </div>
-        </div>
+        <CheckProgress progress={progress} stopRef={stopButton} onStop={() => { follow.current = 'check'; ask(() => api.delete('/chat/check'), 'stop the check') }} />
       ) : (
         <>
           {check && <Result check={check} />}
@@ -143,17 +130,26 @@ function Model({ status }) {
 }
 
 function Choices({ status }) {
-  const { saveStatus, removeAll } = useChat()
+  const { saveStatus, removeAll, onlyAnswers, setOnlyAnswers } = useChat()
   const toast = useToast()
   const [asking, setAsking] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [refused, setRefused] = useState(null)
   const hideId = useId()
   const saveId = useId()
+  const onlyId = useId()
 
   async function save(json) {
     try {
       await saveStatus(json)
+    } catch (e) {
+      toast(couldnt('save that', e), 'error')
+    }
+  }
+
+  async function only(value) {
+    try {
+      await setOnlyAnswers(value)
     } catch (e) {
       toast(couldnt('save that', e), 'error')
     }
@@ -173,20 +169,21 @@ function Choices({ status }) {
     }
   }
 
-  const toggle = (id, label, hint, checked, key) => (
+  const toggle = (id, label, hint, checked, change) => (
     <div className={ROW}>
       <div>
         <label htmlFor={id} className="text-base text-ink">{label}</label>
         <p id={`${id}-hint`} className="mt-0.5 max-w-xl text-sm text-muted">{hint}</p>
       </div>
-      <Switch id={id} aria-describedby={`${id}-hint`} checked={checked} onChange={event => save({ [key]: event.target.checked })} />
+      <Switch id={id} aria-describedby={`${id}-hint`} checked={checked} onChange={event => change(event.target.checked)} />
     </div>
   )
 
   return (
     <>
-      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, 'hide_amounts')}
-      {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, 'save')}
+      {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, value => save({ hide_amounts: value }))}
+      {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, value => save({ save: value }))}
+      {toggle(onlyId, 'Only answers', 'Ask AI answers questions and never prepares a change.', onlyAnswers, only)}
       <div className="border-t border-rule pt-4">
         <Button onClick={() => { setRefused(null); setAsking(true) }}>Delete all conversations</Button>
       </div>

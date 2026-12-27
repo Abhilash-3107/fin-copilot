@@ -187,17 +187,8 @@ describe('always allow', () => {
     await approve()
     expect(button('Always allow for Zepto')).toHaveAccessibleDescription(
       /Always allow covers: Categorise transactions, for Zepto only, whatever the new value is\. It is for every connected assistant\. Anything else still asks.*remove it in Settings/)
-    expect(screen.queryByRole('button', { name: 'Allow in this conversation' })).toBeNull()
     await userEvent.click(button('Always allow for Zepto'))
     expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: true, without: [], remember: 'always' })
-  })
-
-  it('offers this conversation for the chat', async () => {
-    served = detail({ can_always: true, always_covers: 'Zepto', origin: 'chat', actor: 'Assistant', conversation_id: 'v1' })
-    show()
-    await approve()
-    await userEvent.click(button('Allow in this conversation'))
-    expect(mockApi.post).toHaveBeenCalledWith('/changes/c1/decide', { approve: true, without: [], remember: 'conversation' })
   })
 })
 
@@ -445,6 +436,20 @@ describe('once answered', () => {
     expect(await screen.findByText('This request lapsed. Nothing was changed.', {}, { timeout: 4000 })).toBeInTheDocument()
   })
 
+  it('loses its buttons too when the timer for it goes off a moment early', async () => {
+    const real = globalThis.setTimeout
+    const early = vi.spyOn(globalThis, 'setTimeout')
+      .mockImplementation((run, ms, ...rest) => real(run, ms > 1000 && ms <= 1500 ? ms - 20 : ms, ...rest))
+    try {
+      served = detail({ expires_at: new Date(Date.now() + 1500).toISOString() })
+      show()
+      await approve()
+      expect(await screen.findByText('This request lapsed. Nothing was changed.', {}, { timeout: 4000 })).toBeInTheDocument()
+    } finally {
+      early.mockRestore()
+    }
+  })
+
   it('says it is always allowed, and after Undo that it still is', async () => {
     served = detail({ can_always: true, always_covers: 'Zepto' })
     show()
@@ -565,14 +570,14 @@ describe('how a decided request reads', () => {
 })
 
 describe('the order of the answers', () => {
-  const everything = () => detail({ can_always: true, origin: 'chat', conversation_id: 'c9', always_covers: 'Swiggy' })
+  const everything = () => detail({ can_always: true, always_covers: 'Swiggy' })
   const names = () => screen.getAllByRole('button').map(b => b.textContent).filter(t => /Suggest|Allow|Always|Decline|Approve/.test(t))
 
   it('is Suggest, the wider answers, then Decline and Approve, as the keyboard meets them', async () => {
     served = everything()
     show({ onSuggest: () => {} })
     await approve()
-    expect(names()).toEqual(['Suggest something else', 'Allow in this conversation', 'Always allow for Swiggy', 'Decline', 'Approve'])
+    expect(names()).toEqual(['Suggest something else', 'Always allow for Swiggy', 'Decline', 'Approve'])
   })
 
   it('keeps only Decline, Approve and a refusal at the foot', async () => {
@@ -590,6 +595,6 @@ describe('the order of the answers', () => {
     show({ onSuggest: () => {} })
     await approve()
     const above = screen.getByText(/^Always allow covers/).nextElementSibling
-    expect(within(above).getAllByRole('button')).toHaveLength(3)
+    expect(within(above).getAllByRole('button')).toHaveLength(2)
   })
 })

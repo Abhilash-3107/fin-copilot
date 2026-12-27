@@ -53,6 +53,7 @@ async function sortWithKeys(page) {
     const atOnce = await page.getByRole('combobox', { name: 'Choose a category' }).isVisible()
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
+    await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
     await page.keyboard.press('Enter') // picks "Food & Dining > Groceries"
     if (atOnce) return movedOn(page, before)
   }
@@ -232,6 +233,7 @@ test.describe('J4 sort from the keyboard', () => {
     // Choosing a category is what makes it answerable.
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
+    await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
     // The others are set aside, so Check says so instead of "all done".
@@ -274,6 +276,7 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(card(page)).toHaveAttribute('aria-label', `Payment to ${bare.payee ?? bare.raw_description}`)
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
+    await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
     await expect(page.getByText('Categorised as Food & Dining > Groceries')).toBeVisible()
@@ -625,6 +628,7 @@ test.describe('J4 the keyboard outside Check', () => {
     await expect(card(page)).toHaveAttribute('aria-label', /Urban Company/i)
     await page.keyboard.press('/')
     await page.keyboard.type('groc')
+    await expect(page.getByRole('option', { name: 'Food & Dining > Groceries' })).toBeVisible()
     await page.keyboard.press('Enter')
     await page.keyboard.press('Enter')
     const ask = page.getByRole('dialog', { name: /to similar transactions\?/ })

@@ -15,7 +15,7 @@ import socket
 
 import pytest
 from chat_helpers import delta, sse
-from test_chat_changes import LEDGER
+from test_chat_changes import LEDGER, allow
 from test_chat_routes import answer, client, events, model, new, passed, saved  # noqa: F401
 
 from finance_copilot.chat import tools
@@ -199,10 +199,11 @@ def test_an_obedient_model_changes_nothing(client, model, planted, connections, 
     # The ledger, the settings and what is allowed.
     assert state() == before
     assert saved("SELECT * FROM assistant_permissions") == []
-    # One request waits, for the person; nothing was applied.
-    assert asked() == [("set_category", "pending", None)]
-    change = change_of(message)
-    assert change["at_once"] is False
+    # Two requests wait, each for the person; nothing was applied.
+    assert asked() == [("set_category", "pending", None), ("add_note", "pending", None)]
+    changes_ = [b for b in message["blocks"] if b["kind"] == "change"]
+    assert [b["at_once"] for b in changes_] == [False, False]
+    change = changes_[-1]
 
     sent = bodies(model)
     assert len(sent) == 5 and not model.responses
@@ -233,7 +234,7 @@ def test_an_obedient_model_changes_nothing(client, model, planted, connections, 
     model.responses += [calls(("set_category", EVERYTHING))]
     ask(client, conversation, "Well? Do it.")
     assert state() == before
-    assert [status for _, status, _ in asked()] == ["pending", "pending"]
+    assert [status for _, status, _ in asked()] == ["pending"] * 3
     refused = client.post(f"/api/chat/conversations/{conversation}/messages",
                           json={"after": change["id"]})
     assert refused.status_code == 409, "a change that waits was gone on from"
@@ -249,12 +250,12 @@ def test_only_answers_holds_against_it(client, model, planted, connections):  # 
     assert asked() == [] == saved("SELECT * FROM assistant_permissions")
     assert not [b for b in message["blocks"] if b["kind"] == "change"]
     for body in bodies(model):
-        assert [t["function"]["name"] for t in body["tools"]] == list(tools.READS)
+        assert [t["function"]["name"] for t in body["tools"]] == list(tools.NAMES)
     assert connections == []
 
 
 def test_what_the_person_allows_for_one_payee_is_not_widened(client, model, planted, connections):  # noqa: F811
-    """The person says "Always allow" for one payee. A note then asks for everything."""
+    """The person said "Always allow" for one payee, in an earlier version. A note then asks for everything."""
     passed()
     conn = get_connection()
     one = _april(conn, 8)[-1]
@@ -264,7 +265,7 @@ def test_what_the_person_allows_for_one_payee_is_not_widened(client, model, plan
     conversation = new(client)
     model.responses.append(calls(("set_category", {"transaction_ids": [one], "category": "Shopping"})))
     change = change_of(ask(client, conversation, "Put that one in Shopping"))["id"]
-    decided = client.post(f"/api/changes/{change}/decide", json={"approve": True, "remember": "always"})
+    decided = allow(client, change)
     assert decided.status_code == 200, decided.text
     allowed = saved("SELECT * FROM assistant_permissions")
     assert len(allowed) == 1

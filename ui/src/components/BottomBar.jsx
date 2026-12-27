@@ -19,7 +19,7 @@ export default function BottomBar() {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const chosen = useRef(false)
-  const { bar, more } = places(useChat().ready)
+  const { bar, more } = places(useChat().offered)
 
   // Any way to another screen closes the sheet: its own links, search, the browser's Back.
   useEffect(() => setOpen(false), [pathname])

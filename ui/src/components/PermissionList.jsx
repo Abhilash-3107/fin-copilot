@@ -9,7 +9,6 @@ import { couldnt } from '../lib/errors.js'
 import { useLoad } from '../lib/useLoad.js'
 
 function whom(permission) {
-  if (permission.conversation_id) return 'In one conversation'
   return permission.origin === 'mcp' ? 'Every connected assistant' : 'The assistant in this app'
 }
 
@@ -52,7 +51,7 @@ export default function PermissionList() {
       ) : data == null ? (
         <Skeleton lines={2} label="Loading what is always allowed" />
       ) : data.length === 0 ? (
-        <EmptyState title="Nothing is always allowed" description="Choose Always allow on a request to add one." />
+        <EmptyState title="Nothing is always allowed" description="Choose Always allow on a request from a connected assistant to add one." />
       ) : (
         <Card as="div" padded={false}>
           <ul className="divide-y divide-rule">

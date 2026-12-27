@@ -53,7 +53,7 @@ def _person_row(p: dict) -> PersonRow:
     )
 
 
-@action(name="list_people", effect="read", summary="People, and what each owes the user or is owed")
+@action(name="list_people", effect="read", summary="People, and what each owes or is owed")
 class ListPeople:
     class Input(ActionInput):
         pass
@@ -83,10 +83,10 @@ class PersonGroupRow(BaseModel):
     balance: float = Field(description=_BALANCE)
 
 
-@action(name="get_person", effect="read", summary="One person: their balance, the groups that make it up, and what was sent and received")
+@action(name="get_person", effect="read", summary="One person: balance, its groups, money sent and received")
 class GetPerson:
     class Input(ActionInput):
-        id: Text = Field(description="A person's id, from list_people")
+        id: Text = Field(description="Id from list_people")
 
     Output = Result[PersonFacts, PersonGroupRow]
 
@@ -132,7 +132,7 @@ def _group_row(g: dict) -> GroupRow:
     )
 
 
-@action(name="list_groups", effect="read", summary="Groups of shared transactions, with the user's share and what is owed in each")
+@action(name="list_groups", effect="read", summary="Groups of shared transactions, the person's share and what is owed")
 class ListGroups:
     class Input(ActionInput):
         pass
@@ -168,10 +168,10 @@ class MemberRow(BaseModel):
     people: list[str]
 
 
-@action(name="get_group", effect="read", summary="One group: its transactions, who shared each, and who owes what")
+@action(name="get_group", effect="read", summary="One group: its transactions and who owes what")
 class GetGroup:
     class Input(ActionInput):
-        id: Text = Field(description="A group's id, from list_groups")
+        id: Text = Field(description="Id from list_groups")
         limit: Limit = DEFAULT_ROWS
 
     Output = Result[GroupFacts, MemberRow]

@@ -51,11 +51,13 @@ class Settings(BaseModel):
     hide_amounts: bool | None = None
     save: bool | None = None
     agree: bool | None = None
+    only_answers: bool | None = None
 
 
 @router.put("/settings")
 def put_settings(body: Settings, conn: sqlite3.Connection = Depends(get_db)):
-    check.change_settings(conn, hide=body.hide_amounts, keep=body.save, agree=bool(body.agree))
+    check.change_settings(conn, hide=body.hide_amounts, keep=body.save, agree=bool(body.agree),
+                          only_answers=body.only_answers)
     return check.status(conn)
 
 
@@ -74,11 +76,14 @@ def _found(conn: sqlite3.Connection, conversation_id: str) -> tuple[dict, list[d
 
 
 def _shown(conn: sqlite3.Connection, conversation_id: str) -> dict:
+    # Read first: a turn that ends in between is seen as running with its answer there, and
+    # never as ended with it missing.
+    running = turn.running(conversation_id)
     conversation, messages = _found(conn, conversation_id)
     dev = get_dev_mode(conn)
     return {**{k: conversation[k] for k in ("id", "title", "mode")},
             "messages": [{**turn.message(m), **measure.kept(m, dev)} for m in messages],
-            "running": turn.running(conversation_id), "go_on": asked.to_go_on_from(conn, messages)}
+            "running": running, "go_on": asked.to_go_on_from(conn, messages)}
 
 
 @router.get("/conversations")
@@ -130,11 +135,13 @@ def delete_conversation(conversation_id: str, conn: sqlite3.Connection = Depends
 
 
 class Question(BaseModel):
-    """A question, or `retry`: the last one asked again, or `after`: a change approved."""
+    """A question, or `retry`: the last one asked again, or `after`: a change approved.
+    With no `mode` the app's "Only answers" setting holds, and the conversation's mode."""
 
     text: str | None = Field(None, min_length=1, max_length=4000)
     retry: bool = False
     after: str | None = Field(None, min_length=1, max_length=64)
+    mode: Literal["ask", "answer"] | None = None
 
     @field_validator("text")
     @classmethod
@@ -166,37 +173,49 @@ def ask(conversation_id: str, body: Question, request: Request, conn: sqlite3.Co
             raise HTTPException(status_code=409, detail=f"Agree to send your questions to {host} first.")
         started = turn.begin(
             conn, conversation_id, body.text, provider, save=check.save(conn),
-            hide=hosted and check.hide_amounts(conn), after=body.after)
+            hide=hosted and check.hide_amounts(conn), after=body.after, mode=body.mode)
     except turn.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
     except store.Replaced:
         raise HTTPException(status_code=409, detail=turn.STOPPED["replaced"]) from None
     except sqlite3.OperationalError:
         raise HTTPException(status_code=409, detail=_BUSY) from None
-    return StreamingResponse(
-        _events(request, started), media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return _Answer(request, started)
+
+
+class _Answer(StreamingResponse):
+    """The turn's events, and its stop however the request ends. One closed while words are
+    being sent leaves the generator waiting at its `yield`, where nothing in it runs until
+    Python collects it: the stop cannot be its own."""
+
+    def __init__(self, request: Request, started: turn.Turn):
+        super().__init__(_events(request, started), media_type="text/event-stream",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        self._started = started
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._started.cancel.set()  # nothing to stop once the turn has ended
 
 
 async def _events(request: Request, started: turn.Turn) -> AsyncIterator[str]:
-    """The turn's events as they come. When the person closes the request, it is stopped."""
+    """The turn's events as they come. They end when the person closes the request."""
     sent = time.monotonic()
-    try:
-        while True:
-            try:
-                event = started.events.get_nowait()
-            except queue.Empty:
-                if await request.is_disconnected():
-                    return
-                if time.monotonic() - sent >= _KEEP_ALIVE_S:
-                    sent = time.monotonic()
-                    yield ": keep-alive\n\n"
-                await asyncio.sleep(_POLL_S)
-                continue
-            if event is None:
+    while True:
+        try:
+            event = started.events.get_nowait()
+        except queue.Empty:
+            if await request.is_disconnected():
                 return
-            sent = time.monotonic()
-            name, data = event
-            yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-    finally:
-        started.cancel.set()  # nothing to stop once the turn has ended
+            if time.monotonic() - sent >= _KEEP_ALIVE_S:
+                sent = time.monotonic()
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(_POLL_S)
+            continue
+        if event is None:
+            return
+        sent = time.monotonic()
+        name, data = event
+        yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"

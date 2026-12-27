@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import { MessageSquare } from 'lucide-react'
-import { Button, InlineError, Skeleton } from '../ui'
-import { dotDigits } from '../Amount.jsx'
-import { askedLast, useChat } from '../../contexts/ChatContext.jsx'
-import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, MessageSquare } from 'lucide-react'
+import { Button, IconButton, InlineError, Skeleton } from '../ui'
+import { askedLast, changesOf, useChat } from '../../contexts/ChatContext.jsx'
+import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
 import { cx } from '../ui/cx.js'
-import AnswerText from './AnswerText.jsx'
-import { ConversationTrace } from './AnswerTrace.jsx'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
-import Steps from './Steps.jsx'
+import Turn from './Turn.jsx'
+import CheckAgain from './CheckAgain.jsx'
+import ChangePane from './ChangePane.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
 // They have to make sense for any ledger: no payee or month of one. The last asks for a
@@ -25,37 +24,8 @@ export const examples = mode => [...QUESTIONS, mode === 'answer' ? 'Who gets pai
 // How near the end still counts as being there.
 const AT_END = 40
 
-// The change that waits in the last answer, once its request has loaded.
-const waitingCard = log => log.firstElementChild?.lastElementChild
-  ?.querySelector('[data-change-card] [data-autofocus]')?.closest('[data-change-card]')
-
-// The answer being written, or what became of it.
-function Turn({ turn, said, onRetry }) {
-  const { hidden } = usePrivacy()
-  const current = turn.steps.findLast(s => s.state === 'started')
-  const done = turn.steps.filter(s => s !== current).map(s => ({ label: s.label, failed: s.state === 'failed' }))
-  return (
-    <div>
-      <Steps steps={done} />
-      {turn.text && <AnswerText text={turn.text} figures={null} />}
-      {turn.running && (current || !turn.text) && (
-        <div className={cx('flex items-start gap-2.5 text-muted', turn.text && 'mt-3')}>
-          <MessageSquare size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-accent motion-safe:animate-pulse" />
-          <div>
-            <p>Looking through your transactions</p>
-            {current && <p className="text-sm">{hidden ? dotDigits(current.label) : current.label}</p>}
-          </div>
-        </div>
-      )}
-      {turn.error && (turn.error !== said || turn.canRetry) && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          {turn.error !== said && <p className="text-negative [overflow-wrap:anywhere]">{hidden ? dotDigits(turn.error) : turn.error}</p>}
-          {turn.canRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
-        </div>
-      )}
-    </div>
-  )
-}
+// How far below the end of what is written the log may be and still offer the way there.
+const AWAY = 60
 
 const LOOK_AGAIN_MS = 3000
 
@@ -73,15 +43,45 @@ function useElsewhere({ running, turn }, look) {
   return waiting
 }
 
+function Sheet({ threadKey, from, toHead, onOpen, onClose }) {
+  const box = useRef(null)
+  // Opened from a line, the keyboard is on that change already.
+  useEffect(() => { if (!toHead) box.current.querySelector('[data-pane-title]')?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  function onKeyDown(event) {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    // The panel under it stays open.
+    event.stopPropagation()
+    onClose()
+  }
+  return (
+    <>
+      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 z-sticky bg-black/55" />
+      <div
+        ref={box}
+        role="dialog"
+        aria-label="Changes to review"
+        onKeyDown={onKeyDown}
+        className="absolute inset-x-0 bottom-0 z-dropdown flex max-h-[88%] flex-col rounded-t-panel border-t border-rule bg-ground motion-safe:animate-fade"
+      >
+        <ChangePane threadKey={threadKey} from={from} toHead={toHead} sheet onOpen={onOpen} onClose={onClose} />
+      </div>
+    </>
+  )
+}
+
+// A list in a narrow column, above the box. With room (`wide`), a few rounded ones under it.
 function Examples({ onPick, wide, mode }) {
   return (
-    <ul aria-label="Examples" className={cx('grid gap-2 text-left', wide && 'sm:grid-cols-2')}>
+    <ul aria-label="Examples" className={cx('text-left', wide && '@min-[35rem]:flex @min-[35rem]:flex-wrap @min-[35rem]:justify-center @min-[35rem]:gap-2')}>
       {examples(mode).map(example => (
-        <li key={example} className="flex">
+        <li key={example} className={cx('border-b border-rule', wide && '@min-[35rem]:border-0')}>
           <button
             type="button"
             onClick={() => onPick(example)}
-            className="min-h-11 w-full rounded-[0.625rem] border border-rule px-3.5 py-2.5 text-left text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink"
+            className={cx(
+              'min-h-11 w-full px-1 py-2 text-left text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink',
+              wide && '@min-[35rem]:rounded-full @min-[35rem]:border @min-[35rem]:border-rule @min-[35rem]:px-4',
+            )}
           >
             {example}
           </button>
@@ -91,10 +91,22 @@ function Examples({ onPick, wide, mode }) {
   )
 }
 
+const HERO = 'text-[1.5625rem] font-medium tracking-[-0.015em] text-ink @min-[35rem]:text-[1.875rem]'
+
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
 export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
-  const { status, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
+  // Where the screen has no room beside it, the changes are answered in a sheet over it.
+  const [sheet, setSheet] = useState(null)
+  const [expanded, setExpanded] = useState(null)
+  useEffect(() => { setSheet(null) }, [threadKey])
+  const closeSheet = () => {
+    const from = sheet?.from
+    setSheet(null)
+    // Once the conversation under it can take the keyboard again.
+    requestAnimationFrame(() => document.querySelector(`[data-change="${from}"]`)?.focus())
+  }
+  const { status, outdated, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
   const drawn = Boolean(thread?.loaded && !thread.loadError)
   useEffect(() => {
@@ -108,10 +120,14 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       thread={thread}
       threadKey={threadKey}
       panel={panel}
-      pane={pane}
+      pane={pane ?? { open: sheet && expanded, shown: Boolean(sheet), show: (from, line) => setSheet({ from, line }) }}
+      sheet={pane ? null : sheet}
+      onSheet={setExpanded}
+      onCloseSheet={closeSheet}
       focusRequest={focusRequest}
       onNotNow={onNotNow}
       consent={Boolean(status?.consent_needed)}
+      outdated={outdated}
       send={send}
       retry={retry}
       goOn={goOn}
@@ -121,40 +137,82 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
   )
 }
 
-function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent, send, retry, goOn, refresh, reload }) {
+function Open({
+  thread, threadKey, panel, pane, sheet, onSheet, onCloseSheet, focusRequest, onNotNow, consent, outdated, send, retry, goOn, refresh, reload,
+}) {
   const box = useRef(null)
   const scroll = useRef(null)
   const atEnd = useRef(true)
   // Where this put the log, to tell its own scrolling from the person's.
   const put = useRef(null)
-  // Whether the person has scrolled since the last question.
-  const moved = useRef(false)
+  // Where the log was at the last look, to tell which way it went.
+  const last = useRef(0)
+  const spacer = useRef(null)
+  // Whether an answer has been written here since the last question: room is then kept
+  // under it, so the answer fills space that is already there.
+  const roomy = useRef(false)
+  const [away, setAway] = useState(false)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
+  const behind = useRef(null)
+  const open = Boolean(sheet)
+  useLayoutEffect(() => {
+    if (behind.current) behind.current.inert = open
+  }, [open])
   const { messages, turn } = thread
+  const { onlyAnswers } = useChat()
+  const mode = onlyAnswers ? 'answer' : 'ask'
   const elsewhere = useElsewhere(thread, () => refresh(threadKey))
   // Asked, and no answer is coming: the server ended on the way.
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
+  // One button counts every change that waits here, under the last answer that has one.
+  const { waiting } = useApprovals()
+  const waits = new Set(waiting.map(w => w.id))
+  const waitsIn = m => changesOf(m).filter(c => !c.at_once && waits.has(c.id))
+  const toReview = messages.reduce((n, m) => n + waitsIn(m).length, 0)
+  const reviewAt = messages.findLast(m => waitsIn(m).length > 0)?.id
 
   useEffect(() => {
     if (focusRequest) box.current?.focus()
   }, [focusRequest, consent, thread.uid, started])
 
-  // Kept at the end. A change that waits there and does not fit is shown from its top, so
-  // what is approved is read first; its buttons stay at the foot.
-  const follow = useCallback(el => {
-    const card = waitingCard(el)
-    if (!atEnd.current || (card && moved.current)) return
-    const top = card && card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8
-    // The browser stops it at the end.
-    el.scrollTop = card ? Math.max(0, Math.min(el.scrollHeight - el.clientHeight, top)) : el.scrollHeight
-    put.current = el.scrollTop
+  // The room left under the latest question, so that it can stand at the top.
+  const makeRoom = useCallback(el => {
+    const room = spacer.current
+    if (!room) return
+    const asked = el.querySelectorAll('[data-asked]')
+    const question = roomy.current && asked[asked.length - 1]
+    const height = question ? Math.max(0, el.clientHeight - 32 - (room.offsetTop - question.offsetTop)) : 0
+    room.style.height = `${height}px`
   }, [])
 
+  const look = useCallback(el => {
+    const below = el.scrollHeight - (spacer.current?.offsetHeight ?? 0) - el.scrollTop - el.clientHeight
+    setAway(!atEnd.current && below > AWAY)
+  }, [])
+
+  // Kept at the end.
+  const follow = useCallback(el => {
+    makeRoom(el)
+    if (!atEnd.current) {
+      look(el)
+      return
+    }
+    // The browser stops it at the end.
+    el.scrollTop = el.scrollHeight
+    put.current = el.scrollTop
+    last.current = el.scrollTop
+    setAway(false)
+  }, [makeRoom, look])
+  const grew = useCallback(() => { if (scroll.current) follow(scroll.current) }, [follow])
+
   // A new question, or another conversation, is shown from its end.
-  useLayoutEffect(() => { atEnd.current = true; moved.current = false }, [asked, thread.uid])
+  useLayoutEffect(() => { atEnd.current = true }, [asked, thread.uid])
+  useLayoutEffect(() => { roomy.current = false }, [thread.uid])
+  const writing = Boolean(turn?.running)
+  useLayoutEffect(() => { if (writing) roomy.current = true }, [writing, asked])
   useLayoutEffect(() => {
     if (scroll.current) follow(scroll.current)
   }, [messages, turn, thread.uid, follow])
@@ -173,6 +231,8 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
 
   function onScroll(event) {
     const el = event.currentTarget
+    const up = el.scrollTop < last.current - 2
+    last.current = el.scrollTop
     if (put.current != null && Math.abs(el.scrollTop - put.current) <= 1) return
     // Content that got shorter: the browser brought the log back to its new end.
     if (put.current > el.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) {
@@ -180,15 +240,33 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
       return
     }
     put.current = null
-    moved.current = true
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
+    // Any step up stops it following; it follows again once at the end.
+    atEnd.current = !up && el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END
+    look(el)
   }
+
+  function jump() {
+    atEnd.current = true
+    follow(scroll.current)
+    if (!window.matchMedia?.('(pointer: coarse)').matches) box.current?.focus()
+  }
+
+  // The button goes, so the keyboard goes to the box.
+  const again = useCallback(() => {
+    retry(threadKey)
+    box.current?.focus()
+  }, [retry, threadKey])
+
+  // A whole answer is not asked for again where one to the same question asked for a change.
+  const holdsChange = messages.slice(messages.findLastIndex(m => m.role === 'user') + 1).some(m => changesOf(m).length > 0)
 
   const gutter = panel ? 'px-4' : 'px-3 sm:px-6'
   const column = panel ? 'w-full' : 'mx-auto w-full max-w-[45rem]'
-  const composer = consent
+  // Nothing is asked of a model that waits to be checked again.
+  let composer = consent
     ? <Consent threadKey={threadKey} waiting={thread.waiting} onNotNow={onNotNow} />
-    : <Composer ref={box} threadKey={threadKey} thread={thread} canAdd={!panel} />
+    : <Composer ref={box} threadKey={threadKey} thread={thread} />
+  if (outdated) composer = <CheckAgain />
 
   let body
   if (thread.loadError) {
@@ -204,66 +282,79 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   } else if (!started && !panel) {
     body = (
       <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
-        <div className={cx('mt-auto mb-auto text-center', column)}>
-          <MessageSquare size={34} strokeWidth={1.8} aria-hidden="true" className="mx-auto text-accent" />
-          <h2 className="mb-6 mt-3.5 text-[1.5625rem] font-medium tracking-[-0.015em] text-ink sm:text-[1.875rem]">
-            What would you like to know?
-          </h2>
-          {composer}
-          {!consent && <div className="mt-4"><Examples wide mode={thread.mode} onPick={text => send(text, threadKey)} /></div>}
+        {/* In a narrow window the box stays at the foot, with the examples above it. */}
+        <div className={cx('mb-auto mt-auto flex shrink-0 flex-col text-center @max-[35rem]:min-h-full', column)}>
+          {!outdated && <h2 className={cx(HERO, 'mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6')}>What would you like to know?</h2>}
+          <div className={cx('@max-[35rem]:order-2', outdated && '@max-[35rem]:mt-auto')}>{composer}</div>
+          {!consent && !outdated && <div className="mt-4 @max-[35rem]:mb-3 @max-[35rem]:mt-0"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
       </div>
     )
   } else {
     body = (
       <>
-        <ConversationTrace messages={messages} threadKey={threadKey} className={gutter} column={column} />
+        <div className="relative flex min-h-0 flex-1">
         <div
           ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
-          className={cx('relative min-h-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
+          className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
         >
-          <div className={cx('flex flex-col gap-6', column)}>
-            {!started && !consent && (
+          <div className={cx('flex flex-col gap-6', column, !started && !consent && 'min-h-full')}>
+            {!started && !consent && !outdated && (
               <>
-                <p className="text-muted">
-                  {thread.mode === 'answer'
-                    ? 'Ask about your transactions.'
-                    : 'Ask about your transactions, or ask for a change. Nothing changes without your approval.'}
-                </p>
-                <Examples mode={thread.mode} onPick={text => send(text, threadKey)} />
+                <h2 className={cx(HERO, 'mb-auto mt-auto text-center')}>What would you like to know?</h2>
+                <Examples mode={mode} onPick={text => send(text, threadKey)} />
               </>
             )}
-            {messages.map(message => <Message key={message.id} message={message} threadKey={threadKey} pane={pane} />)}
+            {messages.map((message, i) => {
+              const latest = i === messages.length - 1 && !turn && !thread.running
+              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
+            })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
                 <MessageSquare size={20} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-pulse" />
                 An answer is still being written.
               </p>
             )}
-            {unanswered && (
+            {unanswered && !outdated && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-muted">This question was not answered.</p>
                 <Button size="sm" onClick={() => { retry(threadKey); box.current?.focus() }}>Try again</Button>
               </div>
             )}
-            {!turn && !thread.running && thread.goOn && thread.goOn === askedLast(thread) && (
+            {!turn && !thread.running && !outdated && thread.goOn && thread.goOn === askedLast(thread) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="text-muted">The change above was approved.</p>
+                <p className="text-muted">
+                  {changesOf(messages.at(-1)).filter(c => !c.at_once).length > 1
+                    ? 'The changes above have been decided.'
+                    : 'The change above was approved.'}
+                </p>
                 <Button size="sm" onClick={() => { goOn(threadKey, thread.goOn); box.current?.focus() }}>Continue</Button>
               </div>
             )}
             {turn && (
               <Turn
+                threadKey={threadKey}
                 turn={turn}
                 // The kept answer above may say it already.
                 said={messages.at(-1)?.stopped}
-                // The button goes, so the keyboard goes to the box.
-                onRetry={() => { retry(threadKey); box.current?.focus() }}
+                under={messages.at(-1)?.role === 'assistant'}
+                onRetry={outdated ? undefined : again}
+                onGrow={grew}
               />
             )}
+            <div ref={spacer} aria-hidden="true" className="-mt-6" />
           </div>
+        </div>
+        {away && (
+          <IconButton
+            icon={ArrowDown}
+            label="Jump to latest"
+            onClick={jump}
+            className="absolute! bottom-2.5 left-1/2 -translate-x-1/2 rounded-full! border border-rule bg-raised! text-ink shadow-popover"
+          />
+        )}
         </div>
         <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
           <div className={column}>{composer}</div>
@@ -273,9 +364,11 @@ function Open({ thread, threadKey, panel, pane, focusRequest, onNotNow, consent,
   }
 
   return (
-    <>
-      {body}
+    <div className="@container relative flex min-h-0 flex-1 flex-col">
+      {/* Behind the sheet, nothing is reached. */}
+      <div ref={behind} className="flex min-h-0 flex-1 flex-col">{body}</div>
+      {sheet && <Sheet threadKey={threadKey} from={sheet.from} toHead={sheet.line} onOpen={onSheet} onClose={onCloseSheet} />}
       <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
-    </>
+    </div>
   )
 }

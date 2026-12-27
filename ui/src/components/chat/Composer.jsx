@@ -3,20 +3,21 @@ import { Link } from 'react-router-dom'
 import { ArrowUp, Plus, Square } from 'lucide-react'
 import { useChat } from '../../contexts/ChatContext.jsx'
 import { cx } from '../ui/cx.js'
+import ContextButton from './ContextPanel.jsx'
+import ModelButton from './ModelButton.jsx'
 
-const ROUND = 'inline-flex size-11 shrink-0 items-center justify-center rounded-full transition-colors duration-base'
+const ROUND = 'inline-flex size-10 shrink-0 items-center justify-center rounded-full transition-colors duration-base pointer-coarse:size-11'
 const QUIET = 'rounded-full text-muted hover:bg-hover hover:text-ink'
 
 // The message box. Enter sends and Shift+Enter makes a new line; while an input method is
-// composing, Enter is its own. `canAdd` offers the way to add a statement.
-const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = false }, ref) {
-  const { status, send, stop, setInput, setMode } = useChat()
+// composing, Enter is its own.
+const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
+  const { send, stop, setInput, onlyAnswers } = useChat()
   const box = useRef(null)
   useImperativeHandle(ref, () => box.current)
   const running = Boolean(thread.turn?.running)
   const value = thread.input
-  const answers = thread.mode === 'answer'
-  const mode = answers ? 'Only answers' : 'Asks before changes'
+  const answers = onlyAnswers
 
   useLayoutEffect(() => {
     const el = box.current
@@ -35,8 +36,23 @@ const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = fals
     submit()
   }
 
+  // Quiet until there is something said: a new chat opens with the keyboard in the box.
+  const begun = thread.messages.length > 0 || Boolean(thread.turn)
+
   return (
-    <form onSubmit={submit} className="rounded-[1.125rem] border border-control bg-surface px-3 pb-2 pt-3 text-left has-[textarea:focus]:border-accent">
+    <form
+      onSubmit={submit}
+      onPointerDown={event => {
+        // A press on the box's own ground goes on to the words.
+        if (event.target.closest('button, a, textarea, [role="dialog"]')) return
+        event.preventDefault()
+        box.current.focus()
+      }}
+      className={cx(
+        'relative cursor-text rounded-[1.25rem] border border-control bg-surface px-2.5 pb-2 pt-3.5 text-left transition-colors duration-base',
+        begun && 'has-[textarea:focus]:border-accent',
+      )}
+    >
       <textarea
         ref={box}
         data-composer
@@ -48,33 +64,22 @@ const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = fals
         onChange={event => setInput(threadKey, event.target.value)}
         onKeyDown={onKeyDown}
         // The box around it draws the focus: its border turns to the accent.
-        className="block max-h-40 w-full resize-none bg-transparent px-2 pb-2 text-base leading-normal text-ink outline-none"
+        className="block max-h-[12.5rem] w-full resize-none bg-transparent px-2.5 pb-2.5 text-base leading-normal text-ink outline-none"
       />
-      <div className="flex items-center gap-1">
-        {canAdd && (
-          <Link to="/add" aria-label="Add a statement" title="Add a statement" className={cx(ROUND, QUIET)}>
-            <Plus size={20} aria-hidden="true" />
-          </Link>
-        )}
-        <button
-          type="button"
-          aria-label={`Mode: ${mode}. Click to switch`}
-          onClick={() => setMode(threadKey, answers ? 'ask' : 'answer')}
-          className={cx('min-h-11 shrink-0 whitespace-nowrap px-3 text-sm', QUIET)}
-        >
-          {mode}
-        </button>
-        {/* A phone has no room for it beside the mode; Settings says it. */}
-        <Link to="/settings/assistant" className={cx('inline-flex min-h-11 min-w-0 items-center px-3 text-sm max-sm:hidden', QUIET)}>
-          <span className="truncate">{status?.hosted ? status.host : 'On this computer'}</span>
+      <div className="flex cursor-default items-center gap-0.5">
+        <Link to="/add" aria-label="Add a statement" title="Add a statement" className={cx(ROUND, QUIET)}>
+          <Plus size={20} aria-hidden="true" />
         </Link>
+        <ModelButton />
+        <span className="ml-auto" />
+        <ContextButton threadKey={threadKey} messages={thread.messages} />
         {running ? (
           <button
             key="stop"
             type="button"
             aria-label="Stop"
             onClick={() => { stop(threadKey); box.current.focus() }}
-            className={cx(ROUND, 'ml-auto bg-raised text-ink hover:bg-hover')}
+            className={cx(ROUND, 'bg-raised text-ink hover:bg-hover')}
           >
             <Square size={16} fill="currentColor" aria-hidden="true" />
           </button>
@@ -84,7 +89,7 @@ const Composer = forwardRef(function Composer({ threadKey, thread, canAdd = fals
             type="submit"
             aria-label="Send"
             disabled={!value.trim()}
-            className={cx(ROUND, 'ml-auto bg-accent text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted')}
+            className={cx(ROUND, 'bg-accent text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-muted')}
           >
             <ArrowUp size={20} aria-hidden="true" />
           </button>

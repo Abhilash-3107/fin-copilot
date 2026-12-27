@@ -98,7 +98,7 @@ function Palette({ onClose }) {
   // Taken once, before this palette registers itself as the top dialog.
   const [host] = useState(topDialog)
   // Not over a dialog: the panel would open behind it.
-  const canAsk = useChat().ready && !host
+  const canAsk = useChat().offered && !host
   const openAsk = useOpenAsk()
 
   // Debounced fetch across payments, people and groups.

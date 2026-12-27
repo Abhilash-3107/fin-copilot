@@ -29,11 +29,12 @@ from finance_copilot.assistant import access
 from finance_copilot.assistant.conduct import CONDUCT
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection
+from finance_copilot.prompts import load
 
 logger = logging.getLogger(__name__)
 
 PATH = "/mcp"
-INSTRUCTIONS = f"Finance Copilot: this person's bank transactions. {CONDUCT}"
+INSTRUCTIONS = load("assistant_instructions").format(conduct=CONDUCT)
 
 _HOST = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?", re.IGNORECASE)
 # A request carrying any of these, or any X-Forwarded-*, was passed on and is refused; no

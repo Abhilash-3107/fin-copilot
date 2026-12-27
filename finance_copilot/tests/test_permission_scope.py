@@ -3,7 +3,7 @@ with it whatever things are called."""
 from __future__ import annotations
 
 import pytest
-from approval_helpers import payee_ledger
+from approval_helpers import allowed_before, payee_ledger
 
 from finance_copilot import changes
 from finance_copilot.changes import permissions
@@ -31,12 +31,12 @@ def ask(conn, name, data, **who):
     return changes.propose_or_apply(conn, name, data, **{"actor": AGENT, **who}).status
 
 
-def allow(conn, name, data, remember="always", **who):
+def allow(conn, name, data, **who):
     first = changes.propose_or_apply(conn, name, data, **{"actor": AGENT, **who})
     assert first.status == "waiting"
     offered = changes.get_change(conn, first.change_id)["always_covers"]
     assert offered
-    changes.decide(conn, first.change_id, True, remember=remember)
+    changes.decide(conn, first.change_id, True, remember="always")
     return offered
 
 
@@ -132,9 +132,11 @@ def test_deleting_something_asks_every_time(conn):
     assert changes.get_change(conn, change)["can_always"] is False
 
 
-def test_a_conversation_has_the_same_scope(conn):
+def test_one_given_to_ask_ai_before_has_the_same_scope(conn):
     chat = {"actor": "chat", "conversation_id": "c1"}
-    allow(conn, "add_note", {"transaction_id": "t1", "note": "a"}, remember="conversation", **chat)
+    first = changes.propose_or_apply(conn, "add_note", {"transaction_id": "t1", "note": "a"}, **chat)
+    allowed_before(conn, first.change_id, "c1")
+    changes.decide(conn, first.change_id, True)
     assert ask(conn, "add_note", {"transaction_id": "v1", "note": "b"}, **chat) == "applied"
     assert ask(conn, "add_note", {"transaction_id": "t3", "note": "b"}, **chat) == "waiting"
     assert ask(conn, "add_note", {"transaction_id": "v1", "note": "c"}, actor="chat", conversation_id="c2") == "waiting"

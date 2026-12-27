@@ -1,4 +1,6 @@
 """Standing permissions: "always allow" one kind of change to one thing, for one front door.
+Given to connected assistants. Ask AI has the person beside it and is given none; one it was
+given by an earlier version holds until it is removed in Settings.
 
 A permission names an action, an origin (and a conversation, or none for good) and its
 subjects: the one payee and at most one other thing (a person, a group, a rule, a category
@@ -182,30 +184,24 @@ def covers(
     return True
 
 
-def refusal(name: str, origin: str, conversation_id: str | None, remember: str) -> str | None:
-    """Why `remember` cannot be given for `name` at all, before any row is looked at."""
-    if remember not in ("conversation", "always"):
-        return "Choose this conversation or always."
-    if origin not in ("mcp", "chat"):
-        return "Only an assistant's change can be allowed."
-    if remember == "conversation" and (origin == "mcp" or not conversation_id):
-        return "There is no conversation to allow this for."
+def refusal(name: str, origin: str) -> str | None:
+    """Why a permission cannot be given for `name` at all, before any row is looked at."""
+    if origin != "mcp":
+        return "Only a connected assistant's change can always be allowed."
     if not _allowable(get_action(name)):
         return "This kind of change asks every time."
     return None
 
 
-def grant(
-    conn: sqlite3.Connection, name: str, origin: str, conversation_id: str | None, entries: list[Entry]
-) -> bool:
+def grant(conn: sqlite3.Connection, name: str, origin: str, entries: list[Entry]) -> bool:
     """Allow `name` for what `entries`, the approved change, are about. False when that is
     more than a permission may cover, and then nothing is given. Caller commits."""
     subjects = subjects_of(conn, name, entries)
     if subjects is None:
         return False
     conn.execute(
-        "INSERT OR IGNORE INTO assistant_permissions (id, action, origin, conversation_id, subjects) "
-        "VALUES (?, ?, ?, ?, ?)", (str(ulid.ULID()), name, origin, conversation_id, _stored(subjects)))
+        "INSERT OR IGNORE INTO assistant_permissions (id, action, origin, subjects) "
+        "VALUES (?, ?, ?, ?)", (str(ulid.ULID()), name, origin, _stored(subjects)))
     return True
 
 

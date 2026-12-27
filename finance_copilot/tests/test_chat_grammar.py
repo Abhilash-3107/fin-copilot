@@ -54,7 +54,7 @@ def held(offered, name: str, *path: str) -> dict:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_the_schema_uses_only_what_a_grammar_can_hold(offered, name):
-    _walk(offered[name].schema, name)
+    # What a grammar is made of. What a model is told (`schema`) is shorter.
     _walk(offered[name].grammar, name)
 
 

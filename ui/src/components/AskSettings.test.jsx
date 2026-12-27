@@ -55,7 +55,7 @@ describe('Ask AI in Settings', () => {
     show()
     const el = await section()
     expect(await within(el).findByText('This model has not been checked.')).toBeInTheDocument()
-    expect(el).toHaveTextContent('gpt-6-luna, online at api.openai.com')
+    expect(el).toHaveTextContent('GPT-6 Luna, online at api.openai.com')
     expect(el).toHaveTextContent('24 questions about made-up transactions, none of yours.')
     expect(el).toHaveTextContent('Your provider charges a small amount for this, usually a few cents.')
     await user.click(within(el).getByRole('button', { name: 'Check this model' }))
@@ -86,7 +86,7 @@ describe('Ask AI in Settings', () => {
     show()
     const el = await section()
     await within(el).findByRole('button', { name: 'Check this model' })
-    expect(el).toHaveTextContent('qwen3.5:4b, on this computer')
+    expect(el).toHaveTextContent('Qwen 3.5 4B, on this computer')
     expect(el).not.toHaveTextContent('charges')
   })
 
@@ -152,6 +152,21 @@ describe('Ask AI in Settings', () => {
     await waitFor(() => expect(hide).not.toBeChecked())
     await userEvent.click(screen.getByRole('switch', { name: 'Save conversations' }))
     await waitFor(() => expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ hide_amounts: false }, { save: false }]))
+  })
+
+  it('has the switch for a model that only answers, which the app holds', async () => {
+    localStorage.clear()
+    const server = chatServer()
+    show()
+    const only = await screen.findByRole('switch', { name: 'Only answers' })
+    expect(only).not.toBeChecked()
+    await userEvent.click(only)
+    await waitFor(() => expect(only).toBeChecked())
+    await userEvent.click(only)
+    await waitFor(() => expect(only).not.toBeChecked())
+    expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ only_answers: true }, { only_answers: false }])
+    expect(localStorage.getItem('fc-chat-mode')).toBeNull()
+    expect(screen.queryByText(/Remembered in this browser/)).toBeNull()
   })
 
   it('deletes all conversations only once confirmed', async () => {

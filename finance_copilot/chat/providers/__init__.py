@@ -6,13 +6,26 @@ from finance_copilot.chat.types import ChatProvider
 from finance_copilot.config import settings
 
 
+def openai_provider(*, responses: bool = True) -> ChatProvider:
+    """The adapter for the openai setting: OpenAI's own host is asked over the Responses
+    API, every other server over chat completions. `responses=False` is for the model
+    check's script, to score the two against each other."""
+    from finance_copilot.chat.providers import common
+
+    if responses and common.is_openai(settings.llm_base_url):
+        from finance_copilot.chat.providers.responses import ResponsesProvider
+
+        return ResponsesProvider()
+    from finance_copilot.chat.providers.openai import OpenAIProvider
+
+    return OpenAIProvider()
+
+
 def current_provider() -> ChatProvider | None:
     """The provider the settings name; None when AI is off."""
     local_chat.free_if_stale()
     if settings.llm_provider == "openai":
-        from finance_copilot.chat.providers.openai import OpenAIProvider
-
-        return OpenAIProvider()
+        return openai_provider()
     if settings.llm_provider == "ollama":
         from finance_copilot.chat.providers.ollama import OllamaProvider
 

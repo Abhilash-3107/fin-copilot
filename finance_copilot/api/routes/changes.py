@@ -59,7 +59,7 @@ def undo_change(change_id: str, background_tasks: BackgroundTasks, conn: sqlite3
 class Decision(BaseModel):
     approve: bool
     without: list[str] = []  # transactions to leave as they are
-    remember: Literal["conversation", "always"] | None = None
+    remember: Literal["always"] | None = None
 
 
 @router.post("/{change_id}/decide", dependencies=[Depends(require_own_page)])

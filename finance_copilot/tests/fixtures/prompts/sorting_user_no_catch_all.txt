@@ -1,0 +1,10 @@
+Date: 2026-04-03
+Amount: 250.0
+Direction: credit
+Description: CARD X
+
+Available categories:
+  - Transport
+
+If you do not recognise the payee, do not guess a business type from its name: answer Uncategorized with low confidence.
+Respond with JSON only.

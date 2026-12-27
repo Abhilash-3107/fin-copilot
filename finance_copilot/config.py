@@ -58,10 +58,11 @@ class Settings(BaseSettings):
     db_path: str = Field(default_factory=lambda: str(default_data_dir() / "finance.db"))
     # --- BYOM: pluggable LLM provider ---
     # "ollama": native Ollama API (default; structured output + logprobs).
-    # "openai": any OpenAI-compatible /chat/completions endpoint (LM Studio,
-    #           vLLM, OpenRouter, OpenAI itself) via llm_base_url + llm_api_key.
-    #           Claude's own address (https://api.anthropic.com/v1) is asked with
-    #           Claude's own API instead (pipeline/llm.py _is_claude).
+    # "openai": any OpenAI-compatible endpoint (LM Studio, vLLM, OpenRouter, OpenAI
+    #           itself) via llm_base_url + llm_api_key, asked over /chat/completions.
+    #           Two hosts are asked their own way: OpenAI's, by the chat, over
+    #           /responses (chat/providers), and Claude's (https://api.anthropic.com/v1),
+    #           by sorting, over Claude's own API (pipeline/llm.py _is_claude).
     # "none":   AI disabled; the pipeline degrades to rules + RAG-direct and
     #           routes everything else to the review queue.
     # "local":  llama-cpp-python running a GGUF in-process (pip extra
@@ -73,9 +74,10 @@ class Settings(BaseSettings):
     llm_base_url: str = ""  # e.g. https://api.openai.com/v1 (openai provider only)
     llm_api_key: str = ""
     llm_model: str = ""  # openai-provider model name; ollama uses ollama_model
-    # openai provider only: sent as `reasoning_effort` when set (e.g. "none",
-    # "low") for reasoning models. Empty sends nothing. A model that refuses it
-    # gets the request again without it (pipeline/llm.py _REFUSED_SETTINGS).
+    # openai provider only: the reasoning effort (e.g. "none", "low") for reasoning
+    # models, sent by sorting and the chat when set. Empty sends nothing, except that
+    # the chat asks OpenAI's own host for "low". A model that refuses it gets the
+    # request again without it (pipeline/llm.py, chat/providers).
     llm_reasoning_effort: str = ""
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3.5:4b"

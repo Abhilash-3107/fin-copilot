@@ -125,10 +125,10 @@ class DeleteGroup:
 class AddToGroup:
     class Input(ActionInput):
         group_id: str = Field(description="A group's id, from list_groups")
-        transaction_id: str = Field(description="A transaction's id, from search_payments")
+        transaction_id: str = Field(description="Id from search_payments")
         role: Role | None = Field(None, description="Whether this side paid, received or covers part")
-        people: list[str] = Field([], description="The people it concerns: ids from list_people, or names")
-        txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
+        people: list[str] = Field([], description="Who it concerns: ids from list_people, or names")
+        txn_type: GroupType | None = Field(None, description="Kind of sharing")
 
     Output = _Member
 
@@ -160,7 +160,7 @@ class UpdateGroupMember:
             None, description="The people it concerns. Left out: unchanged; an empty list clears them")
         labels: list[str] | None = Field(
             None, description="Words on this member. Left out: unchanged; an empty list clears them")
-        txn_type: GroupType | None = Field(None, description="What kind of shared money this is")
+        txn_type: GroupType | None = Field(None, description="Kind of sharing")
         role: Role | None = Field(None, description="Whether this side paid, received or covers part")
 
     Output = _Member

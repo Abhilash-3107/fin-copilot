@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import ChangeRow from './ChangeRows.jsx'
 import { Button, InlineError, Input, Skeleton } from './ui'
+import { cx } from './ui/cx.js'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
@@ -19,19 +20,16 @@ const CHECK_MS = 2000
 // until it has been on screen long enough to be seen.
 export const SEEN_MS = 500
 
+const LONGEST_WAIT = 2 ** 31 - 1
 const isPast = time => time != null && parseStoredTime(time).getTime() <= Date.now()
 
-// What an answer asked to be remembered, and how to say it.
-const REMEMBERED = { always: 'always allowed', conversation: 'allowed in this conversation' }
-const FROM_NOW_ON = { always: 'always allowed from now on', conversation: 'allowed from now on in this conversation' }
-
 // How a request that is no longer waiting reads. `reason` is the server's own.
-// `remembered` is { how, covers }.
-function endedWords({ status, answered, remembered, undone, reason, decidedBy }) {
-  if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered.how]} for ${remembered.covers}.` : 'Undone.'
+// `remembered` is what is always allowed from now on, in words.
+export function endedWords({ status, answered, remembered, undone, reason, decidedBy }) {
+  if (undone) return remembered ? `Undone. This is still always allowed for ${remembered}.` : 'Undone.'
   if (answered === 'applied') {
     if (!remembered) return 'Done.'
-    return `Done. This is ${FROM_NOW_ON[remembered.how]} for ${remembered.covers}.`
+    return `Done. This is always allowed from now on for ${remembered}.`
   }
   if (answered === 'cancelled') return 'Declined. Nothing was changed.'
   switch (status) {
@@ -57,10 +55,18 @@ function lateMessage(toast, undo, { id, ...ended }) {
  * or a conversation.
  *
  * - change: anything with the request's `id`. Another id starts over.
- * - onDecided({ id, status }): called once an answer given here has ended the request.
+ * - onDecided({ id, status, said }): called once an answer given here has ended the request.
+ *   `said` is how it ended, where it gave a standing permission.
  * - onSuggest(text): when given, offers "Suggest something else". It answers nothing.
  * - onSending(bool): an answer is on its way, or has come.
  * - asker: false leaves out who asked, where the screen around it says so (the chat).
+ * - titled: false leaves the sentence to the heading around it.
+ * - folded: one of several requests under each other, set closer.
+ * - active: false while it is mounted out of sight. Shown again, it waits to be seen again.
+ * - handle: a ref given { decide(approve) } and onSelection(nothing ticked), for answering
+ *   several together. decide answers as the buttons do and returns { ok, why, unheard }.
+ *   A yes is refused until the request has been read.
+ * - onShown(bool): whether what it asks for has been read and been on screen.
  *
  * Gone from the screen before the answer arrives, it says how it ended in a toast.
  *
@@ -71,7 +77,7 @@ export default function ApprovalPrompt({ change, ...props }) {
   return <Prompt key={change.id} id={change.id} {...props} />
 }
 
-function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
+function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = true, folded = false, active = true, handle, onSelection, onShown }) {
   const { hidden } = usePrivacy()
   const { waiting, refresh } = useApprovals()
   const undo = useUndo()
@@ -89,7 +95,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
   // No answer came back and nothing can be read: it is asked until something can.
   const [lost, setLost] = useState(false)
   const [undone, setUndone] = useState(false)
-  const [, setNow] = useState(0)
+  const [now, setNow] = useState(0)
   const root = useRef(null)
   const decline = useRef(null)
   const ending = useRef(null)
@@ -130,15 +136,15 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
     }
   }, [listed, load])
 
-  const lapses = detail?.status === 'pending' ? detail.expires_at : null
+  // A timer can go off a moment early, and cannot wait longer than LONGEST_WAIT: each time it
+  // does, the clock is read again, until the request has lapsed.
+  const lapses = detail?.status === 'pending' && !isPast(detail.expires_at) ? detail.expires_at : null
   useEffect(() => {
     if (!lapses) return undefined
     const left = parseStoredTime(lapses).getTime() - Date.now()
-    // A timer cannot wait longer than this.
-    if (left <= 0 || left > 2 ** 31 - 1) return undefined
-    const timer = setTimeout(() => setNow(n => n + 1), left)
+    const timer = setTimeout(() => setNow(n => n + 1), Math.min(Math.max(left, 1), LONGEST_WAIT))
     return () => clearTimeout(timer)
-  }, [lapses])
+  }, [lapses, now])
 
   useOnUndone(({ ids }) => { if (ids.includes(id)) setUndone(true) })
 
@@ -148,7 +154,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
   // Decline is also there when the request cannot be read.
   const unread = !detail && Boolean(loadError)
   const shownAt = useRef(0)
-  useEffect(() => { if (pending || unread) shownAt.current = performance.now() }, [pending, unread])
+  useEffect(() => { if (active && (pending || unread)) shownAt.current = performance.now() }, [active, pending, unread])
 
   // In a dialog the keyboard starts on Decline, once there is one.
   useEffect(() => {
@@ -166,29 +172,42 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
     }
   }, [status, pending])
 
+  // Read and put in front of the person: folding it away afterwards takes nothing back.
+  const readNothing = !detail
+  useEffect(() => {
+    if (readNothing) onShown?.(false)
+    else if (active) onShown?.(true)
+  }, [readNothing, active]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onShown?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const rows = detail?.rows ?? []
   const ids = rows.map(r => r.transaction_id).filter(Boolean)
 
   // It ended, whether by the answer given here or some other way.
-  function settled(status) {
+  function settled(status, remembered) {
     seen.current = false
     // A no changes nothing, so only what waits is asked for again.
     if (status === 'cancelled') refresh()
     else announceDecided(ids)
-    onDecided?.({ id, status })
+    onDecided?.({ id, status, ...(remembered && status === 'applied' && { said: endedWords({ status, answered: status, remembered }) }) })
   }
 
   // Whether it still waits is for the server to say.
   const readNow = () => fetchDetail().catch(error => (error.status === 404 ? { status: 'gone', rows: [] } : null))
 
-  async function answer(key, approve, remember) {
-    if (sending.current || lost || performance.now() - shownAt.current < SEEN_MS) return
+  // `together`: several at once, by a button that waited to be seen itself.
+  async function answer(key, approve, remember, together = false) {
+    if (sending.current || lost || (!together && performance.now() - shownAt.current < SEEN_MS)) return { ok: false, why: 'It is not ready.' }
+    // Whoever asks: nothing is approved that has not been read.
+    if (approve && !detail) return { ok: false, why: 'It could not be read.' }
+    const wanted = approve ? 'applied' : 'cancelled'
+    let outcome = { ok: false, why: 'No answer came back.' }
     sending.current = true
     setBusy(key)
     setRefusal(null)
     onSending?.(true)
-    hadFocus.current = root.current.contains(document.activeElement)
-    const kept = remember ? { how: remember, covers: detail.always_covers } : null
+    hadFocus.current = Boolean(root.current?.contains(document.activeElement))
+    const kept = remember ? detail.always_covers : null
     try {
       const body = { approve, without: approve ? [...without] : [], ...(remember && { remember }) }
       const done = await api.post(`/changes/${id}/decide`, body)
@@ -196,7 +215,8 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
       setRemembered(kept)
       const now = await fetchDetail().catch(() => ({ ...detail, status: done.status, can_undo: false }))
       take(now)
-      settled(done.status)
+      settled(done.status, kept)
+      outcome = { ok: done.status === wanted, why: endedWords({ status: done.status, reason: now.reason }) }
       if (!alive.current) {
         lateMessage(toast, undo, { id, status: done.status, answered: done.status, remembered: kept, canUndo: now.can_undo, reason: now.reason })
       }
@@ -206,9 +226,12 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
       if (now && now.status !== 'pending') {
         take(now)
         settled(now.status)
+        outcome = { ok: now.status === wanted, why: endedWords({ status: now.status, reason: now.reason }) }
         if (!alive.current) lateMessage(toast, undo, { id, status: now.status, canUndo: now.can_undo, reason: now.reason })
       } else {
         const words = e.status && e.status < 500 ? e.message : couldnt('do that', e)
+        // `unheard`: no reply says what happened; `unread`: nothing else does either.
+        outcome = { ok: false, why: words, unheard, unread: !now }
         if (!alive.current) toast(words, 'error', { duration: 0 })
         else if (!now && unheard) setLost(true)
         else setRefusal(words)
@@ -218,7 +241,12 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
       setBusy(null)
       onSending?.(false)
     }
+    return outcome
   }
+
+  useImperativeHandle(handle, () => ({ decide: approve => answer(approve ? 'approve' : 'decline', approve, undefined, true) }))
+  const none = pending && ids.length > 0 && ids.every(each => without.has(each))
+  useEffect(() => { onSelection?.(none) }, [none]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const check = useRef(null)
   check.current = async () => {
@@ -292,14 +320,13 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
   // A request that has ended names its asker as the list of changes does.
   const who = asker ? detail.actor ?? detail.asked_by : null
   const covers = said(detail.always_covers ?? '', hidden)
-  const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
   return (
     <div ref={root} onKeyDownCapture={held} onClickCapture={event => { doubled.current = event.detail > 1 }}>
       {who && <p id={`${uid}-who`} className="text-sm text-muted">Asked by {askedBy(who)}</p>}
       {sentence && (
-        <p id={`${uid}-what`} dir="auto" className="mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]">{said(sentence, hidden)}</p>
+        <p id={`${uid}-what`} dir="auto" className={titled ? 'mt-1 text-base font-medium text-ink [overflow-wrap:anywhere]' : 'sr-only'}>{said(sentence, hidden)}</p>
       )}
       {consequence && (
         <div className="mt-3 flex items-start gap-2 rounded-control border border-warning p-3">
@@ -311,7 +338,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
         <p className="mt-2 text-sm text-muted">Finance Copilot may categorise similar transactions again because of this.</p>
       )}
       {rows.length > 0 && (
-        <ul aria-label="What changes" className="mt-3 divide-y divide-rule">
+        <ul aria-label="What changes" className={cx('divide-y divide-rule', folded && 'border-t border-rule', (!folded || consequence || (pending && detail.relabels)) && 'mt-3')}>
           {shown.map((row, i) => (
             <ChangeRow
               key={row.transaction_id ?? `${row.name}-${i}`}
@@ -333,35 +360,41 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true }) {
         </Button>
       )}
 
-      {pending && detail.can_always && (
-        <p id={coverId} className="mt-3 text-sm text-muted">
-          Always allow covers: {detail.kind ?? 'This kind of change'}, for {covers} only, whatever the new value is.
-          It is for {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
-          Anything else still asks. You can remove it in Settings, under Assistant.
-          {conversation && ' Allow in this conversation covers the same, here only.'}
-        </p>
-      )}
-
-      {/* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
-          with the rows; what scrolls into view for the keyboard stops above the foot. */}
-      {pending && (onSuggest || detail.can_always) && (
-        <div data-wider className="mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24">
-          {onSuggest && <Suggest onSuggest={onSuggest} />}
-          {conversation && (
-            <Button className="max-sm:basis-full" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
-              Allow in this conversation
-            </Button>
-          )}
-          {detail.can_always && (
-            <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
-              <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
-            </Button>
-          )}
-        </div>
-      )}
+      {(() => {
+        if (!pending) return null
+        const covered = detail.can_always && (
+          <p id={coverId} className="mt-3 text-sm text-muted">
+            Always allow covers: {detail.kind ?? 'This kind of change'}, for {covers} only, whatever the new value is.
+            It is for every connected assistant.
+            Anything else still asks. You can remove it in Settings, under Assistant.
+          </p>
+        )
+        const allow = detail.can_always && (
+          <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
+          </Button>
+        )
+        const row = 'mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24'
+        if (folded) {
+          return onSuggest && <div data-wider className={cx(row, 'mt-1! justify-start! [&>button]:-ml-3 [&>button]:px-3! [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>
+        }
+        /* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
+           with the rows; what scrolls into view for the keyboard stops above the foot. */
+        return (
+          <>
+            {covered}
+            {(onSuggest || detail.can_always) && (
+              <div data-wider className={row}>
+                {onSuggest && <Suggest onSuggest={onSuggest} />}
+                {allow}
+              </div>
+            )}
+          </>
+        )
+      })()}
 
       {/* In a dialog with the height for it, the last line stays at the foot while the rest scrolls. */}
-      <div data-foot className="mt-3 border-t border-rule pt-3 in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5">
+      <div data-foot className={cx('in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5', folded ? 'pt-1' : 'mt-3 border-t border-rule pt-3')}>
         {pending ? (
           <>
             {failure}

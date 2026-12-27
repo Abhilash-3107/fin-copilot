@@ -1,102 +1,136 @@
-import { useState } from 'react'
+import { Check, X } from 'lucide-react'
 import { Button, Card } from '../ui'
 import ApprovalPrompt from '../ApprovalPrompt.jsx'
-import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
-import { useChat } from '../../contexts/ChatContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
+import { formatDate, formatDateRange } from '../../lib/dates.js'
+import { formatRupees } from '../Amount.jsx'
+import { count } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
+import { useChangeStates } from './useChangeStates.js'
 
-// Decline and Approve stay in reach at the foot of the log or the pane (both end 24px below
-// their content) while the rest scrolls under them, where the window has the height for it.
+// Decline and Approve stay in reach at the foot of the log or the pane while the rest
+// scrolls under them, where the window has the height for it.
 const FOOT = cx(
-  '[@media(min-height:30rem)]:[&_[data-foot]]:sticky [&_[data-foot]]:-bottom-6 [&_[data-foot]]:z-10',
+  '[@media(min-height:30rem)]:[&_[data-foot]]:sticky [&_[data-foot]]:z-10',
   '[&_[data-foot]]:-mb-4 [&_[data-foot]]:bg-surface [&_[data-foot]]:pb-4 [&_[data-foot]]:pt-2',
 )
 // In a narrow column the wider answers stand one under another at full width, and Decline
 // and Approve share the last line.
-const NARROW = cx(
+export const NARROW = cx(
   '@max-md:[&_[data-wider]>button]:w-full @max-md:[&_[data-wider]>button]:max-w-none',
   '@max-md:[&_[data-foot]_.justify-end>button]:flex-1',
 )
 
-// A change asked for in a conversation, with the person's answer. Approved here, the
-// conversation goes on from it; "Suggest something else" declines it and says their words.
-export function AskedChange({ threadKey, id }) {
-  const { goOn, suggest } = useChat()
-  // Read again after it was declined from here.
-  const [version, setVersion] = useState(0)
+// One made at once, because the person allows it: it stands where the answer does, with
+// its Undo.
+export function AskedChange({ id }) {
   return (
-    <Card as="section" aria-label="Change" data-change-card className={cx('@container p-4!', FOOT, NARROW)}>
-      <ApprovalPrompt
-        key={version}
-        change={{ id }}
-        asker={false}
-        onDecided={({ status }) => { if (status === 'applied') goOn(threadKey, id) }}
-        onSuggest={async text => {
-          // The field goes with the words: the keyboard goes on to the message box.
-          document.querySelector('[data-composer]')?.focus()
-          await suggest(threadKey, id, text)
-          setVersion(n => n + 1)
-        }}
-      />
+    <Card as="section" aria-label="Change" data-change-card className={cx('@container p-4!', FOOT, NARROW, '[&_[data-foot]]:-bottom-6')}>
+      <ApprovalPrompt change={{ id }} asker={false} />
     </Card>
   )
 }
 
-/**
- * A change where the answer that asked for it stands. One that waits is answered here, or
- * with `pane` ({ open, show }) in the pane at the side, so there is one prompt for it.
- */
-export default function ChangeBlock({ block, threadKey, pane }) {
-  const { waiting } = useApprovals()
-  const { hidden } = usePrivacy()
-  if (block.at_once) {
-    return (
-      <div className="mt-3">
-        <p className="mb-2 text-sm text-muted">Done at once, because you allow this.</p>
-        <AskedChange threadKey={threadKey} id={block.id} />
-      </div>
-    )
-  }
-  if (!pane) return <div className="mt-3"><AskedChange threadKey={threadKey} id={block.id} /></div>
-  const waits = waiting.find(w => w.id === block.id)
-  // Which one it is, after it is decided too.
-  const what = waits?.request ?? waits?.summary ?? block.summary
+const STATE = {
+  pending: ['Waiting'], applied: ['Approved', Check], cancelled: ['Declined', X], reverted: ['Undone'],
+  expired: ['Lapsed'], stale: ['Not made'], failed: ['Not made'], gone: ['No longer here'],
+}
+
+export function ChangeState({ status }) {
+  const [words, Icon] = STATE[status] ?? []
+  if (!words) return null
   return (
-    <div className="mt-2">
-      {waits && <p>Nothing changes until you approve.</p>}
-      <button
-        type="button"
-        data-change={block.id}
-        aria-expanded={pane.open === block.id}
-        onClick={() => pane.show(block.id)}
-        className={cx(
-          'mt-3 flex min-h-14 w-full items-center justify-between gap-4 rounded-panel border border-rule px-4 py-3 text-left',
-          'transition-colors duration-base hover:bg-hover',
-        )}
-      >
-        <span className="shrink-0 font-medium">{waits ? 'Review the change' : 'See the change'}</span>
-        {what && <bdi className="min-w-0 truncate text-sm text-muted">{said(what, hidden)}</bdi>}
-      </button>
-    </div>
+    <span className={cx('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm', status === 'applied' ? 'text-accent' : 'text-muted')}>
+      {Icon && <Icon size={16} aria-hidden="true" />}
+      {words}
+    </span>
   )
 }
 
-// The pane at the side of the full screen.
-export function ChangePane({ threadKey, id, onClose }) {
-  const { waiting } = useApprovals()
-  const waits = waiting.find(w => w.id === id)
+/** A change as it is named: as asked while it waits, and as it was made once it is. */
+export function nameOf(block, request) {
+  if (request?.status === 'pending') return request.request ?? request.summary ?? block.summary
+  if (request?.status === 'applied' || request?.status === 'reverted') return request.summary ?? block.summary
+  return block.summary
+}
+
+// When its payments were made, and how much they come to.
+const dated = rows => {
+  const days = rows.map(r => r.date).filter(Boolean).sort()
+  if (!days.length) return ''
+  return days[0] === days.at(-1) ? formatDate(days[0]) : formatDateRange(days[0], days.at(-1))
+}
+const summed = rows => {
+  if (!rows.length || rows.some(r => r.amount == null)) return ''
+  const one = rows.every(r => r.direction === rows[0].direction)
+  return formatRupees(rows.reduce((sum, r) => sum + r.amount, 0), one ? { debitCredit: rows[0].direction } : undefined)
+}
+
+/**
+ * What each of `blocks` is called, by id. Those that would read the same say their date too,
+ * and the amount where that is the same, hidden like any other.
+ */
+export function namesOf(blocks, state, hidden) {
+  let names = blocks.map(block => ({ id: block.id, name: nameOf(block, state(block.id)), rows: state(block.id)?.rows ?? [] }))
+  for (const more of [dated, summed]) {
+    const times = new Map()
+    for (const { name } of names) times.set(name, (times.get(name) ?? 0) + 1)
+    names = names.map(each => {
+      const words = times.get(each.name) > 1 && more(each.rows)
+      return words ? { ...each, name: `${each.name}, ${words}` } : each
+    })
+  }
+  return new Map(names.map(each => [each.id, said(each.name, hidden)]))
+}
+
+/**
+ * The changes an answer asked for, a line each. They are answered beside the conversation
+ * (`pane`: { open: the change open there, shown, show(id, fromItsLine) }), so there is one
+ * prompt for each. Those made at once stand here.
+ */
+export default function ChangeLines({ blocks, pane, review }) {
+  const { hidden } = usePrivacy()
+  const made = blocks.filter(b => b.at_once)
+  const asked = blocks.filter(b => !b.at_once)
+  const state = useChangeStates(asked.map(b => b.id))
+  const waiting = asked.filter(b => state(b.id)?.status === 'pending')
+  const names = namesOf(asked, state, hidden)
   return (
-    <aside aria-label="Change to review" className="flex w-[23.75rem] shrink-0 flex-col gap-3 overflow-y-auto border-l border-rule px-4 pb-6 pt-3">
-      <div className="flex shrink-0 items-center gap-2">
-        <h2 tabIndex={-1} data-pane-title className="mr-auto rounded-control text-[0.9375rem] font-medium text-ink">
-          {waits ? 'Change to review' : 'Change'}
-        </h2>
-        <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
-      </div>
-      <AskedChange key={id} threadKey={threadKey} id={id} />
-      {waits?.can_leave_out && <p className="text-sm text-muted">Untick anything you want to leave as it is.</p>}
-    </aside>
+    <>
+      {made.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <p className="text-sm text-muted">Done at once, because you allow this.</p>
+          {made.map(block => <AskedChange key={block.id} id={block.id} />)}
+        </div>
+      )}
+      {asked.length > 0 && (
+        <div className="mt-4">
+          {waiting.length > 0 && <p className="mb-3">Nothing changes until you approve.</p>}
+          <ul aria-label="Changes" className="divide-y divide-rule overflow-hidden rounded-panel border border-rule">
+            {asked.map(block => (
+              <li key={block.id}>
+                <button
+                  type="button"
+                  data-change={block.id}
+                  aria-expanded={pane.open === block.id}
+                  onClick={() => pane.show(block.id, true)}
+                  className="flex min-h-12 w-full items-center gap-4 px-4 py-2.5 text-left transition-colors duration-base -outline-offset-2 hover:bg-hover"
+                >
+                  <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{names.get(block.id)}</bdi>
+                  <ChangeState status={state(block.id)?.status} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {/* One button for the conversation, under the last answer that has one waiting. */}
+          {review > 0 && waiting.length > 0 && !pane.shown && (
+            <Button variant="primary" className="mt-3 w-full @min-[35rem]:w-auto" onClick={() => pane.show(waiting[0].id)}>
+              Review {count(review, 'change')}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   )
 }

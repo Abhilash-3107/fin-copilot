@@ -21,6 +21,7 @@ from dataclasses import replace
 from finance_copilot.chat.figures import _MONTH, NOT_MONEY
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.types import ChatProvider, Message, Reply, TextDelta, Tool, ToolCall
+from finance_copilot.prompts import load
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,8 @@ _TEXT_ARGUMENTS = frozenset({
     "merchant", "pattern", "person", "people", "labels",
 })
 
-PROMPT = ("Amounts and other numbers are hidden from you: each is written as a name such as AMOUNT_1. Write that "
-          "name, exactly, where the number belongs, and the app shows the person the real one.")
+# Added to the system message when amounts are hidden (hide_messages).
+PROMPT = load("chat_hidden_amounts")
 NOT_FOUND = "an amount I could not find"
 
 _SPACE = r"[ \u00a0\u202f]"

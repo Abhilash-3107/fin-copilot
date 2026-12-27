@@ -82,10 +82,12 @@ describe('Cmd K', () => {
     expect(options()).toEqual(['Ask AI: "how much on food"'])
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(server.turns).toHaveLength(1))
-    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food' })
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food', mode: 'ask' })
     const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    // The conversation is loaded with the chat.
+    const box = await within(panel).findByRole('textbox')
+    await waitFor(() => expect(box).toHaveFocus())
     expect(panel).toHaveTextContent('how much on food')
-    expect(within(panel).getByRole('textbox')).toHaveFocus()
   })
 
   it('keeps Enter for a page whose name is being typed', async () => {
@@ -129,7 +131,7 @@ describe('Cmd K', () => {
     expect(await screen.findByRole('textbox', { name: 'Your question' })).toHaveValue('how much on food')
     await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
     await waitFor(() => expect(server.turns).toHaveLength(1))
-    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food' })
+    expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food', mode: 'ask' })
   })
 
   it('does not offer it when chat cannot be used, or over a dialog', async () => {

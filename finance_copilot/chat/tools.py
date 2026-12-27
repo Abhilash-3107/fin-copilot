@@ -27,6 +27,13 @@ NAMES = (
 )
 READS, CHANGES = NAMES[:14], NAMES[14:]
 _REACH = "The same filter in set_category reaches all of them; ids reach only those shown."
+# Said to the grammar and checked by the action; a model reads a description instead.
+_UNREAD = frozenset({"additionalProperties", "default", "format", "maxLength", "minLength", "maximum", "minimum", "pattern"})
+# Arguments whose name, choices or format say all their description does.
+_SAYS_ITSELF = frozenset({"direction", "tags"})
+# Tools that take search_payments' filter are not told its fields again.
+_SAME_FILTER = {"summarise_payments": " Left out: all.",
+                "set_category": " Every transaction it matches: this or transaction_ids, not both."}
 # In place of the door's words, which say "always allows" of a permission for one conversation too.
 _ALLOWED = "Done at once: the person has allowed this, so it was not asked again. Change id {}."
 MAX_ROWS_GIVEN = 40  # more would push the prompt out of a small model's window
@@ -48,8 +55,42 @@ def chat_tools(conn: sqlite3.Connection) -> list[Tool]:
     tools = []
     for name in NAMES:
         schema = _schema(offered[name].input_schema)
-        tools.append(Tool(name, offered[name].summary, schema, _held(schema, name, "", choices)))
+        held = _held(schema, name, "", choices)
+        tools.append(Tool(name, offered[name].summary, _told(schema, name), held))
     return tools
+
+
+def _told(schema: dict, tool: str) -> dict:
+    """`schema` as a model is told it: without what only holds it, and with the filter's
+    fields described once, in search_payments."""
+    told = _without(schema, _UNREAD)
+    _shorten(told)
+    if tool in _SAME_FILTER:
+        # Only the names: what goes in each is said once, in search_payments.
+        fields = ", ".join(told["properties"]["filter"]["properties"])
+        told["properties"]["filter"] = {
+            "type": "object",
+            "description": f"As search_payments' filter ({fields}). Dates are YYYY-MM-DD; no period is all "
+                           f"time.{_SAME_FILTER[tool]}"}
+    return told
+
+
+def _shorten(schema: dict) -> None:
+    for name, one in schema.get("properties", {}).items():
+        if name in _SAYS_ITSELF and name != "tags" or name == "tags" and schema.get("description"):
+            one.pop("description", None)
+        _shorten(one)
+
+
+def _without(schema: Any, keys: frozenset[str] | set[str]) -> Any:
+    """`schema` without those keywords. A property may have such a name: it stays."""
+    if isinstance(schema, list):
+        return [_without(v, keys) for v in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        k: {name: _without(one, keys) for name, one in v.items()} if k == "properties" else _without(v, keys)
+        for k, v in schema.items() if k not in keys}
 
 
 def _schema(raw: dict) -> dict:

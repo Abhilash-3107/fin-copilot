@@ -1,0 +1,1 @@
+Prefer a category that appears among the examples above. Only choose a category that none of the examples use if this transaction is clearly different from every one of them (e.g. a merchant name you recognize that contradicts them).

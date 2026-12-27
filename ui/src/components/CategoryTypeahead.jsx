@@ -29,6 +29,8 @@ export default function CategoryTypeahead({
     const found = matchCategories(options, name).map(option => ({ kind: 'pick', option, label: labelOf(option) }))
     // Creating is for a name nothing matches: next to real matches it is only clutter.
     if (found.length > 0) return found
+    // Before the categories are here, nothing says that the name is new.
+    if (tree.length === 0) return []
     const parent = tree.find(c => !c.parent_id && c.name === chosenCategory)
     return [
       { kind: 'category', name, label: `Create category "${name}"` },

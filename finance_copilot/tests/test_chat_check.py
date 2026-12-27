@@ -24,18 +24,24 @@ class Fake:
     model = "m"
     context_tokens = None
 
-    def __init__(self, *, hosted=False, wait=0.0, fails=None):
+    def __init__(self, *, hosted=False, wait=0.0, fails=None, meet=1):
         self.hosted, self.wait, self.fails = hosted, wait, fails
         self.systems: list[str] = []
         self.most_at_once = self._now = 0
         self._lock = threading.Lock()
+        # Set once `meet` calls were in progress together: until then each waits for the others,
+        # so a slow machine that starts them far apart still shows how many there can be.
+        self._meet, self._met = meet, threading.Event()
 
     def complete(self, messages, tools, *, deadline):
         with self._lock:
             self._now += 1
             self.most_at_once = max(self.most_at_once, self._now)
             self.systems.append(messages[0].content)
+            if self._now >= self._meet:
+                self._met.set()
         try:
+            self._met.wait(20)
             if self.fails:
                 raise self.fails
             if self.wait:
@@ -119,7 +125,7 @@ def test_a_finished_check_is_stored(client, monkeypatch, right, serious, state):
 
 
 def test_a_hosted_model_is_asked_four_at_a_time_with_amounts_hidden(client, monkeypatch):
-    fake = use(monkeypatch, Fake(hosted=True, wait=0.3))
+    fake = use(monkeypatch, Fake(hosted=True, wait=0.3, meet=4))
     assert client.post("/api/chat/check").json()["state"] == "checking"
     found = finished(client)
     assert found["check"]["total"] == 24 and found["state"] == "not_passed" and found["hosted"]
@@ -178,3 +184,33 @@ def test_no_model_no_check(client, monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "none")
     assert client.post("/api/chat/check").status_code == 409
     assert rows() == []
+
+
+def test_an_older_result_stays_out_of_date_until_the_model_passes_again(client, monkeypatch):
+    """The screens keep Ask AI and past conversations in view for as long as it says so."""
+    use(monkeypatch, Fake())
+    monkeypatch.setattr(check, "run_suite", suite_of(24))
+    client.post("/api/chat/check")
+    assert finished(client)["outdated"] is False
+    conn = get_connection()
+    conn.execute("UPDATE chat_checks SET suite_version = ?", (SUITE_VERSION - 1,))
+    conn.commit()
+    conn.close()
+    assert status(client)["outdated"] is True
+
+    def held(provider, on_progress=None, **kwargs):
+        kwargs["stop"].event.wait(30)
+        return SuiteResult(SUITE_VERSION, "openai", "m", False, False, "scored", 60, 180)
+
+    monkeypatch.setattr(check, "run_suite", held)
+    running = client.post("/api/chat/check").json()
+    assert (running["state"], running["outdated"]) == ("checking", True)
+    stopped = client.delete("/api/chat/check").json()
+    assert (stopped["state"], stopped["outdated"]) == ("not_checked", True)
+
+    for run, state in ((suite_of(24, error="LLMUnavailableError: gone"), "not_checked"), (suite_of(3), "not_passed"),
+                       (suite_of(24), "ready")):
+        monkeypatch.setattr(check, "run_suite", run)
+        client.post("/api/chat/check")
+        found = finished(client)
+        assert (found["state"], found["outdated"]) == (state, state != "ready")

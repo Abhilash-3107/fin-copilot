@@ -5,6 +5,7 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import { Button, Field, InlineError, Input, Select, Skeleton } from './ui'
 import { cx } from './ui/cx.js'
 import { count } from '../lib/plural.js'
+import { modelName } from '../lib/modelName.js'
 import { couldnt } from '../lib/errors.js'
 import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
@@ -19,6 +20,7 @@ const ON_THIS_COMPUTER = [
   { id: 'local', label: 'Built-in download', hint: 'Downloads a model once (about 2.7GB), then works offline in the app.' },
 ]
 const runsHere = provider => ON_THIS_COMPUTER.some(p => p.id === provider)
+const named = ids => ids.map(id => ({ id, label: modelName(id) }))
 // Whose key it is. The rest follows from that: the address, and the models to pick from. The
 // address decides the request that is sent (finance_copilot/pipeline/llm.py), so list a
 // service only once the app has categorised with it. `first` is the model a new user gets.
@@ -31,11 +33,7 @@ const SERVICES = [
     keys: 'https://platform.claude.com/keys/api-keys',
     keyLooks: 'sk-ant-…',
     first: 'claude-haiku-5-5',
-    models: [
-      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
-      { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
-      { id: 'claude-opus-5-6', label: 'Claude Opus 5.6' },
-    ],
+    models: named(['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6']),
   },
   {
     id: 'openai',
@@ -45,12 +43,7 @@ const SERVICES = [
     keys: 'https://platform.openai.com/api-keys',
     keyLooks: 'sk-…',
     first: 'gpt-6-luna',
-    models: [
-      { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
-      { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
-      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
-      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
-    ],
+    models: named(['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra']),
   },
   { id: 'other', name: 'Other', models: [] },
 ]

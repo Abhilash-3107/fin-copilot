@@ -32,8 +32,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 8
 MAX_CALLS = 8  # of one reply; the rest are refused
-_AFTER_WAITING = ("Not run: one change at a time. Call this again, if it is still wanted, after the person has "
-                  "decided on the change before it.")
+_NOT_ALLOWED = "Not run: this tool is not to be called now. Nothing was changed."
 CALL_TIMEOUT_S = 60.0
 TURN_TIMEOUT_S = 180.0
 
@@ -55,12 +54,16 @@ def _add(total: Usage, more: Usage) -> Usage:
                  add(total.completion_tokens, more.completion_tokens))
 
 
-def _run_tool(call: ToolCall, offered: list[str], run: Run) -> tuple[dict, bool]:
+def _run_tool(
+    call: ToolCall, offered: list[str], run: Run, barred: set[str], not_allowed: str,
+) -> tuple[dict, bool]:
     """(what the model is told, whether it failed)."""
     if call.name == UNREADABLE:
         return {"error": "That reply could not be read. Reply with one JSON object."}, True
     if call.name not in offered:
         return {"error": f"There is no tool called {call.name!r}. The tools are: {', '.join(offered)}."}, True
+    if call.name in barred:
+        return {"error": not_allowed}, True
     if call.refused:
         return {"error": call.refused}, True
     if not isinstance(call.arguments, dict):
@@ -84,18 +87,24 @@ def run_turn(
     call_timeout_s: float = CALL_TIMEOUT_S,
     turn_timeout_s: float = TURN_TIMEOUT_S,
     end_on_waiting: bool = False,
+    not_allowed: str = _NOT_ALLOWED,
+    added: list[Message] | None = None,
 ) -> Iterator[TurnEvent]:
     """`history` starts with the system prompt and ends with the person's message, or with
     the outcome of a change they approved.
 
     With `end_on_waiting`, which the app sets, a change that waits for the person ends the
-    turn (stopped "waiting"): the model is not asked again, and calls after it are not run.
-    The model check leaves it off and lets the model answer, which is what it was scored on.
+    turn (stopped "waiting") once the reply's other calls are run, each change a request of
+    its own: the model is not asked again. The model check leaves it off and lets the model answer, which is what it was scored on.
 
     A provider that cannot be used raises (LLMUnavailableError, LLMRequestRejected); every
-    other ending is a TurnDone."""
+    other ending is a TurnDone.
+
+    `added`, a list of the caller's, is filled with the turn's messages as they happen, for
+    a turn that is stopped or fails before its TurnDone."""
     offered = [t.name for t in tools]
-    added: list[Message] = []
+    barred = {t.name for t in tools if not t.allowed}
+    added = [] if added is None else added
     usage = Usage()
     deadline = time.monotonic() + turn_timeout_s
     rounds = 0
@@ -149,9 +158,8 @@ def run_turn(
             for call in reply.tool_calls:
                 yield ToolRefused(call, f"Not run: at most {max_rounds} rounds of tools are run for an answer.")
             # Calls that will not run are left out: a history with them would not be answered.
-            if reply.text:
-                added.append(Message("assistant", reply.text))
-            yield done(reply.text, "too_many_steps")
+            # So are the words beside them, which lead up to what did not happen.
+            yield done("", "too_many_steps")
             return
         rounds += 1
 
@@ -160,11 +168,6 @@ def run_turn(
         failed_now = False
         waiting = False
         for number, call in enumerate(reply.tool_calls):
-            if waiting:
-                later = {"error": _AFTER_WAITING}
-                added.append(Message("tool", compact_json(later), tool_call_id=call.id, tool_name=call.name))
-                yield ToolRefused(call, later["error"])
-                continue
             if number >= MAX_CALLS:
                 refused = {"error": f"Not run: at most {MAX_CALLS} calls are run at a time."}
                 added.append(Message("tool", compact_json(refused), tool_call_id=call.id, tool_name=call.name))
@@ -174,11 +177,11 @@ def run_turn(
                 stopped = "out_of_time"
             if stopped is None:
                 yield ToolStarted(call)
-                result, failed = _run_tool(call, offered, run)
+                result, failed = _run_tool(call, offered, run, barred, not_allowed)
                 yield ToolFinished(call, result, failed)
                 failed_now = failed_now or failed
-                waiting = (end_on_waiting and not failed and result.get("status") == "waiting"
-                           and bool(result.get("change_id")))
+                waiting = waiting or (end_on_waiting and not failed and result.get("status") == "waiting"
+                                      and bool(result.get("change_id")))
                 if failed and failed_before:
                     stopped = "bad_tool_calls"
             else:

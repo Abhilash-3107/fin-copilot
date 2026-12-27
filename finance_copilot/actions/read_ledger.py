@@ -115,8 +115,8 @@ def _gaps(covered: list[tuple[str, str]]) -> list[Stretch]:
 
 @action(
     name="list_accounts", effect="read",
-    summary="Accounts with their latest known balance and its date, the total of those balances, the days "
-            "their statements cover, any gaps, and whether the balances add up",
+    summary="Accounts with latest known balance and date, their total, statement days, "
+            "gaps, and whether balances add up",
 )
 class ListAccounts:
     class Input(ActionInput):
@@ -174,7 +174,7 @@ class RuleRow(BaseModel):
     times_sorted: int | None = Field(description="How often the user chose this for the payee")
 
 
-@action(name="list_rules", effect="read", summary="The user's own rules and the payees the app remembers how to sort")
+@action(name="list_rules", effect="read", summary="The person's rules and remembered payees")
 class ListRules:
     class Input(ActionInput):
         pass
@@ -233,7 +233,7 @@ class QueueRow(BaseModel):
     suggestions: list[Suggestion] = Field(description="For the oldest transaction, best first")
 
 
-@action(name="get_sort_queue", effect="read", summary="Transactions waiting to be checked, grouped by payee, with suggestions")
+@action(name="get_sort_queue", effect="read", summary="Transactions waiting to be checked, by payee, with suggestions")
 class GetSortQueue:
     class Input(ActionInput):
         limit: Limit = DEFAULT_ROWS
@@ -295,7 +295,7 @@ class MonthAccountRow(BaseModel):
 
 @action(
     name="get_month_status", effect="read",
-    summary="Whether a month is open, ready to close or closed, what is left to do, and each account's statements",
+    summary="Whether a month is open, ready to close or closed, what is left, and its statements",
 )
 class GetMonthStatus:
     class Input(ActionInput):

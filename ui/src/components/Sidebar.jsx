@@ -12,20 +12,20 @@ const ROW = 'flex min-h-11 shrink-0 items-center rounded-control px-3 text-left 
 // its foot. A narrow window has BottomBar in its place (Layout chooses).
 export default function Sidebar() {
   const { pathname } = useLocation()
-  const { ready } = useChat()
+  const { offered } = useChat()
   return (
     <aside className="flex w-50 shrink-0 flex-col gap-4 overflow-y-auto px-4 py-7">
       <Link to="/month" className="rounded-control px-3 font-semibold text-ink">
         Finance Copilot
       </Link>
       <nav aria-label="Main" className="flex flex-col gap-0.5">
-        {places(ready).menu.map(item => (
+        {places(offered).menu.map(item => (
           <Link key={item.to} to={item.to} aria-current={currentIn(item, pathname)} className={ROW}>
             {item.label}
           </Link>
         ))}
       </nav>
-      {ready && /^\/ask(\/|$)/.test(pathname) && <RecentChats className="flex flex-col gap-0.5 border-t border-rule pt-3" />}
+      {offered && /^\/ask(\/|$)/.test(pathname) && <RecentChats className="flex flex-col gap-0.5 border-t border-rule pt-3" />}
       <div className="mt-auto flex flex-col gap-0.5 text-sm">
         <ShellActions className={ROW} />
       </div>

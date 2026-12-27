@@ -55,7 +55,7 @@ def test_schemas_are_self_contained_and_are_the_shared_doors(conn):
     for tool in tools.chat_tools(conn):
         text = json.dumps(tool.schema)
         assert "$ref" not in text and "$defs" not in text, tool.name
-        assert tool.schema["type"] == "object" and tool.schema["additionalProperties"] is False
+        assert tool.schema["type"] == "object" and tool.grammar["additionalProperties"] is False
         assert tool.description == door[tool.name].summary
         assert list(tool.schema["properties"]) == list(door[tool.name].input_schema["properties"]), tool.name
     for name, field in [("rename_payee", "name"), ("rename_transaction", "name"),
@@ -226,7 +226,8 @@ def note(conn, tid: str, text: str, conversation: str | None) -> str:
 
 def allow_notes(conn, origin: str, conversation: str | None, tid: str) -> None:
     entry = Entry("transactions", {"id": tid}, {"id": tid, "user_note": None}, {"user_note": "x"})
-    assert permissions.grant(conn, "add_note", origin, conversation, [entry])
+    assert permissions.grant(conn, "add_note", origin, [entry])
+    conn.execute("UPDATE assistant_permissions SET conversation_id = ? WHERE conversation_id IS NULL", (conversation,))
     conn.commit()
 
 
@@ -306,3 +307,80 @@ def test_a_category_name_as_the_prompt_shows_it_is_the_ledgers(conn, real, sent)
     offered = next(t for t in tools.chat_tools(conn) if t.name == "create_rule")
     choices = offered.grammar["properties"]["category"]["enum"]
     assert sent in choices and (sent == real or real not in choices)
+
+
+def test_the_tools_are_small_but_still_above_what_a_provider_caches():
+    """By the app's count, which runs at about 1.7 of OpenAI's: what is sent with every
+    request is about half what it was (5,900), and above the 1,024 real tokens under which
+    nothing is cached."""
+    from finance_copilot.chat import fit
+
+    with fixture_ledger() as conn:
+        offered = tools.chat_tools(conn)
+    size = fit.tokens(json.dumps([[t.name, t.description, t.schema] for t in offered], ensure_ascii=False), 3)
+    assert 2_000 <= size <= 3_700, size
+
+
+def test_the_filter_is_described_once_and_the_grammar_keeps_its_limits():
+    with fixture_ledger() as conn:
+        offered = {t.name: t for t in tools.chat_tools(conn)}
+    full = offered["search_payments"].schema["properties"]["filter"]
+    assert full["properties"]["state"]["description"]
+    for name in ("summarise_payments", "set_category"):
+        short = offered[name].schema["properties"]["filter"]
+        assert "search_payments" in short["description"]
+        assert "properties" not in short
+        assert all(name in short["description"] for name in full["properties"])
+    period = json.dumps(full["properties"]["period"])
+    assert "only one" in period.lower() and "above max" in json.dumps(full["properties"]["amount"])
+    # What the model is not told, a grammar still holds it to.
+    held = offered["search_payments"].grammar
+    assert held["additionalProperties"] is False
+    assert held["properties"]["filter"]["properties"]["period"]["properties"]["month"]["pattern"]
+    # An outside assistant reads each tool alone.
+    door = {t.name: t for t in agent.tools("mcp")}
+    assert '"description"' in json.dumps(door["set_category"].input_schema["$defs"]["TransactionFilter"])
+
+
+def test_what_the_shorter_wording_still_has_to_say():
+    """Each of these rules was lost once, or decides what a model sends."""
+    from finance_copilot.chat.providers import constrained
+
+    with fixture_ledger() as conn:
+        offered = {t.name: t for t in tools.chat_tools(conn)}
+    search = offered["search_payments"].schema["properties"]
+    period, amount = search["filter"]["properties"]["period"], search["filter"]["properties"]["amount"]
+    for one in (period, offered["get_overview"].schema["properties"]["period"]):
+        for end in ("from", "to"):
+            assert one["properties"][end]["description"] == "YYYY-MM-DD, included"
+    assert "all time" in period["description"]
+    assert all(amount["properties"][end]["description"] == "Rupees, included" for end in ("min", "max"))
+    assert "20" in search["limit"]["description"] and "100" in search["limit"]["description"]
+    summarise = offered["summarise_payments"].schema["properties"]
+    assert "shops included" in summarise["group_by"]["description"]
+    assert "added in People" in summarise["group_by"]["description"]
+    for wanted in ("most money", "newest first", "most transactions"):
+        assert wanted in summarise["sort"]["description"], wanted
+    for wanted in ("YYYY-MM-DD", "all time"):
+        assert wanted in summarise["filter"]["description"], wanted
+    assert "column" in offered["get_overview"].schema["properties"]["by_month"]["description"]
+    signature = constrained.describe(list(offered.values()))
+    for wanted in ("YYYY-MM-DD, included", "newest first", "shops included", "20 unless given"):
+        assert wanted in signature, wanted
+
+
+@pytest.mark.parametrize("period, wanted", [
+    ({"from": "2026-01", "to": "2026-04"}, "YYYY-MM-DD"),
+    ({"from": "2026-02-30"}, "YYYY-MM-DD"),
+    ({"month": "01/2026"}, "YYYY-MM"),
+    ({}, "leave period out"),
+])
+def test_a_refused_period_says_what_to_write(conn, period, wanted):
+    with pytest.raises(ActionError) as refused:
+        tools.run(conn, "search_payments", {"filter": {"period": period}})
+    assert wanted in refused.value.message
+
+
+def test_ids_are_never_for_the_person():
+    with fixture_ledger() as conn:
+        assert "Never write an id" in prompt.system_prompt(conn, TODAY)

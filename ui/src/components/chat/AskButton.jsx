@@ -24,5 +24,5 @@ function Ask() {
 
 // Only when chat can be used: nothing of it is shown otherwise.
 export default function AskButton() {
-  return useChat().ready ? <Ask /> : null
+  return useChat().offered ? <Ask /> : null
 }

@@ -1,0 +1,13 @@
+Date: 2026-04-03
+Amount: 250.0
+Direction: debit
+Description: CARD CORNER STALL
+
+Available categories:
+  - Food & Dining > Food Delivery
+  - Food & Dining > Groceries
+  - Miscellaneous
+  - Transport
+
+If you do not recognise the payee, do not guess a business type from its name: answer Miscellaneous with low confidence.
+Respond with JSON only.

@@ -112,3 +112,29 @@ def test_tools_count_three_characters_a_token():
 def test_what_became_of_a_change_is_told_whole_however_old():
     result = Message("tool", '{"change_id":"c","status":"declined","summary":"Add a note"}', tool_call_id="c1")
     assert fit.facts_only(result) == result
+
+
+def test_a_cut_is_made_once_well_below_the_window_and_stays_made():
+    """Each request begins with the one before until the window is nearly full again."""
+    model = Model()
+    history, sent, breaks = [Message("system", "s")], [], []
+    for n in range(40):
+        history += _turn(n, 30)[:3]
+        sent.append(fit.fit(history, OFFERED, model))
+        history.append(_turn(n, 30)[3])
+    assert all(_size(s) <= 16_384 for s in sent)
+    for n, (before, after) in enumerate(zip(sent, sent[1:], strict=False)):
+        if after[:len(before)] != before:
+            breaks.append(n + 1)
+    assert breaks, "the window filled"
+    assert min(b - a for a, b in zip(breaks, breaks[1:], strict=False)) >= 3, breaks
+    room = 16_384 - fit.ANSWER_ROOM - fit.tools_size(OFFERED, model) - fit.size(history[:1])
+    assert all(fit.size(sent[n][1:]) <= room * 0.75 for n in breaks)
+
+
+def test_the_oldest_results_go_to_their_facts_first():
+    history = [Message("system", "s"), *_turn(1, 40), *_turn(2, 40), *_turn(3, 40), Message("user", "q")]
+    wide = [Tool("search_payments", "d" * 30_000, {"type": "object"})]
+    sent = fit.fit(history, wide, Model())
+    results = [m.content for m in sent if m.role == "tool"]
+    assert len(results) == 3 and "rows" not in results[0] and "rows" in results[-1]

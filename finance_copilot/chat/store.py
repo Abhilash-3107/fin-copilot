@@ -21,11 +21,13 @@ import ulid
 
 from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.chat.cancel import Cancel
+from finance_copilot.chat.greeting import is_greeting
 from finance_copilot.db.connection import MIGRATIONS_DIR, write_transaction
 from finance_copilot.db.queries.app_settings import _get
 
 TITLE_LENGTH = 60
 SAVE_KEY = "chat_save"
+ONLY_ANSWERS_KEY = "chat_only_answers"
 
 
 class Replaced(Exception):
@@ -80,6 +82,11 @@ def ledger_replaced() -> None:
 def saving(conn: sqlite3.Connection) -> bool:
     """Whether the person has conversations saved."""
     return _get(conn, SAVE_KEY) != "false"
+
+
+def only_answers(conn: sqlite3.Connection) -> bool:
+    """Whether the person has set Ask AI to change nothing."""
+    return _get(conn, ONLY_ANSWERS_KEY) == "true"
 
 
 def in_memory(conversation_id: str) -> bool:
@@ -177,23 +184,44 @@ def keep_off_disk(conn: sqlite3.Connection, conversation_id: str) -> None:
                                list(row.values()))
 
 
-def add_question(conn: sqlite3.Connection, conversation_id: str, text: str, *, memory: bool, since: int) -> str:
+def add_question(
+    conn: sqlite3.Connection, conversation_id: str, text: str, *, memory: bool, since: int,
+    noted: str | None = None,
+) -> str:
+    """`noted` is what was told to the model with the question (chat/turn.py), as JSON."""
     message_id, now = f"msg_{ulid.ULID()}", _now()
     title = " ".join(text.split())[:TITLE_LENGTH]
     with _writing(conn, memory, since) as db:
-        db.execute("INSERT INTO chat_messages (id, conversation_id, role, text, created_at) VALUES (?, ?, 'user', ?, ?)",
-                   (message_id, conversation_id, text, now))
+        # A conversation is named by its first real question, not by the greeting before it.
+        found = db.execute("SELECT title FROM chat_conversations WHERE id = ?", (conversation_id,)).fetchone()
+        if found and is_greeting(found["title"]) and not is_greeting(title) and all(
+                is_greeting(r["text"]) for r in db.execute(
+                    "SELECT text FROM chat_messages WHERE conversation_id = ? AND role = 'user'",
+                    (conversation_id,))):
+            db.execute("UPDATE chat_conversations SET title = ? WHERE id = ?", (title, conversation_id))
+        db.execute("INSERT INTO chat_messages (id, conversation_id, role, text, turn_json, created_at) "
+                   "VALUES (?, ?, 'user', ?, ?, ?)", (message_id, conversation_id, text, noted, now))
         db.execute("UPDATE chat_conversations SET updated_at = ?, title = CASE title WHEN '' THEN ? ELSE title END "
                    "WHERE id = ?", (now, title, conversation_id))
     return message_id
 
 
+def set_noted(
+    conn: sqlite3.Connection, message_id: str, noted: str | None, *, memory: bool, since: int,
+) -> None:
+    """Write again what was told with a question."""
+    with _writing(conn, memory, since) as db:
+        db.execute("UPDATE chat_messages SET turn_json = ? WHERE id = ?", (noted, message_id))
+
+
 def add_answer(
     conn: sqlite3.Connection, conversation_id: str, *, text: str, turn: list, shown: dict, stopped: str | None,
     names: dict | None, memory: bool, since: int, replaces: list[str] = (), trace: str | None = None,
+    noted: tuple[str, str | None] | None = None,
 ) -> tuple[dict, str] | None:
     """The answer in one write: (the stored message, the title). None when the
-    conversation was deleted meanwhile."""
+    conversation was deleted meanwhile. `replaces` are the answers it takes the place of,
+    and `noted` is (the question's row, what was told with it) when it was asked again."""
     now = _now()
     row = {
         "id": f"msg_{ulid.ULID()}", "conversation_id": conversation_id, "role": "assistant", "text": text,
@@ -206,6 +234,8 @@ def add_answer(
         if found is None:
             return None
         db.executemany("DELETE FROM chat_messages WHERE id = ?", [(i,) for i in replaces])
+        if noted:
+            db.execute("UPDATE chat_messages SET turn_json = ? WHERE id = ?", (noted[1], noted[0]))
         db.execute(f"INSERT INTO chat_messages ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                    list(row.values()))
         db.execute("UPDATE chat_conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))

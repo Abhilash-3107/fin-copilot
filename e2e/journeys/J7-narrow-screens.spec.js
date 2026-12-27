@@ -6,6 +6,7 @@
 import { test, expect } from '../fixtures.js'
 import { fewWaiting, goTo, open, openEveryTotal, openMore, sectionOf } from '../lib/ui.js'
 import { loadLongLedger } from '../lib/longLedger.js'
+import { readyChat } from '../lib/chat.js'
 
 /** The main screens, each with the route that opens it. */
 const SCREENS = [
@@ -66,6 +67,34 @@ test.describe('J7 narrow screens', () => {
       }
     })
   }
+
+  test('Ask AI does not scroll sideways, with a wide table, a long line of code and a change', async ({ page, app }) => {
+    await readyChat(app)
+    const head = ['Payee', ...'January February March April May June July August'.split(' ')]
+    app.stub.chat.script = ({ turn, question }) => {
+      if (turn.length) return { text: 'Done.' }
+      if (/move/i.test(question)) return { calls: [['set_category', { transaction_ids: ['demo_202610_033'], category: 'Travel' }]] }
+      return {
+        text: [`| ${head.join(' | ')} |`, `|${' --- |'.repeat(head.length)}`, `| ${'Averylongpayeename'.repeat(3)} |${' 1,23,456 |'.repeat(head.length - 1)}`,
+          '', '```', 'x'.repeat(300), '```', '', `https://example.invalid/${'a'.repeat(200)}`].join('\n'),
+      }
+    }
+    await page.goto('/#/ask')
+    const box = page.getByRole('textbox', { name: 'Your message' })
+    await box.fill('Show the year')
+    await box.press('Enter')
+    await expect(page.getByRole('region', { name: 'Table, scrolls sideways' })).toBeVisible()
+    await noSidewaysScroll(page)
+
+    // The box sends nothing while the answer is still being drawn.
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+    await box.fill('Move my last Uber ride to Travel')
+    await box.press('Enter')
+    const review = page.getByRole('button', { name: 'Review 1 change' })
+    if (page.viewportSize().width < 1100) await review.click()
+    await expect(page.getByRole('region', { name: 'Change', exact: true })).toBeVisible()
+    await noSidewaysScroll(page)
+  })
 
   /**
    * The rows that show no rupee amount a person can see: none in the row, or one that sits outside
@@ -276,8 +305,9 @@ test.describe('J7 narrow screens', () => {
     await open(page, '/transactions')
     const filter = page.getByRole('button', { name: /^Filter(,|$)/ })
     if (page.viewportSize().width >= 640) {
-      const tops = await Promise.all([page.getByRole('searchbox'), page.getByRole('combobox', { name: 'Period' }), filter].map(async (c) => Math.round((await c.boundingBox()).y)))
-      expect(new Set(tops).size, 'the bar is one line').toBe(1)
+      const bar = [page.getByRole('searchbox'), page.getByRole('combobox', { name: 'Period' }), filter]
+      // Polled: the three are measured one by one, and the page above them may still be growing.
+      await expect.poll(async () => new Set(await Promise.all(bar.map(async (c) => Math.round((await c.boundingBox()).y)))).size, { message: 'the bar is one line' }).toBe(1)
     }
     await filter.click()
     const sheet = page.getByRole('dialog', { name: 'Filter' })
