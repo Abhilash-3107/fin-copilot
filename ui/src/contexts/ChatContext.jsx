@@ -266,6 +266,10 @@ export function ChatProvider({ children }) {
     const next = keptAs(now, found)
     put(id, next)
     setConversations(list => list.map(c => (c.id === id && next.title ? { ...c, title: next.title } : c)))
+    // Made already in an answer that was stopped, that failed or that another window asked
+    // for: the screens read again, as after one that ended here.
+    const had = new Set(before.messages.map(m => m.id))
+    if (found.messages.some(m => !had.has(m.id) && changesOf(m).some(c => c.at_once))) announceDecided()
     return true
   }, [fetched, put])
 

@@ -543,6 +543,28 @@ describe('after a stop or an error', () => {
     window.removeEventListener('fc:undone', hear)
   })
 
+  it.each([
+    ['stopped', async () => userEvent.click(screen.getByRole('button', { name: 'Stop' }))],
+    ['failed', async server => server.turns[0].send('error', { message: "Couldn't get an answer.", can_retry: false })],
+  ])('tells the other screens once of a change made at once in an answer that %s', async (_, end) => {
+    const server = chatServer()
+    app()
+    let decided = 0
+    const hear = () => { decided++ }
+    window.addEventListener('fc:undone', hear)
+    await ask('Hi')
+    await server.turns[0].send('text', { delta: 'Moved.' })
+    const made = msg('2', 'assistant', 'Moved.', { stopped: 'You stopped this answer.', blocks: [{ kind: 'change', id: 'x', at_once: true, summary: 'Put it in Travel' }] })
+    server.stored.c1 = { ...kept([msg('1', 'user', 'Hi'), made]), title: 'The kept title' }
+    await end(server)
+    await waitFor(() => expect(decided).toBe(1))
+    // Read again with nothing new in it, there is nothing to tell.
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('The kept title'))
+    expect(decided).toBe(1)
+    window.removeEventListener('fc:undone', hear)
+  })
+
   it('adds nothing after Stop to what was on screen, whatever the server kept', async () => {
     moving()
     const server = chatServer()
