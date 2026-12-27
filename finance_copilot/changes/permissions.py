@@ -1,5 +1,5 @@
 """Standing permissions: "always allow" one kind of change to one thing, for one front door.
-Given to connected assistants. Ask AI has the person beside it and is given none; one it was
+Given to connected assistants. Ask Solon has the person beside it and is given none; one it was
 given by an earlier version holds until it is removed in Settings.
 
 A permission names an action, an origin (and a conversation, or none for good) and its

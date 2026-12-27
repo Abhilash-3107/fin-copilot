@@ -76,7 +76,7 @@ def _open_when_healthy(port: int, open_browser: bool) -> None:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if _instance_alive(port):
-                print(f"\nFinance Copilot is running at {url}", flush=True)
+                print(f"\nUnomic is running at {url}", flush=True)
                 print("Your data stays on this machine. Press Ctrl-C to quit.", flush=True)
                 if open_browser:
                     webbrowser.open(url)
@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     runtime = _read_runtime(data_dir)
     if runtime and _instance_alive(runtime.get("port", -1)):
         url = f"http://127.0.0.1:{runtime['port']}"
-        print(f"Finance Copilot is already running at {url}", flush=True)
+        print(f"Unomic is already running at {url}", flush=True)
         if not args.no_browser:
             webbrowser.open(url)
         return 0
@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
             print(busy, file=sys.stderr, flush=True)
             return 1
         url = f"http://127.0.0.1:{port}"
-        message = f"Finance Copilot is already running. Open {url}, or quit that copy first."
+        message = f"Unomic is already running. Open {url}, or quit that copy first."
         if _wait_until_healthy(port):
             print(message, flush=True)
             if not args.no_browser:

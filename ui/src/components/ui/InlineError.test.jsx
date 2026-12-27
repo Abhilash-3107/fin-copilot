@@ -8,7 +8,7 @@ describe('InlineError', () => {
     render(<InlineError what="your statements" error={new TypeError('Failed to fetch')} onRetry={onRetry} />)
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent("Couldn't load your statements.")
-    expect(alert).toHaveTextContent("Finance Copilot isn't answering.")
+    expect(alert).toHaveTextContent("Unomic isn't answering.")
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
   })

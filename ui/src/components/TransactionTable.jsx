@@ -179,7 +179,7 @@ export default function TransactionTable({
       selectedKey={activeId}
       stackBelow
       // Tight rows, so a screen holds ten or more. From 1024 to 1279 the menu leaves less
-      // room, and so does the Ask AI panel: narrower cells keep the payee and category in view.
+      // room, and so does the Ask Solon panel: narrower cells keep the payee and category in view.
       className="sm:[&_td]:py-1.5 sm:[&_tbody_th]:py-1.5 lg:max-xl:[&_td]:px-2 lg:max-xl:[&_th]:px-2 sm:@max-[48rem]:[&_td]:px-2 sm:@max-[48rem]:[&_th]:px-2"
     />
   )

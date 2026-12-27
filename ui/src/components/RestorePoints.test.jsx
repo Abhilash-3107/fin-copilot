@@ -104,13 +104,13 @@ describe('restore points', () => {
   })
 
   it('says why when it is refused', async () => {
-    mockApi.post.mockRejectedValue(Object.assign(new Error('Finance Copilot is busy.'), { status: 409 }))
+    mockApi.post.mockRejectedValue(Object.assign(new Error('Unomic is busy.'), { status: 409 }))
     render(<RestorePoints />)
     await ask()
     const go = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Go back' })
     await waitFor(() => expect(go).toBeEnabled())
     await userEvent.click(go)
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't go back. Finance Copilot is busy.", 'error', { duration: 0 }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't go back. Unomic is busy.", 'error', { duration: 0 }))
   })
 
   it('has words for none, and for a list that did not load', async () => {

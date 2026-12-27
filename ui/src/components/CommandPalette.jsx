@@ -185,14 +185,14 @@ function Palette({ onClose }) {
       kind: 'ask',
       key: 'ask',
       icon: MessageSquare,
-      label: typed ? `Ask AI: "${typed}"` : 'Ask AI',
+      label: typed ? `Ask Solon: "${typed}"` : 'Ask Solon',
       run: () => openAsk(typed),
     }] : []
 
     return [...pageMatches, ...payeeMatches, ...txnMatches, ...peopleMatches, ...groupMatches, ...askAi]
   }, [query, txns, people, groups, navigate, multiple, canAsk, openAsk])
 
-  // Ask AI is last, so it is the first only when nothing else matches.
+  // Ask Solon is last, so it is the first only when nothing else matches.
   const highlighted = Math.min(active ?? 0, items.length - 1)
 
   const runItem = useCallback((item) => {
@@ -201,7 +201,7 @@ function Palette({ onClose }) {
     onClose()
   }, [onClose])
 
-  // Enter on Ask AI alone, before the search has answered, waits for it: a payee may
+  // Enter on Ask Solon alone, before the search has answered, waits for it: a payee may
   // match yet, and a question is not to be sent in its place.
   const searching = query.trim() !== '' && searched !== query.trim()
   useEffect(() => {

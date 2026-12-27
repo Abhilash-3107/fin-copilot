@@ -25,6 +25,6 @@ describe('NotFound', () => {
         </Routes>
       </MemoryRouter>,
     )
-    expect(document.title).toBe('Page not found - Finance Copilot')
+    expect(document.title).toBe('Page not found - Unomic')
   })
 })

@@ -1,4 +1,4 @@
-// Ask AI in the journeys: a script for the stub that answers the model check rightly, and the
+// Ask Solon in the journeys: a script for the stub that answers the model check rightly, and the
 // check run to its end.
 import { expect } from '@playwright/test'
 
@@ -54,7 +54,7 @@ async function checked(api) {
   return status
 }
 
-/** Make Ask AI usable, as its button in Settings would, with the stub answering the check. */
+/** Make Solon usable, as its button in Settings would, with the stub answering the check. */
 export async function readyChat(app) {
   const before = app.stub.chat.script
   app.stub.chat.script = exam

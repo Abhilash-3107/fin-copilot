@@ -93,6 +93,16 @@ function Examples({ onPick, wide, mode }) {
 
 const HERO = 'text-[1.5625rem] font-medium tracking-[-0.015em] text-ink @min-[35rem]:text-[1.875rem]'
 
+// Before the first question. The name alone does not say that an AI answers, so this does.
+function Welcome({ className }) {
+  return (
+    <div className={className}>
+      <h2 className={HERO}>What would you like to know?</h2>
+      <p className="mt-2 text-base text-muted">Solon is your AI for money questions.</p>
+    </div>
+  )
+}
+
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
 export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
@@ -284,7 +294,7 @@ function Open({
       <div className={cx('flex min-h-0 flex-1 flex-col overflow-y-auto pb-6', gutter)}>
         {/* In a narrow window the box stays at the foot, with the examples above it. */}
         <div className={cx('mb-auto mt-auto flex shrink-0 flex-col text-center @max-[35rem]:min-h-full', column)}>
-          {!outdated && <h2 className={cx(HERO, 'mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6')}>What would you like to know?</h2>}
+          {!outdated && <Welcome className="mb-6 @max-[35rem]:mb-auto @max-[35rem]:mt-auto @max-[35rem]:py-6" />}
           <div className={cx('@max-[35rem]:order-2', outdated && '@max-[35rem]:mt-auto')}>{composer}</div>
           {!consent && !outdated && <div className="mt-4 @max-[35rem]:mb-3 @max-[35rem]:mt-0"><Examples wide mode={mode} onPick={text => send(text, threadKey)} /></div>}
         </div>
@@ -303,7 +313,7 @@ function Open({
           <div className={cx('flex flex-col gap-6', column, !started && !consent && 'min-h-full')}>
             {!started && !consent && !outdated && (
               <>
-                <h2 className={cx(HERO, 'mb-auto mt-auto text-center')}>What would you like to know?</h2>
+                <Welcome className="mb-auto mt-auto text-center" />
                 <Examples mode={mode} onPick={text => send(text, threadKey)} />
               </>
             )}

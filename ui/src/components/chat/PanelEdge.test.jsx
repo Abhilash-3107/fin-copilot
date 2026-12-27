@@ -7,7 +7,7 @@ function Panel() {
   const size = usePanelWidth()
   return <PanelEdge {...size} />
 }
-const edge = () => screen.getByRole('separator', { name: 'Width of Ask AI' })
+const edge = () => screen.getByRole('separator', { name: 'Width of Ask Solon' })
 const width = () => Number(edge().getAttribute('aria-valuenow'))
 const windowOf = to => { window.innerWidth = to; fireEvent(window, new Event('resize')) }
 const drag = (from, to) => {
@@ -25,7 +25,7 @@ beforeEach(() => {
   Element.prototype.setPointerCapture = () => {}
 })
 
-describe('the edge of the Ask AI panel', () => {
+describe('the edge of the Ask Solon panel', () => {
   it('follows the pointer, and is as wide the next time', () => {
     const { unmount } = render(<Panel />)
     expect(width()).toBe(380)

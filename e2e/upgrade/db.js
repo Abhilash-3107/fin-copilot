@@ -7,7 +7,7 @@
 // the server stopped, through Python's own sqlite3. With them come the months the user
 // closed, as stored, what the database does with a write into each (migration 046), the
 // statements in the bin, the list of changes (migration 048), who may reach the ledger from
-// outside (migration 050) and what Ask AI has stored (migrations 054 and 055).
+// outside (migration 050) and what Solon has stored (migrations 054 and 055).
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -180,7 +180,7 @@ if table("app_settings"):
 if table("assistant_permissions"):
     access["permissions"] = [list(row) for row in conn.execute("SELECT action, origin FROM assistant_permissions ORDER BY id")]
 
-# What Ask AI keeps beside its tables: the settings the person has made for it (their agreement
+# What Solon keeps beside its tables: the settings the person has made for it (their agreement
 # to an online model among them), and how many answers hold a record of what was sent.
 ask_ai = {"settings": [], "traces": 0}
 if table("app_settings"):

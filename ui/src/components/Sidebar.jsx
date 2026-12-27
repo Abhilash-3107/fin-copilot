@@ -16,7 +16,7 @@ export default function Sidebar() {
   return (
     <aside className="flex w-50 shrink-0 flex-col gap-4 overflow-y-auto px-4 py-7">
       <Link to="/month" className="rounded-control px-3 font-semibold text-ink">
-        Finance Copilot
+        Unomic
       </Link>
       <nav aria-label="Main" className="flex flex-col gap-0.5">
         {places(offered).menu.map(item => (

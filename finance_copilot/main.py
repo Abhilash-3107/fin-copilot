@@ -101,7 +101,7 @@ async def lifespan(app: FastAPI):
             unlock_data_folder(folder)
 
 
-app = FastAPI(title="Finance Copilot", lifespan=lifespan)
+app = FastAPI(title="Unomic", lifespan=lifespan)
 
 errors.install(app)
 
@@ -155,7 +155,7 @@ async def demo_mode_guard(request, call_next):
                 status_code=403,
                 content={
                     "detail": "This is the shared demo - it never accepts real data. "
-                    "Run Finance Copilot locally (uvx finance-copilot) to use your own statements."
+                    "Run Unomic locally (uvx finance-copilot) to use your own statements."
                 },
             )
     return await call_next(request)

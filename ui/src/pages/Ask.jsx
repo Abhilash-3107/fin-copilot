@@ -13,7 +13,7 @@ import ChangePane from '../components/chat/ChangePane.jsx'
 import Conversation from '../components/chat/Conversation.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
 
-// Ask AI on the full screen: #/ask is a new chat, #/ask/:id a kept one.
+// Ask Solon on the full screen: #/ask is a new chat, #/ask/:id a kept one.
 export default function Ask() {
   const { id } = useParams()
   const { status, statusError, offered, refreshStatus, currentKey, threads, open, newChat } = useChat()
@@ -57,13 +57,13 @@ export default function Ask() {
 
   useEffect(() => {
     const before = document.title
-    document.title = 'Ask AI - Finance Copilot'
+    document.title = 'Ask Solon - Unomic'
     return () => { document.title = before }
   }, [])
 
   if (!status) {
     return statusError
-      ? <InlineError what="Ask AI" error={statusError} onRetry={refreshStatus} className="m-4" />
+      ? <InlineError what="Solon" error={statusError} onRetry={refreshStatus} className="m-4" />
       : <Skeleton label="Loading the page" lines={3} className="m-4 max-w-xl" />
   }
   if (!offered) return <Navigate to="/settings/assistant" replace />

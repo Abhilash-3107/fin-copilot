@@ -193,7 +193,7 @@ describe('a change from chat', () => {
     await userEvent.click(screen.getByRole('link', { name: 'Go to the month' }))
     expect(card()).not.toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Open panel' }))
-    const panel = await screen.findByRole('complementary', { name: 'Ask AI' })
+    const panel = await screen.findByRole('complementary', { name: 'Ask Solon' })
     await userEvent.click(await within(panel).findByRole('button', { name: 'Review 1 change' }))
     expect(await within(panel).findByRole('list', { name: 'What changes' })).toBeInTheDocument()
     expect(prompts()).toHaveLength(1)

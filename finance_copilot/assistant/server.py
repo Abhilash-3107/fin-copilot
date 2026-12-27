@@ -117,7 +117,7 @@ class _Endpoint:
         if refused is None and scope["method"] != "POST":
             refused = 405, "Only POST is served."
         if refused is None and manager is None:
-            refused = 503, "Assistants cannot connect to this copy of Finance Copilot."
+            refused = 503, "Assistants cannot connect to this copy of Unomic."
         if refused is None:
             await manager.handle_request(scope, receive, send)
             return
@@ -226,7 +226,7 @@ def _build():
             return error(e.message)
         except Exception:
             logger.exception("an assistant's call failed | tool=%r", params.name)
-            return error("Something went wrong in Finance Copilot. Its log has the detail.")
+            return error("Something went wrong in Unomic. Its log has the detail.")
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)], structured_content=data,
         )

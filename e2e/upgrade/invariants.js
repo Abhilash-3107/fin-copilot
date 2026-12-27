@@ -908,20 +908,20 @@ function nobodyIsLetIn(before, after) {
 }
 
 /**
- * Migrations 054 and 055 bring Ask AI in. An upgrade turns none of it on: nothing is asked of a
+ * Migrations 054 and 055 bring Solon in. An upgrade turns none of it on: nothing is asked of a
  * model, agreed to or recorded, so there is no conversation, no check, no setting and no record
  * of what was sent.
  */
 function askAiIsNotTurnedOn(before, after) {
   const stored = after.facts.askAi
-  if (!stored) return ['what Ask AI stores was not read after the upgrade']
+  if (!stored) return ['what Solon stores was not read after the upgrade']
   const rows = after.facts.schema.tableRows
   const problems = []
   for (const [table, what] of [['chat_conversations', 'conversations'], ['chat_messages', 'messages'], ['chat_checks', 'model checks']]) {
     if (rows[table] === null || rows[table] === undefined) problems.push(`the ${table} table does not exist after the upgrade`)
     else if (rows[table] > 0) problems.push(`there are ${rows[table]} ${what} after the upgrade`)
   }
-  if (stored.settings.length > 0) problems.push(`Ask AI has settings after the upgrade: ${stored.settings.join(', ')}`)
+  if (stored.settings.length > 0) problems.push(`Solon has settings after the upgrade: ${stored.settings.join(', ')}`)
   if (stored.traces > 0) problems.push(`${stored.traces} messages hold a record of what was sent after the upgrade`)
   return problems
 }

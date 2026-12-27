@@ -11,7 +11,7 @@ import { askPath } from '../../lib/useOpenAsk.js'
 // first page.
 const Conversation = lazy(() => import('./Conversation.jsx'))
 
-// Ask AI beside another screen, on a wide window. Below 1240px it lies over the page's right
+// Ask Solon beside another screen, on a wide window. Below 1240px it lies over the page's right
 // edge (under the approval card), above that it takes its own column.
 export default function ChatPanel() {
   const { offered, panelOpen, panelAsked, closePanel, currentKey, newChat } = useChat()
@@ -29,7 +29,7 @@ export default function ChatPanel() {
 
   return (
     <aside
-      aria-label="Ask AI"
+      aria-label="Ask Solon"
       data-chat-panel
       data-print-hide
       onKeyDown={onKeyDown}
@@ -39,14 +39,14 @@ export default function ChatPanel() {
     >
       <PanelEdge {...size} />
       <div className="flex min-h-14 shrink-0 items-center gap-1 pl-5 pr-3">
-        <h2 className="mr-auto text-[0.9375rem] font-medium text-ink">Ask AI</h2>
+        <h2 className="mr-auto text-[0.9375rem] font-medium text-ink">Ask Solon</h2>
         {!isDraft(currentKey) && <Button size="sm" variant="ghost" onClick={newChat}>New chat</Button>}
         <Button size="sm" variant="ghost" onClick={() => { closePanel({ keepFocus: true }); navigate(askPath(currentKey)) }}>
           Open full
         </Button>
         <IconButton size="sm" icon={X} label="Close" onClick={() => closePanel()} />
       </div>
-      <Suspense fallback={<div className="flex-1 px-4"><Skeleton lines={3} label="Loading Ask AI" /></div>}>
+      <Suspense fallback={<div className="flex-1 px-4"><Skeleton lines={3} label="Loading Solon" /></div>}>
         <Conversation threadKey={currentKey} panel focusRequest={panelAsked} onNotNow={() => closePanel()} />
       </Suspense>
     </aside>

@@ -102,7 +102,7 @@ test.describe('J6 privacy mode', () => {
     expect(await accessibleMoneyLeaks(page), 'money read out on a category').toEqual([])
   })
 
-  test('Ask AI shows no amount once hidden, in an answer, its rows or what was sent', async ({ page, app }) => {
+  test('Solon shows no amount once hidden, in an answer, its rows or what was sent', async ({ page, app }) => {
     await readyChat(app)
     await app.api.put('/config', { dev_mode: true })
     app.stub.chat.script = ({ turn }) => {

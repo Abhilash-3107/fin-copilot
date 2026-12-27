@@ -87,7 +87,7 @@ _WIPE_ORDER = (
 )
 
 
-BUSY_SORTING = "Finance Copilot is busy categorising. Try again when it finishes."
+BUSY_SORTING = "Unomic is busy categorising. Try again when it finishes."
 
 def _refuse_while_job_running(conn: sqlite3.Connection) -> None:
     """409 while a sort or an update of matching is really running.
@@ -134,9 +134,9 @@ def backup_database():
 
 
 def _validate_backup(path: str) -> None:
-    """422 unless `path` is an intact Finance Copilot ledger this build can open."""
+    """422 unless `path` is an intact Unomic ledger this build can open."""
     not_a_backup = HTTPException(
-        status_code=422, detail="That file isn't a Finance Copilot backup."
+        status_code=422, detail="That file isn't a Unomic backup."
     )
     with open(path, "rb") as f:
         if f.read(len(_SQLITE_HEADER)) != _SQLITE_HEADER:
@@ -159,7 +159,7 @@ def _validate_backup(path: str) -> None:
     if applied - known:
         raise HTTPException(
             status_code=422,
-            detail="This backup was made by a newer version of Finance Copilot. Update the app, then restore.",
+            detail="This backup was made by a newer version of Unomic. Update the app, then restore.",
         )
 
 

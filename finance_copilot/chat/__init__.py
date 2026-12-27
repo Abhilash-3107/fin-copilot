@@ -1,1 +1,1 @@
-"""Ask AI: the assistant inside the app."""
+"""Ask Solon: the assistant inside the app."""

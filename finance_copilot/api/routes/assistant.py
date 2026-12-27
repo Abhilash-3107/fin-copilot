@@ -22,7 +22,7 @@ class ModeChange(BaseModel):
     mode: Literal["off", "read", "change"]
 
 
-_ELSEWHERE = "To connect an assistant, open Finance Copilot on this computer, at 127.0.0.1 or localhost."
+_ELSEWHERE = "To connect an assistant, open Unomic on this computer, at 127.0.0.1 or localhost."
 
 
 def _loopback_host(reached_at: str) -> str | None:

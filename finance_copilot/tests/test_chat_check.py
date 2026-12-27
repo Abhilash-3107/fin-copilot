@@ -187,7 +187,7 @@ def test_no_model_no_check(client, monkeypatch):
 
 
 def test_an_older_result_stays_out_of_date_until_the_model_passes_again(client, monkeypatch):
-    """The screens keep Ask AI and past conversations in view for as long as it says so."""
+    """The screens keep Solon and past conversations in view for as long as it says so."""
     use(monkeypatch, Fake())
     monkeypatch.setattr(check, "run_suite", suite_of(24))
     client.post("/api/chat/check")

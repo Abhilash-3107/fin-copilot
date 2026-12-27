@@ -1,4 +1,4 @@
-// J14 - Ask AI. The assistant inside the app, with the model stub as the model. Its figures
+// J14 - Ask Solon. The assistant inside the app, with the model stub as the model. Its figures
 // are the ledger's, a change waits for the person, text in the ledger that gives orders gets
 // nowhere, and a model that has not passed the check is offered nothing.
 import { execFileSync } from 'node:child_process'
@@ -42,7 +42,7 @@ async function backToChat(page) {
   await expect(page.getByRole('dialog', { name: 'Changes to review' })).toHaveCount(0)
 }
 
-/** Always allowed, for one payee, as version 0.9.0rc1 stored it. Ask AI offers this no more. */
+/** Always allowed, for one payee, as version 0.9.0rc1 stored it. Solon offers this no more. */
 function allowedBefore(app, id) {
   const script = `
 import json, sqlite3, sys
@@ -54,9 +54,9 @@ conn.commit()`
   execFileSync('python3', ['-c', script, path.join(app.dataDir, 'finance.db'), id])
 }
 
-const askButton = (page) => page.getByRole('button', { name: 'Ask AI', exact: true })
-/** Ask AI in the menu, where the window is wide enough to have one. */
-const askLink = (page) => page.getByRole('link', { name: 'Ask AI', exact: true })
+const askButton = (page) => page.getByRole('button', { name: 'Ask Solon', exact: true })
+/** Ask Solon in the menu, where the window is wide enough to have one. */
+const askLink = (page) => page.getByRole('link', { name: 'Ask Solon', exact: true })
 
 async function newChat(page) {
   await page.goto('/#/ask')
@@ -169,7 +169,7 @@ const squeezed = (page) => page.evaluate(() => {
 const columns = (page) => page.evaluate(() => [...document.querySelectorAll('.md-table thead tr')]
   .map((tr) => [...tr.children].map((cell) => Math.round(cell.getBoundingClientRect().width))))
 
-test.describe('J14 Ask AI', () => {
+test.describe('J14 Ask Solon', () => {
   test('a model is checked by its button and nothing else, and one that fails is offered nowhere', async ({ page, app }) => {
     await app.loadDemo()
     const asked = () => app.stub.chatRequests().length
@@ -179,7 +179,7 @@ test.describe('J14 Ask AI', () => {
     await expect(askLink(page)).toHaveCount(0)
     await page.goto('/#/ask')
     await expect(page).toHaveURL(/#\/settings\/assistant$/)
-    const settings = page.getByRole('region', { name: 'Ask AI' })
+    const settings = page.getByRole('region', { name: 'Ask Solon' })
     await expect(settings.getByText('This model has not been checked yet.')).toBeVisible()
     await page.reload()
     await expect(settings.getByRole('button', { name: 'Check this model' })).toBeVisible()
@@ -394,8 +394,8 @@ test.describe('J14 Ask AI', () => {
     await page.goto('/#/transactions')
     await waitForRows(page)
     await askButton(page).click()
-    const panel = page.getByRole('complementary', { name: 'Ask AI' })
-    const edge = page.getByRole('separator', { name: 'Width of Ask AI' })
+    const panel = page.getByRole('complementary', { name: 'Ask Solon' })
+    const edge = page.getByRole('separator', { name: 'Width of Ask Solon' })
     const width = async () => Math.round((await panel.boundingBox()).width)
     await say(page, 'Show the tables')
     await expect(log(page).getByText('These are all the tables')).toBeVisible()
@@ -430,8 +430,8 @@ test.describe('J14 Ask AI', () => {
     await page.goto('/#/transactions')
     await waitForRows(page)
     await askButton(page).click()
-    const panel = page.getByRole('complementary', { name: 'Ask AI' })
-    await page.getByRole('separator', { name: 'Width of Ask AI' }).press('End')
+    const panel = page.getByRole('complementary', { name: 'Ask Solon' })
+    await page.getByRole('separator', { name: 'Width of Ask Solon' }).press('End')
     const found = []
     for (const where of ['month', 'check', 'transactions', 'statements', 'money-map', 'money-map/year', 'people', 'people/groups',
       'add', 'settings/categorising', 'settings/categories', 'settings/rules', 'settings/assistant', 'settings/data', 'settings/changes']) {
@@ -616,7 +616,7 @@ test.describe('J14 Ask AI', () => {
     })
   }
 
-  test('an update that asks for a new check keeps Ask AI, with the check where the box was', async ({ page, app }) => {
+  test('an update that asks for a new check keeps Ask Solon, with the check where the box was', async ({ page, app }) => {
     await ready(app)
     app.stub.chat.script = () => ({ text: 'Kept for later.' })
     await newChat(page)
@@ -624,7 +624,7 @@ test.describe('J14 Ask AI', () => {
     await expect(log(page).getByText('Kept for later.')).toBeVisible()
 
     // As the server will say it, until the check is asked for.
-    const reason = 'The check has changed with this update. Check this model again to use Ask AI.'
+    const reason = 'The check has changed with this update. Check this model again to use Solon.'
     let checks = 0
     await page.route('**/api/chat/status', async (route) => {
       const response = await route.fetch()

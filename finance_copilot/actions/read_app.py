@@ -47,7 +47,7 @@ class NoRows(BaseModel):
 # --- changes -----------------------------------------------------------------------------
 
 _NEXT = {
-    "waiting": "Still waiting for the person in Finance Copilot. Check again later. Do not ask for it again.",
+    "waiting": "Still waiting for the person in Unomic. Check again later. Do not ask for it again.",
     "applied": "It was made.",
     "undone": "It was made and then undone. Do not make it again unless the person tells you to.",
     "declined": "The person declined it. Do not ask again unless they tell you to.",

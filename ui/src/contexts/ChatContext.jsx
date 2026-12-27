@@ -6,7 +6,7 @@ import { announceDecided } from '../lib/undone.js'
 import { useApprovals } from './ApprovalsContext.jsx'
 import { useToast } from './ToastContext.jsx'
 
-// Ask AI: whether it can be used, its conversations, and the answers being written. It lives
+// Ask Solon: whether it can be used, its conversations, and the answers being written. It lives
 // above the router, so an answer goes on while the person moves between the side panel, the
 // full screen and other pages.
 
@@ -229,7 +229,7 @@ export function ChatProvider({ children }) {
     await saveStatus({ only_answers: only })
     forgetKept()
   }, [saveStatus, forgetKept])
-  // Whether Ask AI is on the screens. After an update that asks for a new check it stays,
+  // Whether Solon is on the screens. After an update that asks for a new check it stays,
   // to be read, with the check where the message box was.
   const offered = ready || outdated
   // Closed with the rest of chat, and not opened again by its coming back.
@@ -449,7 +449,7 @@ export function ChatProvider({ children }) {
           reload(id)
         }
       } else {
-        fail("Couldn't get an answer. Finance Copilot isn't answering.", true)
+        fail("Couldn't get an answer. Unomic isn't answering.", true)
         reload(id)
       }
     } finally {

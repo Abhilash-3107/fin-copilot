@@ -271,7 +271,7 @@ def check_description_formats(conn: sqlite3.Connection, statement: Statement) ->
     )
     noun = "transaction is" if len(shapes) == 1 else "transactions are"
     return [
-        f"{len(shapes)} UPI {noun} in a format Finance Copilot doesn't fully recognise yet, "
+        f"{len(shapes)} UPI {noun} in a format Unomic doesn't fully recognise yet, "
         "so automatic categorising may be weaker for them."
     ]
 
@@ -570,7 +570,7 @@ def ingest_pdf(
         parser = detect_parser(pdf_path, password=password)
         if parser is None:
             raise ValueError(
-                "This PDF has no table of transactions that Finance Copilot can read. "
+                "This PDF has no table of transactions that Unomic can read. "
                 "Kotak statements are supported, and other banks work when the "
                 "statement has a running-balance column."
             )

@@ -85,7 +85,7 @@ def saving(conn: sqlite3.Connection) -> bool:
 
 
 def only_answers(conn: sqlite3.Connection) -> bool:
-    """Whether the person has set Ask AI to change nothing."""
+    """Whether the person has set Solon to change nothing."""
     return _get(conn, ONLY_ANSWERS_KEY) == "true"
 
 

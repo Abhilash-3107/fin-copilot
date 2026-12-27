@@ -14,7 +14,7 @@ export function errorReason(err, month = null) {
     // A refused request has a reason worth showing; a server crash only has a stack-ish string.
     return err.status >= 500 ? '' : String(err.message ?? '')
   }
-  return "Finance Copilot isn't answering."
+  return "Unomic isn't answering."
 }
 
 // The one wording for a failure shown in a toast: what could not be done, then

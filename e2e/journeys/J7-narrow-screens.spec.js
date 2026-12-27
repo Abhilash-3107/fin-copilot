@@ -68,7 +68,7 @@ test.describe('J7 narrow screens', () => {
     })
   }
 
-  test('Ask AI does not scroll sideways, with a wide table, a long line of code and a change', async ({ page, app }) => {
+  test('Solon does not scroll sideways, with a wide table, a long line of code and a change', async ({ page, app }) => {
     await readyChat(app)
     const head = ['Payee', ...'January February March April May June July August'.split(' ')]
     app.stub.chat.script = ({ turn, question }) => {

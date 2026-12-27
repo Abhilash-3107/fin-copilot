@@ -1,4 +1,4 @@
-"""Ask AI: its status and settings, the model check, and conversations, answered as
+"""Ask Solon: its status and settings, the model check, and conversations, answered as
 server-sent events."""
 from __future__ import annotations
 

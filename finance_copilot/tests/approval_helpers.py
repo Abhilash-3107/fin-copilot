@@ -19,8 +19,8 @@ def allowed(conn, name="add_note", origin="mcp", transaction_id="t1") -> None:
 
 
 def allowed_before(conn, change_id: str, conversation_id: str | None = None) -> None:
-    """What an Ask AI change asks for, always allowed as an earlier version let the person do,
-    in one conversation or all. Ask AI is given no new permission, and keeps the ones it has."""
+    """What an Ask Solon change asks for, always allowed as an earlier version let the person do,
+    in one conversation or all. Ask Solon is given no new permission, and keeps the ones it has."""
     row = conn.execute("SELECT action, actor FROM change_sets WHERE id = ?", (change_id,)).fetchone()
     held = {p["id"] for p in permissions.listed(conn)}
     assert permissions.grant(conn, row["action"], permissions.origin_of(row["actor"]), store.entries_of(conn, change_id))

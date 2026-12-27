@@ -149,7 +149,7 @@ describe('People', () => {
     fireEvent.click(within(nav).getByRole('link', { name: 'Groups' }))
     expect(await screen.findByRole('searchbox', { name: 'Search groups' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(document.title).toBe('Groups - Finance Copilot')
+    expect(document.title).toBe('Groups - Unomic')
     expect(screen.getByRole('link', { name: 'Groups' })).toHaveAttribute('aria-current', 'page')
   })
 
@@ -235,7 +235,7 @@ describe('People', () => {
     renderPeople()
     expect(await screen.findByRole('list', { name: 'People' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(document.title).toBe('People - Finance Copilot')
+    expect(document.title).toBe('People - Unomic')
   })
 
   it('asks before deleting a person, and deletes', async () => {

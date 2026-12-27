@@ -623,12 +623,12 @@ describe('AddStatements', () => {
     it('counts only what was categorised when categorising stops, and ends the reason once', async () => {
       pollJob.mockImplementation((_id, onProgress) => {
         onProgress({ status: 'running', processed: 1, total: 8 })
-        return Promise.reject(new Error("Finance Copilot isn't answering."))
+        return Promise.reject(new Error("Unomic isn't answering."))
       })
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
       expect(await screen.findByText(
-        "Categorising stopped (Finance Copilot isn't answering). Use Categorise again on Statements.")).toBeInTheDocument()
+        "Categorising stopped (Unomic isn't answering). Use Categorise again on Statements.")).toBeInTheDocument()
       const steps = screen.getByRole('list', { name: 'Steps' })
       expect(steps).toHaveTextContent('1 of 8 done')
       expect(steps).not.toHaveTextContent('8 of 8 done')

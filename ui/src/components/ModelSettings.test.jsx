@@ -333,7 +333,7 @@ describe('ModelSettings', () => {
       jobState.job = { id: 'j', status: 'running', kind: 'annotate' }
       await open()
       expect(update()).toBeDisabled()
-      expect(update()).toHaveAccessibleDescription('Finance Copilot is busy categorising. Try again when it finishes.')
+      expect(update()).toHaveAccessibleDescription('Unomic is busy categorising. Try again when it finishes.')
     })
 
     it('says so when there is nothing sorted to match yet', async () => {

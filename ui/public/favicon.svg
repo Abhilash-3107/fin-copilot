@@ -8,5 +8,5 @@
     }
   </style>
   <rect class="tile" width="32" height="32" rx="8"/>
-  <path class="mark" d="M11 24V8H22M11 16H19"/>
+  <path class="mark" d="M10 8V17A6 6 0 0 0 22 17V8"/>
 </svg>

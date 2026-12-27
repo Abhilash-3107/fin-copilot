@@ -174,7 +174,7 @@ describe('DataSettings delete all', () => {
       expect.stringMatching(/20261224-101500-000001\.db, pre-restore-20260101-000000\.db/), 'error', 0))
   })
 
-  const TRACES = "Your data is deleted, but traces of it can stay in the app's data folder while another program has finance.db open. Close that program, then restart Finance Copilot."
+  const TRACES = "Your data is deleted, but traces of it can stay in the app's data folder while another program has finance.db open. Close that program, then restart Unomic."
 
   it('says when traces can stay, until closed', async () => {
     mockApi.post.mockResolvedValue({ deleted: {}, copies_left: [], traces_left: true })

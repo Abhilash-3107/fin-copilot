@@ -459,7 +459,7 @@ def read_rows(contents: bytes) -> tuple[str, list[list[str]]]:
     kind = sniff_kind(contents)
     if kind is None or kind == "pdf":
         raise SpreadsheetError(
-            "This file isn't a statement Finance Copilot can read. Add a PDF, CSV, XLSX or XLS file."
+            "This file isn't a statement Unomic can read. Add a PDF, CSV, XLSX or XLS file."
         )
     if kind == "csv":
         rows = _csv_rows(contents)

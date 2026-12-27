@@ -329,7 +329,7 @@ def put_back_statement(conn: sqlite3.Connection, statement_id: str) -> dict:
     if conn.execute(
         "SELECT 1 FROM annotation_jobs WHERE status = 'running' AND kind IN ('annotate', 'reembed') LIMIT 1"
     ).fetchone():
-        raise ActionError("conflict", "Finance Copilot is busy categorising. Try again when it finishes.")
+        raise ActionError("conflict", "Unomic is busy categorising. Try again when it finishes.")
     from finance_copilot.changes.view import named
 
     result = put_back(conn, statement_id)

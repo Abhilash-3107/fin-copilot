@@ -297,7 +297,7 @@ describe('how it ends', () => {
   })
 
   it('stays answerable after a refusal that left it waiting', async () => {
-    mockApi.post.mockRejectedValue(refusal(409, 'Finance Copilot is busy restoring your data.'))
+    mockApi.post.mockRejectedValue(refusal(409, 'Unomic is busy restoring your data.'))
     show()
     await userEvent.click(await approve())
     expect(await screen.findByRole('alert')).toHaveTextContent('busy restoring')
@@ -338,10 +338,10 @@ describe('how it ends', () => {
 
   it('says why a decline of one that cannot be read was refused', async () => {
     mockApi.get.mockRejectedValue(refusal(500, 'boom'))
-    mockApi.post.mockRejectedValue(refusal(409, 'Finance Copilot is busy restoring your data.'))
+    mockApi.post.mockRejectedValue(refusal(409, 'Unomic is busy restoring your data.'))
     show()
     await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
-    expect(await screen.findByText('Finance Copilot is busy restoring your data.')).toBeInTheDocument()
+    expect(await screen.findByText('Unomic is busy restoring your data.')).toBeInTheDocument()
     expect(button('Decline')).toBeEnabled()
     expect(button('Retry')).toBeInTheDocument()
   })

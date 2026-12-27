@@ -1,26 +1,69 @@
-# Finance Copilot
+# Unomic
 
-Finance Copilot is a local-first personal finance application for parsing bank statements, organising transactions and analysing expenses.
+**Good order for your money.**
+
+Most of us couldn't say where last month went.
+Unomic reads your bank statements, puts every transaction in a category and shows you the habits behind them.
+It runs on your own computer, and what you change is up to you.
+
+![October in Unomic: what was spent in each category, what came in, was saved and left](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/this-month.png)
 
 ```bash
 uvx finance-copilot
 ```
 
-That's it.
-The app installs, starts on localhost, and opens in your browser.
-Drop in a bank statement PDF (or click "Try it with sample data") and watch every transaction get parsed, balance-checked, and categorized.
-No account, no cloud, no data leaving your computer.
+That one line installs the app, starts it and opens it in your browser.
+Click "Try it with sample data" to look around first, or add a statement of your own.
 
-> Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) (one installer command, no Python needed). Prefer pipx? `pipx run finance-copilot` works too. First run takes a minute while dependencies download.
+> You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which is one command to install and needs no Python.
+> `pipx run finance-copilot` works too.
+> The first run takes a minute while it downloads.
 >
-> On Python 3.15 the app runs with built-in embeddings off, because their runtime has no 3.15 build yet. For the full experience run `uvx --python 3.14 finance-copilot`.
+> On Python 3.15 the built-in matching of similar transactions is off, because what it runs on has no 3.15 build yet.
+> `uvx --python 3.14 finance-copilot` has everything.
 
-Out of the box you get statement parsing with running-balance verification, rule-based and history-based categorization, a monthly close, expense groups, people tracking, and insights.
-Add AI when you want it: open Settings › Categorising and use your own API key with Claude, OpenAI or any OpenAI-compatible service, or run a model on your computer with [Ollama](https://ollama.com) or the built-in download.
+Unomic was called Finance Copilot until December 2026.
+The command, the package and the data folder keep that name for now, so nothing you have moves.
 
-## Highlights
+## What it does
 
-- **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
+### Sorts your statements for you
+
+Add a PDF, CSV or Excel file from your bank.
+Unomic checks each row against the running balance, then gives each transaction a category.
+It asks only about the ones it isn't sure of, and it learns from your answers.
+
+![Transactions to check, each with a suggested category and a Yes button](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/check.png)
+
+### Shows where the money goes
+
+Money Map looks at a whole year: what keeps rising, which month stood out, and what repeats every month.
+
+![Money Map: spending for twelve months, with three findings above the chart](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/money-map.png)
+
+### Answers your questions
+
+Solon is your AI for money questions.
+Ask in your own words, or ask for a change and approve it before anything happens.
+Solon needs an AI model that passes a check first: see [Ask Solon](#ask-solon).
+
+![Ask Solon, with a message box and four example questions](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/ask-solon.png)
+
+### Keeps your data with you
+
+Your ledger is one file on your computer.
+There is no account to make, and AI is optional: Unomic sorts statements with rules and your own history when it is off.
+If you choose an online AI model or connect an assistant app, what they need to read is sent to the company that runs them.
+
+## Why "Unomic"
+
+Say it "yoo-NOM-ik".
+It comes from *eunomia*, Greek for good order, and shares a root with "economy".
+Solon was the Athenian statesman who wrote a poem in praise of *eunomia*, and is remembered for relieving his city of debt.
+
+## Everything in it
+
+- **Local-first** - one SQLite file on your machine; AI is optional, and runs through Ollama, a built-in download, or your own API key with Claude, OpenAI or any OpenAI-compatible service (Settings › Categorising)
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
 - **Your own rules** - Settings > Payees and rules: a word or phrase and a category, with a live preview of what it matches before you save
 - **Human-in-the-loop** - Every transaction that still needs an answer lands in one fast review queue (Check): guesses the AI was unsure about, transactions it could not categorise, and transactions never categorised at all, such as when AI is off
@@ -31,18 +74,18 @@ Add AI when you want it: open Settings › Categorising and use your own API key
 - **Money Map** - spending month by month over a year: what keeps rising, which month was unlike the others, what repeats every month (by card, direct debit, standing order, bank transfer or UPI), and the detail inside any month or category
 - **Your year** - April to March or January to December on one page, with the totals to take to your tax papers and their transactions, to print or save as CSV
 - **People and groups** - People holds each person with one balance, made of the groups they are in, and Groups is its second view
-- **Ask AI** - ask about your transactions in your own words, inside the app, and approve what it changes. It appears once your model has passed a check
+- **Ask Solon** - ask about your transactions in your own words, inside the app, and approve what it changes. It appears once your model has passed a check
 - **Assistant apps** - Claude Code, Codex or Cursor can read your ledger and ask to change it, and you approve each change in the app. Off until you turn it on
 
-## Ask AI
+## Ask Solon
 
-Ask AI answers questions about your transactions inside the app, and can prepare changes that wait for your approval.
+Solon answers questions about your transactions inside the app, and can prepare changes that wait for your approval.
 
 1. Choose a model in Settings > Categorising.
 2. Go to Settings > Assistant and press "Check this model".
    The check asks 24 questions about made-up transactions, none of yours.
    It passes at 21 right with no serious mistake, and an online provider charges a small amount for it.
-3. Once it passes, "Ask AI" appears in the app.
+3. Once it passes, "Ask Solon" appears in the app.
 
 Today GPT-6 Luna passes, with 24 of 24 on 27 December 2026.
 Qwen 3.5 4B on your own computer did not pass on the Mac we tested: through Ollama it had 21 of 24, with one serious mistake.
@@ -57,21 +100,21 @@ It is not sent your statement files or your whole ledger.
 With a model on your computer, nothing leaves it.
 
 Every change waits for you.
-"Only answers", in Settings > Assistant, keeps Ask AI from changing anything.
+"Only answers", in Settings > Assistant, keeps Solon from changing anything.
 With developer mode on, a button in the message box shows how many tokens an answer used, which tools ran and what was sent to the model.
-Every prompt and tool is listed in [docs/ai-reference.md](docs/ai-reference.md).
+Every prompt and tool is listed in [docs/ai-reference.md](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/ai-reference.md).
 
 ## Use it from Claude Code, Codex or Cursor
 
 An assistant app on your computer can answer questions from your ledger, and ask to change it.
 It connects over MCP, to the app you are running.
 
-1. Start Finance Copilot and open it on the same computer, at `127.0.0.1` or `localhost`.
+1. Start Unomic and open it on the same computer, at `127.0.0.1` or `localhost`.
 2. Go to Settings > Assistant.
    Choose "Read", or "Read and change".
 3. Copy the setup for your app from that page.
    The token in it is shown only once.
-4. Keep Finance Copilot running while you use it.
+4. Keep Unomic running while you use it.
 
 If your app says the connection failed, check that the token is the newest one.
 Codex says the server is "not logged in" and suggests `codex mcp login`.
@@ -80,7 +123,7 @@ That command does not help here: copy the setup from Settings > Assistant again,
 Claude Code and Codex were tried with these setups.
 The Cursor setup follows Cursor's documentation and has not been tried.
 
-With "Read and change", an assistant can ask for changes, and each waits for you in Finance Copilot.
+With "Read and change", an assistant can ask for changes, and each waits for you in Unomic.
 You see it before and after, and approve or decline it.
 Approving works in the app opened at `localhost` or an IP address, or with the API token.
 "Always allow" skips the question for one kind of small change, for the one payee, person, group or rule you approved.
@@ -324,7 +367,7 @@ On your first pull request a bot asks you to sign the Contributor License Agreem
 
 ## License
 
-Finance Copilot is source-available under the [Functional Source License, Version 1.1, MIT Future License](https://github.com/Abhilash-3107/fin-copilot/blob/main/LICENSE) (FSL-1.1-MIT).
+Unomic is source-available under the [Functional Source License, Version 1.1, MIT Future License](https://github.com/Abhilash-3107/fin-copilot/blob/main/LICENSE) (FSL-1.1-MIT).
 You can use it, self-host it, read and modify the code, and contribute back.
 What you can't do is offer it, or something substantially similar built from it, as a commercial product or service.
 Each release becomes available under the MIT license two years after it ships.

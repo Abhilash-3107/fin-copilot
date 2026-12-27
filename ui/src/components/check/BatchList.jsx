@@ -40,7 +40,7 @@ function RowCategory({ category, subcategory }) {
 }
 
 // One payee: who, how much and why, the guess, and the answer. Laid out by the width of the
-// list and not of the window, which the menu and Ask AI share. Two lines where there is room;
+// list and not of the window, which the menu and Ask Solon share. Two lines where there is room;
 // on a phone the name has the width, and the guess stands with the answer under it (above it
 // on the narrowest, where the two do not fit side by side).
 function Row({ group, busy, disabled, onAgree, onOpen }) {

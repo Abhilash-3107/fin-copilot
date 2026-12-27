@@ -148,7 +148,7 @@ def choice_problem(values: dict) -> str | None:
         if not local_embeddings_installed():
             return (
                 "The built-in matcher isn't available on this Python version. "
-                "Use Ollama, or run Finance Copilot with Python 3.14: "
+                "Use Ollama, or run Unomic with Python 3.14: "
                 "uvx --python 3.14 finance-copilot"
             )
     return None

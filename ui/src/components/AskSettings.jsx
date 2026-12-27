@@ -93,7 +93,7 @@ function Model({ status }) {
   if (state === 'no_model') {
     return (
       <p className="max-w-xl text-base text-ink">
-        <Link to="/settings/categorising" className={LINK}>Add a model to use Ask AI</Link>
+        <Link to="/settings/categorising" className={LINK}>Add a model to use Solon</Link>
       </p>
     )
   }
@@ -183,7 +183,7 @@ function Choices({ status }) {
     <>
       {status.hosted && toggle(hideId, 'Hide amounts from an online model', 'Amounts it looks up are replaced before sending, and filled in here.', status.hide_amounts, value => save({ hide_amounts: value }))}
       {toggle(saveId, 'Save conversations', 'Keep them here so you can come back to them.', status.save, value => save({ save: value }))}
-      {toggle(onlyId, 'Only answers', 'Ask AI answers questions and never prepares a change.', onlyAnswers, only)}
+      {toggle(onlyId, 'Only answers', 'Solon answers questions and never prepares a change.', onlyAnswers, only)}
       <div className="border-t border-rule pt-4">
         <Button onClick={() => { setRefused(null); setAsking(true) }}>Delete all conversations</Button>
       </div>
@@ -216,15 +216,15 @@ export default function AskSettings() {
       </Card>
     )
   } else if (statusError) {
-    body = <InlineError what="your Ask AI settings" error={statusError} onRetry={refreshStatus} />
+    body = <InlineError what="your Solon settings" error={statusError} onRetry={refreshStatus} />
   } else {
-    body = <Skeleton lines={3} label="Loading your Ask AI settings" />
+    body = <Skeleton lines={3} label="Loading your Solon settings" />
   }
 
   return (
     <section aria-labelledby={titleId}>
-      <h2 id={titleId} className="mb-1 text-base font-medium text-ink">Ask AI</h2>
-      <p className="mb-3 max-w-xl text-sm text-muted">Ask about your transactions in your own words.</p>
+      <h2 id={titleId} className="mb-1 text-base font-medium text-ink">Ask Solon</h2>
+      <p className="mb-3 max-w-xl text-sm text-muted">Solon is your AI for money questions. Ask about your transactions in your own words.</p>
       {body}
     </section>
   )

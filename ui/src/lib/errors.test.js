@@ -11,7 +11,7 @@ describe('errorReason', () => {
   })
 
   it('says the app did not answer when the request never got there', () => {
-    expect(errorReason(new TypeError('Failed to fetch'))).toBe("Finance Copilot isn't answering.")
+    expect(errorReason(new TypeError('Failed to fetch'))).toBe("Unomic isn't answering.")
   })
 
   it('has no reason when there is no error', () => {
@@ -29,7 +29,7 @@ describe('couldnt', () => {
   })
 
   it('says the app did not answer when the request never got there', () => {
-    expect(couldnt('save', new TypeError('Failed to fetch'))).toBe("Couldn't save. Finance Copilot isn't answering.")
+    expect(couldnt('save', new TypeError('Failed to fetch'))).toBe("Couldn't save. Unomic isn't answering.")
   })
 })
 

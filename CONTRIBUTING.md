@@ -1,4 +1,4 @@
-# Contributing to Finance Copilot
+# Contributing to Unomic
 
 Thanks for helping out.
 Bug reports, new bank parsers, and fixes are all welcome.

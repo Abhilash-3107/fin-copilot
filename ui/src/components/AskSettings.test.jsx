@@ -18,14 +18,14 @@ const CHECK = {
 const show = () => render(
   <PrivacyProvider><ToastProvider><ChatProvider><MemoryRouter><AskSettings /></MemoryRouter></ChatProvider></ToastProvider></PrivacyProvider>,
 )
-const section = () => screen.findByRole('region', { name: 'Ask AI' })
+const section = () => screen.findByRole('region', { name: 'Ask Solon' })
 
-describe('Ask AI in Settings', () => {
+describe('Ask Solon in Settings', () => {
   it('says why it cannot be used with no model, and where to choose one', async () => {
     chatServer({ status: { ...READY, state: 'no_model', reason: 'No AI model is set up.', model: null, hosted: false, host: null } })
     show()
     const el = await section()
-    expect(await within(el).findByRole('link', { name: 'Add a model to use Ask AI' })).toHaveAttribute('href', '/settings/categorising')
+    expect(await within(el).findByRole('link', { name: 'Add a model to use Solon' })).toHaveAttribute('href', '/settings/categorising')
     expect(within(el).queryByRole('button', { name: /Check/ })).toBeNull()
   })
 

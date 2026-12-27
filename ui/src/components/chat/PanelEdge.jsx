@@ -68,7 +68,7 @@ export default function PanelEdge({ width, max, setWidth }) {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Width of Ask AI"
+      aria-label="Width of Ask Solon"
       aria-valuemin={MIN}
       aria-valuemax={max}
       aria-valuenow={width}

@@ -335,7 +335,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         </div>
       )}
       {pending && detail.relabels && (
-        <p className="mt-2 text-sm text-muted">Finance Copilot may categorise similar transactions again because of this.</p>
+        <p className="mt-2 text-sm text-muted">Unomic may categorise similar transactions again because of this.</p>
       )}
       {rows.length > 0 && (
         <ul aria-label="What changes" className={cx('divide-y divide-rule', folded && 'border-t border-rule', (!folded || consequence || (pending && detail.relabels)) && 'mt-3')}>

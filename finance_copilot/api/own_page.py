@@ -21,9 +21,9 @@ from fastapi import HTTPException, Request
 
 from finance_copilot.config import settings
 
-REFUSED = "Do this in Finance Copilot itself, opened at localhost or an IP address, or with the API token."
-OTHER_PAGE = "Another web page sent this, so it was refused. Do it in Finance Copilot itself."
-PUBLIC_NAME = "Open Finance Copilot at 127.0.0.1 or localhost, or set an API token."
+REFUSED = "Do this in Unomic itself, opened at localhost or an IP address, or with the API token."
+OTHER_PAGE = "Another web page sent this, so it was refused. Do it in Unomic itself."
+PUBLIC_NAME = "Open Unomic at 127.0.0.1 or localhost, or set an API token."
 
 _READS = ("GET", "HEAD", "OPTIONS")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
