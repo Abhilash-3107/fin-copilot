@@ -474,13 +474,17 @@ class _Words:
                 if namesakes:
                     now = f"{now} (another of the same name)"
             found.append({"fact": word, "kind": kind, "before": was, "after": now})
-        # Confirming a guess changes nothing that is shown, only whose word it is.
+        # Confirming a guess changes only whose word it is, so the label being vouched for is
+        # said, the same before and after. One whose label changes says that already.
         # A rule's label is a guess only while Check asks about it (annotations.guess_condition).
-        if entry.table == "annotations" and before and after and after["source"] not in MACHINE_SOURCES and (
+        relabelled = any(f["fact"] in ("Category", "Subcategory") for f in found)
+        if entry.table == "annotations" and before and after and not relabelled \
+                and after["source"] not in MACHINE_SOURCES and (
                 before["source"] in MACHINE_SOURCES
                 or before["source"] in REVIEWABLE_SOURCES - USER_LABEL_SOURCES
                 and after["source"] != before["source"] and before["confidence"] < self.bar):
-            found.append({"fact": "Checked", "kind": "text", "before": "No", "after": "Yes"})
+            label = clean_text(" › ".join(filter(None, (after["category"], after["subcategory"]))), FACT_LENGTH)
+            found.append({"fact": "Category", "kind": "words", "before": label, "after": label})
         return found
 
     def _presence(self, entry: Entry, key, before, after) -> list[dict]:

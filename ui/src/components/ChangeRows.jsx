@@ -67,9 +67,14 @@ export default function ChangeRow({ row, hidden, linked = false, select, fate = 
               <div key={`${fact.fact}-${i}`} className="break-words [overflow-wrap:anywhere]">
                 <dt className="inline text-muted">{fact.fact}: </dt>
                 <dd className="inline text-ink">
-                  <Value kind={fact.kind} value={fact.before} hidden={hidden} />
-                  <span aria-hidden="true" className="text-muted"> → </span>
-                  <span className="sr-only"> changed to </span>
+                  {/* A label that is confirmed stays as it is. */}
+                  {fact.before !== fact.after && (
+                    <>
+                      <Value kind={fact.kind} value={fact.before} hidden={hidden} />
+                      <span aria-hidden="true" className="text-muted"> → </span>
+                      <span className="sr-only"> changed to </span>
+                    </>
+                  )}
                   <Value kind={fact.kind} value={fact.after} hidden={hidden} />
                 </dd>
                 {hidden && unseen(fact) && <dd className="text-muted">The difference is hidden. Show amounts to see it.</dd>}

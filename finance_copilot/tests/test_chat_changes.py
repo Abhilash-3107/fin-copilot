@@ -1029,7 +1029,9 @@ def test_a_guess_with_the_same_category_is_written_and_leaves_check(client, scri
     one, *_ = payments()
     relabel(one, "Shopping", source, 0.4)
     _, change, found = asked_to(client, script, moves(one))
-    assert [f["fact"] for f in found["rows"][0]["facts"]] == ["Checked"]
+    (fact,) = found["rows"][0]["facts"]
+    assert fact["fact"] == "Category" and fact["before"] == fact["after"]
+    assert fact["after"].split(" › ")[0] == "Shopping"
     assert found["request"].startswith("Confirm ")
     assert decide(client, change).status_code == 200
     assert (label(one)["source"], label(one)["confidence"]) == ("manual", 1.0)
@@ -1113,7 +1115,7 @@ def test_a_sure_rule_label_moved_elsewhere_is_not_said_to_be_checked(client, scr
     one, *_ = payments()
     relabel(one, "Travel", "rule", 0.99)
     _, _, found = asked_to(client, script, moves(one))
-    assert "Checked" not in [f["fact"] for f in found["rows"][0]["facts"]]
+    assert [(f["before"], f["after"]) for f in found["rows"][0]["facts"] if f["fact"] == "Category"] == [("Travel", "Shopping")]
 
 
 @pytest.mark.parametrize("then", ["declined", "stale", "gone_elsewhere"])

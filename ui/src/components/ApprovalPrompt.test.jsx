@@ -62,6 +62,13 @@ describe('what an approval shows', () => {
     expect(mockApi.get).toHaveBeenCalledWith('/changes/c1')
   })
 
+  it('says a label that is confirmed once, as nothing about it changes', async () => {
+    const label = 'Transfers › Peer Transfer'
+    served = detail({ rows: [row('t1', 'Anil', { facts: [{ fact: 'Category', kind: 'words', before: label, after: label }] })] })
+    show()
+    expect((await screen.findByText(label)).closest('dd')).toHaveTextContent(/^Transfers › Peer Transfer$/)
+  })
+
   it('words what waits as a request, not as done', async () => {
     served = detail({ summary: 'Made the group Goa', request: 'Make the group Goa' })
     show()
