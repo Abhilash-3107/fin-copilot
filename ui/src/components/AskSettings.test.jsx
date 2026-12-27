@@ -55,7 +55,7 @@ describe('Ask AI in Settings', () => {
     show()
     const el = await section()
     expect(await within(el).findByText('This model has not been checked.')).toBeInTheDocument()
-    expect(el).toHaveTextContent('gpt-6-luna, online at api.openai.com')
+    expect(el).toHaveTextContent('GPT-6 Luna, online at api.openai.com')
     expect(el).toHaveTextContent('24 questions about made-up transactions, none of yours.')
     expect(el).toHaveTextContent('Your provider charges a small amount for this, usually a few cents.')
     await user.click(within(el).getByRole('button', { name: 'Check this model' }))
@@ -86,7 +86,7 @@ describe('Ask AI in Settings', () => {
     show()
     const el = await section()
     await within(el).findByRole('button', { name: 'Check this model' })
-    expect(el).toHaveTextContent('qwen3.5:4b, on this computer')
+    expect(el).toHaveTextContent('Qwen 3.5 4B, on this computer')
     expect(el).not.toHaveTextContent('charges')
   })
 

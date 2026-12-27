@@ -12,6 +12,7 @@ import { useToast } from '../contexts/ToastContext.jsx'
 import { api } from '../lib/api.js'
 import { couldnt } from '../lib/errors.js'
 import { plainDirection } from '../lib/bidi.js'
+import { modelName } from '../lib/modelName.js'
 import { count } from '../lib/plural.js'
 
 // A model that passed the check, named to someone whose model did not.
@@ -100,7 +101,7 @@ function Model({ status }) {
     <div className="space-y-3">
       <div aria-live="polite">
         <p className="text-base font-medium text-ink [overflow-wrap:anywhere]">
-          {status.model}, {hosted ? `online at ${status.host}` : 'on this computer'}
+          {modelName(status.model)}, {hosted ? `online at ${status.host}` : 'on this computer'}
         </p>
         <p className="max-w-xl text-sm text-muted">{state === 'ready' ? 'Ready to use.' : status.reason}</p>
       </div>
