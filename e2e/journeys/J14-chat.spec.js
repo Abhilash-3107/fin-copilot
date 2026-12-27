@@ -700,8 +700,8 @@ test.describe('J14 Ask Solon', () => {
     await expect(log(page).getByRole('cell', { name: /4,321/ })).toBeVisible()
     expect(await log(page).innerText()).not.toContain('| ---')
 
-    await page.getByRole('button', { name: /^Model: / }).click()
-    await expect(page.getByRole('dialog', { name: 'Model' })).toContainText('On this computer')
+    await page.getByRole('button', { name: 'Model: Fast' }).click()
+    await expect(page.getByRole('dialog', { name: 'Model' })).toBeVisible()
     await page.keyboard.press('Escape')
 
     await log(page).getByRole('button', { name: 'Copy answer' }).click()

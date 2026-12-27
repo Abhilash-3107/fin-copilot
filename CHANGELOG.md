@@ -35,7 +35,8 @@ Everything else works as before.
 
 ### New screens
 
-- The message box holds only what you need: add a statement, the model's name, and send.
+- The message box holds only what you need: add a statement, "Fast", and send.
+  A click on "Fast" names the model.
 - Answers arrive at a steady pace, with headings, lists, code and tables.
   A wide table scrolls by itself, and an amount is never cut.
 - Copy and "Try again" are always there on the latest answer.
