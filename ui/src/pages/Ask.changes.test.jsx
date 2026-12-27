@@ -14,13 +14,14 @@ import { SEEN_MS } from '../components/ApprovalPrompt.jsx'
 import { UNDONE_EVENT } from '../lib/undone.js'
 import { useOpenAsk } from '../lib/useOpenAsk.js'
 import Ask from './Ask.jsx'
+import { FakeIntersectionObserver } from '../test/intersection.js'
 
 // `side`: a window with the menu at the side.
 let side
 let clock
 beforeEach(() => {
   side = true
-  window.matchMedia = query => ({ matches: side, media: query, addEventListener: () => {}, removeEventListener: () => {} })
+  window.matchMedia = query => ({ matches: !query.includes('max-height') && side, media: query, addEventListener: () => {}, removeEventListener: () => {} })
   clock = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   localStorage.clear()
@@ -574,6 +575,7 @@ describe('several changes', () => {
   // Steps on to the change named `id`.
   const goTo = async id => { for (let i = 0; i < 3 && title().textContent !== what[id]; i++) await next() }
   const all = () => within(pane()).getByRole('button', { name: /^Approve all/ })
+  const noAll = () => expect(within(pane()).queryByRole('button', { name: /all/ })).toBeNull()
   const openAll = async () => { await next(); await next() }
 
   it('wait together, and are approved together only once each has been opened', async () => {
@@ -581,12 +583,11 @@ describe('several changes', () => {
     expect(await titled(what.a)).toBeInTheDocument()
     expect(pane()).toHaveTextContent('1 of 3')
     expect(lines().map(l => l.textContent)).toEqual(['a', 'b', 'c'].map(id => `${what[id]}Waiting`))
-    expect(all()).toBeDisabled()
-    expect(within(pane()).getByText('Look at each change to approve them together.')).toBeInTheDocument()
+    noAll()
     await next()
     expect(title()).toHaveTextContent(what.b)
     expect(pane()).toHaveTextContent('2 of 3')
-    expect(all()).toBeDisabled()
+    noAll()
     await next()
     expect(all()).toBeEnabled()
     expect(all()).toHaveTextContent('Approve all 3')
@@ -694,16 +695,36 @@ describe('several changes', () => {
   it.each([
     ['could not be read', () => Promise.resolve(new Response('{"detail":"Broken."}', { status: 500 }))],
     ['is still loading', () => new Promise(() => {})],
-  ])('does not count as opened one whose content %s', async (_, how) => {
+  ])('does not count as seen one whose content %s', async (_, how) => {
     const server = await three()
     await within(pane()).findByRole('list', { name: 'What changes' })
     reading(['b', 'c'], how)
     await openAll()
-    expect(all()).toBeDisabled()
+    noAll()
     later()
-    await userEvent.click(all())
     expect(decisions(server)).toEqual([])
-    expect(within(pane()).getByText('Look at each change to approve them together.')).toBeInTheDocument()
+  })
+
+  it('does not count as seen what arrived while the tab was not in front', async () => {
+    await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await openAll()
+    noAll()
+    seen.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 30)) })
+    await openAll()
+    await waitFor(() => expect(all()).toBeEnabled())
+    seen.mockRestore()
+  })
+
+  it('does not count as seen one whose rows were never in view', async () => {
+    FakeIntersectionObserver.sees = () => false
+    await three()
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    await openAll()
+    noAll()
+    expect(inCard('Approve')).toBeInTheDocument()
   })
 
   it('counts it once it has been read and shown, and not while it is out of sight', async () => {
@@ -714,7 +735,7 @@ describe('several changes', () => {
     await openAll()
     // Both have arrived, but only the one that is open has been shown.
     await act(async () => { late.forEach(go => go()); await new Promise(r => setTimeout(r, 0)) })
-    expect(all()).toBeDisabled()
+    noAll()
     await userEvent.click(inCard('Previous change'))
     expect(title()).toHaveTextContent(what.b)
     expect(all()).toBeEnabled()
@@ -726,7 +747,7 @@ describe('several changes', () => {
     let broken = true
     reading(['c'], real => (broken ? Promise.resolve(new Response('{"detail":"Broken."}', { status: 500 })) : real()))
     await openAll()
-    expect(all()).toBeDisabled()
+    noAll()
     broken = false
     await userEvent.click(within(pane()).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(all()).toBeEnabled())
@@ -744,7 +765,7 @@ describe('several changes', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open panel' }))
     await waitFor(() => expect(pane()).not.toBeNull())
     await openAll()
-    expect(all()).toBeDisabled()
+    noAll()
   })
 
   it('counts nothing as seen while the card is folded', async () => {
@@ -761,38 +782,19 @@ describe('several changes', () => {
     await act(async () => { late.forEach(go => go()); await new Promise(r => setTimeout(r, 0)) })
     await userEvent.click(inCard('Review'))
     // The last was never on screen with its content but now; the second still has not been.
-    expect(all()).toBeDisabled()
+    noAll()
     await userEvent.click(inCard('Previous change'))
     expect(all()).toBeEnabled()
   })
 
-  it('declines all by their ids, with nothing opened', async () => {
+  it('declines all once each has been seen', async () => {
     const server = await three()
-    await within(pane()).findByRole('list', { name: 'What changes' })
+    await openAll()
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
     await waitFor(() => expect(decisions(server)).toHaveLength(3))
     expect(decisions(server)).toEqual(['a', 'b', 'c'].map(id => [`/changes/${id}/decide`, { approve: false, without: [] }]))
     await waitFor(() => expect(lines().map(l => l.textContent)).toEqual(['a', 'b', 'c'].map(id => `${what[id]}Declined`)))
-    await waitFor(() => expect(pane()).toBeNull())
-    expect(screen.queryByText(/Not declined|No answer came back/)).toBeNull()
-    expect(posts(server)).toHaveLength(1)
-  })
-
-  it('declines all while their content is still loading, and can be used again after', async () => {
-    const server = chatServer()
-    await app()
-    // No reading made before the answer ever comes back.
-    let stalled = true
-    reading(['a', 'b', 'c'], real => (stalled ? new Promise(() => {}) : real()))
-    await userEvent.type(await box(), 'Tidy up{Enter}')
-    for (const id of ['a', 'b', 'c']) server.changes[id] = change(id, { summary: what[id], request: what[id] })
-    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, what[id])) })
-    await within(pane()).findAllByText('Loading the request')
-    stalled = false
-    later()
-    await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
-    await waitFor(() => expect(decisions(server)).toHaveLength(3))
     await waitFor(() => expect(pane()).toBeNull())
   })
 
@@ -930,6 +932,7 @@ describe('several changes', () => {
 
     it('keep their names once declined, and in the report', async () => {
       await rides()
+      await openAll2()
       later()
       await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
       await waitFor(() => expect(texts()).toEqual([`${NAME}, 03 OctDeclined`, `${NAME}, 09 Oct, −₹245.00Declined`, `${NAME}, 09 Oct, −₹310.00Declined`]))
@@ -974,6 +977,7 @@ describe('several changes', () => {
       await server.turns[i].done({ id: `m-${id}`, text: '', blocks: [block(id, false, what[id])] })
     }
     await titled(what.b)
+    await within(pane()).findByRole('list', { name: 'What changes' })
     await userEvent.click(inCard('Previous change'))
     await within(pane()).findByRole('list', { name: 'What changes' })
     later()
@@ -1002,5 +1006,84 @@ describe('several changes', () => {
     await three({ each: { a: { summary: 'Note ₹4,500 on 1', request: 'Note ₹4,500 on 1' } } })
     await within(pane()).findByRole('list', { name: 'What changes' })
     expect(document.body.textContent).not.toContain('4,500')
+  })
+})
+
+describe('the card and the keyboard', () => {
+  it('leaves the keyboard in the message box when the answer arrives while the person types', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Tidy up{Enter}')
+    for (const id of ['a', 'b']) server.changes[id] = change(id, { summary: `Change ${id}`, request: `Change ${id}` })
+    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b'].map(id => block(id, false, `Change ${id}`)) })
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    const real = fetch
+    let answer
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url === '/api/changes/a/decide'
+      ? new Promise(resolve => { answer = () => resolve(real(url, options)) })
+      : real(url, options))))
+    later()
+    await userEvent.click(inCard('Approve'))
+    await userEvent.click(await box())
+    await act(async () => { answer(); await new Promise(r => setTimeout(r, 20)) })
+    await waitFor(() => expect(title()).toHaveTextContent('Change b'))
+    expect(focused()).toBe(await box())
+  })
+
+  it('says to a screen reader which change the pager came to, and stays on the arrow', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Tidy up{Enter}')
+    for (const id of ['a', 'b']) server.changes[id] = change(id, { summary: `Change ${id}`, request: `Change ${id}` })
+    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b'].map(id => block(id, false, `Change ${id}`)) })
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'Next change' }))
+    expect(within(pane()).getByTestId('card-said')).toHaveTextContent('Change b')
+    expect(inCard('Next change')).toHaveFocus()
+  })
+})
+
+describe('words of the card', () => {
+  const vouch = change('ch1', {
+    rows: [{
+      transaction_id: 't1', name: 'Uber', date: '2026-12-02', amount: 45, direction: 'debit', together: [],
+      facts: [{ fact: 'Category', kind: 'words', before: 'Travel', after: 'Travel' }],
+    }],
+  })
+
+  it('says what approving a confirmation does', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Confirm{Enter}')
+    server.changes.ch1 = vouch
+    await server.turns[0].done({ id: 'a', text: '', blocks: [block('ch1')] })
+    expect(await within(pane()).findByText('Saves these categories as checked by you. Untick any that are wrong.')).toBeInTheDocument()
+    expect(within(pane()).queryByText('Untick anything you want to leave as it is.')).toBeNull()
+  })
+
+  it.each([
+    ['applied', 'You approved this.'],
+    ['cancelled', 'You declined this. Nothing was changed.'],
+  ])('says who decided one the person %s', async (status, words) => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    server.changes.ch1 = { ...server.changes.ch1, status, decided_by: 'person' }
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(pane()).toBeNull())
+    await userEvent.click(line())
+    expect(await within(pane()).findByRole('status')).toHaveTextContent(words)
+  })
+})
+
+describe('where the box is not there', () => {
+  it('starts folded above the check, and opens on Review', async () => {
+    const server = chatServer({ status: { ...READY, state: 'not_checked', outdated: true } })
+    server.changes.ch1 = change('ch1')
+    server.stored.c1 = kept(server)
+    await app('/ask/c1')
+    await waitFor(() => expect(pane()).not.toBeNull())
+    expect(prompts()).toHaveLength(0)
+    await userEvent.click(inCard('Review'))
+    expect(await within(pane()).findByRole('list', { name: 'What changes' })).toBeInTheDocument()
   })
 })

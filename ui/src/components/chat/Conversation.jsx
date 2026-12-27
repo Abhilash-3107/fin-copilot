@@ -10,6 +10,8 @@ import Turn from './Turn.jsx'
 import CheckAgain from './CheckAgain.jsx'
 import AnswerCard, { questionsOf } from './AnswerCard.jsx'
 import { useQuestions } from './useQuestions.js'
+import { questionNames } from './AskedChange.jsx'
+import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
 // They have to make sense for any ledger: no payee or month of one. The last asks for a
@@ -118,6 +120,9 @@ function Open({
   // Where the log was at the last look, to tell which way it went.
   const last = useRef(0)
   const spacer = useRef(null)
+  // The log's height and its content's at the last look: a scroll that comes with a change of
+  // either is the browser's doing.
+  const sizes = useRef('')
   // Whether an answer has been written here since the last question: room is then kept
   // under it, so the answer fills space that is already there.
   const roomy = useRef(false)
@@ -132,7 +137,10 @@ function Open({
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
-  const questions = useQuestions(threadKey, thread.loaded ? messages.flatMap(questionsOf).map(b => b.id) : [])
+  const { hidden } = usePrivacy()
+  const blocks = thread.loaded ? messages.flatMap(questionsOf) : []
+  const questions = useQuestions(threadKey, blocks.map(b => b.id))
+  const names = questionNames(blocks, questions.get, hidden)
   // The line last pressed, and what the card has in sight.
   const [picked, setPicked] = useState(null)
   const [inSight, setInSight] = useState(null)
@@ -161,6 +169,7 @@ function Open({
   // Kept at the end.
   const follow = useCallback(el => {
     makeRoom(el)
+    sizes.current = `${el.clientHeight} ${el.scrollHeight}`
     if (!atEnd.current) {
       look(el)
       return
@@ -198,6 +207,10 @@ function Open({
     const el = event.currentTarget
     const up = el.scrollTop < last.current - 2
     last.current = el.scrollTop
+    if (sizes.current !== `${el.clientHeight} ${el.scrollHeight}`) {
+      follow(el)
+      return
+    }
     if (put.current != null && Math.abs(el.scrollTop - put.current) <= 1) return
     // Content that got shorter: the browser brought the log back to its new end.
     if (put.current > el.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) {
@@ -258,12 +271,12 @@ function Open({
   } else {
     body = (
       <>
-        <div className="relative flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
           ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
-          className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
+          className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none] [@media(max-height:40rem)]:py-0', gutter)}
         >
           <div className={cx('flex flex-col gap-6', column, !started && !consent && 'min-h-full')}>
             {!started && !consent && !outdated && (
@@ -274,7 +287,7 @@ function Open({
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} card={card} questions={questions} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
+              return <Message key={message.id} message={message} card={card} questions={questions} names={names} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
@@ -322,7 +335,8 @@ function Open({
         )}
         </div>
         {/* What Solon asks of the person sits on the box, and the log gives up the room for it. */}
-        <div className={cx('flex max-h-[55%] min-h-0 flex-col', gutter)}>
+        {/* On a short window the log gives way first, to nothing if need be. */}
+        <div className={cx('flex max-h-[max(55%,20rem)] max-sm:max-h-[max(65%,20rem)] [@media(max-height:40rem)]:max-h-full! [@media(max-height:40rem)]:pt-1 min-h-0 flex-col', gutter)}>
           <div className={cx('flex min-h-0 flex-col', column)}>
             <AnswerCard
               key={thread.uid}
@@ -331,11 +345,12 @@ function Open({
               messages={messages}
               questions={questions}
               picked={picked?.uid === thread.uid ? picked : null}
+              detached={consent || outdated}
               onOpen={setInSight}
             />
           </div>
         </div>
-        <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
+        <div className={cx('shrink-0 pb-3 [@media(max-height:40rem)]:pb-1.5', gutter, !panel && 'sm:pb-6 sm:[@media(max-height:40rem)]:pb-1.5')}>
           <div className={column}>{composer}</div>
         </div>
       </>
@@ -349,6 +364,8 @@ function Open({
       className={cx(
         '@container relative flex min-h-0 flex-1 flex-col [&:has([data-answer-card]:not([hidden]))_[data-composer-box]]:rounded-t-none',
         started && '[&:has(textarea[data-composer]:focus)_[data-answer-card]]:border-accent',
+        // On a short window the box is one line while a card stands on it, for the rows' sake.
+        '[@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_[data-composer-box]]:flex [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_[data-composer-box]]:items-center [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_[data-composer-box]]:py-1 [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_textarea[data-composer]]:min-w-0 [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_textarea[data-composer]]:flex-1 [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_textarea[data-composer]]:pb-0',
       )}
     >
       {body}

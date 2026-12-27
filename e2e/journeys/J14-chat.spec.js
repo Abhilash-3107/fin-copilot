@@ -575,8 +575,7 @@ test.describe('J14 Ask Solon', () => {
     await expect(card(page)).toContainText('2 of 2')
     await expect(change(page)).toHaveCount(1)
     const all = page.getByRole('button', { name: 'Approve all 2' })
-    await expect(all).toBeDisabled()
-    await expect(page.getByText('Look at each change to approve them together.')).toBeVisible()
+    await expect(all).toHaveCount(0)
     await card(page).getByRole('button', { name: 'Previous change' }).click()
     await expect(card(page)).toContainText('1 of 2')
     await expect(change(page).getByRole('list', { name: 'What changes' })).toBeVisible()
@@ -826,5 +825,85 @@ test.describe('J14 Ask Solon', () => {
     }).map((amount) => amount.textContent))
     await expect(amounts).toHaveCount(72)
     expect(parted).toEqual([])
+  })
+})
+
+// A confirmation of many, as long as the card ever holds, and a short answer above it.
+const LONG = 'demo_202610_'
+const many = ({ turn }) => (turn.length
+  ? { text: 'They wait for you.' }
+  : { calls: [['set_category', { transaction_ids: Array.from({ length: 21 }, (_, i) => `${LONG}${String(i + 1).padStart(3, '0')}`), category: 'Travel' }]] })
+
+/** How many rows of the change in sight can be seen whole, in what scrolls them. */
+const rowsSeen = (page) => page.evaluate(() => {
+  const section = [...document.querySelectorAll('[data-change-card]')].find((el) => !el.hidden)
+  const box = section.querySelector('[data-card-scroll]').getBoundingClientRect()
+  return [...section.querySelectorAll('[aria-label="What changes"] > li')].filter((row) => {
+    const at = row.getBoundingClientRect()
+    return at.top >= box.top - 1 && at.bottom <= box.bottom + 1
+  }).length
+})
+
+test.describe('J14 the card on the message box', () => {
+  test('the log keeps its end however often the conversation is loaded', async ({ page, app }) => {
+    await ready(app)
+    app.stub.chat.script = many
+    await newChat(page)
+    await say(page, 'Put these in Travel')
+    await expect(log(page).getByText('Nothing changes until you approve.')).toBeVisible()
+    const gap = () => log(page).evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))
+    for (let load = 0; load < 12; load += 1) {
+      await page.reload()
+      await expect(change(page).getByRole('button', { name: 'Decline' })).toBeVisible()
+      await expect(log(page).getByText('Nothing changes until you approve.')).toBeAttached()
+      await expect.poll(gap, `load ${load}`).toBeLessThanOrEqual(1)
+      await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0)
+    }
+  })
+
+  test('on a short window the rows, the answers and the box stay in sight', async ({ page, app }) => {
+    test.info().annotations.push({ type: 'sizes' })
+    await ready(app)
+    app.stub.chat.script = many
+    await newChat(page)
+    await say(page, 'Put these in Travel')
+    await expect(change(page).getByRole('button', { name: 'Decline' })).toBeVisible()
+    const wide = page.viewportSize().width
+    const sizes = wide >= 1024 ? [[1288, 690], [1288, 420]] : wide >= 700 ? [[768, 520]] : [[390, 844], [390, 600], [390, 520], [390, 420], [360, 640]]
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height })
+      for (const part of [change(page).getByRole('button', { name: 'Decline' }), change(page).getByRole('button', { name: /^Approve/ }), box(page)]) {
+        await expect(part, `${width}x${height}`).toBeInViewport({ ratio: 1 })
+      }
+      // At 420 high a phone with the sample-data strip has room for one row.
+      await expect.poll(() => rowsSeen(page), `rows at ${width}x${height}`).toBeGreaterThanOrEqual(height > 420 ? 2 : 1)
+    }
+  })
+
+  test('a change whose rows were never in view does not count as seen', async ({ page, app }) => {
+    await ready(app)
+    app.stub.chat.script = ({ turn }) => (turn.length
+      ? { text: 'They wait for you.' }
+      : { calls: UBER.map((id) => ['set_category', { transaction_ids: [id], category: 'Travel' }]) })
+    await newChat(page)
+    await say(page, 'Put my Uber rides in Travel, one at a time')
+    await expect(card(page)).toContainText('1 of 3')
+    const all = card(page).getByRole('button', { name: 'Approve all 3' })
+    // Nothing of a change shows: nothing is seen, whatever is paged through.
+    await page.reload()
+    await expect(card(page)).toContainText('1 of 3')
+    const shut = await page.addStyleTag({ content: '[data-card-scroll] { max-height: 8px !important; }' })
+    for (let i = 0; i < 3; i += 1) {
+      await card(page).getByRole('button', { name: 'Next change' }).click()
+      await page.waitForTimeout(150)
+    }
+    await expect(all).toHaveCount(0)
+    await shut.evaluate((el) => el.remove())
+    for (let i = 0; i < 3; i += 1) {
+      await card(page).getByRole('button', { name: 'Next change' }).click()
+      await expect(change(page).getByRole('list', { name: 'What changes' })).toBeInViewport()
+      await page.waitForTimeout(150)
+    }
+    await expect(all).toBeVisible()
   })
 })

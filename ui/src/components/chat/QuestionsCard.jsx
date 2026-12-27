@@ -17,6 +17,7 @@ import { useUndo } from '../../lib/undo.js'
 import { cx } from '../ui/cx.js'
 import CardShell from './CardShell.jsx'
 import { waitingIn } from './useQuestions.js'
+import { mayTake } from './mayTake.js'
 
 const END = 'end'
 const keyOf = group => `${group.key}|${group.direction}`
@@ -111,9 +112,10 @@ function OtherCategory({ onPick, onClose }) {
  * One block of questions, a payee at a time. A pick is the person's own answer, so it is
  * saved at once, as in Check.
  */
-export default function Questions({ read, onRetry, folded, onFold, away, onDone, rootRef, focusAsked }) {
+export default function Questions({ read, onRetry, folded, onFold, away, detached, changes, questions, onDone, rootRef, focusAsked }) {
   const { hidden } = usePrivacy()
   const undo = useUndo()
+  const toast = useToast()
   const [current, setCurrent] = useState(null)
   const [skipped, setSkipped] = useState(() => new Set())
   // What was saved here, until the next reading says it: { key: { label, data } }.
@@ -126,6 +128,12 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
   const title = useRef(null)
   const otherButton = useRef(null)
   const takeTitle = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // Read when a save ends, which may be long after it was pressed.
+  const inSight = !folded && !away
+  const watched = useRef(inSight)
+  watched.current = inSight
 
   const data = read?.data
   const groups = (data?.groups ?? []).map(group => {
@@ -148,7 +156,6 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
 
   // A tap meant for the payee before must not answer for this one.
   const shownAt = useRef(0)
-  const inSight = !folded && !away
   useEffect(() => { if (inSight) shownAt.current = performance.now() }, [key, inSight])
 
   useEffect(() => { if (focusAsked) takeTitle.current = true }, [focusAsked])
@@ -159,7 +166,7 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
   })
 
   function go(to) {
-    takeTitle.current = true
+    takeTitle.current = mayTake(rootRef.current)
     setOther(false)
     setFailed(null)
     setCurrent(to)
@@ -169,6 +176,7 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
     if (sending.current || !group) return
     sending.current = true
     const mine = keyOf(group)
+    const name = hidden ? dotDigits(group.name) : group.name
     const ids = group.transactions.map(t => t.id)
     setBusy(labelWords(label))
     setFailed(null)
@@ -184,14 +192,22 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
       go(following ? keyOf(following) : END)
       announceDecided(ids)
     } catch (error) {
+      const words = error.status && error.status < 500 ? error.message : couldnt('save that answer', error)
       setOther(false)
-      setFailed(error.status && error.status < 500 ? error.message : couldnt('save that answer', error))
+      setFailed({ key: mine, label, name, words })
+      // Said where the person is, if they have left it or folded it.
+      if (!alive.current || !watched.current) toast(`Not saved: ${name}. ${words}`, 'error', { duration: 0 })
       // The reply may be all that was lost.
       onRetry()
     } finally {
       sending.current = false
       setBusy(null)
     }
+  }
+
+  function closeOther() {
+    setOther(false)
+    if (mayTake(rootRef.current)) otherButton.current?.focus({ preventScroll: true })
   }
 
   const tooSoon = event => event.detail > 1 || performance.now() - shownAt.current < SEEN_MS
@@ -233,16 +249,18 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
   }
 
-  const total = data?.total ?? 0
   const waiting = waitingIn({ groups }).length
-  const summary = data && waiting ? `${count(waiting, 'transaction')} to categorise` : 'Questions from Solon'
-  const nothing = data && groups.length === 0
-  const ended = data && !group && !nothing && current === END
-  const shell = { rootRef, name: 'Questions', titleRef: title, folded, onFold, away, summary }
+  // Gone once a reading shows the answer arrived after all: only the reply was lost.
+  const failure = failed && !same(groups.find(g => keyOf(g) === failed.key)?.answered, failed.label) ? failed : null
+  let summary = data && waiting ? `${count(waiting, 'transaction')} to categorise` : 'Questions from Solon'
+  if (changes) summary = `${count(changes, 'change')} and ${count(questions, 'question')}`
+  if (failure) summary = `Not saved: ${failure.name}`
+  const ended = data && !group && current === END
+  const shell = { rootRef, name: 'Questions', titleRef: title, folded, onFold, away, detached, summary }
 
   if (!data) {
     return (
-      <CardShell {...shell} title="Questions">
+      <CardShell {...shell} title="Questions" onClose={read?.error ? onDone : undefined}>
         <div className="min-h-0 overflow-y-auto px-5 pb-4">
           {read?.error
             ? <InlineError what="these questions" error={read.error} onRetry={onRetry} />
@@ -260,30 +278,21 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
     </p>
   )
 
-  if (nothing || ended) {
-    const done = total - waiting
+  if (ended) {
     return (
-      <CardShell
-        {...shell}
-        title={nothing ? 'Nothing to do' : waiting ? 'Done for now' : 'All done'}
-        onClose={onDone}
-      >
+      <CardShell {...shell} title={waiting ? 'Done for now' : 'All done'} onClose={onDone}>
         <div className="min-h-0 overflow-y-auto px-5 pb-4">
-          {nothing ? <p className="text-ink">Nothing is left to categorise here.</p> : (
-            <>
-              <p className="text-ink">{count(done, 'transaction')} categorised{waiting ? `, ${waiting} skipped` : ''}.</p>
-              {waiting > 0 && (
-                <p className="mt-1 text-sm text-muted">
-                  The skipped ones stay in Check. <Link to="/check" className="rounded-control text-ink underline underline-offset-2">Open Check</Link>
-                </p>
-              )}
-              <div className="mt-2">{status}</div>
-              <div className="mt-3 flex items-center gap-2">
-                <Button size="sm" variant="ghost" className="-ml-3" onClick={event => { if (event.detail < 2) { setNotice(null); go(keyOf(groups.at(-1))) } }}>Back</Button>
-                <Button variant="primary" className="ml-auto" onClick={event => { if (event.detail < 2) onDone() }}>Done</Button>
-              </div>
-            </>
+          <p className="text-ink">{count(Math.max(0, data.total - waiting), 'transaction')} categorised{waiting ? `, ${waiting} skipped` : ''}.</p>
+          {waiting > 0 && (
+            <p className="mt-1 text-sm text-muted">
+              The skipped ones stay in Check. <Link to="/check" className="rounded-control text-ink underline underline-offset-2">Open Check</Link>
+            </p>
           )}
+          <div className="mt-2">{status}</div>
+          <div className="mt-3 flex items-center gap-2">
+            <Button size="sm" variant="ghost" className="-ml-3" onClick={event => { if (event.detail < 2) { setNotice(null); go(keyOf(groups.at(-1))) } }}>Back</Button>
+            <Button variant="primary" className="ml-auto" onClick={event => { if (event.detail < 2) onDone() }}>Done</Button>
+          </div>
         </div>
       </CardShell>
     )
@@ -298,7 +307,7 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
       title={name}
       tools={<span className="num mr-1 whitespace-nowrap text-sm text-muted">{at + 1} of {groups.length}</span>}
       foot={(
-        <div className="flex shrink-0 items-center gap-2 border-t border-rule px-5 py-2">
+        <div className="flex shrink-0 items-center gap-2 border-t border-rule px-5 py-2 [@media(max-height:40rem)]:py-0.5">
           {at > 0 && <Button size="sm" variant="ghost" className="-ml-3" onClick={back}>Back</Button>}
           <Button size="sm" variant="ghost" className="-mr-3 ml-auto" onClick={skip}>{group.answered ? 'Next' : 'Skip'}</Button>
         </div>
@@ -331,8 +340,11 @@ export default function Questions({ read, onRetry, folded, onFold, away, onDone,
             {group.options.length ? 'Something else' : 'Choose a category'}
           </Button>
         </div>
-        {other && <OtherCategory onPick={save} onClose={() => setOther(false)} />}
-        {failed && <p role="alert" className="mt-3 text-sm text-negative">{failed}</p>}
+        {other && <OtherCategory onPick={save} onClose={closeOther} />}
+        {busy && !group.options.some(option => labelWords(option) === busy) && (
+          <p role="status" className="mt-3 text-sm text-muted">Saving as {busy}</p>
+        )}
+        {failure?.key === key && <p role="alert" className="mt-3 text-sm text-negative">{failure.words}</p>}
         {status && <div className="mt-3">{status}</div>}
       </div>
     </CardShell>

@@ -4,11 +4,11 @@ import ApprovalPrompt from '../ApprovalPrompt.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
 import { formatDate, formatDateRange } from '../../lib/dates.js'
-import { formatRupees } from '../Amount.jsx'
-import { count } from '../../lib/plural.js'
+import { dotDigits, formatRupees } from '../Amount.jsx'
+import { count, joinWords } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
 import { useChangeStates } from './useChangeStates.js'
-import { waitingIn } from './useQuestions.js'
+import { answeredIn, isGone, waitingIn } from './useQuestions.js'
 
 // Decline and Approve stay in reach at the foot of the log while the rest
 // scrolls under them, where the window has the height for it.
@@ -92,23 +92,63 @@ const LINE = cx(
 )
 const LINES = 'divide-y divide-rule overflow-hidden rounded-panel border border-rule'
 
+// How many transactions a block asks about: what is read of it, once it is.
+const asks = (block, data) => `${count(data?.total ?? block.transaction_ids.length, 'transaction')} to categorise`
+
+/**
+ * What each block of questions is called, by id. Those that would read the same say their
+ * payees too, and their days where that is the same.
+ */
+export function questionNames(blocks, get, hidden) {
+  let names = blocks.map(block => {
+    const data = get(block.id)?.data
+    return { id: block.id, groups: data?.groups ?? [], name: asks(block, data) }
+  })
+  const payees = groups => {
+    const all = [...new Set(groups.map(g => (hidden ? dotDigits(g.name) : g.name)))]
+    return all.length > 2 ? `${all[0]} and ${all.length - 1} more` : joinWords(all)
+  }
+  for (const more of [payees, groups => dated(groups.flatMap(g => g.transactions))]) {
+    const times = new Map()
+    for (const { name } of names) times.set(name, (times.get(name) ?? 0) + 1)
+    names = names.map(each => {
+      const words = times.get(each.name) > 1 && more(each.groups)
+      return words ? { ...each, name: `${each.name}, ${words}` } : each
+    })
+  }
+  return new Map(names.map(each => [each.id, each.name]))
+}
+
 /** A line for one block of questions: how many, and how far along. */
-export function QuestionLine({ block, read, card }) {
+export function QuestionLine({ block, name, read, card }) {
   const data = read?.data
-  const total = data?.total ?? block.transaction_ids.length
+  const nothing = data && data.groups.length === 0
+  const gone = isGone(read)
   const left = data ? waitingIn(data).length : null
-  const words = left === null ? null : left === 0 ? 'Done' : left === total ? 'Waiting' : `${total - left} of ${total} done`
+  const done = data ? answeredIn(data) : 0
+  let words = left === null ? null : left === 0 ? 'Done' : done === 0 ? 'Waiting' : `${done} of ${data.total} done`
+  if (gone) words = 'No longer here'
+  const inside = (
+    <>
+      <span className="mr-auto min-w-0 [overflow-wrap:anywhere]"><bdi>{nothing ? 'Nothing left to categorise' : name}</bdi></span>
+      {words && !nothing && (
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm text-muted">
+          {left === 0 && !gone && <Check size={16} aria-hidden="true" />}
+          {words}
+        </span>
+      )}
+    </>
+  )
   return (
     <div className={cx('mt-4', LINES)}>
-      <button type="button" data-questions={block.id} aria-expanded={card.open === block.id} onClick={() => card.show(block.id, 'questions')} className={LINE}>
-        <span className="mr-auto min-w-0">{count(total, 'transaction')} to categorise</span>
-        {words && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm text-muted">
-            {left === 0 && <Check size={16} aria-hidden="true" />}
-            {words}
-          </span>
+      {nothing || gone
+        // There is nothing to open.
+        ? <div className="flex min-h-12 items-center gap-4 px-4 py-2.5 text-muted">{inside}</div>
+        : (
+          <button type="button" data-questions={block.id} aria-expanded={card.open === block.id} onClick={() => card.show(block.id, 'questions')} className={LINE}>
+            {inside}
+          </button>
         )}
-      </button>
     </div>
   )
 }

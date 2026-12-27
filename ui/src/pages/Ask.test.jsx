@@ -330,6 +330,24 @@ describe('an answer', () => {
     await server.turns[0].send('text', { delta: 'b' })
     expect(el.scrollTop).toBe(100)
   })
+
+  it('does not take the log moving under a change of its size for the person', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    const el = log()
+    let height = 400
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 1000 })
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => height })
+    el.scrollTop = 600
+    fireEvent.scroll(el)
+    // The card opened under it: the log is shorter, and the browser says it scrolled.
+    height = 200
+    el.scrollTop = 500
+    fireEvent.scroll(el)
+    await server.turns[0].send('text', { delta: 'a' })
+    expect(el.scrollTop).toBe(1000)
+  })
 })
 
 describe('a block', () => {

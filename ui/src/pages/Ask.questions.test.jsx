@@ -50,15 +50,18 @@ function ledger(groups = THREE()) {
           answered: waits.length ? null : book.labels.get(g.transactions[0].id),
         }
       })
-      return json({ total: book.groups.reduce((n, g) => n + g.transactions.length, 0), groups: now })
+      if (book.gone) return json({ detail: 'There is no such question.' }, 404)
+      return json({ total: book.total ?? book.groups.reduce((n, g) => n + g.transactions.length, 0), groups: now })
     }
     if (url === '/api/annotations/bulk-label') {
       const body = JSON.parse(options.body)
       book.saves.push(body)
+      if (book.hold) await new Promise(release => { book.release = release })
       if (book.fail) return json({ detail: book.fail }, 409)
       for (const id of body.transaction_ids) book.labels.set(id, body.label)
       const change_id = `ch${book.saves.length}`
       book.changes.push({ change_id, ids: body.transaction_ids })
+      if (book.lost) throw new TypeError('Failed to fetch')
       return json({ change_id, reevaluated: [] })
     }
     const undo = url.match(/^\/api\/changes\/(ch\d+)\/undo$/)
@@ -291,7 +294,7 @@ describe('questions from Solon', () => {
     await waitFor(() => expect(line()).toHaveTextContent('1 of 4 done'))
   })
 
-  it('says it is loading, and offers to try again where it cannot be read', async () => {
+  it('offers to try again where it cannot be read', async () => {
     const book = ledger()
     book.broken = true
     await app()
@@ -303,15 +306,133 @@ describe('questions from Solon', () => {
     await waitFor(() => expect(title()).toHaveTextContent('Zoran Pellur'))
   })
 
-  it('says nothing is left where the transactions are gone', async () => {
+  it('has no card where nothing is left, and says so in the line', async () => {
     const book = ledger([])
     await app()
     await asked(book)
     expect(card()).toBeNull()
-    await userEvent.click(line())
-    expect(card()).toHaveTextContent('Nothing is left to categorise here.')
-    await userEvent.click(shown().getByRole('button', { name: 'Close' }))
+    expect(within(log()).getByText('Nothing left to categorise')).toBeInTheDocument()
+    expect(within(log()).queryByRole('button', { name: /categorise/ })).toBeNull()
+  })
+
+  it('says a block that is not there is no longer here, with no card', async () => {
+    const book = ledger()
+    book.gone = true
+    await app()
+    await asked(book)
     expect(card()).toBeNull()
+    expect(log()).toHaveTextContent('No longer here')
+    expect(within(log()).queryByRole('button', { name: /categorise/ })).toBeNull()
+  })
+
+  it('offers Close beside Retry, and the line brings it back', async () => {
+    const book = ledger()
+    book.broken = true
+    await app()
+    await asked(book)
+    await open()
+    await userEvent.click(await shown().findByRole('button', { name: 'Close' }))
+    expect(card()).toBeNull()
+    book.broken = false
+    await userEvent.click(line())
+    await waitFor(() => expect(title()).toHaveTextContent('Zoran Pellur'))
+  })
+
+  // `total` counts those that wait and those truly answered, listed or not: a payee part of
+  // whose transactions were answered lists only the rest.
+  it('counts as categorised what the total says was answered, listed or not', async () => {
+    const book = ledger()
+    book.total = 6
+    await app()
+    await asked(book)
+    await open()
+    expect(line()).toHaveTextContent('2 of 6 done')
+    await press('Skip')
+    await press('Skip')
+    await press('Skip')
+    expect(card()).toHaveTextContent('2 transactions categorised, 4 skipped.')
+  })
+
+  it('says of a save that failed after the card was folded, in a message and on its line', async () => {
+    const book = ledger()
+    await app()
+    await asked(book)
+    await open()
+    book.hold = true
+    book.fail = 'That month is closed.'
+    await press('Shopping')
+    await userEvent.click(shown().getByRole('button', { name: 'Minimise' }))
+    await act(async () => { book.release(); await new Promise(r => setTimeout(r, 0)) })
+    expect(await screen.findByText('Not saved: Zoran Pellur. That month is closed.')).toBeInTheDocument()
+    expect(card()).toHaveTextContent('Not saved: Zoran Pellur')
+  })
+
+  it('drops the failure once a reading shows the answer arrived', async () => {
+    const book = ledger()
+    await app()
+    await asked(book)
+    await open()
+    book.lost = true
+    await press('Shopping')
+    await waitFor(() => expect(card()).toHaveTextContent('Saved as Shopping'))
+    expect(shown().queryByRole('alert')).toBeNull()
+  })
+
+  it('leaves the keyboard in the message box when the save ends while the person types', async () => {
+    const book = ledger()
+    await app()
+    await asked(book)
+    await open()
+    book.hold = true
+    await press('Shopping')
+    await userEvent.click(await box())
+    await act(async () => { book.release(); await new Promise(r => setTimeout(r, 0)) })
+    await waitFor(() => expect(title()).toHaveTextContent('Flat 402 Society'))
+    expect(await box()).toHaveFocus()
+  })
+
+  it('gives the keyboard back to Something else when it closes', async () => {
+    const book = ledger()
+    await app()
+    await asked(book)
+    await open()
+    await press('Something else')
+    await userEvent.keyboard('{Escape}')
+    expect(shown().getByRole('button', { name: 'Something else' })).toHaveFocus()
+    expect(card()).toHaveTextContent('What was this for?')
+
+    book.fail = 'That month is closed.'
+    await press('Something else')
+    later()
+    await userEvent.type(await shown().findByRole('combobox'), 'Rent')
+    await userEvent.keyboard('{Enter}')
+    await shown().findByRole('alert')
+    expect(shown().getByRole('button', { name: 'Something else' })).toHaveFocus()
+  })
+
+  it('says it is saving a pick from Something else', async () => {
+    const book = ledger()
+    await app()
+    await asked(book)
+    await open()
+    await press('Something else')
+    book.hold = true
+    later()
+    await userEvent.type(await shown().findByRole('combobox'), 'Rent')
+    await userEvent.keyboard('{Enter}')
+    expect(await shown().findByText('Saving as Housing › Rent')).toBeInTheDocument()
+    await act(async () => { book.release(); await new Promise(r => setTimeout(r, 0)) })
+  })
+
+  it('tells two blocks apart by their payees', async () => {
+    const book = ledger()
+    await app()
+    await asked(book, [block, { ...block, id: 'q2' }])
+    await waitFor(() => expect(within(log()).getAllByRole('button', { name: /to categorise/ })).toHaveLength(2))
+    // The same payees and days: the words say which payees, at the least.
+    for (const each of within(log()).getAllByRole('button', { name: /to categorise/ })) {
+      await waitFor(() => expect(each).toHaveTextContent('Zoran Pellur'))
+    }
   })
 
   it('comes after a change that waits', async () => {
@@ -330,5 +451,19 @@ describe('questions from Solon', () => {
     await userEvent.click(await within(changes).findByRole('button', { name: 'Decline' }))
     expect(await open()).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Changes to review' })).toBeNull()
+  })
+
+  it('counts both on the folded line', async () => {
+    const book = ledger()
+    await app()
+    await userEvent.type(await box(), 'Sort these{Enter}')
+    book.server.changes.ch = {
+      id: 'ch', status: 'pending', origin: 'chat', actor: 'Assistant', conversation_id: 'c1', tier: 'change',
+      summary: 'Confirm a guess', request: 'Confirm a guess', can_leave_out: false, expires_at: '2099-01-01 00:00:00', rows: [],
+    }
+    await book.server.turns[0].done({ id: 'a1', text: '', blocks: [{ kind: 'change', id: 'ch', summary: 'Confirm a guess' }, block] })
+    const changes = await screen.findByRole('region', { name: 'Changes to review' })
+    await userEvent.click(within(changes).getByRole('button', { name: 'Minimise' }))
+    await waitFor(() => expect(changes).toHaveTextContent('1 change and 3 questions'))
   })
 })

@@ -8,18 +8,13 @@ import { useToast } from '../../contexts/ToastContext.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
 import { count } from '../../lib/plural.js'
-import { cx } from '../ui/cx.js'
-import { NARROW, namesOf } from './AskedChange.jsx'
+import { namesOf } from './AskedChange.jsx'
 import { useChangeStates } from './useChangeStates.js'
-import BatchReport, { declineById } from './BatchReport.jsx'
+import BatchReport from './BatchReport.jsx'
+import { isConfirmation } from '../GroupedRows.jsx'
+import { useMediaQuery } from '../../lib/useMediaQuery.js'
+import { mayTake } from './mayTake.js'
 import CardShell from './CardShell.jsx'
-
-// Decline and Approve stay in sight at the foot of the card while the rest scrolls under
-// them, where the window has the height for it.
-const FOOT = cx(
-  '[@media(min-height:30rem)]:[&_[data-foot]]:sticky [&_[data-foot]]:-bottom-3 [&_[data-foot]]:z-10',
-  '[&_[data-foot]]:-mb-3 [&_[data-foot]]:border-t [&_[data-foot]]:border-rule [&_[data-foot]]:bg-surface [&_[data-foot]]:pb-3 [&_[data-foot]]:pt-2',
-)
 
 const DONE = ['applied', 'cancelled', 'reverted']
 
@@ -33,18 +28,18 @@ function listed(messages, from, waiting, kept) {
   })
 }
 
-function Change({ block, shown, active, threadKey, onDecided, handle, onSelection, onShown }) {
+function Change({ block, shown, active, framed, threadKey, onDecided, handle, onSelection, onShown }) {
   const { suggest, outdated } = useChat()
   // Read again after it was declined from here.
   const [version, setVersion] = useState(0)
   return (
-    <section aria-label="Change" data-change-card hidden={!shown}>
+    <section aria-label="Change" data-change-card hidden={!shown} className={shown ? 'flex min-h-0 flex-col' : undefined}>
       <ApprovalPrompt
         key={version}
         change={{ id: block.id }}
         asker={false}
         titled={false}
-        folded
+        framed={framed}
         active={active}
         handle={handle}
         onSelection={onSelection}
@@ -63,12 +58,14 @@ function Change({ block, shown, active, threadKey, onDecided, handle, onSelectio
 
 /**
  * The changes that wait in a conversation, one at a time, each decided on its own. "Approve
- * all" sends one decision for each, and only once every one of them has been on screen.
+ * all" sends one decision for each, and is there only once every one of them has been seen.
  *
  * - picked: { id, at } of the line last pressed, which also shows one already decided.
- * - onVisible(bool), onOpen(id | null): whether there is a card, and the change in sight.
+ * - onState({ visible, pending }), onOpen(id | null): whether there is a card and how many wait
+ *   in it, and the change in sight.
+ * - questions: how many questions wait behind them, said on the folded line.
  */
-export default function ChangeCards({ threadKey, picked, folded, onFold, away, onVisible, onOpen }) {
+export default function ChangeCards({ threadKey, picked, folded, onFold, away, detached, questions, onState, onOpen }) {
   const { threads, decidedChange } = useChat()
   const { waiting, refresh } = useApprovals()
   const toast = useToast()
@@ -95,6 +92,12 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
   const root = useRef(null)
   const title = useRef(null)
   const takeTitle = useRef(false)
+  // What the pager came to, for a screen reader: the keyboard stays on its arrow.
+  const [announced, setAnnounced] = useState('')
+  // With the width and the height for it, "Suggest something else" has a place at the foot.
+  const roomy = useMediaQuery('(min-width: 40rem) and (min-height: 35.0625rem)')
+  // On a short window the rows come first, and what the card means is said after them.
+  const short = useMediaQuery('(max-height: 35rem)')
 
   useEffect(() => {
     if (!block) return
@@ -153,7 +156,7 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
     if (busy) return
     const next = pending.find(b => b.id !== id)
     if (next) {
-      takeTitle.current = true
+      takeTitle.current = mayTake(root.current)
       setCurrent(next.id)
     }
   }
@@ -180,7 +183,7 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
   }, [answered, pending.length, pinned, busy, report]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const visible = blocks.length > 0
-  useEffect(() => { onVisible(visible) }, [visible]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onState({ visible, pending: pending.length }) }, [visible, pending.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const open = visible && !folded && !away ? block.id : null
   useEffect(() => { onOpen(open) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -194,17 +197,9 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
     setReport(null)
     const done = []
     let stopped
+    // Each has been seen, so each has its prompt.
     for (const one of these) {
-      const card = handleOf(one.id).current
-      let outcome
-      if (card) outcome = await card.decide(approve)
-      else if (!approve) {
-        outcome = await declineById(one.id)
-        if (outcome.ok) {
-          refresh()
-          decidedChange(threadKey)
-        }
-      }
+      const outcome = await handleOf(one.id).current?.decide(approve)
       if (!outcome?.ok) {
         stopped = { ...one, why: outcome?.why ?? 'It could not be read.', unheard: outcome?.unheard, unread: outcome?.unread }
         break
@@ -215,7 +210,7 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
     if (stopped) {
       setReport({ approve, done, stopped, left: these.slice(done.length + 1).map(t => t.name) })
       show(stopped.id)
-    } else {
+    } else if (mayTake(root.current)) {
       title.current?.focus({ preventScroll: true })
     }
   }
@@ -223,20 +218,55 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
   if (!visible) return null
   const names = namesOf(blocks, state, hidden)
   const at = blocks.indexOf(block)
-  const step = by => show(blocks[(at + by + blocks.length) % blocks.length].id)
+  const step = by => {
+    const to = blocks[(at + by + blocks.length) % blocks.length].id
+    setAnnounced(names.get(to))
+    show(to)
+  }
   // Nothing in it waits, and each has said how it stands.
   const over = pending.length === 0 && blocks.every(b => state(b.id))
+  const words = [
+    pending.length > 1 && count(pending.length, 'change'),
+    questions > 0 && pending.length === 1 && '1 change',
+    questions > 0 && count(questions, 'question'),
+  ].filter(Boolean)
+  const summary = words.length > 1 ? words.join(' and ') : pending.length > 1 ? `${words[0]} to review` : names.get(block.id)
+
+  // What stands at the head of what scrolls, and beside the buttons at the foot.
+  const rows = state(block.id)?.rows
+  const unticks = waiting.some(w => w.id === block.id && w.can_leave_out)
+  const note = isConfirmation(rows) && state(block.id)?.status === 'pending'
+    ? `Saves these categories as checked by you.${unticks ? ' Untick any that are wrong.' : ''}`
+    : unticks && 'Untick anything you want to leave as it is.'
+  const meaning = note && <p className={short ? 'mt-2 text-sm text-muted' : 'mb-1 text-sm text-muted'}>{note}</p>
+  const framedFor = id => ({
+    before: !short && meaning,
+    after: short && meaning,
+    footAbove: report && (
+      <div className="max-h-24 overflow-y-auto">
+        <BatchReport report={report} request={state(report.stopped.id)} onFound={() => { refresh(); decidedChange(threadKey) }} />
+      </div>
+    ),
+    footStart: id === block.id && pending.length > 1 && allSeen && (
+      <>
+        <Button variant="ghost" className="px-3!" disabled={busy || !ready} onClick={() => every(true)}>Approve all {pending.length}</Button>
+        <Button variant="ghost" className="px-3!" disabled={busy} onClick={() => every(false)}>Decline all</Button>
+      </>
+    ),
+    suggestAtFoot: roomy,
+  })
   return (
     <CardShell
       rootRef={root}
       name="Changes to review"
       title={names.get(block.id)}
       titleRef={title}
-      summary={pending.length > 1 ? `${count(pending.length, 'change')} to review` : names.get(block.id)}
+      summary={summary}
       folded={folded}
       onFold={onFold}
       onClose={over ? close : undefined}
       away={away}
+      detached={detached}
       pager={blocks.length > 1 && (
         <div className="-ml-2 flex items-center gap-2">
           <IconButton size="sm" icon={ChevronLeft} label="Previous change" onClick={() => step(-1)} />
@@ -244,37 +274,22 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, o
           <IconButton size="sm" icon={ChevronRight} label="Next change" onClick={() => step(1)} />
         </div>
       )}
-      foot={(pending.length > 1 || report) && (
-        <div className="shrink-0 border-t border-rule px-5 py-3">
-          {report && <BatchReport report={report} request={state(report.stopped.id)} onFound={() => { refresh(); decidedChange(threadKey) }} />}
-          {pending.length > 1 && !allSeen && <p className="mb-2 text-sm text-muted">Look at each change to approve them together.</p>}
-          {pending.length > 1 && (
-            <div className="flex justify-end gap-2">
-              <Button size="sm" className="max-sm:flex-1" disabled={busy} onClick={() => every(false)}>Decline all</Button>
-              <Button size="sm" className="max-sm:flex-1" disabled={busy || !ready} onClick={() => every(true)}>Approve all {pending.length}</Button>
-            </div>
-          )}
-        </div>
-      )}
     >
-      <div className={cx('@container min-h-0 overflow-y-auto px-5 pb-3', FOOT, NARROW)}>
-        {waiting.some(w => w.id === block.id && w.can_leave_out) && (
-          <p className="mb-1 text-sm text-muted">Untick anything you want to leave as it is.</p>
-        )}
-        {blocks.filter(b => b.id === block.id || opened.has(b.id)).map(b => (
-          <Change
-            key={b.id}
-            block={b}
-            shown={b.id === block.id}
-            active={b.id === open}
-            threadKey={threadKey}
-            onDecided={decided}
-            handle={handleOf(b.id)}
-            onSelection={none => put(setNothing, b.id, none)}
-            onShown={seen => put(setRead, b.id, seen)}
-          />
-        ))}
-      </div>
+      <p className="sr-only" aria-live="polite" data-testid="card-said">{announced}</p>
+      {blocks.filter(b => b.id === block.id || opened.has(b.id)).map(b => (
+        <Change
+          key={b.id}
+          block={b}
+          shown={b.id === block.id}
+          active={b.id === open}
+          framed={framedFor(b.id)}
+          threadKey={threadKey}
+          onDecided={decided}
+          handle={handleOf(b.id)}
+          onSelection={none => put(setNothing, b.id, none)}
+          onShown={seen => put(setRead, b.id, seen)}
+        />
+      ))}
     </CardShell>
   )
 }

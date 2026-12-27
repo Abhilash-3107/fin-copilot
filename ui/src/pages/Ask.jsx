@@ -46,9 +46,9 @@ export default function Ask() {
   const title = hidden ? dotDigits(plain) : plain
   const startNew = () => { newChat(); navigate('/ask') }
 
-
   return (
-    <div className="flex h-full">
+    // On a short window the card takes the heading's room.
+    <div className="flex h-full [@media(max-height:40rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_header]:hidden">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-14 shrink-0 items-center gap-1 px-4 nav:px-6">
           <h1 className={title ? 'mr-auto min-w-0 truncate text-[0.9375rem] font-medium text-ink' : 'sr-only'}>

@@ -31,9 +31,10 @@ function Value({ kind, value, hidden }) {
 /**
  * `linked` makes the name a way to the transaction. `select` ({ checked, onChange, disabled })
  * puts a tick box before the row, for a change that can be left partly undone. `fate` is
- * 'waiting', 'done', or null for a change that never happened.
+ * 'waiting', 'done', or null for a change that never happened. `sight` marks the row the card
+ * waits to have seen.
  */
-export default function ChangeRow({ row, hidden, linked = false, select, fate = 'done' }) {
+export default function ChangeRow({ row, hidden, linked = false, select, fate = 'done', sight }) {
   const name = hidden ? dotDigits(row.name) : row.name
   // One the change knows nothing more about is gone: there is nowhere to go.
   const there = linked && row.transaction_id && row.amount != null && !row.removed
@@ -48,7 +49,7 @@ export default function ChangeRow({ row, hidden, linked = false, select, fate = 
     />
   )
   return (
-    <li className="flex items-start gap-3 py-2">
+    <li data-sight={sight ? true : undefined} className="flex items-start gap-3 py-2">
       {box}
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3 max-nav:flex-col max-nav:gap-0">

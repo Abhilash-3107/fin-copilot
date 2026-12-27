@@ -721,6 +721,17 @@ describe('a long confirmation, grouped by label', () => {
     expect(screen.queryByRole('checkbox', { name: /^All / })).toBeNull()
   })
 
+  it('gives no count or total where rows were cut off', async () => {
+    served = many()
+    served.status = 'applied'
+    served.more = 40
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    expect(groups()[0]).not.toHaveTextContent('5 transactions')
+    expect(groups()[0]).not.toHaveTextContent('₹')
+    expect(screen.getByText('40 more are not shown.')).toBeInTheDocument()
+  })
+
   it('stays grouped, with no tick boxes, once it is done', async () => {
     served = many()
     served.status = 'applied'

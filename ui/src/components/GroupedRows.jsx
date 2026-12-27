@@ -16,9 +16,12 @@ const NAMED = 2
 const vouched = row => (row.facts.length === 1 && row.facts[0].fact === 'Category'
   && row.facts[0].before === row.facts[0].after && row.facts[0].after ? row.facts[0].after : null)
 
+/** Whether all the rows do is vouch for the label each already has. */
+export const isConfirmation = rows => Boolean(rows?.length) && rows.every(vouched)
+
 /** [{ label, rows }], the largest first, or null where the rows stay as they are. */
 export function groupsOf(rows) {
-  if (rows.length <= PLAIN || rows.some(row => !vouched(row))) return null
+  if (rows.length <= PLAIN || !isConfirmation(rows)) return null
   const groups = new Map()
   for (const row of rows) {
     const label = vouched(row)
@@ -48,14 +51,14 @@ function firstNames(rows, hidden) {
   return `${names.slice(0, NAMED).join(', ')} and ${names.length - NAMED} more`
 }
 
-function Group({ label, rows, hidden, fate, without, disabled, onToggle, onToggleRow }) {
+function Group({ label, rows, cut, hidden, fate, without, disabled, onToggle, onToggleRow }) {
   const [open, setOpen] = useState(false)
   const words = hidden ? dotDigits(label) : label
   const ids = rows.map(r => r.transaction_id).filter(Boolean)
   const ticked = ids.filter(id => !without.has(id)).length
   return (
     <li className="py-2">
-      <div className="flex items-start gap-3">
+      <div data-sight className="flex items-start gap-3">
         {onToggle && ids.length > 0 && (
           <Checkbox
             aria-label={`All ${rows.length} in ${words}`}
@@ -70,10 +73,10 @@ function Group({ label, rows, hidden, fate, without, disabled, onToggle, onToggl
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-baseline gap-x-3">
               <bdi className="min-w-0 text-ink [overflow-wrap:anywhere]">{words}</bdi>
-              <Totals rows={rows} />
+              {!cut && <Totals rows={rows} />}
             </span>
             <span className="block text-sm text-muted [overflow-wrap:anywhere]">
-              {count(rows.length, 'transaction')} · <bdi>{firstNames(rows, hidden)}</bdi>
+              {!cut && `${count(rows.length, 'transaction')} · `}<bdi>{firstNames(rows, hidden)}</bdi>
             </span>
           </span>
           <ChevronDown size={16} aria-hidden="true" className={cx('mt-1 shrink-0 text-muted', open && 'rotate-180')} />
@@ -101,12 +104,17 @@ function Group({ label, rows, hidden, fate, without, disabled, onToggle, onToggl
 
 /**
  * The rows of a confirmation as `groupsOf` has them. `onToggle(rows, tick)` ticks or unticks a
- * group and `onToggleRow(row)` one row; neither is given where nothing can be left out.
+ * group and `onToggleRow(row)` one row; neither is given where nothing can be left out. `more`
+ * is how many rows the server cut off: then no group says how many it has or what they come to.
  */
-export default function GroupedRows({ groups, className, ...rest }) {
+export default function GroupedRows({ groups, more = 0, className, ...rest }) {
   return (
-    <ul aria-label="What changes" className={className}>
-      {groups.map(group => <Group key={group.label} {...group} {...rest} />)}
-    </ul>
+    // Its own width decides where the totals stand, in a dialog as in the card.
+    <div className="@container">
+      <ul aria-label="What changes" className={className}>
+        {groups.map(group => <Group key={group.label} {...group} cut={more > 0} {...rest} />)}
+      </ul>
+      {more > 0 && <p className="py-2 text-sm text-muted">{more} more are not shown.</p>}
+    </div>
   )
 }

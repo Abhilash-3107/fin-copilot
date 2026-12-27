@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach } from 'vitest'
 import { cleanup } from '@testing-library/react'
+import { FakeIntersectionObserver } from './intersection.js'
+
+globalThis.IntersectionObserver = FakeIntersectionObserver
 
 // jsdom in this environment doesn't expose a Storage implementation, so provide
 // a minimal in-memory localStorage for code that persists UI state (privacy
@@ -39,5 +42,6 @@ if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototy
 // Unmount and reset the DOM between tests so nothing leaks across specs.
 afterEach(() => {
   cleanup()
+  FakeIntersectionObserver.sees = () => true
   localStorage.clear()
 })
