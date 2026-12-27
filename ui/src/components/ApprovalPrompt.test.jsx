@@ -436,6 +436,20 @@ describe('once answered', () => {
     expect(await screen.findByText('This request lapsed. Nothing was changed.', {}, { timeout: 4000 })).toBeInTheDocument()
   })
 
+  it('loses its buttons too when the timer for it goes off a moment early', async () => {
+    const real = globalThis.setTimeout
+    const early = vi.spyOn(globalThis, 'setTimeout')
+      .mockImplementation((run, ms, ...rest) => real(run, ms > 1000 && ms <= 1500 ? ms - 20 : ms, ...rest))
+    try {
+      served = detail({ expires_at: new Date(Date.now() + 1500).toISOString() })
+      show()
+      await approve()
+      expect(await screen.findByText('This request lapsed. Nothing was changed.', {}, { timeout: 4000 })).toBeInTheDocument()
+    } finally {
+      early.mockRestore()
+    }
+  })
+
   it('says it is always allowed, and after Undo that it still is', async () => {
     served = detail({ can_always: true, always_covers: 'Zepto' })
     show()

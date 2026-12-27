@@ -20,6 +20,7 @@ const CHECK_MS = 2000
 // until it has been on screen long enough to be seen.
 export const SEEN_MS = 500
 
+const LONGEST_WAIT = 2 ** 31 - 1
 const isPast = time => time != null && parseStoredTime(time).getTime() <= Date.now()
 
 // How a request that is no longer waiting reads. `reason` is the server's own.
@@ -94,7 +95,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   // No answer came back and nothing can be read: it is asked until something can.
   const [lost, setLost] = useState(false)
   const [undone, setUndone] = useState(false)
-  const [, setNow] = useState(0)
+  const [now, setNow] = useState(0)
   const root = useRef(null)
   const decline = useRef(null)
   const ending = useRef(null)
@@ -135,15 +136,15 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
     }
   }, [listed, load])
 
-  const lapses = detail?.status === 'pending' ? detail.expires_at : null
+  // A timer can go off a moment early, and cannot wait longer than LONGEST_WAIT: each time it
+  // does, the clock is read again, until the request has lapsed.
+  const lapses = detail?.status === 'pending' && !isPast(detail.expires_at) ? detail.expires_at : null
   useEffect(() => {
     if (!lapses) return undefined
     const left = parseStoredTime(lapses).getTime() - Date.now()
-    // A timer cannot wait longer than this.
-    if (left <= 0 || left > 2 ** 31 - 1) return undefined
-    const timer = setTimeout(() => setNow(n => n + 1), left)
+    const timer = setTimeout(() => setNow(n => n + 1), Math.min(Math.max(left, 1), LONGEST_WAIT))
     return () => clearTimeout(timer)
-  }, [lapses])
+  }, [lapses, now])
 
   useOnUndone(({ ids }) => { if (ids.includes(id)) setUndone(true) })
 
