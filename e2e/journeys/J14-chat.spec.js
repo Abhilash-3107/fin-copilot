@@ -159,6 +159,12 @@ const squeezed = (page) => page.evaluate(() => {
     }
   }
   if (main.scrollWidth > main.clientWidth + 1) wrong.add('scrolls sideways')
+  // The header's buttons end where the page's content does, and leave its margin empty.
+  const header = main.querySelector('h1').parentElement.parentElement
+  const end = header.getBoundingClientRect().right
+  for (const button of header.querySelectorAll('button, select')) {
+    if (button.getBoundingClientRect().right > end + 1) wrong.add(`in the margin: ${button.textContent.slice(0, 20)}`)
+  }
   return [...wrong]
 })
 
