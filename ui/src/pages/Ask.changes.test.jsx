@@ -827,21 +827,6 @@ describe('several changes', () => {
     expect(screen.getByRole('dialog', { name: 'Changes to review' })).toBeInTheDocument()
   })
 
-  it('still says what was always allowed as the sheet goes', async () => {
-    room = false
-    const server = chatServer()
-    await app()
-    await userEvent.type(await box(), 'Tidy up{Enter}')
-    server.changes.a = change('a', { can_always: true, always_covers: 'Corner Market' })
-    await server.turns[0].done({ id: 'm', text: '', blocks: [block('a')] })
-    await userEvent.click(await within(log()).findByRole('button', { name: 'Review 1 change' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Other answers' }))
-    later()
-    await userEvent.click(screen.getByRole('button', { name: 'Always allow for Corner Market' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByText('Done. This is always allowed from now on for Corner Market.')).toBeInTheDocument()
-  })
-
   it.each([
     ['all of it declined', { a: 'cancelled', b: 'cancelled' }, false],
     ['all of it decided', { a: 'applied', b: 'cancelled' }, false],
@@ -944,13 +929,10 @@ describe('several changes', () => {
     expect(all()).toBeDisabled()
   })
 
-  it('folds the two ways of allowing, and keeps the other answer in sight', async () => {
-    await three({ each: { a: { can_always: true, always_covers: 'Corner Market' } } })
+  it('offers a yes, a no and something else, and nothing to allow', async () => {
+    await three()
     expect(await within(pane()).findByRole('button', { name: 'Suggest something else' })).toBeInTheDocument()
-    expect(within(pane()).queryByRole('button', { name: 'Always allow for Corner Market' })).toBeNull()
-    await userEvent.click(within(pane()).getByRole('button', { name: 'Other answers' }))
-    expect(within(pane()).getByRole('button', { name: 'Always allow for Corner Market' })).toBeInTheDocument()
-    expect(within(pane()).getByRole('button', { name: 'Allow in this conversation' })).toBeInTheDocument()
+    expect(within(pane()).queryByRole('button', { name: /allow|Other answers/i })).toBeNull()
   })
 
   it('shows none of a hidden amount in a line, a card or the report', async () => {

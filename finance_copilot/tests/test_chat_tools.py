@@ -226,7 +226,8 @@ def note(conn, tid: str, text: str, conversation: str | None) -> str:
 
 def allow_notes(conn, origin: str, conversation: str | None, tid: str) -> None:
     entry = Entry("transactions", {"id": tid}, {"id": tid, "user_note": None}, {"user_note": "x"})
-    assert permissions.grant(conn, "add_note", origin, conversation, [entry])
+    assert permissions.grant(conn, "add_note", origin, [entry])
+    conn.execute("UPDATE assistant_permissions SET conversation_id = ? WHERE conversation_id IS NULL", (conversation,))
     conn.commit()
 
 

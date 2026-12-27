@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   list = [
     permission('p1'),
-    permission('p2', { summary: 'Name one transaction', origin: 'chat', conversation_id: 'v1', last_used_at: '2025-02-01 10:00:00' }),
+    permission('p2', { summary: 'Name one transaction', origin: 'chat', last_used_at: '2025-02-01 10:00:00' }),
   ]
   mockApi.get.mockImplementation(() => Promise.resolve([...list]))
   mockApi.delete.mockImplementation(path => {
@@ -35,7 +35,7 @@ describe('what is always allowed', () => {
     const [first, second] = await screen.findAllByRole('listitem')
     expect(first).toHaveTextContent('Write a note on one transaction, for Uber')
     expect(first).toHaveTextContent('Every connected assistant · Since 05 Jan 2025 · Not used yet')
-    expect(second).toHaveTextContent('In one conversation · Since 05 Jan 2025 · Last used 01 Feb 2025')
+    expect(second).toHaveTextContent('The assistant in this app · Since 05 Jan 2025 · Last used 01 Feb 2025')
   })
 
   it('removes one, and keeps the keyboard in the list', async () => {

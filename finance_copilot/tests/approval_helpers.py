@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from changes_helpers import ledger
 
-from finance_copilot.changes import permissions
+from finance_copilot.changes import permissions, store
 from finance_copilot.changes.store import Entry
 
 # transaction id -> (payee key, direction)
@@ -14,7 +14,20 @@ def allowed(conn, name="add_note", origin="mcp", transaction_id="t1") -> None:
     """A standing permission for `name`, for the payee of one transaction."""
     key = {"id": transaction_id}
     entry = Entry("transactions", key, {**key, "user_note": None}, {"user_note": "x"})
-    assert permissions.grant(conn, name, origin, None, [entry])
+    assert permissions.grant(conn, name, origin, [entry])
+    conn.commit()
+
+
+def allowed_before(conn, change_id: str, conversation_id: str | None = None) -> None:
+    """What an Ask Solon change asks for, always allowed as an earlier version let the person do,
+    in one conversation or all. Ask Solon is given no new permission, and keeps the ones it has."""
+    row = conn.execute("SELECT action, actor FROM change_sets WHERE id = ?", (change_id,)).fetchone()
+    held = {p["id"] for p in permissions.listed(conn)}
+    assert permissions.grant(conn, row["action"], permissions.origin_of(row["actor"]), store.entries_of(conn, change_id))
+    for permission in permissions.listed(conn):
+        if permission["id"] not in held:
+            conn.execute("UPDATE assistant_permissions SET conversation_id = ? WHERE id = ?",
+                         (conversation_id, permission["id"]))
     conn.commit()
 
 

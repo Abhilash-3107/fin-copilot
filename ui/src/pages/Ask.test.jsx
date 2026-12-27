@@ -788,7 +788,7 @@ describe('the first time with a hosted model', () => {
     expect(said).toEqual([
       'Solon uses GPT-6 Luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.',
       'Amounts are replaced with placeholders and filled in on your computer. Counts, dates and the share of your income you kept are not. A provider that tried could still work some amounts out.',
-      'It can prepare changes, and nothing changes without your approval, unless you choose Always allow for it.',
+      'It can prepare changes, and nothing changes without your approval.',
     ])
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()

@@ -99,8 +99,7 @@ A provider that tried could still work some amounts out.
 It is not sent your statement files or your whole ledger.
 With a model on your computer, nothing leaves it.
 
-Every change waits for you, unless you chose "Always allow" for it.
-"Always allow" is for one kind of change, for one payee, person, group or rule.
+Every change waits for you.
 "Only answers", in Settings > Assistant, keeps Solon from changing anything.
 With developer mode on, a button in the message box shows how many tokens an answer used, which tools ran and what was sent to the model.
 Every prompt and tool is listed in [docs/ai-reference.md](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/ai-reference.md).

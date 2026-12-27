@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from approval_helpers import allowed, payee_ledger
+from approval_helpers import allowed, allowed_before, payee_ledger
 from changes_helpers import category_id, label, one
 
 from finance_copilot import changes
@@ -164,27 +164,27 @@ def test_a_permission_applies_the_next_one(conn):
         conn, "add_note", {"transaction_id": "t1", "note": "d"}, actor=AGENT).status == "waiting"
 
 
-def test_a_permission_for_a_conversation(conn):
+def test_one_given_for_a_conversation_before_still_holds(conn):
     ask = {"actor": "chat", "conversation_id": "c1"}
     first = changes.propose_or_apply(conn, "add_note", {"transaction_id": "t1", "note": "a"}, **ask)
-    changes.decide(conn, first.change_id, True, remember="conversation")
+    allowed_before(conn, first.change_id, "c1")
+    changes.decide(conn, first.change_id, True)
     assert changes.propose_or_apply(conn, "add_note", {"transaction_id": "t1", "note": "b"}, **ask).status == "applied"
     assert changes.propose_or_apply(
         conn, "add_note", {"transaction_id": "t1", "note": "c"}, actor="chat",
         conversation_id="c2").status == "waiting"
 
 
-@pytest.mark.parametrize("name,data,remember,actor", [
-    ("delete_statement", {"statement_id": "s2"}, "always", AGENT),
-    ("set_category", {"transaction_ids": ["t1", "t3"], "values": {"category": "Shopping"}}, "always", AGENT),
-    ("add_note", {"transaction_id": "t1", "note": "x"}, "conversation", AGENT),
-    ("add_note", {"transaction_id": "t1", "note": "x"}, "conversation", "chat"),  # no conversation
-    ("add_note", {"transaction_id": "t1", "note": "x"}, "always", "ui"),
+@pytest.mark.parametrize("name,data,actor", [
+    ("delete_statement", {"statement_id": "s2"}, AGENT),
+    ("set_category", {"transaction_ids": ["t1", "t3"], "values": {"category": "Shopping"}}, AGENT),
+    ("add_note", {"transaction_id": "t1", "note": "x"}, "chat"),
+    ("add_note", {"transaction_id": "t1", "note": "x"}, "ui"),
 ])
-def test_a_permission_that_may_not_be_given_is_refused_whole(conn, name, data, remember, actor):
+def test_a_permission_that_may_not_be_given_is_refused_whole(conn, name, data, actor):
     change = changes.propose(conn, name, data, actor=actor)[1]
     with pytest.raises(ActionError) as refused:
-        changes.decide(conn, change, True, remember=remember)
+        changes.decide(conn, change, True, remember="always")
     assert refused.value.code == "invalid_input"
     assert one(conn, "SELECT status FROM change_sets WHERE id = ?", change) == "pending"
     assert permissions.listed(conn) == []

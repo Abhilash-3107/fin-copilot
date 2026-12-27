@@ -6,6 +6,7 @@ import json
 import pytest
 from chat_helpers import asks, says
 from test_chat_changes import (  # noqa: F401
+    allow,
     note,
     notes,
     payments,
@@ -68,7 +69,7 @@ def test_switched_on_while_a_turn_runs_it_holds(client, script, sent_mode):  # n
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
     change = the_change(told(client, conversation, text="Note it"))
-    client.post(f"/api/changes/{change}/decide", json={"approve": True, "remember": "always"})
+    allow(client, change)
 
     def switch(messages, deadline):
         setting(client, True)
@@ -86,7 +87,7 @@ def test_a_change_always_allowed_is_not_made_from_a_tab_that_missed_the_switch(c
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
     change = the_change(told(client, conversation, text="Note it"))
-    client.post(f"/api/changes/{change}/decide", json={"approve": True, "remember": "always"})
+    allow(client, change)
     setting(client, True)
     script.steps = [asks(notes(one, "b")), says("No.")]
     assert told(client, conversation, text="Again", mode="ask")["blocks"] == []

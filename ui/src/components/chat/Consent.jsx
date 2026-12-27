@@ -43,8 +43,7 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
             : 'Amounts are sent as they are.'}
         </p>
         <p>
-          It can prepare changes, and nothing changes without your approval, unless you choose
-          Always allow for it.
+          It can prepare changes, and nothing changes without your approval.
         </p>
       </div>
       {waiting != null && (

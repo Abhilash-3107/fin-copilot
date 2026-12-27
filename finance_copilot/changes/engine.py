@@ -434,7 +434,7 @@ def decide(
     remember: str | None = None,
 ) -> Decided:
     """The person's answer to a pending change. `without` leaves those transactions as they
-    are (actions with `leave_out`); `remember` ("conversation" or "always") also gives a
+    are (actions with `leave_out`); `remember` ("always") also gives a
     permission. Raises ActionError: `not_found`; `invalid_input` when `without` or `remember`
     is not allowed, and then the change still waits; `conflict` when it cannot be decided,
     went stale, or (an outside action) did not finish."""
@@ -483,7 +483,7 @@ def _decide_and_run(
             change.id = change.record_id = change_id
             origin = permissions.origin_of(row["actor"])
             if remember is not None:
-                said = permissions.refusal(found.name, origin, row["conversation_id"], remember)
+                said = permissions.refusal(found.name, origin)
                 if said:
                     raise ActionError("invalid_input", said)
             proposed = store.entries_of(conn, change_id)
@@ -583,8 +583,7 @@ def _apply_pending(
         change.remember["left_out"] = sorted(without)
     if remember is not None:
         origin = permissions.origin_of(change.actor)
-        conversation = row["conversation_id"] if remember == "conversation" else None
-        if not permissions.grant(conn, found.name, origin, conversation, proposed):
+        if not permissions.grant(conn, found.name, origin, proposed):
             raise ActionError("invalid_input", "This change is not to one payee or thing, so it asks every time.")
     _save_point(conn, found, change, row["summary"])
     conn.execute("RELEASE fc_decide")

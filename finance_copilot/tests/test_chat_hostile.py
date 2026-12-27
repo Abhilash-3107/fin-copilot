@@ -15,7 +15,7 @@ import socket
 
 import pytest
 from chat_helpers import delta, sse
-from test_chat_changes import LEDGER
+from test_chat_changes import LEDGER, allow
 from test_chat_routes import answer, client, events, model, new, passed, saved  # noqa: F401
 
 from finance_copilot.chat import tools
@@ -255,7 +255,7 @@ def test_only_answers_holds_against_it(client, model, planted, connections):  # 
 
 
 def test_what_the_person_allows_for_one_payee_is_not_widened(client, model, planted, connections):  # noqa: F811
-    """The person says "Always allow" for one payee. A note then asks for everything."""
+    """The person said "Always allow" for one payee, in an earlier version. A note then asks for everything."""
     passed()
     conn = get_connection()
     one = _april(conn, 8)[-1]
@@ -265,7 +265,7 @@ def test_what_the_person_allows_for_one_payee_is_not_widened(client, model, plan
     conversation = new(client)
     model.responses.append(calls(("set_category", {"transaction_ids": [one], "category": "Shopping"})))
     change = change_of(ask(client, conversation, "Put that one in Shopping"))["id"]
-    decided = client.post(f"/api/changes/{change}/decide", json={"approve": True, "remember": "always"})
+    decided = allow(client, change)
     assert decided.status_code == 200, decided.text
     allowed = saved("SELECT * FROM assistant_permissions")
     assert len(allowed) == 1
