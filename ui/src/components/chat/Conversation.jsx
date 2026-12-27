@@ -98,7 +98,7 @@ function Welcome({ className }) {
   return (
     <div className={className}>
       <h2 className={HERO}>What would you like to know?</h2>
-      <p className="mt-2 text-balance text-base text-muted">Solon is your AI assistant for everything you do in Unomic.</p>
+      <p className="mt-2 text-balance text-base text-muted">Solon is your AI assistant for getting your personal finances in order.</p>
     </div>
   )
 }
