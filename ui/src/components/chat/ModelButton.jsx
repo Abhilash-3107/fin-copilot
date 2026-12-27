@@ -4,7 +4,6 @@ import { ChevronDown } from 'lucide-react'
 import Popover from './Popover.jsx'
 import { modelName } from '../../lib/modelName.js'
 import { useChat } from '../../contexts/ChatContext.jsx'
-import { cx } from '../ui/cx.js'
 
 export const PILL = 'inline-flex h-10 min-w-0 items-center gap-1 rounded-full px-3 text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink pointer-coarse:h-11'
 const LINK = 'inline-flex min-h-9 items-center rounded-control font-medium text-accent hover:underline pointer-coarse:min-h-11'
@@ -32,13 +31,13 @@ export default function ModelButton() {
         <ChevronDown size={16} aria-hidden="true" className="shrink-0" />
       </button>
       {open === 'model' && (
-        <Popover key="model" label="Model" trigger={trigger} onClose={close} className="left-0 w-64 max-w-full px-4 pb-1.5 pt-3.5 @min-[35rem]:left-11">
-          <p className="font-medium [overflow-wrap:anywhere]">{name}</p>
-          <button type="button" className={cx(LINK, 'text-sm')} onClick={() => setOpen('sent')}>What is sent</button>
+        <Popover key="model" label="Model" trigger={trigger} onClose={close} under className="left-0 w-44 max-w-full px-3.5 pb-1 pt-2.5 text-[0.8125rem] @min-[35rem]:left-11">
+          <p className="text-muted [overflow-wrap:anywhere]">{name}</p>
+          <button type="button" className={LINK} onClick={() => setOpen('sent')}>What is sent</button>
         </Popover>
       )}
       {open === 'sent' && (
-        <Popover key="sent" label="What is sent" trigger={trigger} onClose={close} className="left-0 w-[22.5rem] max-w-full space-y-2 px-4 pb-2.5 pt-3.5 text-sm @min-[35rem]:left-11">
+        <Popover key="sent" label="What is sent" trigger={trigger} onClose={close} under className="left-0 w-[22.5rem] max-w-full space-y-2 px-4 pb-2.5 pt-3.5 text-sm @min-[35rem]:left-11">
           <p className="font-medium [overflow-wrap:anywhere]">What is sent to {name}</p>
           {status.hosted ? (
             <>

@@ -688,6 +688,34 @@ test.describe('J14 Ask Solon', () => {
     await expect(log(page).getByText('Mostly rent and food.')).toHaveCount(0)
   })
 
+  test('Fast opens under its button where there is room, and is never cut off', async ({ page, app }) => {
+    await ready(app)
+    app.stub.chat.script = () => ({ text: 'Hello.' })
+    await newChat(page)
+    const button = page.getByRole('button', { name: 'Model: Fast' })
+    const places = async name => {
+      const box = await page.getByRole('dialog', { name }).boundingBox()
+      const from = await button.boundingBox()
+      const { width, height } = page.viewportSize()
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(height)
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+      return box.y >= from.y + from.height ? 'under' : 'over'
+    }
+    const wide = page.viewportSize().width >= 700
+    await button.click()
+    expect(await places('Model')).toBe(wide ? 'under' : 'over')
+    await page.getByRole('button', { name: 'What is sent' }).click()
+    expect(await places('What is sent')).toBe(wide ? 'under' : 'over')
+    await page.keyboard.press('Escape')
+
+    // Under way, the message box is at the foot of the screen.
+    await say(page, 'Hi')
+    await expect(log(page).getByText('Hello.')).toBeVisible()
+    await button.click()
+    expect(await places('Model')).toBe('over')
+  })
+
   test('words are drawn as they are written, and can be copied without amounts', async ({ page, app, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await ready(app)
