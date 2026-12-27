@@ -432,7 +432,8 @@ async function fromSearch(text) {
 const msg = (id, role, text, more) => ({ id, role, created_at: new Date().toISOString(), text, figures: [], steps: [], blocks: [], stopped: null, ...more })
 const kept = messages => ({ id: 'c1', title: 'Hi', mode: 'answer', messages })
 const posts = server => server.sent('POST /chat/conversations/c1/messages').map(c => c.body)
-const focusWindow = () => act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
+// What the app then asks the server for is still on its way: wait for what it shows.
+const focusWindow = () => act(async () => { window.dispatchEvent(new Event('focus')) })
 
 describe('try again', () => {
   const failed = 'The model could not be reached.'
@@ -502,7 +503,7 @@ describe('two tabs', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'From the other tab.')])
     await focusWindow()
-    expect(within(log()).getByText('From the other tab.')).toBeInTheDocument()
+    expect(await within(log()).findByText('From the other tab.')).toBeInTheDocument()
     expect(screen.queryByText('An answer is still being written.')).toBeNull()
   })
 
@@ -538,7 +539,7 @@ describe('two tabs', () => {
     await box()
     server.status = { ...READY, hosted: false, host: null }
     await focusWindow()
-    expect(screen.getByRole('link', { name: 'On this computer' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'On this computer' })).toBeInTheDocument()
   })
 })
 
@@ -571,9 +572,10 @@ it('closes the panel when chat stops being ready, and leaves it closed', async (
   await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
   server.status = { ...READY, state: 'not_checked' }
   await focusWindow()
+  await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull())
   server.status = { ...READY }
   await focusWindow()
-  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
   expect(screen.queryByRole('complementary')).toBeNull()
 })
 
