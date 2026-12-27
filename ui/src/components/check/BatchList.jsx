@@ -30,7 +30,7 @@ function RowCategory({ category, subcategory }) {
     </>
   )
   return (
-    <span ref={line} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap md:justify-end">
+    <span ref={line} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap @min-[34rem]:justify-end">
       {subcategory && (
         <span ref={full} aria-hidden="true" className="invisible absolute left-0 top-0 flex gap-2">{mark(`${category} › ${subcategory}?`)}</span>
       )}
@@ -39,7 +39,8 @@ function RowCategory({ category, subcategory }) {
   )
 }
 
-// One payee: who, how much and why, the guess, and the answer. Two lines where there is room;
+// One payee: who, how much and why, the guess, and the answer. Laid out by the width of the
+// list and not of the window, which the menu and Ask AI share. Two lines where there is room;
 // on a phone the name has the width, and the guess stands with the answer under it (above it
 // on the narrowest, where the two do not fit side by side).
 function Row({ group, busy, disabled, onAgree, onOpen }) {
@@ -48,9 +49,9 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
     <li
       aria-label={group.name}
       data-check-row={group.key}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_auto] xl:grid-cols-[minmax(0,1fr)_minmax(0,11.5rem)_auto] xl:py-1"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-rule py-3 @min-[34rem]:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_auto] @min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(0,11.5rem)_auto] @min-[44rem]:py-1"
     >
-      <div className="min-w-0 max-sm:col-span-2">
+      <div className="min-w-0 @max-[27rem]:col-span-2">
         <p className="break-words text-ink">{group.name}</p>
         <p className="text-sm text-muted">
           {group.items.length > 1
@@ -60,10 +61,10 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
         {/* The reason is read whole, on its own line. */}
         {group.reason && <p className="text-sm text-muted">{group.reason}</p>}
       </div>
-      <p className="flex min-w-0 items-center font-medium text-accent max-[359px]:col-span-2 sm:max-md:order-last">
+      <p className="flex min-w-0 items-center font-medium text-accent @max-[18.5rem]:col-span-2 @min-[27rem]:@max-[34rem]:order-last">
         {group.category
           ? <RowCategory category={group.category} subcategory={first.subcategory} />
-          : <span className="flex-1 text-muted md:text-right">No category</span>}
+          : <span className="flex-1 text-muted @min-[34rem]:text-right">No category</span>}
       </p>
       <div className="flex shrink-0 items-center gap-1">
         {group.canAgree && <Button onClick={() => onAgree(group)} loading={busy} disabled={disabled}>Yes</Button>}
@@ -85,7 +86,7 @@ export default function BatchList({ groups, saving, reveal, onConfirm, onOpen })
   if (!all && ordered.findIndex(g => g.key === reveal) >= SHOWN) setAll(true)
   const shown = all ? ordered : ordered.slice(0, SHOWN)
   const list = rows => (
-    <ul className="min-w-0">
+    <ul className="@container min-w-0">
       {rows.map(g => (
         <Row
           key={g.key}

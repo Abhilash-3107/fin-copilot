@@ -64,6 +64,8 @@ On our own check, GPT-6 Luna was sent about 30% less and answered about a quarte
 ### Fixed
 
 - Stop could, rarely, leave the model writing for a few seconds.
+- In Check, a name typed before the categories had loaded could be taken for a new category.
+- In Check, a payee's name could be squeezed to a letter a line in a small window.
 - An amount could stay in the text for screen readers after you hid amounts.
 
 ### For contributors
