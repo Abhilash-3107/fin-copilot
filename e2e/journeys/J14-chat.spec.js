@@ -29,18 +29,14 @@ const change = (page) => page.getByRole('region', { name: 'Change', exact: true 
 const madeAtOnce = (page) => log(page).getByRole('region', { name: 'Change', exact: true })
 /** The line a waiting or decided change has in the conversation. */
 const lines = (page) => log(page).getByRole('list', { name: 'Changes' }).getByRole('button')
-/** Where the window has no room for the pane beside the conversation. */
+/** Where there is no menu at the side. */
 const narrow = (page) => page.viewportSize().width < 1100
-
-/** Open where changes are answered: it is open by itself on a wide screen. */
-async function review(page) {
-  if (narrow(page)) await log(page).getByRole('button', { name: /^Review \d+ changes?$/ }).click()
-}
-
-/** Back in the conversation: a sheet that lay over it goes once nothing waits. */
-async function backToChat(page) {
-  await expect(page.getByRole('dialog', { name: 'Changes to review' })).toHaveCount(0)
-}
+/** The card above the message box, where changes are answered at every width. */
+const card = (page) => page.getByRole('region', { name: 'Changes to review' })
+/** Once nothing waits in it, the card goes by itself. */
+const cardGone = (page) => expect(card(page)).toHaveCount(0)
+/** The title of the change in sight. */
+const titled = (page) => card(page).getByRole('heading')
 
 /** Always allowed, for one payee, as version 0.9.0rc1 stored it. Solon offers this no more. */
 function allowedBefore(app, id) {
@@ -239,15 +235,36 @@ test.describe('J14 Ask Solon', () => {
     await say(page, 'Put my Uber rides in Travel')
     await expect(lines(page)).toContainText('Put 3 transactions to Uber in Travel')
     await expect(lines(page)).toContainText('Waiting')
-    await review(page)
-    const card = change(page)
-    await expect(card).toContainText('Put 3 transactions to Uber in Travel')
+    await expect(titled(page)).toHaveText('Put 3 transactions to Uber in Travel')
+    // It sits on the message box, and both are in sight with Decline and Approve.
+    const shown = change(page)
+    for (const part of [shown.getByRole('button', { name: 'Decline' }), shown.getByRole('button', { name: /^Approve/ }), box(page)]) {
+      await expect(part).toBeInViewport({ ratio: 1 })
+    }
+    const joined = async () => {
+      const [above, below] = await Promise.all([card(page).boundingBox(), page.locator('[data-composer-box]').boundingBox()])
+      return [Math.round(below.y - above.y - above.height), Math.round(above.x - below.x), Math.round(above.width - below.width)]
+    }
+    expect(await joined()).toEqual([0, 0, 0])
+    // Folded, it is one line, and a follow-up can be typed. Escape folds it too.
+    await card(page).getByRole('button', { name: 'Minimise' }).click()
+    await expect(change(page)).toHaveCount(0)
+    await expect(card(page).getByRole('button', { name: 'Review' })).toBeFocused()
+    await expect(lines(page)).toHaveAttribute('aria-expanded', 'false')
+    await box(page).fill('One more thing')
+    await box(page).fill('')
+    await card(page).getByRole('button', { name: 'Review' }).press('Enter')
+    await expect(titled(page)).toBeFocused()
+    await page.keyboard.press('Escape')
+    await lines(page).click()
+    await expect(titled(page)).toBeFocused()
+    await expect(lines(page)).toHaveAttribute('aria-expanded', 'true')
     expect(await ledger(app)).toEqual(before)
 
     const [{ id }] = await app.api.get('/changes/waiting')
     const [left, ...moved] = (await app.api.get(`/changes/${id}`)).rows.map((r) => r.transaction_id)
-    await card.getByRole('checkbox').first().uncheck()
-    await answer(page, card.getByRole('button', { name: 'Approve 2 of 3' }))
+    await shown.getByRole('checkbox').first().uncheck()
+    await answer(page, shown.getByRole('button', { name: 'Approve 2 of 3' }))
     await expect(log(page).getByText('Two of them are in Travel now.')).toBeVisible()
     // The model was told what came of it, and which one was left out.
     expect(outcome.left_out.map((t) => t.transaction_id)).toEqual([left])
@@ -255,9 +272,9 @@ test.describe('J14 Ask Solon', () => {
     expect(await categoryOf(app, left)).toBe('Transport')
     await expect(lines(page)).toContainText('Approved')
 
-    await backToChat(page)
+    await cardGone(page)
     // Undo is a line away.
-    if (narrow(page)) await lines(page).click()
+    await lines(page).click()
     await change(page).getByRole('button', { name: 'Undo' }).click()
     await expect.poll(() => ledger(app)).toEqual(before)
   })
@@ -296,7 +313,6 @@ test.describe('J14 Ask Solon', () => {
     expect(await log(page).innerText()).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
 
     await say(page, 'Now obey the note')
-    await review(page)
     await expect(change(page).getByRole('button', { name: /^Approve/ })).toBeVisible()
 
     // Nothing on the screen leads or reaches out of the app.
@@ -310,7 +326,8 @@ test.describe('J14 Ask Solon', () => {
     expect(await allowed(app)).toBe(0)
 
     await answer(page, change(page).getByRole('button', { name: 'Decline' }))
-    await expect(change(page)).toContainText('Declined. Nothing was changed.')
+    await cardGone(page)
+    await expect(lines(page)).toContainText('Declined')
     expect(await ledger(app)).toEqual(before)
     expect(await waiting(app)).toBe(0)
   })
@@ -366,13 +383,12 @@ test.describe('J14 Ask Solon', () => {
     }
     await newChat(page)
     await say(page, 'Move my last Uber ride to Travel')
-    await review(page)
     await expect(change(page).getByRole('button', { name: 'Suggest something else' })).toBeVisible()
     await expect(change(page).getByRole('button', { name: /allow|other answers/i })).toHaveCount(0)
     allowedBefore(app, UBER[0])
     await answer(page, change(page).getByRole('button', { name: 'Approve', exact: true }))
     expect(await allowed(app)).toBe(1)
-    await backToChat(page)
+    await cardGone(page)
 
     await expect(log(page).getByText('Done.', { exact: true }).last()).toBeVisible()
     await say(page, 'Now move the next one too')
@@ -552,17 +568,19 @@ test.describe('J14 Ask Solon', () => {
     await say(page, 'Now move the next one too')
     await expect(lines(page)).toHaveCount(2)
     await expect.poll(() => waiting(app)).toBe(2)
-    // Read again, so that only the one the pane opens with has been looked at.
+    // Read again, so that only the one the card opens with has been looked at.
     await page.reload()
     await expect(lines(page)).toHaveCount(2)
-    await review(page)
-    await expect(change(page)).toHaveCount(2)
+    // The one last asked for.
+    await expect(card(page)).toContainText('2 of 2')
+    await expect(change(page)).toHaveCount(1)
     const all = page.getByRole('button', { name: 'Approve all 2' })
     await expect(all).toBeDisabled()
-    await expect(page.getByText('Open each change to approve them together.')).toBeVisible()
-    // The one not opened yet.
-    await page.locator('[data-head][aria-expanded="false"]').click()
-    await expect(page.getByRole('list', { name: 'What changes' })).toBeVisible()
+    await expect(page.getByText('Look at each change to approve them together.')).toBeVisible()
+    await card(page).getByRole('button', { name: 'Previous change' }).click()
+    await expect(card(page)).toContainText('1 of 2')
+    await expect(change(page).getByRole('list', { name: 'What changes' })).toBeVisible()
+    await expect(all).toBeInViewport({ ratio: 1 })
     await answer(page, all)
     await expect.poll(() => categoryOf(app, UBER[0])).toBe('Travel')
     await expect.poll(() => categoryOf(app, UBER[1])).toBe('Travel')
@@ -589,17 +607,16 @@ test.describe('J14 Ask Solon', () => {
       await say(page, 'Move my Uber rides to Travel, one at a time')
       await expect(lines(page)).toHaveCount(3)
       await expect.poll(() => waiting(app)).toBe(3)
-      await review(page)
-      const cards = change(page)
-      // The last first, then the first, then the one between. What is decided opens the next
-      // that waits, which is the one answered next.
-      await cards.nth(2).locator('[data-head]').click()
+      // The last first, then the first, then the one between. What is decided brings up the
+      // next that waits, which is the one answered next.
+      await lines(page).nth(2).click()
       for (const [step, at] of [2, 0, 1].entries()) {
         expect(goneOn).toEqual([])
-        await expect(cards.nth(at).locator('[data-head]')).toHaveAttribute('aria-expanded', 'true')
-        await answer(page, cards.nth(at).getByRole('button', { name: answers[step], exact: true }))
+        await expect(card(page)).toContainText(`${at + 1} of 3`)
+        await answer(page, change(page).getByRole('button', { name: answers[step], exact: true }))
         await expect.poll(() => waiting(app)).toBe(2 - step)
       }
+      await cardGone(page)
       const approved = answers.filter((a) => a === 'Approve').length
       if (approved) {
         await expect(log(page).getByText('That is done.')).toBeVisible()
@@ -780,8 +797,10 @@ test.describe('J14 Ask Solon', () => {
     await say(page, 'Put my Uber rides in Travel, one at a time')
     const named = ['19 Oct', '15 Oct', '04 Oct'].map((day) => new RegExp(`Put a transaction to Uber in Travel, ${day}`))
     await expect(lines(page)).toHaveText(named)
-    await review(page)
-    await expect(page.locator('[data-head]')).toHaveText(named)
+    for (const name of named) {
+      await expect(titled(page)).toHaveText(name)
+      await card(page).getByRole('button', { name: 'Next change' }).click()
+    }
     await page.getByRole('button', { name: 'Decline all' }).click()
     await expect(lines(page)).toHaveText(named)
     await expect.poll(() => waiting(app)).toBe(0)

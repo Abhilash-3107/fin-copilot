@@ -12,7 +12,8 @@ function spoken(message) {
   const asked = waiting
     ? (waiting > 1 ? `${waiting} changes are waiting for your approval.` : 'A change is waiting for your approval.')
     : changes.length > 0 && 'A change was made at once.'
-  return plainDirection([spokenText(message.text, after), message.stopped, asked].filter(Boolean).join(' '))
+  const questions = (message.blocks ?? []).some(b => b.kind === 'questions') && 'Solon has questions for you.'
+  return plainDirection([spokenText(message.text, after), message.stopped, asked, questions].filter(Boolean).join(' '))
 }
 
 // What a screen reader is told about the answer: that it is being written, and then the whole

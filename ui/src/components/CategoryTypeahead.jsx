@@ -8,8 +8,10 @@ import { Input, Kbd } from './ui'
 // tree grouped by category. Typing narrows the list to what matches, the arrow keys move
 // through it, Enter picks and Escape gives the keyboard back. When nothing matches what was
 // typed, it can be created: as a category, or as a subcategory of the one being chosen.
+// `inline` puts the list under the box in the flow, for a container that scrolls.
 export default function CategoryTypeahead({
   tree, chosenCategory, chosenSubcategory = null, onPick, onCreate, onDone, inputRef, label = 'Another category',
+  inline = false,
 }) {
   const listId = useId()
   const [query, setQuery] = useState('')
@@ -46,9 +48,14 @@ export default function CategoryTypeahead({
   useLayoutEffect(() => {
     const list = listRef.current
     if (!open || !list) return
+    // In the flow it is brought into sight in whatever scrolls around it.
+    if (inline) {
+      input.current?.scrollIntoView?.({ block: 'start' })
+      return
+    }
     const room = window.innerHeight - list.getBoundingClientRect().top - 12
     list.style.maxHeight = `${Math.max(160, Math.min(288, room))}px`
-  }, [open, name])
+  }, [open, name, inline])
 
   // Keep the highlighted row in view as the arrows move through a long list.
   useEffect(() => {
@@ -166,9 +173,9 @@ export default function CategoryTypeahead({
         onClick={openList}
         onBlur={() => setListOpen(false)}
         onKeyDown={onKeyDown}
-        className="pr-16"
+        className={inline ? 'scroll-mt-1 pr-16' : 'pr-16'}
       />
-      <span className="pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 pointer-coarse:hidden"><Kbd>/</Kbd></span>
+      {!inline && <span className="pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 pointer-coarse:hidden"><Kbd>/</Kbd></span>}
       <button
         type="button"
         tabIndex={-1}
@@ -179,7 +186,8 @@ export default function CategoryTypeahead({
         // The input keeps the focus, so the list does not close under the click.
         onMouseDown={e => e.preventDefault()}
         onClick={toggleFromChevron}
-        className="absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-control text-muted hover:text-ink pointer-coarse:size-11"
+        // Over the box alone: an inline list makes the whole taller than the box.
+        className="absolute right-1 top-[1.375rem] flex size-8 -translate-y-1/2 items-center justify-center rounded-control text-muted hover:text-ink pointer-coarse:size-11"
       >
         <ChevronDown size={16} aria-hidden="true" className={open ? 'rotate-180' : ''} />
       </button>
@@ -189,7 +197,9 @@ export default function CategoryTypeahead({
           id={listId}
           role="listbox"
           aria-label={grouped ? 'All categories' : 'Matching categories'}
-          className="absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-surface py-1 shadow-popover"
+          className={inline
+            ? 'mt-1 max-h-40 overflow-y-auto rounded-panel border border-border bg-surface py-1'
+            : 'absolute z-dropdown left-0 right-0 mt-1 max-h-[min(18rem,calc(100dvh-8rem))] overflow-y-auto rounded-panel border border-border bg-surface py-1 shadow-popover'}
         >
           {groups
             ? groups.map(group => (

@@ -42,6 +42,7 @@ const Composer = forwardRef(function Composer({ threadKey, thread }, ref) {
   return (
     <form
       onSubmit={submit}
+      data-composer-box
       onPointerDown={event => {
         // A press on the box's own ground goes on to the words.
         if (event.target.closest('button, a, textarea, [role="dialog"]')) return

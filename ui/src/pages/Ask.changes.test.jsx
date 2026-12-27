@@ -15,15 +15,12 @@ import { UNDONE_EVENT } from '../lib/undone.js'
 import { useOpenAsk } from '../lib/useOpenAsk.js'
 import Ask from './Ask.jsx'
 
-// `side`: a window with the menu at the side. `room`: one with room for the pane too.
-let side, room
+// `side`: a window with the menu at the side.
+let side
 let clock
 beforeEach(() => {
   side = true
-  room = true
-  window.matchMedia = query => ({
-    matches: query.includes('1100px') ? room : side, media: query, addEventListener: () => {}, removeEventListener: () => {},
-  })
+  window.matchMedia = query => ({ matches: side, media: query, addEventListener: () => {}, removeEventListener: () => {} })
   clock = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   localStorage.clear()
@@ -76,10 +73,14 @@ const log = () => screen.getByTestId('chat-log')
 const posts = server => server.sent('POST /chat/conversations/c1/messages').map(c => c.body)
 const decisions = server => server.calls.filter(c => c.path.endsWith('/decide')).map(c => [c.path, c.body])
 const card = () => screen.queryByRole('region', { name: 'Waiting for your approval' })
-const pane = () => screen.queryByRole('complementary', { name: 'Changes to review' })
+// The card above the message box, and the title of the change in sight in it.
+const pane = () => screen.queryByRole('region', { name: 'Changes to review' })
+const title = () => within(pane()).getByRole('heading')
 const lines = () => within(within(log()).getByRole('list', { name: 'Changes' })).getAllByRole('button')
 const line = () => lines()[0]
-const titled = name => within(pane()).findByRole('button', { name: new RegExp(`^${name}`) })
+const titled = name => within(pane()).findByRole('heading', { name })
+const inCard = name => within(pane()).getByRole('button', { name })
+const minimise = () => userEvent.click(inCard('Minimise'))
 const prompts = () => screen.queryAllByRole('list', { name: 'What changes' })
 const later = () => { clock += SEEN_MS + 1 }
 const approveButton = name => screen.findByRole('button', { name: name ?? 'Approve' })
@@ -102,7 +103,7 @@ describe('a change from chat', () => {
     expect(within(pane()).getByRole('list', { name: 'What changes' })).toHaveClass('mt-3')
   })
 
-  it('opens in the pane, with one prompt on the screen and no card', async () => {
+  it('opens in the card, with one prompt on the screen and no approval card', async () => {
     const server = chatServer()
     await app()
     await asked(server)
@@ -113,11 +114,13 @@ describe('a change from chat', () => {
     expect(card()).toBeNull()
     expect(within(pane()).getByText('Untick anything you want to leave as it is.')).toBeInTheDocument()
 
-    await userEvent.click(within(pane()).getByRole('button', { name: 'Close' }))
-    expect(pane()).toBeNull()
+    await minimise()
+    expect(prompts()).toHaveLength(0)
+    expect(line()).toHaveAttribute('aria-expanded', 'false')
+    expect(pane()).toHaveTextContent('Put 2 transactions in Home')
     expect(card()).toBeNull()
     await userEvent.click(line())
-    expect(pane()).not.toBeNull()
+    expect(prompts()).toHaveLength(1)
 
     await userEvent.click(screen.getByRole('link', { name: 'Go to the month' }))
     expect(card()).not.toBeNull()
@@ -146,7 +149,10 @@ describe('a change from chat', () => {
     await server.turns[1].done({ id: 'a2', text: 'One is in Home now.' })
     expect(within(log()).getByText('One is in Home now.')).toBeInTheDocument()
     expect(within(log()).getAllByText('Move both to Home')).toHaveLength(1)
-    expect(within(pane()).getByRole('status')).toHaveTextContent('Done.')
+    // All in it is answered: the card has gone, and the line shows how it ended.
+    await waitFor(() => expect(pane()).toBeNull())
+    await userEvent.click(line())
+    expect(await within(pane()).findByRole('status')).toHaveTextContent('Already approved.')
     expect(within(pane()).getByRole('button', { name: 'Undo' })).toBeInTheDocument()
   })
 
@@ -156,9 +162,11 @@ describe('a change from chat', () => {
     await asked(server)
     later()
     await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
-    expect(await within(pane()).findByText('Declined. Nothing was changed.')).toBeInTheDocument()
+    await waitFor(() => expect(pane()).toBeNull())
     expect(posts(server)).toHaveLength(1)
     await waitFor(() => expect(line()).toHaveTextContent('Declined'))
+    await userEvent.click(line())
+    expect(await within(pane()).findByRole('status')).toHaveTextContent('This request was declined or could not be done.')
     expect(within(log()).queryByText('Nothing changes until you approve.')).toBeNull()
   })
 
@@ -173,31 +181,45 @@ describe('a change from chat', () => {
     expect(posts(server)[1]).toEqual({ text: 'Only the internet one', mode: 'ask' })
   })
 
-  it('is answered in a sheet where there is no room for the pane, and in the panel', async () => {
-    room = false
+  it('folds with Escape, and is the same card in the side panel', async () => {
     const server = chatServer()
     await app()
     await asked(server)
-    expect(pane()).toBeNull()
-    expect(prompts()).toHaveLength(0)
-    expect(card()).toBeNull()
-    await userEvent.click(within(log()).getByRole('button', { name: 'Review 1 change' }))
-    const sheet = screen.getByRole('dialog', { name: 'Changes to review' })
-    expect(await within(sheet).findByRole('list', { name: 'What changes' })).toBeInTheDocument()
-    expect(within(sheet).getByRole('heading', { name: '1 change to review' })).toHaveFocus()
-    expect(screen.queryByRole('button', { name: 'Review 1 change' })).toBeNull()
+    await userEvent.click(title())
+    await within(pane()).findByRole('list', { name: 'What changes' })
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).toBeNull()
-    await waitFor(() => expect(line()).toHaveFocus())
+    expect(prompts()).toHaveLength(0)
+    expect(inCard('Review')).toHaveFocus()
+    expect(within(log()).queryByRole('button', { name: /^Review/ })).toBeNull()
 
     await userEvent.click(screen.getByRole('link', { name: 'Go to the month' }))
     expect(card()).not.toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Open panel' }))
     const panel = await screen.findByRole('complementary', { name: 'Ask Solon' })
-    await userEvent.click(await within(panel).findByRole('button', { name: 'Review 1 change' }))
+    // Folded in this conversation, it is folded wherever the conversation is read.
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Review' }))
     expect(await within(panel).findByRole('list', { name: 'What changes' })).toBeInTheDocument()
+    expect(title()).toHaveFocus()
     expect(prompts()).toHaveLength(1)
     expect(card()).toBeNull()
+    // Escape folds the card, and the panel under it stays.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('complementary', { name: 'Ask Solon' })).toBeInTheDocument()
+    expect(inCard('Review')).toHaveFocus()
+  })
+
+  it('opens a folded card again for a change just asked for', async () => {
+    const server = chatServer()
+    await app()
+    await asked(server)
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    await minimise()
+    await userEvent.type(await box(), 'And another{Enter}')
+    server.changes.ch2 = change('ch2', { summary: 'Rename the market', request: 'Rename the market' })
+    await server.turns[1].done({ id: 'a2', text: '', blocks: [block('ch2', false, 'Rename the market')] })
+    expect(await titled('Rename the market')).toBeInTheDocument()
+    expect(pane()).toHaveTextContent('2 of 2')
+    expect(prompts()).toHaveLength(1)
   })
 
   it('keeps on the card a change that is not this conversation’s', async () => {
@@ -423,18 +445,20 @@ describe('what stays with the person', () => {
     expect(await box()).toHaveFocus()
   })
 
-  it('moves the keyboard into the pane and back to what opened it', async () => {
+  it('moves the keyboard to the folded line, and back to the title', async () => {
     const server = chatServer()
     await app()
     await asked(server)
-    await userEvent.click(within(pane()).getByRole('button', { name: 'Close' }))
-    const review = line()
-    expect(focused()).toBe(review)
-    await userEvent.click(review)
-    expect(focused()).toBe(within(pane()).getByRole('button', { name: /^Put 2 transactions in Home/ }))
+    await minimise()
+    expect(focused()).toBe(inCard('Review'))
+    await userEvent.click(inCard('Review'))
+    expect(focused()).toBe(title())
+    await minimise()
+    await userEvent.click(line())
+    expect(focused()).toBe(title())
   })
 
-  it('closes the pane when another conversation is opened', async () => {
+  it('takes the card away when another conversation is opened', async () => {
     const server = chatServer({ stored: { c9: { id: 'c9', title: 'Other', mode: 'ask', messages: [question] } } })
     await app()
     await asked(server)
@@ -491,7 +515,6 @@ describe('the card and the conversation on screen', () => {
   const chatOf = (id, more) => change(id, { summary: `Change ${id}`, request: `Change ${id}`, ...more })
 
   it('keeps a change of another conversation, and one of this one that is not drawn', async () => {
-    room = false
     const server = chatServer({ changes: { far: chatOf('far', { conversation_id: 'c9' }) } })
     await app()
     await asked(server)
@@ -547,21 +570,30 @@ describe('several changes', () => {
     await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, each[id]?.summary ?? what[id])) })
     return server
   }
-  const head = id => within(pane()).getByRole('button', { name: new RegExp(`^${what[id]}`) })
+  const next = () => userEvent.click(inCard('Next change'))
+  // Steps on to the change named `id`.
+  const goTo = async id => { for (let i = 0; i < 3 && title().textContent !== what[id]; i++) await next() }
   const all = () => within(pane()).getByRole('button', { name: /^Approve all/ })
-  const openAll = async () => { await userEvent.click(head('b')); await userEvent.click(head('c')) }
+  const openAll = async () => { await next(); await next() }
 
   it('wait together, and are approved together only once each has been opened', async () => {
     await three()
-    expect(await within(pane()).findByRole('heading', { name: '3 changes to review' })).toBeInTheDocument()
+    expect(await titled(what.a)).toBeInTheDocument()
+    expect(pane()).toHaveTextContent('1 of 3')
     expect(lines().map(l => l.textContent)).toEqual(['a', 'b', 'c'].map(id => `${what[id]}Waiting`))
     expect(all()).toBeDisabled()
-    expect(within(pane()).getByText('Open each change to approve them together.')).toBeInTheDocument()
-    await userEvent.click(head('b'))
+    expect(within(pane()).getByText('Look at each change to approve them together.')).toBeInTheDocument()
+    await next()
+    expect(title()).toHaveTextContent(what.b)
+    expect(pane()).toHaveTextContent('2 of 3')
     expect(all()).toBeDisabled()
-    await userEvent.click(head('c'))
+    await next()
     expect(all()).toBeEnabled()
     expect(all()).toHaveTextContent('Approve all 3')
+    await userEvent.click(inCard('Previous change'))
+    expect(title()).toHaveTextContent(what.b)
+    await minimise()
+    expect(pane()).toHaveTextContent('3 changes to review')
   })
 
   it('sends one decision for each, with what was unticked, and goes on once', async () => {
@@ -606,12 +638,12 @@ describe('several changes', () => {
     const server = await three()
     later()
     await userEvent.click(await within(pane()).findByRole('button', { name: 'Approve' }))
-    await waitFor(() => expect(head('b')).toHaveAttribute('aria-expanded', 'true'))
-    expect(head('b')).toHaveFocus()
+    await waitFor(() => expect(title()).toHaveTextContent(what.b))
+    expect(title()).toHaveFocus()
     expect(posts(server)).toHaveLength(1)
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Decline' }))
-    await waitFor(() => expect(head('c')).toHaveAttribute('aria-expanded', 'true'))
+    await waitFor(() => expect(title()).toHaveTextContent(what.c))
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(posts(server)).toHaveLength(2))
@@ -628,8 +660,8 @@ describe('several changes', () => {
     const server = await three()
     for (const [i, id] of ['c', 'a', 'b'].entries()) {
       expect(posts(server)).toHaveLength(1)
-      if (head(id).getAttribute('aria-expanded') !== 'true') await userEvent.click(head(id))
-      const open = head(id).closest('[data-change-card]')
+      await goTo(id)
+      const open = within(pane()).getByRole('region', { name: 'Change' })
       await within(open).findByRole('list', { name: 'What changes' })
       later()
       await userEvent.click(within(open).getByRole('button', { name: answers[i] }))
@@ -671,10 +703,10 @@ describe('several changes', () => {
     later()
     await userEvent.click(all())
     expect(decisions(server)).toEqual([])
-    expect(within(pane()).getByText('Open each change to approve them together.')).toBeInTheDocument()
+    expect(within(pane()).getByText('Look at each change to approve them together.')).toBeInTheDocument()
   })
 
-  it('counts it once it has been read and shown, and not while it is folded away', async () => {
+  it('counts it once it has been read and shown, and not while it is out of sight', async () => {
     await three()
     await within(pane()).findByRole('list', { name: 'What changes' })
     const late = []
@@ -683,7 +715,8 @@ describe('several changes', () => {
     // Both have arrived, but only the one that is open has been shown.
     await act(async () => { late.forEach(go => go()); await new Promise(r => setTimeout(r, 0)) })
     expect(all()).toBeDisabled()
-    await userEvent.click(head('b'))
+    await userEvent.click(inCard('Previous change'))
+    expect(title()).toHaveTextContent(what.b)
     expect(all()).toBeEnabled()
   })
 
@@ -699,15 +732,38 @@ describe('several changes', () => {
     await waitFor(() => expect(all()).toBeEnabled())
   })
 
-  it('asks for them to be read again after the pane is shut and opened', async () => {
+  it('keeps what was read while it is folded, and asks again once the conversation was left', async () => {
     await three()
     await openAll()
     expect(all()).toBeEnabled()
-    await userEvent.click(within(pane()).getByRole('button', { name: 'Close' }))
+    await minimise()
+    await userEvent.click(inCard('Review'))
+    expect(all()).toBeEnabled()
+    await userEvent.click(screen.getByRole('link', { name: 'Go to the month' }))
     reading(['a', 'b', 'c'], () => new Promise(() => {}))
-    await userEvent.click(lines()[0])
+    await userEvent.click(screen.getByRole('button', { name: 'Open panel' }))
+    await waitFor(() => expect(pane()).not.toBeNull())
     await openAll()
     expect(all()).toBeDisabled()
+  })
+
+  it('counts nothing as seen while the card is folded', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Tidy up{Enter}')
+    for (const id of ['a', 'b', 'c']) server.changes[id] = change(id, { summary: what[id], request: what[id] })
+    const late = []
+    reading(['b', 'c'], real => new Promise(resolve => late.push(() => resolve(real()))))
+    await server.turns[0].done({ id: 'm', text: '', blocks: ['a', 'b', 'c'].map(id => block(id, false, what[id])) })
+    await within(pane()).findByRole('list', { name: 'What changes' })
+    await openAll()
+    await minimise()
+    await act(async () => { late.forEach(go => go()); await new Promise(r => setTimeout(r, 0)) })
+    await userEvent.click(inCard('Review'))
+    // The last was never on screen with its content but now; the second still has not been.
+    expect(all()).toBeDisabled()
+    await userEvent.click(inCard('Previous change'))
+    expect(all()).toBeEnabled()
   })
 
   it('declines all by their ids, with nothing opened', async () => {
@@ -718,7 +774,8 @@ describe('several changes', () => {
     await waitFor(() => expect(decisions(server)).toHaveLength(3))
     expect(decisions(server)).toEqual(['a', 'b', 'c'].map(id => [`/changes/${id}/decide`, { approve: false, without: [] }]))
     await waitFor(() => expect(lines().map(l => l.textContent)).toEqual(['a', 'b', 'c'].map(id => `${what[id]}Declined`)))
-    expect(within(pane()).queryByRole('alert')).toBeNull()
+    await waitFor(() => expect(pane()).toBeNull())
+    expect(screen.queryByText(/Not declined|No answer came back/)).toBeNull()
     expect(posts(server)).toHaveLength(1)
   })
 
@@ -736,7 +793,7 @@ describe('several changes', () => {
     later()
     await userEvent.click(within(pane()).getByRole('button', { name: 'Decline all' }))
     await waitFor(() => expect(decisions(server)).toHaveLength(3))
-    await waitFor(() => expect(within(pane()).queryByRole('button', { name: 'Decline all' })).toBeNull())
+    await waitFor(() => expect(pane()).toBeNull())
   })
 
   describe('where the reply to one is lost', () => {
@@ -789,49 +846,48 @@ describe('several changes', () => {
     })
   })
 
-  it('has each line open its change and take the keyboard there, however the card stands', async () => {
+  it('has each line open its change in the card and take the keyboard there', async () => {
     await three()
     await within(pane()).findByRole('list', { name: 'What changes' })
-    // The pane opened by itself: a line still moves the keyboard to its change.
-    await userEvent.click(lines()[0])
-    expect(head('a')).toHaveFocus()
-    await userEvent.click(head('a'))
-    expect(head('a')).toHaveAttribute('aria-expanded', 'false')
-    expect(lines()[0]).toHaveAttribute('aria-expanded', 'false')
+    const expanded = () => lines().map(l => l.getAttribute('aria-expanded'))
+    expect(expanded()).toEqual(['true', 'false', 'false'])
+    await userEvent.click(lines()[2])
+    expect(title()).toHaveTextContent(what.c)
+    expect(title()).toHaveFocus()
+    expect(expanded()).toEqual(['false', 'false', 'true'])
+    await minimise()
+    expect(expanded()).toEqual(['false', 'false', 'false'])
     expect(within(log()).queryByRole('button', { name: /^Review/ })).toBeNull()
     await userEvent.click(lines()[0])
-    expect(head('a')).toHaveAttribute('aria-expanded', 'true')
-    expect(lines()[0]).toHaveAttribute('aria-expanded', 'true')
-    expect(head('a')).toHaveFocus()
-    await userEvent.click(lines()[2])
-    expect(head('c')).toHaveFocus()
-    expect(lines().map(l => l.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true'])
+    expect(title()).toHaveTextContent(what.a)
+    expect(title()).toHaveFocus()
+    expect(expanded()).toEqual(['true', 'false', 'false'])
   })
 
-  it('shuts the sheet once nothing waits, with Undo a line away', async () => {
-    room = false
+  it('goes away once nothing waits, with Undo a line away', async () => {
     const server = await three()
-    await userEvent.click(await within(log()).findByRole('button', { name: 'Review 3 changes' }))
     for (const [i, answer] of ['Approve', 'Approve', 'Decline'].entries()) {
-      expect(screen.getByRole('dialog', { name: 'Changes to review' })).toBeInTheDocument()
-      const open = await screen.findByRole('list', { name: 'What changes' }).then(list => list.closest('[data-change-card]'))
+      await within(pane()).findByRole('list', { name: 'What changes' })
       later()
-      await userEvent.click(within(open).getByRole('button', { name: answer }))
+      await userEvent.click(inCard(answer))
       await waitFor(() => expect(decisions(server)).toHaveLength(i + 1))
     }
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(pane()).toBeNull())
     await userEvent.click(lines()[0])
-    const sheet = screen.getByRole('dialog', { name: 'Changes to review' })
-    expect(await within(sheet).findByRole('button', { name: 'Undo' })).toBeInTheDocument()
+    expect(await within(pane()).findByRole('button', { name: 'Undo' })).toBeInTheDocument()
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    expect(screen.getByRole('dialog', { name: 'Changes to review' })).toBeInTheDocument()
+    // Opened by the person, it stays until they close it.
+    expect(within(pane()).queryByRole('button', { name: 'Minimise' })).toBeNull()
+    await userEvent.click(inCard('Close'))
+    expect(pane()).toBeNull()
+    expect(lines()[0]).toHaveFocus()
   })
 
   it.each([
     ['all of it declined', { a: 'cancelled', b: 'cancelled' }, false],
     ['all of it decided', { a: 'applied', b: 'cancelled' }, false],
     ['one still waiting', { a: 'applied', b: 'pending' }, true],
-  ])('opens the pane by itself only where something waits: %s', async (_, statuses, opens) => {
+  ])('puts the card up by itself only where something waits: %s', async (_, statuses, opens) => {
     const server = chatServer()
     for (const [id, status] of Object.entries(statuses)) server.changes[id] = change(id, { status, summary: what[id], request: what[id] })
     const message = (id, role, rest) => ({ id, role, text: '', created_at: '', figures: [], steps: [], blocks: [], stopped: null, ...rest })
@@ -852,13 +908,17 @@ describe('several changes', () => {
       await within(pane()).findByRole('list', { name: 'What changes' })
     }
     const texts = () => lines().map(l => l.textContent)
-    const heads = () => [...document.querySelectorAll('[data-head] bdi')].map(h => h.textContent)
+    const heads = async () => {
+      const found = []
+      for (let i = 0; i < 3; i++) { found.push(title().textContent); await next() }
+      return found
+    }
 
     it('are told apart by date, and by amount where the date is the same too', async () => {
       await rides()
       const names = [`${NAME}, 03 Oct`, `${NAME}, 09 Oct, −₹245.00`, `${NAME}, 09 Oct, −₹310.00`]
       expect(texts()).toEqual(names.map(n => `${n}Waiting`))
-      expect(heads()).toEqual(names)
+      expect(await heads()).toEqual(names)
     })
 
     it('hide the amount as anywhere else', async () => {
@@ -887,11 +947,10 @@ describe('several changes', () => {
       await waitFor(() => expect(within(pane()).queryAllByRole('alert').at(-1)).toHaveTextContent(
         `Approved: ${NAME}, 03 Oct. Not approved: ${NAME}, 09 Oct, −₹245.00. That month is closed. Not tried: ${NAME}, 09 Oct, −₹310.00.`))
     })
-    const openAll2 = async () => { for (const i of [1, 2]) await userEvent.click(document.querySelectorAll('[data-head]')[i]) }
+    const openAll2 = openAll
   })
 
-  it('asked in two answers, have one button that counts them all', async () => {
-    room = false
+  it('asked in two answers, are counted together on one folded line', async () => {
     const server = chatServer()
     await app()
     await userEvent.type(await box(), 'One{Enter}')
@@ -900,11 +959,13 @@ describe('several changes', () => {
     await userEvent.type(await box(), 'Another{Enter}')
     server.changes.b = change('b', { summary: what.b, request: what.b })
     await server.turns[1].done({ id: 'm2', text: '', blocks: [block('b', false, what.b)] })
-    expect(await within(log()).findByRole('button', { name: 'Review 2 changes' })).toBeInTheDocument()
-    expect(within(log()).getAllByRole('button', { name: /^Review/ })).toHaveLength(1)
+    await waitFor(() => expect(pane()).toHaveTextContent('2 of 2'))
+    await minimise()
+    expect(pane()).toHaveTextContent('2 changes to review')
+    expect(screen.getAllByRole('button', { name: /^Review/ })).toHaveLength(1)
   })
 
-  it('asked in two answers, both stay in the pane once they are approved together', async () => {
+  it('asked in two answers, are approved together, and the card goes', async () => {
     const server = chatServer()
     await app()
     for (const [i, id] of ['a', 'b'].entries()) {
@@ -912,14 +973,15 @@ describe('several changes', () => {
       server.changes[id] = change(id, { summary: what[id], request: what[id] })
       await server.turns[i].done({ id: `m-${id}`, text: '', blocks: [block(id, false, what[id])] })
     }
-    await userEvent.click(await within(pane()).findByRole('button', { name: new RegExp(`^${what.a}`) }))
-    await within(pane()).findAllByRole('list', { name: 'What changes' })
+    await titled(what.b)
+    await userEvent.click(inCard('Previous change'))
+    await within(pane()).findByRole('list', { name: 'What changes' })
     later()
     await userEvent.click(all())
     await waitFor(() => expect(decisions(server)).toHaveLength(2))
-    await waitFor(() => expect(within(pane()).getByRole('heading', { name: 'Changes' })).toBeInTheDocument())
-    expect(head('a')).toHaveTextContent('Approved')
-    expect(head('b')).toHaveTextContent('Approved')
+    await waitFor(() => expect(pane()).toBeNull())
+    const both = () => within(log()).getAllByRole('list', { name: 'Changes' }).map(l => l.textContent)
+    await waitFor(() => expect(both()).toEqual([`${what.a}Approved`, `${what.b}Approved`]))
   })
 
   it('cannot approve all where one has nothing ticked', async () => {

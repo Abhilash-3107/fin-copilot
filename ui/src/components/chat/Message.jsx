@@ -7,13 +7,13 @@ import { cx } from '../ui/cx.js'
 import CopyButton from './CopyButton.jsx'
 import { answerText } from './copy.js'
 import AnswerText from './AnswerText.jsx'
-import ChangeLines from './AskedChange.jsx'
+import ChangeLines, { QuestionLine } from './AskedChange.jsx'
 import ResultBlock from './ResultBlock.jsx'
 import Steps from './Steps.jsx'
 
 // `latest`: the answer the conversation ends on, with nothing being written after it.
 // `onRetry` asks its question again.
-export default function Message({ message, pane, review, latest, onRetry }) {
+export default function Message({ message, card, questions, latest, onRetry }) {
   const { hidden } = usePrivacy()
   if (message.role === 'user') {
     const text = plainDirection(message.text)
@@ -31,10 +31,13 @@ export default function Message({ message, pane, review, latest, onRetry }) {
       <span className="sr-only">Answer: </span>
       <Steps steps={message.steps ?? []} />
       {message.text && <AnswerText text={message.text} figures={message.figures} live={Boolean(message.stopped)} />}
-      {message.blocks?.filter(block => block.kind !== 'change').map((block, i) => <ResultBlock key={i} block={block} />)}
+      {message.blocks?.filter(block => block.kind !== 'change' && block.kind !== 'questions').map((block, i) => <ResultBlock key={i} block={block} />)}
       {message.blocks?.some(block => block.kind === 'change') && (
-        <ChangeLines blocks={message.blocks.filter(block => block.kind === 'change')} pane={pane} review={review} />
+        <ChangeLines blocks={message.blocks.filter(block => block.kind === 'change')} card={card} />
       )}
+      {message.blocks?.filter(block => block.kind === 'questions').map(block => (
+        <QuestionLine key={block.id} block={block} read={questions.get(block.id)} card={card} />
+      ))}
       {message.stopped && (
         <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
           <p>{message.stopped}</p>

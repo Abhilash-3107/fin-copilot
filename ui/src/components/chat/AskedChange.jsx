@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react'
-import { Button, Card } from '../ui'
+import { Card } from '../ui'
 import ApprovalPrompt from '../ApprovalPrompt.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { said } from '../../lib/assistant.js'
@@ -8,8 +8,9 @@ import { formatRupees } from '../Amount.jsx'
 import { count } from '../../lib/plural.js'
 import { cx } from '../ui/cx.js'
 import { useChangeStates } from './useChangeStates.js'
+import { waitingIn } from './useQuestions.js'
 
-// Decline and Approve stay in reach at the foot of the log or the pane while the rest
+// Decline and Approve stay in reach at the foot of the log while the rest
 // scrolls under them, where the window has the height for it.
 const FOOT = cx(
   '[@media(min-height:30rem)]:[&_[data-foot]]:sticky [&_[data-foot]]:z-10',
@@ -84,12 +85,40 @@ export function namesOf(blocks, state, hidden) {
   return new Map(names.map(each => [each.id, said(each.name, hidden)]))
 }
 
+const LINE = cx(
+  'flex min-h-12 w-full items-center gap-4 px-4 py-2.5 text-left transition-colors duration-base -outline-offset-2 hover:bg-hover',
+  // The one open in the card.
+  'aria-expanded:bg-hover aria-expanded:shadow-[inset_2px_0_0_var(--color-accent)]',
+)
+const LINES = 'divide-y divide-rule overflow-hidden rounded-panel border border-rule'
+
+/** A line for one block of questions: how many, and how far along. */
+export function QuestionLine({ block, read, card }) {
+  const data = read?.data
+  const total = data?.total ?? block.transaction_ids.length
+  const left = data ? waitingIn(data).length : null
+  const words = left === null ? null : left === 0 ? 'Done' : left === total ? 'Waiting' : `${total - left} of ${total} done`
+  return (
+    <div className={cx('mt-4', LINES)}>
+      <button type="button" data-questions={block.id} aria-expanded={card.open === block.id} onClick={() => card.show(block.id, 'questions')} className={LINE}>
+        <span className="mr-auto min-w-0">{count(total, 'transaction')} to categorise</span>
+        {words && (
+          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm text-muted">
+            {left === 0 && <Check size={16} aria-hidden="true" />}
+            {words}
+          </span>
+        )}
+      </button>
+    </div>
+  )
+}
+
 /**
- * The changes an answer asked for, a line each. They are answered beside the conversation
- * (`pane`: { open: the change open there, shown, show(id, fromItsLine) }), so there is one
+ * The changes an answer asked for, a line each. They are answered in the card above the
+ * message box (`card`: { open: what is in sight there, show(id, kind) }), so there is one
  * prompt for each. Those made at once stand here.
  */
-export default function ChangeLines({ blocks, pane, review }) {
+export default function ChangeLines({ blocks, card }) {
   const { hidden } = usePrivacy()
   const made = blocks.filter(b => b.at_once)
   const asked = blocks.filter(b => !b.at_once)
@@ -107,28 +136,16 @@ export default function ChangeLines({ blocks, pane, review }) {
       {asked.length > 0 && (
         <div className="mt-4">
           {waiting.length > 0 && <p className="mb-3">Nothing changes until you approve.</p>}
-          <ul aria-label="Changes" className="divide-y divide-rule overflow-hidden rounded-panel border border-rule">
+          <ul aria-label="Changes" className={LINES}>
             {asked.map(block => (
               <li key={block.id}>
-                <button
-                  type="button"
-                  data-change={block.id}
-                  aria-expanded={pane.open === block.id}
-                  onClick={() => pane.show(block.id, true)}
-                  className="flex min-h-12 w-full items-center gap-4 px-4 py-2.5 text-left transition-colors duration-base -outline-offset-2 hover:bg-hover"
-                >
+                <button type="button" data-change={block.id} aria-expanded={card.open === block.id} onClick={() => card.show(block.id, 'changes')} className={LINE}>
                   <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{names.get(block.id)}</bdi>
                   <ChangeState status={state(block.id)?.status} />
                 </button>
               </li>
             ))}
           </ul>
-          {/* One button for the conversation, under the last answer that has one waiting. */}
-          {review > 0 && waiting.length > 0 && !pane.shown && (
-            <Button variant="primary" className="mt-3 w-full @min-[35rem]:w-auto" onClick={() => pane.show(waiting[0].id)}>
-              Review {count(review, 'change')}
-            </Button>
-          )}
         </div>
       )}
     </>

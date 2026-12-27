@@ -90,10 +90,17 @@ test.describe('J7 narrow screens', () => {
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
     await box.fill('Move my last Uber ride to Travel')
     await box.press('Enter')
-    const review = page.getByRole('button', { name: 'Review 1 change' })
-    if (page.viewportSize().width < 1100) await review.click()
-    await expect(page.getByRole('region', { name: 'Change', exact: true })).toBeVisible()
+    const change = page.getByRole('region', { name: 'Change', exact: true })
+    await expect(change.getByRole('button', { name: 'Decline' })).toBeInViewport({ ratio: 1 })
+    await expect(change.getByRole('button', { name: 'Approve' })).toBeInViewport({ ratio: 1 })
+    await expect(box).toBeInViewport({ ratio: 1 })
     await noSidewaysScroll(page)
+    // A short window, as with a phone's keyboard up: the box stays on it.
+    const { width, height } = page.viewportSize()
+    await page.setViewportSize({ width, height: 520 })
+    await expect(change.getByRole('button', { name: 'Decline' })).toBeInViewport({ ratio: 1 })
+    await expect(box).toBeInViewport({ ratio: 1 })
+    await page.setViewportSize({ width, height })
   })
 
   /**

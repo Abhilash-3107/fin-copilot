@@ -26,7 +26,7 @@ const sendMode = () => (browserMode() === 'answer' ? 'answer' : 'ask')
 
 const NONE = {
   status: null, statusError: null, ready: false, offered: false, outdated: false, onlyAnswers: false, refreshStatus: () => {}, saveStatus: () => {},
-  panelOpen: false, threads: new Map(), onScreen: null,
+  panelOpen: false, threads: new Map(), onScreen: null, cardMemory: new Map(),
 }
 const ChatContext = createContext(NONE)
 
@@ -143,6 +143,8 @@ export function ChatProvider({ children }) {
   const { waiting: asking = [], refresh: refreshApprovals = () => {} } = useApprovals()
   const toast = useToast()
 
+  // What the card above the message box remembers of each conversation: folded, finished with.
+  const cardMemory = useRef(new Map())
   const listeners = useRef(new Set())
   const subscribe = useCallback(listener => {
     listeners.current.add(listener)
@@ -632,6 +634,7 @@ export function ChatProvider({ children }) {
   }, [])
 
   const value = useMemo(() => ({
+    cardMemory: cardMemory.current,
     status, statusError, ready, offered, outdated, refreshStatus, saveStatus, agree,
     conversations, conversationsError, loadConversations,
     threads, currentKey, open, reload, newChat, send, stop, retry, goOn, decidedChange, suggest, setInput, setWaiting,

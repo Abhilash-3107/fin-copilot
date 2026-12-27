@@ -2,14 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ArrowDown, MessageSquare } from 'lucide-react'
 import { Button, IconButton, InlineError, Skeleton } from '../ui'
 import { askedLast, changesOf, useChat } from '../../contexts/ChatContext.jsx'
-import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
 import { cx } from '../ui/cx.js'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
 import Turn from './Turn.jsx'
 import CheckAgain from './CheckAgain.jsx'
-import ChangePane from './ChangePane.jsx'
+import AnswerCard, { questionsOf } from './AnswerCard.jsx'
+import { useQuestions } from './useQuestions.js'
 import { useAnnouncement } from './useAnnouncement.js'
 
 // They have to make sense for any ledger: no payee or month of one. The last asks for a
@@ -41,32 +41,6 @@ function useElsewhere({ running, turn }, look) {
     return () => clearInterval(timer)
   }, [waiting])
   return waiting
-}
-
-function Sheet({ threadKey, from, toHead, onOpen, onClose }) {
-  const box = useRef(null)
-  // Opened from a line, the keyboard is on that change already.
-  useEffect(() => { if (!toHead) box.current.querySelector('[data-pane-title]')?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  function onKeyDown(event) {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-    // The panel under it stays open.
-    event.stopPropagation()
-    onClose()
-  }
-  return (
-    <>
-      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 z-sticky bg-black/55" />
-      <div
-        ref={box}
-        role="dialog"
-        aria-label="Changes to review"
-        onKeyDown={onKeyDown}
-        className="absolute inset-x-0 bottom-0 z-dropdown flex max-h-[88%] flex-col rounded-t-panel border-t border-rule bg-ground motion-safe:animate-fade"
-      >
-        <ChangePane threadKey={threadKey} from={from} toHead={toHead} sheet onOpen={onOpen} onClose={onClose} />
-      </div>
-    </>
-  )
 }
 
 // A list in a narrow column, above the box. With room (`wide`), a few rounded ones under it.
@@ -105,17 +79,7 @@ function Welcome({ className }) {
 
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
-export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
-  // Where the screen has no room beside it, the changes are answered in a sheet over it.
-  const [sheet, setSheet] = useState(null)
-  const [expanded, setExpanded] = useState(null)
-  useEffect(() => { setSheet(null) }, [threadKey])
-  const closeSheet = () => {
-    const from = sheet?.from
-    setSheet(null)
-    // Once the conversation under it can take the keyboard again.
-    requestAnimationFrame(() => document.querySelector(`[data-change="${from}"]`)?.focus())
-  }
+export default function Conversation({ threadKey, panel = false, focusRequest, onNotNow }) {
   const { status, outdated, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
   const drawn = Boolean(thread?.loaded && !thread.loadError)
@@ -130,10 +94,6 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       thread={thread}
       threadKey={threadKey}
       panel={panel}
-      pane={pane ?? { open: sheet && expanded, shown: Boolean(sheet), show: (from, line) => setSheet({ from, line }) }}
-      sheet={pane ? null : sheet}
-      onSheet={setExpanded}
-      onCloseSheet={closeSheet}
       focusRequest={focusRequest}
       onNotNow={onNotNow}
       consent={Boolean(status?.consent_needed)}
@@ -148,7 +108,7 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
 }
 
 function Open({
-  thread, threadKey, panel, pane, sheet, onSheet, onCloseSheet, focusRequest, onNotNow, consent, outdated, send, retry, goOn, refresh, reload,
+  thread, threadKey, panel, focusRequest, onNotNow, consent, outdated, send, retry, goOn, refresh, reload,
 }) {
   const box = useRef(null)
   const scroll = useRef(null)
@@ -164,11 +124,6 @@ function Open({
   const [away, setAway] = useState(false)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
-  const behind = useRef(null)
-  const open = Boolean(sheet)
-  useLayoutEffect(() => {
-    if (behind.current) behind.current.inert = open
-  }, [open])
   const { messages, turn } = thread
   const { onlyAnswers } = useChat()
   const mode = onlyAnswers ? 'answer' : 'ask'
@@ -177,12 +132,12 @@ function Open({
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
-  // One button counts every change that waits here, under the last answer that has one.
-  const { waiting } = useApprovals()
-  const waits = new Set(waiting.map(w => w.id))
-  const waitsIn = m => changesOf(m).filter(c => !c.at_once && waits.has(c.id))
-  const toReview = messages.reduce((n, m) => n + waitsIn(m).length, 0)
-  const reviewAt = messages.findLast(m => waitsIn(m).length > 0)?.id
+  const questions = useQuestions(threadKey, thread.loaded ? messages.flatMap(questionsOf).map(b => b.id) : [])
+  // The line last pressed, and what the card has in sight.
+  const [picked, setPicked] = useState(null)
+  const [inSight, setInSight] = useState(null)
+  const presses = useRef(0)
+  const card = { open: inSight, show: (id, kind) => setPicked({ uid: thread.uid, id, kind, at: ++presses.current }) }
 
   useEffect(() => {
     if (focusRequest) box.current?.focus()
@@ -319,7 +274,7 @@ function Open({
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
+              return <Message key={message.id} message={message} card={card} questions={questions} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
@@ -366,6 +321,20 @@ function Open({
           />
         )}
         </div>
+        {/* What Solon asks of the person sits on the box, and the log gives up the room for it. */}
+        <div className={cx('flex max-h-[55%] min-h-0 flex-col', gutter)}>
+          <div className={cx('flex min-h-0 flex-col', column)}>
+            <AnswerCard
+              key={thread.uid}
+              uid={thread.uid}
+              threadKey={threadKey}
+              messages={messages}
+              questions={questions}
+              picked={picked?.uid === thread.uid ? picked : null}
+              onOpen={setInSight}
+            />
+          </div>
+        </div>
         <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
           <div className={column}>{composer}</div>
         </div>
@@ -374,10 +343,15 @@ function Open({
   }
 
   return (
-    <div className="@container relative flex min-h-0 flex-1 flex-col">
-      {/* Behind the sheet, nothing is reached. */}
-      <div ref={behind} className="flex min-h-0 flex-1 flex-col">{body}</div>
-      {sheet && <Sheet threadKey={threadKey} from={sheet.from} toHead={sheet.line} onOpen={onSheet} onClose={onCloseSheet} />}
+    // With a card on it, the box loses the corners where they meet, and the two are outlined
+    // as one while the words are being typed.
+    <div
+      className={cx(
+        '@container relative flex min-h-0 flex-1 flex-col [&:has([data-answer-card]:not([hidden]))_[data-composer-box]]:rounded-t-none',
+        started && '[&:has(textarea[data-composer]:focus)_[data-answer-card]]:border-accent',
+      )}
+    >
+      {body}
       <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
     </div>
   )
