@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import ChangeRow from './ChangeRows.jsx'
+import GroupedRows, { groupsOf } from './GroupedRows.jsx'
 import { Button, InlineError, Input, Skeleton } from './ui'
 import { cx } from './ui/cx.js'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
@@ -281,6 +282,19 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
     })
   }
 
+  function tickAll(group, tick) {
+    if (doubled.current) return
+    const these = group.flatMap(row => [row.transaction_id, ...(row.together ?? [])]).filter(Boolean)
+    setWithout(old => {
+      const next = new Set(old)
+      for (const each of these) {
+        if (tick) next.delete(each)
+        else next.add(each)
+      }
+      return next
+    })
+  }
+
   // A key held down from the last screen presses nothing here.
   function held(event) {
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
@@ -310,6 +324,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   }
 
   const shown = all ? rows : rows.slice(0, FIRST)
+  const groups = groupsOf(rows)
   const kept = ids.filter(each => !without.has(each)).length
   const tickable = pending && detail.can_leave_out
   const heavy = detail.tier === 'heavy'
@@ -322,6 +337,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   const covers = said(detail.always_covers ?? '', hidden)
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
+  const listClass = cx('divide-y divide-rule', folded && 'border-t border-rule', (!folded || consequence || (pending && detail.relabels)) && 'mt-3')
   return (
     <div ref={root} onKeyDownCapture={held} onClickCapture={event => { doubled.current = event.detail > 1 }}>
       {who && <p id={`${uid}-who`} className="text-sm text-muted">Asked by {askedBy(who)}</p>}
@@ -337,8 +353,20 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
       {pending && detail.relabels && (
         <p className="mt-2 text-sm text-muted">Unomic may categorise similar transactions again because of this.</p>
       )}
-      {rows.length > 0 && (
-        <ul aria-label="What changes" className={cx('divide-y divide-rule', folded && 'border-t border-rule', (!folded || consequence || (pending && detail.relabels)) && 'mt-3')}>
+      {groups && (
+        <GroupedRows
+          groups={groups}
+          className={listClass}
+          hidden={hidden}
+          fate={fate}
+          without={without}
+          disabled={Boolean(busy) || lost}
+          onToggle={tickable ? tickAll : undefined}
+          onToggleRow={toggle}
+        />
+      )}
+      {!groups && rows.length > 0 && (
+        <ul aria-label="What changes" className={listClass}>
           {shown.map((row, i) => (
             <ChangeRow
               key={row.transaction_id ?? `${row.name}-${i}`}
@@ -354,7 +382,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
           ))}
         </ul>
       )}
-      {rows.length > FIRST && (
+      {!groups && rows.length > FIRST && (
         <Button size="sm" variant="ghost" className="-ml-3 mb-1 mt-1" aria-expanded={all} onClick={() => { if (!doubled.current) setAll(!all) }}>
           {all ? 'Show fewer' : `See all ${rows.length}`}
         </Button>
