@@ -1,5 +1,5 @@
 {
-  "version": "0.9.0",
+  "version": "0.10.0",
   "from": "0.3.0",
   "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
   "binFrom": { "version": "0.6.0rc1", "commit": "4d01c6677b8fb2d90bfe7689a67c56fc2acad9a0" },
