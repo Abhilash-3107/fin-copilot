@@ -45,7 +45,7 @@ export function PageHeader({ title, subtitle, actions, documentTitle, className 
         {subtitle && <p className="max-w-prose text-base text-muted">{subtitle}</p>}
       </div>
       {(actions || offered) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:max-w-full">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
           {actions}
           {/* The bar along the bottom has it on a narrow window. */}
           <div className="contents max-nav:hidden"><AskButton /></div>
