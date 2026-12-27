@@ -7,6 +7,7 @@ See registry.py for the interface, results.py for the shape of an answer and fil
 the payment filter. Importing the package registers every action.
 """
 from finance_copilot.actions import (  # noqa: F401
+    ask,
     read_app,
     read_ledger,
     read_payments,

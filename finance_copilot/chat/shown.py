@@ -6,6 +6,8 @@ import calendar
 import logging
 import re
 
+import ulid
+
 from finance_copilot.chat.figures import figures, numbers, unsupported
 from finance_copilot.chat.tools import CHANGES
 from finance_copilot.db.queries.insights import NON_SPEND_CATEGORIES
@@ -116,6 +118,11 @@ def step_label(name: str, arguments, result: dict | None = None) -> str:
     if name in CHANGES:
         done = (result or {}).get("status")
         return {"applied": "Made a change", "unchanged": "Found nothing to change"}.get(done, "Prepared a change")
+    if name == "ask_about_transactions":
+        count = (result or {}).get("transactions")
+        if not count:
+            return "Asked about your transactions"
+        return f"Asked about {count} transaction{'' if count == 1 else 's'}"
     if name == "get_month_status":
         return f"Checked how {period or 'the month'} stands"
     return {
@@ -234,15 +241,21 @@ def _in_table(block: dict, text: str) -> bool:
     return bool(block["rows"])
 
 
-def blocks(calls: list[tuple[str, object, dict]], figures_shown: list[dict], text: str = "") -> list[dict]:
-    """The changes asked for, if any: those made at once, then those that wait. Otherwise the rows of the last read that has any, unless the answer is only one figure from an
+def blocks(
+    calls: list[tuple[str, object, dict]], figures_shown: list[dict], text: str = "", questions: list[str] = (),
+) -> list[dict]:
+    """The changes asked for, if any: those made at once, then those that wait; after them
+    one block of the questions asked, about `questions` (transaction ids). Otherwise the rows of the last read that has any, unless the answer is only one figure from an
     overview. When `text` holds those rows as a table, the block is its link alone. `calls`
     are this turn's (name, arguments, result) that did not fail."""
     asked = [{"kind": "change", "id": result["change_id"], "at_once": result["status"] == "applied",
               "summary": result["summary"]}
              for name, _, result in calls if name in CHANGES and result["change_id"]]
-    if asked:  # the screens go on from the last one, which has to be one that was decided
-        return sorted(asked, key=lambda block: not block["at_once"])
+    asked.sort(key=lambda block: not block["at_once"])  # the screens go on from the last: a decided one
+    if questions:
+        asked.append({"kind": "questions", "id": str(ulid.ULID()), "transaction_ids": list(dict.fromkeys(questions))})
+    if asked:
+        return asked
     for name, arguments, result in reversed(calls):
         if name not in _PAYMENTS + _TOTALS or not result.get("rows"):
             continue

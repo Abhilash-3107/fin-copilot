@@ -12,6 +12,13 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 - Assistant apps you connected stay connected, under the name they had.
 - The browser tab has a new icon.
 
+### Solon asks what it cannot guess
+
+- Asked to help sort, Solon no longer asks you to confirm a guess that says Unknown, or nothing at all.
+  It asks you what those transactions were for, one payee at a time, with a few categories to pick from.
+- What you pick is saved as your own answer and can be undone.
+  Those you skip stay in Check.
+
 ## 0.10.0rc1 - 2026-12-27
 
 A release candidate: Ask AI is faster, sends much less to the model, and has new screens.

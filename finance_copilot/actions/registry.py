@@ -151,6 +151,11 @@ class Action:
         return getattr(self.handler, "outside", False)
 
     @property
+    def chat_only(self) -> bool:
+        """It needs the app's chat on the screen, so no other front door has it."""
+        return getattr(self.handler, "chat_only", False)
+
+    @property
     def can_leave_out(self) -> bool:
         return getattr(self.handler, "leave_out", None) is not None
 

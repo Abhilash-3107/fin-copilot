@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from finance_copilot.actions import ActionError
 from finance_copilot.api.deps import get_db
-from finance_copilot.chat import asked, check, measure, store, turn
+from finance_copilot.chat import asked, check, measure, questions, store, turn
 from finance_copilot.chat.providers import current_provider
 from finance_copilot.db.queries.app_settings import get_dev_mode
 
@@ -118,6 +118,15 @@ def delete_conversations(conn: sqlite3.Connection = Depends(get_db)):
 @router.get("/conversations/{conversation_id}")
 def get_conversation(conversation_id: str, conn: sqlite3.Connection = Depends(get_db)):
     return _shown(conn, conversation_id)
+
+
+@router.get("/conversations/{conversation_id}/questions/{block_id}")
+def get_questions(conversation_id: str, block_id: str, conn: sqlite3.Connection = Depends(get_db)):
+    _, messages = _found(conn, conversation_id)
+    block = questions.block_of(messages, block_id)
+    if block is None:
+        raise HTTPException(status_code=404, detail="Those questions aren't there any more.")
+    return questions.questions(conn, block["transaction_ids"])
 
 
 @router.patch("/conversations/{conversation_id}")

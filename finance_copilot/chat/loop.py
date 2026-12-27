@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 
 from finance_copilot.actions import ActionError
 from finance_copilot.chat.providers.constrained import UNREADABLE
@@ -89,13 +89,17 @@ def run_turn(
     end_on_waiting: bool = False,
     not_allowed: str = _NOT_ALLOWED,
     added: list[Message] | None = None,
+    changes: Collection[str] = (),
 ) -> Iterator[TurnEvent]:
     """`history` starts with the system prompt and ends with the person's message, or with
     the outcome of a change they approved.
 
-    With `end_on_waiting`, which the app sets, a change that waits for the person ends the
-    turn (stopped "waiting") once the reply's other calls are run, each change a request of
-    its own: the model is not asked again. The model check leaves it off and lets the model answer, which is what it was scored on.
+    With `end_on_waiting`, which the app sets, a change that waits for the person, or a
+    question asked of them, ends the turn (stopped "waiting") once the reply's other calls
+    are run, each change a request of its own: the model is not asked again. A question alone
+    does not end it when one of `changes`, the tools that change things, failed beside it:
+    the model goes on, to send that again. The model check leaves it off and lets the model
+    answer, which is what it was scored on.
 
     A provider that cannot be used raises (LLMUnavailableError, LLMRequestRejected); every
     other ending is a TurnDone.
@@ -166,7 +170,7 @@ def run_turn(
         added.append(Message("assistant", reply.text, reply.tool_calls))
         stopped = None
         failed_now = False
-        waiting = False
+        waiting = asked = change_failed = False
         for number, call in enumerate(reply.tool_calls):
             if number >= MAX_CALLS:
                 refused = {"error": f"Not run: at most {MAX_CALLS} calls are run at a time."}
@@ -180,15 +184,18 @@ def run_turn(
                 result, failed = _run_tool(call, offered, run, barred, not_allowed)
                 yield ToolFinished(call, result, failed)
                 failed_now = failed_now or failed
-                waiting = waiting or (end_on_waiting and not failed and result.get("status") == "waiting"
-                                      and bool(result.get("change_id")))
+                change_failed = change_failed or failed and call.name in changes
+                if end_on_waiting and not failed:
+                    status = result.get("status")
+                    waiting = waiting or status == "waiting" and bool(result.get("change_id"))
+                    asked = asked or status == "asked"
                 if failed and failed_before:
                     stopped = "bad_tool_calls"
             else:
                 result = {"error": "Not run: the turn ended first."}
                 yield ToolRefused(call, result["error"])
             added.append(Message("tool", compact_json(result), tool_call_id=call.id, tool_name=call.name))
-        if waiting:
+        if waiting or asked and (stopped or not change_failed):
             stopped = "waiting"
         if stopped:
             yield done(reply.text, stopped)

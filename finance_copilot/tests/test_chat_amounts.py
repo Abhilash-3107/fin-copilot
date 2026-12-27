@@ -39,7 +39,7 @@ def _numbers(schema, defs, key=""):
 
 def test_every_number_the_tools_answer_is_money_or_is_not():
     offered = agent.tools("chat", only=tools.NAMES)
-    assert len(offered) == 25
+    assert len(offered) == 26
     found = {k for t in offered for k in _numbers(t.output_schema, t.output_schema.get("$defs", {}))}
     assert found - amounts.MONEY - amounts.NOT_MONEY == set()
     assert not amounts.MONEY & amounts.NOT_MONEY

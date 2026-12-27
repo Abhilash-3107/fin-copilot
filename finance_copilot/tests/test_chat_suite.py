@@ -427,7 +427,7 @@ def test_a_later_case_hears_the_earlier_turn():
     messages, offered = model.seen[0]
     assert [m.role for m in messages] == ["system", "user", "assistant", "tool", "assistant", "user"]
     assert "Uber" in messages[1].content and messages[-1].content == CASES[4].wordings[0]
-    assert len(offered) == 25
+    assert len(offered) == 26
 
 
 def test_the_refused_call_is_the_models_own_with_a_month_in_words():

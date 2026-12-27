@@ -74,8 +74,12 @@ def tools(origin: str, mode: str = "change", *, only: Collection[str] | None = N
         return []
     return [
         _tool(a) for a in actions.actions()
-        if (a.effect == "read" or mode == "change") and (only is None or a.name in only)
+        if (a.effect == "read" or mode == "change") and (only is None or a.name in only) and _has(origin, a)
     ]
+
+
+def _has(origin: str, found: actions.Action) -> bool:
+    return origin == "chat" or not found.chat_only
 
 
 def _check_offered(only: Collection[str] | None) -> None:
@@ -120,6 +124,8 @@ def call(
         if only is not None and name not in only:
             raise ActionError("unknown_action", f"There is no action called {name!r}.")
         found = actions.get_action(name)
+        if not _has(origin, found):
+            raise ActionError("unknown_action", f"There is no action called {name!r}.")
         if found.effect == "read":
             with asking_as(origin):
                 data = _arguments(found, arguments, conn)

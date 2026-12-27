@@ -16,8 +16,8 @@ from finance_copilot.assistant.conduct import CONDUCT
 from finance_copilot.config import settings
 from finance_copilot.db.connection import get_connection
 
-READS = [a.name for a in actions.actions() if a.effect == "read"]
-EVERY = [a.name for a in actions.actions()]
+READS = [a.name for a in actions.actions() if a.effect == "read" and not a.chat_only]
+EVERY = [a.name for a in actions.actions() if not a.chat_only]
 
 
 def turn(mode: str) -> str | None:
