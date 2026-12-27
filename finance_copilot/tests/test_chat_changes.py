@@ -10,6 +10,7 @@ import re
 import threading
 
 import pytest
+from approval_helpers import allowed_before
 from chat_helpers import ScriptedProvider, asks, call, says
 from test_chat_routes import client, events, model, new, passed, saved  # noqa: F401
 
@@ -90,6 +91,14 @@ def the_change(message: dict) -> str:
 
 def decide(client, change, approve=True, **body):  # noqa: F811
     return client.post(f"/api/changes/{change}/decide", json={"approve": approve, **body})
+
+
+def allow(client, change, conversation=None):  # noqa: F811
+    """Approved, and from now on allowed: for good, or in `conversation`."""
+    conn = get_connection()
+    allowed_before(conn, change, conversation)
+    conn.close()
+    return decide(client, change)
 
 
 def waiting(client) -> list[str]:  # noqa: F811
@@ -279,7 +288,7 @@ def test_a_change_made_at_once_is_listed_before_those_that_wait(client, script):
     one, two, _ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     script.steps = [asks(notes(two, "b", id="c2"), notes(one, "c", id="c3"))]
     message = told(client, conversation, text="And these")
     assert [b["at_once"] for b in message["blocks"]] == [True, False]
@@ -308,13 +317,26 @@ def test_a_task_of_two_changes_takes_two_approvals(client, script):  # noqa: F81
 # --- permissions ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("remember", ["always", "conversation"])
+def test_ask_ai_is_given_no_permission(client, script, remember):  # noqa: F811
+    one, *_ = payments()
+    conversation = new(client)
+    script.steps = [asks(notes(one))]
+    change = the_change(told(client, conversation, text="Note it"))
+    detail = client.get(f"/api/changes/{change}").json()
+    assert (detail["can_always"], detail["always_covers"]) == (False, None)
+    assert decide(client, change, remember=remember).status_code == 422
+    assert waiting(client) == [change] and note(one) is None
+    assert client.get("/api/assistant/permissions").json() == []
+
+
 def test_allowed_in_this_conversation_is_for_that_payee_and_conversation_only(client, script):  # noqa: F811
     one, two, _ = payments()
     conversation, other = new(client), new(client)
     script.steps = [asks(notes(one, "first")), says("Ok."), asks(notes(one, "second")), says("Written."),
                     asks(notes(two, "third")), asks(notes(one, "fourth"))]
     change = the_change(told(client, conversation, text="Note it"))
-    assert decide(client, change, remember="conversation").status_code == 200
+    assert allow(client, change, conversation).status_code == 200
     told(client, conversation, after=change)
 
     message = told(client, conversation, text="Change the note")
@@ -336,7 +358,7 @@ def test_deleting_the_conversation_takes_its_permission_and_declines_what_waits(
     keep, gone = new(client), new(client)
     script.steps = [asks(notes(one)), asks(notes(two)), asks(notes(three))]
     first = the_change(told(client, gone, text="Note it"))
-    decide(client, first, remember="conversation")
+    allow(client, first, gone)
     waits = the_change(told(client, gone, text="Another"))
     kept = the_change(told(client, keep, text="And here"))
     assert len(client.get("/api/assistant/permissions").json()) == 1
@@ -353,7 +375,7 @@ def test_a_permission_for_good_stays_when_the_conversation_goes(client, script):
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     client.delete(f"/api/chat/conversations/{conversation}")
     assert len(client.get("/api/assistant/permissions").json()) == 1
 
@@ -526,7 +548,7 @@ def test_try_again_keeps_a_change_made_at_once(client, script):  # noqa: F811
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a")), asks(notes(one, "b")), LLMUnavailableError("down"), says("Written.")]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     assert events(send(client, conversation, text="Again").text)[-1][0] == "error"
     assert note(one) == "b"
     told(client, conversation, retry=True)
@@ -597,7 +619,7 @@ def test_a_stop_as_a_permitted_change_is_made_keeps_its_undo(client, script, mon
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a")), asks(notes(one, "b"))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     around_the_tool(monkeypatch, after=lambda: turn.stop(conversation))
     message = told(client, conversation, text="Again")
     assert note(one) == "b" and message["stopped"]
@@ -629,7 +651,7 @@ def test_a_conversation_deleted_as_a_change_is_prepared_leaves_nothing_waiting(
     conversation = new(client)
     if permitted:
         script.steps = [asks(notes(one, "a"))]
-        decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+        allow(client, the_change(told(client, conversation, text="Note it")))
     before = rows()
     script.steps = [asks(notes(one, "b"))]
     # The delete finds nothing to decline: the change is proposed after it.
@@ -644,7 +666,7 @@ def test_only_answers_holds_for_a_turn_already_running(client, script):  # noqa:
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
 
     def switch(messages, deadline):
         client.patch(f"/api/chat/conversations/{conversation}", json={"mode": "answer"})
@@ -807,10 +829,10 @@ def test_permissions_of_conversations_that_are_gone_are_dropped_at_start(client,
     assert client.put("/api/chat/settings", json={"save": False}).status_code == 200
     unsaved = new(client)
     script.steps = [asks(notes(one)), asks(notes(two))]
-    decide(client, the_change(told(client, unsaved, text="Note it")), remember="conversation")
+    allow(client, the_change(told(client, unsaved, text="Note it")), unsaved)
     assert client.put("/api/chat/settings", json={"save": True}).status_code == 200
     kept = new(client)
-    decide(client, the_change(told(client, kept, text="Note it")), remember="conversation")
+    allow(client, the_change(told(client, kept, text="Note it")), kept)
     conn = get_connection()
     asked.drop_orphaned(conn)  # while the conversation that is only in memory is still there
     conn.close()
@@ -831,8 +853,8 @@ def test_permissions_of_conversations_a_restored_copy_lacks_are_dropped(client, 
     conn.close()
     conversation = new(client)
     script.steps = [asks(notes(one)), asks(notes(two))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="conversation")
-    decide(client, the_change(told(client, conversation, text="Another")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")), conversation)
+    allow(client, the_change(told(client, conversation, text="Another")))
     assert client.post(f"/api/data/restore-points/{point['id']}/restore").status_code == 200
     assert [p["conversation_id"] for p in client.get("/api/assistant/permissions").json()] == [None]
 
@@ -844,7 +866,7 @@ def test_no_two_answers_in_a_row_are_sent_after_one_cut_off(client, script):  # 
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     whole = script.complete
 
     def cut_off(messages, given, *, deadline):
@@ -889,7 +911,7 @@ def test_an_answer_with_two_changes_shows_both_and_goes_on_from_the_last(client,
     one, two, _ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="conversation")
+    allow(client, the_change(told(client, conversation, text="Note it")), conversation)
     script.steps = [asks(notes(one, "b", id="c1"), notes(two, "c", id="c2")), says("Written.")]
     first, last = told(client, conversation, text="Both of them")["blocks"]
     assert (first["at_once"], last["at_once"]) == (True, False)
@@ -935,7 +957,7 @@ def test_deleting_all_conversations_keeps_what_is_allowed_for_good(client, scrip
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     assert client.delete("/api/chat/conversations").status_code == 200
     assert len(client.get("/api/assistant/permissions").json()) == 1
 
@@ -959,7 +981,7 @@ def test_trying_again_sends_no_words_cut_off_after_a_change_made_at_once(client,
     one, *_ = payments()
     conversation = new(client)
     script.steps = [asks(notes(one, "a"))]
-    decide(client, the_change(told(client, conversation, text="Note it")), remember="always")
+    allow(client, the_change(told(client, conversation, text="Note it")))
     whole = script.complete
 
     def cut_off(messages, given, *, deadline):

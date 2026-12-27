@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
-import { AlertTriangle, ChevronRight } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import ChangeRow from './ChangeRows.jsx'
 import { Button, InlineError, Input, Skeleton } from './ui'
 import { cx } from './ui/cx.js'
@@ -22,17 +22,13 @@ export const SEEN_MS = 500
 
 const isPast = time => time != null && parseStoredTime(time).getTime() <= Date.now()
 
-// What an answer asked to be remembered, and how to say it.
-const REMEMBERED = { always: 'always allowed', conversation: 'allowed in this conversation' }
-const FROM_NOW_ON = { always: 'always allowed from now on', conversation: 'allowed from now on in this conversation' }
-
 // How a request that is no longer waiting reads. `reason` is the server's own.
-// `remembered` is { how, covers }.
+// `remembered` is what is always allowed from now on, in words.
 export function endedWords({ status, answered, remembered, undone, reason, decidedBy }) {
-  if (undone) return remembered ? `Undone. This is still ${REMEMBERED[remembered.how]} for ${remembered.covers}.` : 'Undone.'
+  if (undone) return remembered ? `Undone. This is still always allowed for ${remembered}.` : 'Undone.'
   if (answered === 'applied') {
     if (!remembered) return 'Done.'
-    return `Done. This is ${FROM_NOW_ON[remembered.how]} for ${remembered.covers}.`
+    return `Done. This is always allowed from now on for ${remembered}.`
   }
   if (answered === 'cancelled') return 'Declined. Nothing was changed.'
   switch (status) {
@@ -64,7 +60,7 @@ function lateMessage(toast, undo, { id, ...ended }) {
  * - onSending(bool): an answer is on its way, or has come.
  * - asker: false leaves out who asked, where the screen around it says so (the chat).
  * - titled: false leaves the sentence to the heading around it.
- * - folded: the two ways of allowing go under "Other answers".
+ * - folded: one of several requests under each other, set closer.
  * - active: false while it is mounted out of sight. Shown again, it waits to be seen again.
  * - handle: a ref given { decide(approve) } and onSelection(nothing ticked), for answering
  *   several together. decide answers as the buttons do and returns { ok, why, unheard }.
@@ -210,7 +206,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
     setRefusal(null)
     onSending?.(true)
     hadFocus.current = Boolean(root.current?.contains(document.activeElement))
-    const kept = remember ? { how: remember, covers: detail.always_covers } : null
+    const kept = remember ? detail.always_covers : null
     try {
       const body = { approve, without: approve ? [...without] : [], ...(remember && { remember }) }
       const done = await api.post(`/changes/${id}/decide`, body)
@@ -323,7 +319,6 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   // A request that has ended names its asker as the list of changes does.
   const who = asker ? detail.actor ?? detail.asked_by : null
   const covers = said(detail.always_covers ?? '', hidden)
-  const conversation = detail.can_always && detail.origin === 'chat' && detail.conversation_id
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
   return (
@@ -369,31 +364,18 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         const covered = detail.can_always && (
           <p id={coverId} className="mt-3 text-sm text-muted">
             Always allow covers: {detail.kind ?? 'This kind of change'}, for {covers} only, whatever the new value is.
-            It is for {detail.origin === 'chat' ? 'the assistant in this app' : 'every connected assistant'}.
+            It is for every connected assistant.
             Anything else still asks. You can remove it in Settings, under Assistant.
-            {conversation && ' Allow in this conversation covers the same, here only.'}
           </p>
         )
         const allow = detail.can_always && (
-          <>
-            {conversation && (
-              <Button className="max-sm:basis-full" aria-describedby={coverId} {...waits('conversation')} onClick={() => answer('conversation', true, 'conversation')}>
-                Allow in this conversation
-              </Button>
-            )}
-            <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
-              <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
-            </Button>
-          </>
+          <Button className="h-auto! min-h-11 min-w-0 max-w-full py-2 whitespace-normal! max-sm:basis-full sm:max-w-64" aria-describedby={coverId} disabled={ids.length > 0 && kept === 0} {...waits('always')} onClick={() => answer('always', true, 'always')}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">Always allow for {covers}</span>
+          </Button>
         )
         const row = 'mt-3 flex flex-wrap items-center justify-end gap-2 [&_button]:scroll-mb-24 [&_input]:scroll-mb-24'
         if (folded) {
-          return (
-            <>
-              {onSuggest && <div data-wider className={cx(row, 'mt-1! justify-start! [&>button]:-ml-3 [&>button]:px-3! [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>}
-              {detail.can_always && <Others>{<>{covered}<div data-wider className={row}>{allow}</div></>}</Others>}
-            </>
-          )
+          return onSuggest && <div data-wider className={cx(row, 'mt-1! justify-start! [&>button]:-ml-3 [&>button]:px-3! [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>
         }
         /* The wider answers, before Decline and Approve as the keyboard meets them. They scroll
            with the rows; what scrolls into view for the keyboard stops above the foot. */
@@ -411,7 +393,6 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
       })()}
 
       {/* In a dialog with the height for it, the last line stays at the foot while the rest scrolls. */}
-      {/* Folded, the other answers bring their own rule. */}
       <div data-foot className={cx('in-[dialog]:-mb-5 in-[dialog]:bg-surface in-[dialog]:pb-5 [@media(min-height:30rem)]:in-[dialog]:sticky [@media(min-height:30rem)]:in-[dialog]:-bottom-5', folded ? 'pt-1' : 'mt-3 border-t border-rule pt-3')}>
         {pending ? (
           <>
@@ -445,24 +426,6 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
           </div>
         )}
       </div>
-    </div>
-  )
-}
-
-function Others({ children }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="mt-1 border-t border-rule">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex min-h-11 items-center gap-1 rounded-control text-sm text-muted hover:text-ink"
-      >
-        <ChevronRight size={16} aria-hidden="true" className={open ? 'rotate-90' : undefined} />
-        Other answers
-      </button>
-      {open && <div className="pb-1">{children}</div>}
     </div>
   )
 }

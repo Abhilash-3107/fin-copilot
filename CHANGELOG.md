@@ -29,6 +29,8 @@ Everything else works as before.
 - Copy and "Try again" are always there on the latest answer.
   A finished answer is only replaced by another finished one.
 - Links that a model writes are not clickable: you see the address as text.
+- Beside another screen, drag the edge of Ask AI to make it wider or narrower.
+  It keeps the width, and a double click puts it back.
 - With developer mode on, a button beside send opens what was sent, how much of it was cached, and each step.
 
 ### Several changes at once
@@ -52,8 +54,12 @@ On our own check, GPT-6 Luna was sent about 30% less and answered about a quarte
 ### Changed
 
 - "Only answers" is now a setting for the whole app, in Settings > Assistant.
-  It holds in every window, also for a change you always allow.
+  It holds in every window.
   A conversation that had it on by itself follows the setting now.
+
+- Ask AI asks before every change: "Always allow" and "Allow in this conversation" are gone from it.
+  One you already gave it holds until you remove it in Settings > Assistant.
+  Connected assistants, such as Claude Code, still have "Always allow".
 
 ### Fixed
 

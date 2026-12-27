@@ -210,7 +210,7 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
     found = _action(row["action"])
     ids = {tid for e in entries for tid in e.transaction_ids()}
     subjects = permissions.subjects_of(conn, row["action"], entries) \
-        if permissions.origin_of(row["actor"]) != "ui" else None
+        if permissions.origin_of(row["actor"]) == "mcp" else None
     return {
         "request": _whole_request(conn, row, entries),
         "relabels": bool(json.loads(row["remember_json"] or "{}").get("relabels")),

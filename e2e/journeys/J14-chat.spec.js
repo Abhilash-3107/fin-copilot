@@ -1,6 +1,8 @@
 // J14 - Ask AI. The assistant inside the app, with the model stub as the model. Its figures
 // are the ledger's, a change waits for the person, text in the ledger that gives orders gets
 // nowhere, and a model that has not passed the check is offered nothing.
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
 import { test, expect } from '../fixtures.js'
 import { exam, readyChat } from '../lib/chat.js'
 import { TODAY } from '../lib/server.js'
@@ -40,10 +42,18 @@ async function backToChat(page) {
   await expect(page.getByRole('dialog', { name: 'Changes to review' })).toHaveCount(0)
 }
 
-async function always(page, card) {
-  await card.getByRole('button', { name: 'Other answers' }).click()
-  await answer(page, card.getByRole('button', { name: /^Always allow for / }))
+/** Always allowed, for one payee, as version 0.9.0rc1 stored it. Ask AI offers this no more. */
+function allowedBefore(app, id) {
+  const script = `
+import json, sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], timeout=20)
+key = conn.execute("SELECT counterparty_key FROM transactions WHERE id = ?", (sys.argv[2],)).fetchone()[0]
+conn.execute("INSERT INTO assistant_permissions (id, action, origin, subjects) VALUES ('before', 'set_category', 'chat', ?)",
+             (json.dumps([["payee", key]]),))
+conn.commit()`
+  execFileSync('python3', ['-c', script, path.join(app.dataDir, 'finance.db'), id])
 }
+
 const askButton = (page) => page.getByRole('button', { name: 'Ask AI', exact: true })
 /** Ask AI in the menu, where the window is wide enough to have one. */
 const askLink = (page) => page.getByRole('link', { name: 'Ask AI', exact: true })
@@ -335,10 +345,11 @@ test.describe('J14 Ask AI', () => {
     await newChat(page)
     await say(page, 'Move my last Uber ride to Travel')
     await review(page)
-    await always(page, change(page))
-    // On the card, or said as the sheet goes.
-    await expect(page.getByText(/always allowed from now on/).first()).toBeVisible()
-    await expect.poll(() => allowed(app)).toBe(1)
+    await expect(change(page).getByRole('button', { name: 'Suggest something else' })).toBeVisible()
+    await expect(change(page).getByRole('button', { name: /allow|other answers/i })).toHaveCount(0)
+    allowedBefore(app, UBER[0])
+    await answer(page, change(page).getByRole('button', { name: 'Approve', exact: true }))
+    expect(await allowed(app)).toBe(1)
     await backToChat(page)
 
     await expect(log(page).getByText('Done.', { exact: true }).last()).toBeVisible()
@@ -352,6 +363,43 @@ test.describe('J14 Ask AI', () => {
     await madeAtOnce(page).getByRole('button', { name: 'Undo' }).click()
     await expect.poll(() => categoryOf(app, UBER[1])).toBe(before.find((t) => t.id === UBER[1]).category)
     stop.release()
+  })
+
+  test('the panel beside a page is as wide as its edge is dragged, and stays so', async ({ page, app }) => {
+    test.skip(page.viewportSize().width < 800, 'there is no panel beside the page on a narrow window')
+    await ready(app)
+    app.stub.chat.script = () => ({ text: TABLES })
+    await page.goto('/#/transactions')
+    await waitForRows(page)
+    await askButton(page).click()
+    const panel = page.getByRole('complementary', { name: 'Ask AI' })
+    const edge = page.getByRole('separator', { name: 'Width of Ask AI' })
+    const width = async () => Math.round((await panel.boundingBox()).width)
+    await say(page, 'Show the tables')
+    await expect(log(page).getByText('These are all the tables')).toBeVisible()
+    expect(await width()).toBe(380)
+
+    const drag = async (by) => {
+      const at = await edge.boundingBox()
+      await page.mouse.move(at.x + at.width / 2, 300)
+      await page.mouse.down()
+      await page.mouse.move(at.x + at.width / 2 - by, 320, { steps: 8 })
+      await page.mouse.up()
+    }
+    for (const [by, wide] of [[200, 580], [2000, 780], [-2000, 320]]) {
+      await drag(by)
+      expect(await width()).toBe(wide)
+      expect(await misdrawn(page)).toEqual([])
+      expect(await page.evaluate(() => String(window.getSelection()))).toBe('')
+      await expect(page.getByRole('main').getByRole('searchbox').first()).toBeInViewport()
+    }
+    await drag(130)
+    await page.reload()
+    await waitForRows(page)
+    await askButton(page).click()
+    expect(await width()).toBe(450)
+    await edge.dblclick()
+    expect(await width()).toBe(380)
   })
 
   test('a change approved in another tab can be gone on from', async ({ page, app }) => {
