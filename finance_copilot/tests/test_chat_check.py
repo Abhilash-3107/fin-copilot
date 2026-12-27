@@ -24,18 +24,24 @@ class Fake:
     model = "m"
     context_tokens = None
 
-    def __init__(self, *, hosted=False, wait=0.0, fails=None):
+    def __init__(self, *, hosted=False, wait=0.0, fails=None, meet=1):
         self.hosted, self.wait, self.fails = hosted, wait, fails
         self.systems: list[str] = []
         self.most_at_once = self._now = 0
         self._lock = threading.Lock()
+        # Set once `meet` calls were in progress together: until then each waits for the others,
+        # so a slow machine that starts them far apart still shows how many there can be.
+        self._meet, self._met = meet, threading.Event()
 
     def complete(self, messages, tools, *, deadline):
         with self._lock:
             self._now += 1
             self.most_at_once = max(self.most_at_once, self._now)
             self.systems.append(messages[0].content)
+            if self._now >= self._meet:
+                self._met.set()
         try:
+            self._met.wait(20)
             if self.fails:
                 raise self.fails
             if self.wait:
@@ -119,7 +125,7 @@ def test_a_finished_check_is_stored(client, monkeypatch, right, serious, state):
 
 
 def test_a_hosted_model_is_asked_four_at_a_time_with_amounts_hidden(client, monkeypatch):
-    fake = use(monkeypatch, Fake(hosted=True, wait=0.3))
+    fake = use(monkeypatch, Fake(hosted=True, wait=0.3, meet=4))
     assert client.post("/api/chat/check").json()["state"] == "checking"
     found = finished(client)
     assert found["check"]["total"] == 24 and found["state"] == "not_passed" and found["hosted"]
