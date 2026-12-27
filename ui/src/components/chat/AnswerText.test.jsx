@@ -75,10 +75,32 @@ describe('AnswerText', () => {
     expect(container.textContent).toBe(text)
   })
 
-  it('takes a link to a page of the app there', () => {
-    const { container } = show({ text: '[food](/transactions?month=2026-03)', figures: [] })
-    expect(container.querySelector('a')).toHaveAttribute('href', '/transactions?month=2026-03')
-    expect(container.querySelector('a')).not.toHaveAttribute('target')
+  // A name can lie about where it leads, or pass itself off as a button.
+  it.each([
+    ['[food](/transactions?month=2026-03)', 'food (/transactions?month=2026-03)'],
+    ['[https://bank.example/login](/settings/assistant)', 'https://bank.example/login (/settings/assistant)'],
+    ['[Approve](/check)', 'Approve (/check)'],
+    ['[/check](/check)', '/check'],
+  ])('makes nothing to click of %s, a page of the app either', (text, read) => {
+    const { container } = show({ text, figures: [] })
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toBe(read)
+  })
+
+  it('keeps a sign on the line with its amount, in words and in a table', () => {
+    const text = 'It came to -₹12,34,567.89, then −₹1,234.50 and +Rs. 48,054.50, down -23% since 2026-03 (A-1).\n\n| a | b |\n|---|---|\n| x | +₹5 |'
+    const { container } = show({ text, figures: [figure(text, '₹12,34,567.89', false), figure(text, '₹1,234.50')] })
+    const whole = [...container.querySelectorAll('.whitespace-nowrap')].map(each => each.textContent.replace(' (not found in your transactions)', ''))
+    expect(whole).toEqual(['-₹12,34,567.89', '−₹1,234.50', '+Rs. 48,054.50', '-23%', '+₹5'])
+    // The figures are still the figures.
+    expect([...container.querySelectorAll('p bdi.num, td bdi.num')].map(each => each.textContent)).toEqual(['₹12,34,567.89', '₹1,234.50', '₹12,34,567.89'])
+  })
+
+  it('names a footnote by nothing of the text while amounts are hidden', () => {
+    const { container } = show({ text: 'Rent rose[^8054] again[^b9].\n\n[^8054]: Since April.\n[^b9]: And May.', figures: null }, true)
+    const names = [...container.querySelectorAll('[id], [href]')].flatMap(el => [el.id, el.getAttribute('href') ?? ''])
+    expect(names.join()).not.toMatch(/\d/)
+    expect(new Set(names.filter(each => each.startsWith('user-content-fn-'))).size).toBe(2)
   })
 
   it('draws headings, code, a quote and emphasis', () => {

@@ -92,6 +92,16 @@ async function asked(server, id = 'ch1', text = 'Move both to Home') {
 }
 
 describe('a change from chat', () => {
+  it('leaves room between what is said of it and the rows', async () => {
+    const server = chatServer()
+    await app()
+    await userEvent.type(await box(), 'Move both to Home{Enter}')
+    server.changes.ch1 = change('ch1', { relabels: true })
+    await server.turns[0].done({ id: 'a', text: '', blocks: [block('ch1')] })
+    await within(pane()).findByText(/may categorise similar/)
+    expect(within(pane()).getByRole('list', { name: 'What changes' })).toHaveClass('mt-3')
+  })
+
   it('opens in the pane, with one prompt on the screen and no card', async () => {
     const server = chatServer()
     await app()

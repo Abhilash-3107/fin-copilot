@@ -342,7 +342,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         <p className="mt-2 text-sm text-muted">Finance Copilot may categorise similar transactions again because of this.</p>
       )}
       {rows.length > 0 && (
-        <ul aria-label="What changes" className={cx('divide-y divide-rule', folded ? 'border-t border-rule' : 'mt-3')}>
+        <ul aria-label="What changes" className={cx('divide-y divide-rule', folded && 'border-t border-rule', (!folded || consequence || (pending && detail.relabels)) && 'mt-3')}>
           {shown.map((row, i) => (
             <ChangeRow
               key={row.transaction_id ?? `${row.name}-${i}`}

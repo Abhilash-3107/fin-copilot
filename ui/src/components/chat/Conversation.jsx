@@ -339,6 +339,7 @@ function Open({
                 turn={turn}
                 // The kept answer above may say it already.
                 said={messages.at(-1)?.stopped}
+                under={messages.at(-1)?.role === 'assistant'}
                 onRetry={outdated ? undefined : again}
                 onGrow={grew}
               />

@@ -1,5 +1,4 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { dotDigits } from '../Amount.jsx'
@@ -10,12 +9,11 @@ import { cx } from '../ui/cx.js'
 import CopyButton from './CopyButton.jsx'
 
 // An answer's words. They are the model's, so no HTML and no picture is ever made of them,
-// and nothing in them leads out of the app: a payee's text can steer a model, and an address
-// can carry data away. Such a link is its words and the whole address, as text. Only a page
-// of the app is linked to. `figures` are
-// the money amounts in `text`, found by the server; null while the answer is still arriving
-// or when it was cut off. `live` is a text that may stop half way. With amounts hidden
-// every digit is a dot.
+// and nothing in them is to be clicked: a payee's text can steer a model, an address can
+// carry data away, and a link's name can lie about where it leads. A link is its words and
+// the whole address, as text. `figures` are the money amounts in `text`, found by the server;
+// null while the answer is still arriving or when it was cut off. `live` is a text that may
+// stop half way. With amounts hidden every digit is a dot.
 
 // Written from the right: its numbers and bullets go on that side.
 const RTL = /^[^\p{L}]*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
@@ -23,6 +21,8 @@ const WEB = /^https?:\/\//i
 // A name or number held against more of them: the mark between is arithmetic, not emphasis.
 const DIGIT = /\d/
 const inApp = url => url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')
+// A sign and what it is the sign of: they are never parted at the end of a line.
+const SIGNED = /(?<![\p{L}\p{N}])[-−+](?:(?:[₹$€£]|Rs\.?|INR)\s?)?[\d•]+(?:[,.][\d•]+)*%?/gu
 const NUMBER = /^\s*[+\-−]?\s*(?:[₹$€£]|Rs\.?\s?|INR\s?)?\s*[\d•][\d•,.]*\s*%?\s*$/
 
 const visit = (node, change) => {
@@ -39,6 +39,17 @@ const words = node => node.value ?? (node.children ?? []).map(words).join('')
 function remarkSafe({ source, hidden }) {
   const written = node => ({ type: 'text', value: source.slice(node.position.start.offset, node.position.end.offset), position: node.position })
   return tree => {
+    // A footnote's name goes into ids, which keep no digit of the text while amounts are hidden.
+    if (hidden) {
+      const names = new Map()
+      visit(tree, node => {
+        if (node.type !== 'footnoteReference' && node.type !== 'footnoteDefinition') return
+        const n = names.get(node.identifier) ?? names.size
+        names.set(node.identifier, n)
+        node.label = `note-${String.fromCharCode(97 + (n % 26)).repeat(Math.floor(n / 26) + 1)}`
+        node.identifier = node.label
+      })
+    }
     const definitions = new Map()
     visit(tree, node => { if (node.type === 'definition') definitions.set(node.identifier, node.url) })
     visit(tree, node => {
@@ -50,11 +61,9 @@ function remarkSafe({ source, hidden }) {
       }
       if (node.type === 'link' || node.type === 'linkReference') {
         const url = node.type === 'link' ? node.url : definitions.get(node.identifier) ?? ''
-        // A hidden amount could be carried in an address, which hovering would show.
-        if (inApp(url)) return hidden && DIGIT.test(url) ? written(node) : null
         const shown = words(node)
         const itself = [url, url.replace(/^mailto:/, ''), url.replace(/^http:\/\//, '')].includes(shown)
-        if (!WEB.test(url) && !(itself && url.startsWith('mailto:'))) return written(node)
+        if (!WEB.test(url) && !inApp(url) && !(itself && url.startsWith('mailto:'))) return written(node)
         const address = { type: 'text', value: shown ? ` (${url})` : url }
         return { type: 'plainLink', data: { hName: 'span' }, position: node.position, children: itself ? node.children : [...node.children, address] }
       }
@@ -74,21 +83,36 @@ function runs(node, { source, offset, figures, hidden }) {
   const start = node.position?.start.offset
   const found = start == null || !figures.length ? []
     : figuresIn(node.value, start + offset, node.position.end.offset + offset, source.text, figures)
+  const pieces = (from, to) => {
+    const out = []
+    let at = from
+    for (const figure of found) {
+      if (figure.from < at || figure.to > to) continue
+      if (figure.from > at) out.push({ type: 'text', value: show(node.value.slice(at, figure.from)) })
+      const amount = { type: 'element', tagName: 'bdi', properties: { dir: 'ltr', className: ['num'] }, children: [{ type: 'text', value: show(node.value.slice(figure.from, figure.to)) }] }
+      out.push(figure.found ? amount : {
+        type: 'element',
+        tagName: 'span',
+        properties: { dataUnfound: true, className: ['underline', 'decoration-dotted', 'decoration-2', 'underline-offset-4'] },
+        children: [amount, { type: 'element', tagName: 'span', properties: { className: ['sr-only'] }, children: [{ type: 'text', value: ' (not found in your transactions)' }] }],
+      })
+      at = figure.to
+    }
+    if (at < to) out.push({ type: 'text', value: show(node.value.slice(at, to)) })
+    return out
+  }
   const out = []
   let at = 0
-  for (const figure of found) {
-    if (figure.from < at) continue
-    if (figure.from > at) out.push({ type: 'text', value: show(node.value.slice(at, figure.from)) })
-    const amount = { type: 'element', tagName: 'bdi', properties: { dir: 'ltr', className: ['num'] }, children: [{ type: 'text', value: show(node.value.slice(figure.from, figure.to)) }] }
-    out.push(figure.found ? amount : {
-      type: 'element',
-      tagName: 'span',
-      properties: { dataUnfound: true, className: ['underline', 'decoration-dotted', 'decoration-2', 'underline-offset-4'] },
-      children: [amount, { type: 'element', tagName: 'span', properties: { className: ['sr-only'] }, children: [{ type: 'text', value: ' (not found in your transactions)' }] }],
-    })
-    at = figure.to
+  for (const match of node.value.matchAll(SIGNED)) {
+    let [from, to] = [match.index, match.index + match[0].length]
+    for (const figure of found) {
+      if (figure.from < to && figure.to > from) [from, to] = [Math.min(from, figure.from), Math.max(to, figure.to)]
+    }
+    if (from < at) continue
+    out.push(...pieces(at, from), { type: 'element', tagName: 'bdi', properties: { dir: 'ltr', className: ['whitespace-nowrap'] }, children: pieces(from, to) })
+    at = to
   }
-  if (at < node.value.length) out.push({ type: 'text', value: show(node.value.slice(at)) })
+  out.push(...pieces(at, node.value.length))
   return out
 }
 
@@ -106,8 +130,8 @@ function rehypeAnswer(options) {
   return walk
 }
 
-function Anchor({ href = '', children }) {
-  if (inApp(href)) return <Link to={href}>{children}</Link>
+// What is left of a footnote's link: its words.
+function Anchor({ children }) {
   return <span>{children}</span>
 }
 

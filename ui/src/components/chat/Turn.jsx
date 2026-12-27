@@ -25,7 +25,7 @@ function useSlow(running, progress) {
 // The answer being written, or what became of it. Its words come straight from the store,
 // so that a piece of one redraws this and nothing else. `said` is what the kept answer above
 // already says of it; `onGrow` hears that it got longer.
-function Turn({ threadKey, turn, said, onRetry, onGrow }) {
+function Turn({ threadKey, turn, said, under, onRetry, onGrow }) {
   const { hidden } = usePrivacy()
   const { subscribe, textOf, noteShown } = useChat()
   const whole = useSyncExternalStore(subscribe, () => textOf(threadKey))
@@ -39,7 +39,8 @@ function Turn({ threadKey, turn, said, onRetry, onGrow }) {
   useLayoutEffect(() => { onGrow() }, [text, slow, onGrow])
   const label = current ? current.label : 'Thinking'
   return (
-    <div>
+    // Only a note, under the answer it speaks of: that one's row of buttons is room enough.
+    <div className={under && !turn.running && !text && !done.length ? '-mt-6' : undefined}>
       <Steps steps={done} />
       {text && <AnswerText text={text} figures={null} live />}
       {turn.running && (current || !text) && (

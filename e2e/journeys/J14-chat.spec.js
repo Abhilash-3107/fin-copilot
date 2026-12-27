@@ -574,6 +574,12 @@ test.describe('J14 Ask AI', () => {
     await expect(log(page).getByRole('alert')).toContainText('Stopped. The earlier answer stays.')
     await expect(log(page).getByText('Mostly rent and food.')).toBeVisible()
     await expect(log(page).getByText(/Half of another/)).toHaveCount(0)
+    // What is said of the stop stands close under the answer it speaks of.
+    await expect.poll(async () => {
+      const answer = await log(page).getByText('Mostly rent and food.').boundingBox()
+      const note = await log(page).getByText('Stopped. The earlier answer stays.').boundingBox()
+      return Math.round(note.y - (answer.y + answer.height))
+    }).toBeLessThan(64)
     // The server has it so too.
     await expect.poll(async () => {
       const [{ id }] = await app.api.get('/chat/conversations')
@@ -657,5 +663,27 @@ test.describe('J14 Ask AI', () => {
     await page.getByRole('button', { name: 'Decline all' }).click()
     await expect(lines(page)).toHaveText(named)
     await expect.poll(() => waiting(app)).toBe(0)
+  })
+
+  test('a sign is never left on the line above its amount', async ({ page, app }) => {
+    await ready(app)
+    // Each paragraph is a letter longer than the last, so that some sign meets the edge.
+    const text = Array.from({ length: 24 }, (_, i) => `${'x'.repeat(i + 1)} and then it all came to -₹12,34,567.89 or −₹1,234.50 or +₹48,054.50 in the end.`).join('\n\n')
+    app.stub.chat.script = () => ({ text })
+    await page.setViewportSize({ width: 390, height: 900 })
+    await newChat(page)
+    await say(page, 'What did it come to?')
+    await expect(log(page).getByRole('button', { name: 'Copy answer' })).toBeVisible()
+    // The paragraphs' own, not those of the list of what was not found.
+    const amounts = log(page).locator('.md p[dir] bdi.num')
+    const parted = await amounts.evaluateAll((amounts) => amounts.filter((amount) => {
+      const sign = document.createRange()
+      const before = amount.previousSibling ?? amount.closest('[data-unfound]').previousSibling
+      sign.setStart(before, before.data.length - 1)
+      sign.setEnd(before, before.data.length)
+      return Math.abs(sign.getClientRects()[0].top - amount.getClientRects()[0].top) > 8
+    }).map((amount) => amount.textContent))
+    await expect(amounts).toHaveCount(72)
+    expect(parted).toEqual([])
   })
 })
