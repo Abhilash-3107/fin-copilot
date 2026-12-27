@@ -235,7 +235,7 @@ test.describe('J3 add a statement', () => {
     await addAndStay(page, [blank, asUpload('sample_statement.pdf', FIXTURE_PDF)])
 
     await expect(fileRow(page, 'sample_statement.pdf')).toContainText('8 transactions added')
-    await expect(fileRow(page, 'blank.pdf')).toContainText("no table of transactions that Finance Copilot can read")
+    await expect(fileRow(page, 'blank.pdf')).toContainText("no table of transactions that Unomic can read")
     // Sending the same file again cannot help, so it is not offered.
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
     expect(await app.api.get('/statements')).toHaveLength(1)

@@ -17,7 +17,7 @@ from contextlib import contextmanager
 
 from finance_copilot.actions.errors import ActionError
 
-BUSY_REPLACING = "Finance Copilot is busy restoring or deleting your data. Try again when it finishes."
+BUSY_REPLACING = "Unomic is busy restoring or deleting your data. Try again when it finishes."
 # How long the turn waits for short writes under way. The database waits as long for a lock.
 WAIT_SECONDS = 5.0
 

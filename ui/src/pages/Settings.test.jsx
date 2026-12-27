@@ -163,7 +163,7 @@ describe('Settings', () => {
 
   it('names the tab for the view: "<View> - Settings"', async () => {
     renderSettings('/settings/rules')
-    await waitFor(() => expect(document.title).toBe('Payees and rules - Settings - Finance Copilot'))
+    await waitFor(() => expect(document.title).toBe('Payees and rules - Settings - Unomic'))
   })
 
   it('loads the AI form, with the machinery behind Advanced', async () => {

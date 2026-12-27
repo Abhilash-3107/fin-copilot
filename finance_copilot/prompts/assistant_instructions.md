@@ -1,1 +1,1 @@
-Finance Copilot: this person's bank transactions. {conduct}
+Unomic: this person's bank transactions. {conduct}

@@ -25,7 +25,7 @@ function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>
 }
 
-// What choosing Ask AI in search does with the words typed there.
+// What choosing Ask Solon in search does with the words typed there.
 function Search() {
   const openAsk = useOpenAsk()
   return <button type="button" onClick={event => openAsk(event.currentTarget.dataset.words)}>Search</button>
@@ -118,7 +118,7 @@ describe('the empty state', () => {
     chatServer({ status: { ...READY, state: 'not_passed', reason: 'This model did not pass the check.' } })
     app('/month')
     await act(async () => {})
-    expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Ask Solon' })).toBeNull()
     await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
     expect(await screen.findByText('Assistant settings')).toBeInTheDocument()
   })
@@ -682,7 +682,7 @@ describe('a question from search', () => {
   it('leaves a half written message in the box', async () => {
     const server = chatServer()
     app('/month')
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
     await userEvent.type(await box(), 'half written')
     await fromSearch('zzq')
     await waitFor(() => expect(posts(server)).toEqual([{ text: 'zzq', mode: 'ask' }]))
@@ -692,7 +692,7 @@ describe('a question from search', () => {
   it('is not sent while an answer is being written, and waits in the box with the draft', async () => {
     const server = chatServer()
     app('/month')
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
     await ask('Hi')
     await userEvent.type(await box(), 'draft{Enter}')
     await fromSearch('zzq')
@@ -704,12 +704,12 @@ describe('a question from search', () => {
 it('closes the panel when chat stops being ready, and leaves it closed', async () => {
   const server = chatServer()
   app('/month')
-  await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
   server.status = { ...READY, state: 'not_checked' }
   await focusWindow()
   server.status = { ...READY }
   await focusWindow()
-  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Ask Solon' })).toBeInTheDocument()
   expect(screen.queryByRole('complementary')).toBeNull()
 })
 
@@ -722,14 +722,14 @@ it('opens no conversation for an address that names part of the app', async () =
 describe('the side panel', () => {
   async function open(server) {
     app('/month')
-    const button = await screen.findByRole('button', { name: 'Ask AI' })
+    const button = await screen.findByRole('button', { name: 'Ask Solon' })
     await userEvent.click(button)
     return { server, button }
   }
 
   it('opens beside the page with the keyboard in its box, and gives it back on Close', async () => {
     const { button } = await open(chatServer())
-    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    const panel = screen.getByRole('complementary', { name: 'Ask Solon' })
     expect(within(panel).getByRole('textbox', { name: 'Your message' })).toHaveFocus()
     expect(button).toHaveAttribute('aria-expanded', 'true')
     await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
@@ -759,7 +759,7 @@ describe('the side panel', () => {
 
   it('is not shown on the Ask screen, keeps clear of the approval card and is left off paper', async () => {
     await open(chatServer())
-    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    const panel = screen.getByRole('complementary', { name: 'Ask Solon' })
     expect(panel).toHaveAttribute('data-print-hide')
     expect(panel.getAttribute('style')).toContain('var(--approval-space, 0px)')
     await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
@@ -770,7 +770,7 @@ describe('the side panel', () => {
     wide = false
     chatServer()
     app('/month')
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
     expect(where()).toBe('/ask')
     expect(screen.queryByRole('complementary')).toBeNull()
   })
@@ -786,7 +786,7 @@ describe('the first time with a hosted model', () => {
     expect(consent.textContent).toContain('api.openai.com')
     const said = [...consent.querySelectorAll('p')].map(p => p.textContent.replace(/\s+/g, ' '))
     expect(said).toEqual([
-      'Ask AI uses GPT-6 Luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.',
+      'Solon uses GPT-6 Luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.',
       'Amounts are replaced with placeholders and filled in on your computer. Counts, dates and the share of your income you kept are not. A provider that tried could still work some amounts out.',
       'It can prepare changes, and nothing changes without your approval, unless you choose Always allow for it.',
     ])
@@ -814,7 +814,7 @@ describe('the first time with a hosted model', () => {
   it('shows the waiting question, and sends it as edited', async () => {
     const server = chatServer({ status: NEW })
     app('/month')
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
     await fromSearch('zzq')
     const question = await screen.findByRole('textbox', { name: 'Your question' })
     expect(question).toHaveValue('zzq')
@@ -827,10 +827,10 @@ describe('the first time with a hosted model', () => {
   it('drops the waiting question on Not now, and puts its words back in the box', async () => {
     const server = chatServer({ status: NEW })
     app('/month')
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
     await fromSearch('zzq')
     await userEvent.click(await screen.findByRole('button', { name: 'Not now' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask Solon' }))
     expect(screen.queryByRole('textbox', { name: 'Your question' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
     expect(await box()).toHaveValue('zzq')
@@ -1131,7 +1131,7 @@ describe('amounts hidden after an answer was read out', () => {
 })
 
 describe('an update that asks for a new check', () => {
-  const REASON = 'The check has changed with this update. Check this model again to use Ask AI.'
+  const REASON = 'The check has changed with this update. Check this model again to use Solon.'
   const OUTDATED = { ...READY, state: 'not_checked', reason: REASON, outdated: true }
   const stored = { c1: { id: 'c1', title: 'Food', mode: 'ask', messages: [
     { id: 'u1', role: 'user', text: 'First?', created_at: '', blocks: [] },
@@ -1180,13 +1180,13 @@ describe('an update that asks for a new check', () => {
   it('leaves an open panel open and keeps what was being typed', async () => {
     const server = chatServer()
     app('/month')
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
     await userEvent.type(await box(), 'half a question')
     server.status = { ...OUTDATED }
     await refocus()
-    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    const panel = screen.getByRole('complementary', { name: 'Ask Solon' })
     expect(within(panel).getByRole('button', { name: 'Check this model' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Ask AI' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask Solon' })).toBeInTheDocument()
     server.status = { ...READY }
     await refocus()
     expect(await box()).toHaveValue('half a question')

@@ -20,7 +20,7 @@ const asked = path => mockApi.get.mock.calls.filter(c => c[0] === path).length
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
-  document.title = 'This month - Finance Copilot'
+  document.title = 'This month - Unomic'
   waiting = []
   mode = 'change'
   mockApi.get.mockImplementation(path => {
@@ -66,12 +66,12 @@ describe('asking what waits', () => {
   it('counts what waits in the tab title, whatever screen names it', async () => {
     waiting = [item('a'), item('b')]
     show()
-    await waitFor(() => expect(document.title).toBe('(2) This month - Finance Copilot'))
-    document.title = 'Transactions - Finance Copilot'
-    await waitFor(() => expect(document.title).toBe('(2) Transactions - Finance Copilot'))
+    await waitFor(() => expect(document.title).toBe('(2) This month - Unomic'))
+    document.title = 'Transactions - Unomic'
+    await waitFor(() => expect(document.title).toBe('(2) Transactions - Unomic'))
     waiting = []
     await act(async () => { window.dispatchEvent(new Event('focus')) })
-    expect(document.title).toBe('Transactions - Finance Copilot')
+    expect(document.title).toBe('Transactions - Unomic')
   })
 })
 

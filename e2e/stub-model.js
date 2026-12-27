@@ -7,7 +7,7 @@
 // Embeddings are hashed character trigrams, L2-normalised: the same text gives
 // the same vector and similar text gives similar vectors.
 //
-// Ask AI's calls are the ones that carry tools. They are answered by a script the
+// Solon's calls are the ones that carry tools. They are answered by a script the
 // test gives (`chat.script`), streamed as Ollama streams.
 //
 // The app asks for one transaction per sorting call and only embeds through
@@ -181,7 +181,7 @@ export async function startStubModel() {
   let gate = null
   let openGate = () => {}
   const sureOfUncategorized = []
-  // `script` answers each of Ask AI's calls; `hosted` makes Ollama say the model runs elsewhere.
+  // `script` answers each of Solon's calls; `hosted` makes Ollama say the model runs elsewhere.
   const chat = { script: CANNOT, hosted: false }
   const server = http.createServer(async (req, res) => {
     const path = new URL(req.url, 'http://stub').pathname
@@ -239,7 +239,7 @@ export async function startStubModel() {
     port,
     requests,
     chat,
-    /** Ask AI's calls so far, the model check's included. */
+    /** Solon's calls so far, the model check's included. */
     chatRequests: () => requests.filter((r) => r.path === '/api/chat' && Array.isArray(r.body.tools)),
     /** From now on answer "Uncategorized, sure of it" for descriptions matching `pattern`. */
     answerUncategorized: (pattern) => { sureOfUncategorized.push(pattern) },

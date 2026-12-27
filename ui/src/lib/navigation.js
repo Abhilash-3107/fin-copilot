@@ -12,7 +12,7 @@ export const MORE = [
   { to: '/settings', label: 'Settings' },
 ]
 
-const ASK = { to: '/ask', label: 'Ask AI' }
+const ASK = { to: '/ask', label: 'Ask Solon' }
 
 /** The menu at the side. */
 export const MENU = [MONTH, TRANSACTIONS, MORE[0], MONEY_MAP, MORE[1], MORE[2]]
@@ -20,7 +20,7 @@ export const MENU = [MONTH, TRANSACTIONS, MORE[0], MONEY_MAP, MORE[1], MORE[2]]
 /** The bar along the bottom of a narrow window. More has no address: it opens a sheet. */
 export const BAR = [MONTH, TRANSACTIONS, MONEY_MAP, { label: 'More', also: MORE.map(i => i.to) }]
 
-// When chat can be used, Ask AI follows Transactions. In the bar it takes Money Map's place,
+// When chat can be used, Ask Solon follows Transactions. In the bar it takes Money Map's place,
 // which moves to More. When it cannot, there is no sign of it.
 const WITH_ASK = {
   menu: [MONTH, TRANSACTIONS, ASK, ...MENU.slice(2)],

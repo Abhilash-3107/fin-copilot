@@ -239,7 +239,7 @@ function MatchingCoverage({ health, reloadKey }) {
   const missing = coverage.ready < coverage.total
   const blocked = coverage.unavailable
     || (health?.embeddings === 'unavailable' ? "Ollama isn't reachable right now." : null)
-    || (jobActive ? 'Finance Copilot is busy categorising. Try again when it finishes.' : null)
+    || (jobActive ? 'Unomic is busy categorising. Try again when it finishes.' : null)
   return (
     <div>
       <p className="num text-sm text-ink">
@@ -477,7 +477,7 @@ export default function ModelSettings() {
             <div>
               <h3 className="mb-1 text-sm font-medium text-ink">Matching similar transactions</h3>
               <p className="text-sm text-muted">
-                Finance Copilot compares a new transaction with ones you already categorised, so it
+                Unomic compares a new transaction with ones you already categorised, so it
                 can categorise similar ones on its own. All of it stays on your computer.
               </p>
             </div>

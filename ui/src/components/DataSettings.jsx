@@ -82,7 +82,7 @@ export default function DataSettings() {
       if (deleteCopies && answer.traces_left) {
         problems.push(
           "Your data is deleted, but traces of it can stay in the app's data folder while another program has finance.db open. "
-            + 'Close that program, then restart Finance Copilot.',
+            + 'Close that program, then restart Unomic.',
         )
       }
       if (answer.copies_left.length > 0) {

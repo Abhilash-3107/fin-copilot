@@ -11,8 +11,8 @@ describe('Mark', () => {
   })
 
   it('is named when it is given a title', () => {
-    const { getByRole } = render(<Mark title="Finance Copilot" />)
-    expect(getByRole('img', { name: 'Finance Copilot' })).toBeInTheDocument()
+    const { getByRole } = render(<Mark title="Unomic" />)
+    expect(getByRole('img', { name: 'Unomic' })).toBeInTheDocument()
   })
 
   it('draws four ledger rules in the colour of the text around it', () => {

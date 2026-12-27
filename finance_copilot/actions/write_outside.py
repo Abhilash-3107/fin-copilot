@@ -107,7 +107,7 @@ def _refuse_busy(conn: sqlite3.Connection) -> None:
     if found:
         raise _Busy(
             "conflict",
-            f"Finance Copilot is busy with a job (id {found[0]}). get_job says how far it is; ask again after.")
+            f"Unomic is busy with a job (id {found[0]}). get_job says how far it is; ask again after.")
 
 
 # --- sorting -----------------------------------------------------------------------------
@@ -314,7 +314,7 @@ class AddStatement:
         link = "" if inp.asked_as == inp.path else (
             f" It was asked for through a link, {quoted(inp.asked_as)}, which leads to the file named last.")
         change.consequence = (
-            f"Finance Copilot opens and reads one file ({_size_words(inp.size)}, changed {when}). Its "
+            f"Unomic opens and reads one file ({_size_words(inp.size)}, changed {when}). Its "
             f"transactions are added to your records and categorised. {current_where_text_goes(conn)}{link} "
             f"The file: {quoted(inp.path)}")
 

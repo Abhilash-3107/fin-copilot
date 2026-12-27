@@ -100,7 +100,7 @@ function Connect({ address, token, onNewToken }) {
     <section aria-labelledby={titleId}>
       <h2 id={titleId} className="mb-1 text-base font-medium text-ink">Connect an app</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        Each app needs the address and your token. Finance Copilot has to be running while you use it.
+        Each app needs the address and your token. Unomic has to be running while you use it.
       </p>
       <Card className="space-y-5">
         <div>
@@ -291,7 +291,7 @@ function OtherApps() {
               })}
             </div>
             <p className="mt-3 max-w-xl text-sm text-muted">
-              Your assistant app may ask you first, and Finance Copilot still asks here before a change,
+              Your assistant app may ask you first, and Unomic still asks here before a change,
               unless you have chosen Always allow for it. Approval covers what an assistant does
               through this connection. An assistant that can run commands on your computer could change
               your files without asking here.

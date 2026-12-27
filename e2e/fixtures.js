@@ -29,8 +29,8 @@ export const test = base.extend({
   // Choose per file or describe block with test.use({ modelMode: 'none' }).
   modelMode: ['stub', { option: true }],
 
-  // Whether the stub's model has passed Ask AI's check before the test starts, so that
-  // Ask AI is on every screen. FC_E2E_CHAT=ready runs the journeys that way; by default
+  // Whether the stub's model has passed Solon's check before the test starts, so that
+  // Ask Solon is on every screen. FC_E2E_CHAT=ready runs the journeys that way; by default
   // there is none of it.
   chatReady: [process.env.FC_E2E_CHAT === 'ready', { option: true }],
 

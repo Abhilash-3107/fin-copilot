@@ -299,7 +299,7 @@ def _message(submitted, origin: str) -> str:
         # The chat shows the outcome itself and has no such tool.
         look = "Use get_change with this id to learn the outcome. " if origin == "mcp" else ""
         return (
-            f"Waiting for approval in Finance Copilot, change id {submitted.change_id}. The person decides "
+            f"Waiting for approval in Unomic, change id {submitted.change_id}. The person decides "
             f"there. {look}Do not ask again."
         )
     if submitted.status == "applied":
@@ -314,9 +314,9 @@ _NO_POINT = (
     "No restore point could be saved, so nothing was changed. The person should check the free space "
     "on their disk. A change that was waiting still waits: do not ask for it again."
 )
-_BUSY = "Finance Copilot is busy. Try again in a moment."
+_BUSY = "Unomic is busy. Try again in a moment."
 _DISK_FULL = "The disk is full, so nothing was changed."
-_FAILED = "That did not work. Finance Copilot's log has the detail."
+_FAILED = "That did not work. Unomic's log has the detail."
 
 
 def _told(error: Exception, name: str) -> ActionError:

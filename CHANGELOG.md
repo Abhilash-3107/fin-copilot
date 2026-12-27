@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### A new name
+
+Finance Copilot is now Unomic, from *eunomia*, Greek for good order.
+Ask AI is now Ask Solon, after the Athenian statesman who championed it.
+
+- You install and start it as before, with `uvx finance-copilot`.
+- Your data stays in the same folder, and nothing in it changes.
+- Assistant apps you connected stay connected, under the name they had.
+- The browser tab has a new icon.
+
 ## 0.10.0rc1 - 2026-12-27
 
 A release candidate: Ask AI is faster, sends much less to the model, and has new screens.

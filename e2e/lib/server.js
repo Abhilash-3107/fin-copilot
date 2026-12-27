@@ -97,7 +97,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  * if the child exits.
  */
 async function waitUntilServing(child, url, port, log, timeoutMs) {
-  const announced = new RegExp(`(?:Uvicorn running on|Finance Copilot is running at) ${url.replace(/[.]/g, '\\.')}(?!\\d)`)
+  const announced = new RegExp(`(?:Uvicorn running on|(?:Finance Copilot|Unomic) is running at) ${url.replace(/[.]/g, '\\.')}(?!\\d)`)
   const started = Date.now()
   const deadline = started + timeoutMs
   // What the wait saw, so that a timeout says which stage stalled: the process printing

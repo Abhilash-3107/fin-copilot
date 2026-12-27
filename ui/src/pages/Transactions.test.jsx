@@ -955,7 +955,7 @@ describe('Transactions layout and filter sheet', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Transactions' })).toBeInTheDocument()
     await rowsSettled()
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
-    expect(document.title).toBe('Transactions - Finance Copilot')
+    expect(document.title).toBe('Transactions - Unomic')
   })
 
   it('refreshing asks for the list again', async () => {

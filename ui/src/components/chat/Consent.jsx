@@ -32,7 +32,7 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
       <h2 id={titleId} className="text-base font-medium text-ink">Before your first question</h2>
       <div className="mt-1 space-y-2 text-sm text-muted [overflow-wrap:anywhere]">
         <p>
-          Ask AI uses {modelName(status.model)} at {status.host}. It is sent your question as you type it, and
+          Solon uses {modelName(status.model)} at {status.host}. It is sent your question as you type it, and
           what it looks up to answer: your accounts with their bank and the dates your statements
           cover, your categories, groups and rules, people with their UPI address and relationship,
           and transactions with their names, dates, notes, tags and bank descriptions.

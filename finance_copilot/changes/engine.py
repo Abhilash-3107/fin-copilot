@@ -391,7 +391,7 @@ def _refuse_too_many(conn: sqlite3.Connection, origin: str) -> None:
     if waiting >= MAX_WAITING:
         raise ActionError(
             "conflict",
-            f"{waiting} changes are already waiting for approval in Finance Copilot. "
+            f"{waiting} changes are already waiting for approval in Unomic. "
             "Approve or decline some there before asking for more.")
 
 

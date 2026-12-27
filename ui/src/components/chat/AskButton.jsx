@@ -17,7 +17,7 @@ function Ask() {
       data-print-hide
       className="print:hidden"
     >
-      Ask AI
+      Ask Solon
     </Button>
   )
 }

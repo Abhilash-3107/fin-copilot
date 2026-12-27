@@ -199,7 +199,7 @@ class TestLauncher:
         assert rc == 1
         run.assert_not_called()
         err = capsys.readouterr().err
-        assert "Finance Copilot is already running. Open http://127.0.0.1:5555, or quit that copy first." in err
+        assert "Unomic is already running. Open http://127.0.0.1:5555, or quit that copy first." in err
         # It is the other copy's file: not rewritten, not cleared.
         assert runtime.read_text() == '{"port": 5555, "pid": 1}'
 

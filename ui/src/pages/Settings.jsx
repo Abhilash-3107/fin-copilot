@@ -25,7 +25,7 @@ import { shortName } from '../lib/text.js'
 
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
-// The payees Finance Copilot categorises without asking, and without an AI model:
+// The payees Unomic categorises without asking, and without an AI model:
 // you gave each one the same category enough times. The list is computed from your
 // own choices, so choosing differently for a payee is how you change one.
 function RememberedPayees() {
@@ -107,7 +107,7 @@ function RememberedPayees() {
     <section aria-labelledby="remembered-title">
       <h2 id="remembered-title" className="mb-1 text-base font-medium text-ink">Remembered payees</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        When you give a payee the same category enough times, Finance Copilot categorises
+        When you give a payee the same category enough times, Unomic categorises
         its transactions for you, no AI needed. This list follows your choices: choose
         differently to change one. Remove (×) one to stop it, for example once you have
         added that person to People and they are handled there.
@@ -139,7 +139,7 @@ const LEVELS = [
 ]
 const same = (a, b) => Math.abs(a - b) < 1e-9
 
-// When Finance Copilot should ask you: three usual levels, saved as they are chosen, and
+// When Unomic should ask you: three usual levels, saved as they are chosen, and
 // the exact level for anyone who wants it. A stored level that is none of the three is
 // shown there as it is; nothing is written until something is chosen. The draft lives in
 // Settings, so looking at another view and coming back keeps it.
@@ -345,7 +345,7 @@ export default function Settings() {
                               Show how each transaction was categorised - the similar ones it was compared
                               with, the scores, the model&apos;s explanation, and a summary of recent runs
                               here. This is always recorded, so turning it on also explains earlier ones.
-                              Ask AI then shows tokens, tools and what was sent for each answer. These are
+                              Solon then shows tokens, tools and what was sent for each answer. These are
                               recorded only while this is on, and kept with the conversation.
                             </p>
                           </div>
@@ -384,7 +384,7 @@ export default function Settings() {
         </div>
       </div>
       {version && (
-        <p className="mt-8 text-sm text-muted">Finance Copilot v{version}</p>
+        <p className="mt-8 text-sm text-muted">Unomic v{version}</p>
       )}
     </Page>
   )

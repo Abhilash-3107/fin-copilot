@@ -1,4 +1,4 @@
-// J14 - Ask AI. The assistant inside the app, with the model stub as the model. Its figures
+// J14 - Ask Solon. The assistant inside the app, with the model stub as the model. Its figures
 // are the ledger's, a change waits for the person, text in the ledger that gives orders gets
 // nowhere, and a model that has not passed the check is offered nothing.
 import { test, expect } from '../fixtures.js'
@@ -44,9 +44,9 @@ async function always(page, card) {
   await card.getByRole('button', { name: 'Other answers' }).click()
   await answer(page, card.getByRole('button', { name: /^Always allow for / }))
 }
-const askButton = (page) => page.getByRole('button', { name: 'Ask AI', exact: true })
-/** Ask AI in the menu, where the window is wide enough to have one. */
-const askLink = (page) => page.getByRole('link', { name: 'Ask AI', exact: true })
+const askButton = (page) => page.getByRole('button', { name: 'Ask Solon', exact: true })
+/** Ask Solon in the menu, where the window is wide enough to have one. */
+const askLink = (page) => page.getByRole('link', { name: 'Ask Solon', exact: true })
 
 async function newChat(page) {
   await page.goto('/#/ask')
@@ -137,7 +137,7 @@ const misdrawn = (page) => page.evaluate(() => {
 const columns = (page) => page.evaluate(() => [...document.querySelectorAll('.md-table thead tr')]
   .map((tr) => [...tr.children].map((cell) => Math.round(cell.getBoundingClientRect().width))))
 
-test.describe('J14 Ask AI', () => {
+test.describe('J14 Ask Solon', () => {
   test('a model is checked by its button and nothing else, and one that fails is offered nowhere', async ({ page, app }) => {
     await app.loadDemo()
     const asked = () => app.stub.chatRequests().length
@@ -147,7 +147,7 @@ test.describe('J14 Ask AI', () => {
     await expect(askLink(page)).toHaveCount(0)
     await page.goto('/#/ask')
     await expect(page).toHaveURL(/#\/settings\/assistant$/)
-    const settings = page.getByRole('region', { name: 'Ask AI' })
+    const settings = page.getByRole('region', { name: 'Ask Solon' })
     await expect(settings.getByText('This model has not been checked yet.')).toBeVisible()
     await page.reload()
     await expect(settings.getByRole('button', { name: 'Check this model' })).toBeVisible()
@@ -522,7 +522,7 @@ test.describe('J14 Ask AI', () => {
     })
   }
 
-  test('an update that asks for a new check keeps Ask AI, with the check where the box was', async ({ page, app }) => {
+  test('an update that asks for a new check keeps Ask Solon, with the check where the box was', async ({ page, app }) => {
     await ready(app)
     app.stub.chat.script = () => ({ text: 'Kept for later.' })
     await newChat(page)
@@ -530,7 +530,7 @@ test.describe('J14 Ask AI', () => {
     await expect(log(page).getByText('Kept for later.')).toBeVisible()
 
     // As the server will say it, until the check is asked for.
-    const reason = 'The check has changed with this update. Check this model again to use Ask AI.'
+    const reason = 'The check has changed with this update. Check this model again to use Solon.'
     let checks = 0
     await page.route('**/api/chat/status', async (route) => {
       const response = await route.fetch()

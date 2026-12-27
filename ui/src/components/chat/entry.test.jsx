@@ -47,43 +47,43 @@ const palette = () => fireEvent.keyDown(window, { key: 'k', metaKey: true })
 const options = () => within(screen.getByRole('listbox')).getAllByRole('option').map(o => o.textContent)
 
 describe('the menu', () => {
-  it('has Ask AI after Transactions when chat is ready, and recent chats only on its screen', async () => {
+  it('has Ask Solon after Transactions when chat is ready, and recent chats only on its screen', async () => {
     chatServer({ conversations: [{ id: 'a', title: 'Food', updated_at: '' }] })
     await app(<Sidebar />)
-    expect(links('Main')).toEqual(['This month', 'Transactions', 'Ask AI', 'Statements', 'Money Map', 'People', 'Settings'])
+    expect(links('Main')).toEqual(['This month', 'Transactions', 'Ask Solon', 'Statements', 'Money Map', 'People', 'Settings'])
     expect(screen.queryByTestId('recent')).toBeNull()
-    await userEvent.click(screen.getByRole('link', { name: 'Ask AI' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Ask Solon' }))
     expect(within(screen.getByTestId('recent')).getByRole('link', { name: 'Food' })).toHaveAttribute('href', '/ask/a')
   })
 
   it.each(['no_model', 'not_checked', 'checking', 'not_passed'])('has no trace of it when the state is %s', async state => {
     chatServer({ status: { ...READY, state, reason: 'x' } })
     await app(<><Sidebar /><BottomBar /></>)
-    expect(screen.queryByText('Ask AI')).toBeNull()
+    expect(screen.queryByText('Ask Solon')).toBeNull()
   })
 
   it('has it in the bar along the bottom in place of Money Map, which moves to More', async () => {
     chatServer()
     await app(<BottomBar />)
-    expect(links('Main')).toEqual(['This month', 'Transactions', 'Ask AI'])
+    expect(links('Main')).toEqual(['This month', 'Transactions', 'Ask Solon'])
     await userEvent.click(screen.getByRole('button', { name: 'More' }))
     expect(links('More screens')).toEqual(['Statements', 'Money Map', 'People', 'Settings'])
   })
 })
 
 describe('Cmd K', () => {
-  it('lists Ask AI last, and first when nothing else matches, sending what was typed to the panel', async () => {
+  it('lists Ask Solon last, and first when nothing else matches, sending what was typed to the panel', async () => {
     const server = chatServer()
     await app(<CommandPalette />)
     palette()
     expect(options()[0]).toBe('This month')
-    expect(options().at(-1)).toBe('Ask AI')
+    expect(options().at(-1)).toBe('Ask Solon')
     await userEvent.keyboard('how much on food')
-    expect(options()).toEqual(['Ask AI: "how much on food"'])
+    expect(options()).toEqual(['Ask Solon: "how much on food"'])
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(server.turns).toHaveLength(1))
     expect(server.sent('POST /chat/conversations/c1/messages')[0].body).toEqual({ text: 'how much on food', mode: 'ask' })
-    const panel = screen.getByRole('complementary', { name: 'Ask AI' })
+    const panel = screen.getByRole('complementary', { name: 'Ask Solon' })
     // The conversation is loaded with the chat.
     const box = await within(panel).findByRole('textbox')
     await waitFor(() => expect(box).toHaveFocus())
@@ -95,7 +95,7 @@ describe('Cmd K', () => {
     await app(<CommandPalette />)
     palette()
     await userEvent.keyboard('money')
-    expect(options()).toEqual(['Money Map', 'Ask AI: "money"'])
+    expect(options()).toEqual(['Money Map', 'Ask Solon: "money"'])
     await userEvent.keyboard('{Enter}')
     expect(screen.getByTestId('where')).toHaveTextContent('/money-map')
     expect(server.turns).toHaveLength(0)
@@ -109,7 +109,7 @@ describe('Cmd K', () => {
     await userEvent.keyboard('quen{Enter}')
     await waitFor(() => expect(options()).toHaveLength(2))
     expect(options()[0]).toContain('Quentin')
-    expect(options()[1]).toBe('Ask AI: "quen"')
+    expect(options()[1]).toBe('Ask Solon: "quen"')
     expect(server.turns).toHaveLength(0)
   })
 
@@ -117,8 +117,8 @@ describe('Cmd K', () => {
     const server = chatServer()
     await app(<CommandPalette />)
     palette()
-    await userEvent.click(screen.getByRole('option', { name: 'Ask AI' }))
-    expect(screen.getByRole('complementary', { name: 'Ask AI' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('option', { name: 'Ask Solon' }))
+    expect(screen.getByRole('complementary', { name: 'Ask Solon' })).toBeInTheDocument()
     expect(server.turns).toHaveLength(0)
   })
 
@@ -139,7 +139,7 @@ describe('Cmd K', () => {
     await app(<CommandPalette />)
     palette()
     await userEvent.keyboard('food')
-    expect(screen.queryByText(/^Ask AI/)).toBeNull()
+    expect(screen.queryByText(/^Ask Solon/)).toBeNull()
   })
 
   it('does not offer it over a dialog, which the panel would be behind', async () => {
@@ -147,6 +147,6 @@ describe('Cmd K', () => {
     await app(<><Drawer open title="Payment" onClose={() => {}}>x</Drawer><CommandPalette /></>)
     palette()
     await userEvent.keyboard('food')
-    expect(screen.queryByText(/^Ask AI/)).toBeNull()
+    expect(screen.queryByText(/^Ask Solon/)).toBeNull()
   })
 })

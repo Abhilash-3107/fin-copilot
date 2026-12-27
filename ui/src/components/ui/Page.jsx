@@ -13,10 +13,10 @@ import { useChat } from '../../contexts/ChatContext.jsx'
  *
  * PageHeader: the screen's one h1, a subtitle, and the actions on the right. The title row
  * is 44px, the height of a button, and starts at the top of the page: there is no bar above
- * it. It also names the browser tab "<title> - Finance Copilot" while it is on screen,
+ * it. It also names the browser tab "<title> - Unomic" while it is on screen,
  * so a screen reader hears the page change and the history reads sensibly.
  * `documentTitle` names the tab differently when the visible title is a greeting or
- * carries a figure. The tab name goes back when the header leaves. When Ask AI can be used,
+ * carries a figure. The tab name goes back when the header leaves. When Solon can be used,
  * its button follows the actions.
  */
 export const COLUMN = 'mx-auto w-full max-w-[72.5rem] px-4 nav:px-10'
@@ -34,7 +34,7 @@ export function PageHeader({ title, subtitle, actions, documentTitle, className 
   const { offered } = useChat()
   useEffect(() => {
     const before = document.title
-    document.title = `${tab} - Finance Copilot`
+    document.title = `${tab} - Unomic`
     return () => { document.title = before }
   }, [tab])
 

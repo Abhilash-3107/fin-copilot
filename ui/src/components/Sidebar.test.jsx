@@ -12,7 +12,7 @@ function renderAt(path = '/month') {
 describe('Sidebar', () => {
   it('has the name on top and the screens as text only, in order', () => {
     renderAt()
-    expect(screen.getByRole('link', { name: 'Finance Copilot' })).toHaveAttribute('href', '/month')
+    expect(screen.getByRole('link', { name: 'Unomic' })).toHaveAttribute('href', '/month')
     const links = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link')
     expect(links.map(a => a.textContent)).toEqual(['This month', 'Transactions', 'Statements', 'Money Map', 'People', 'Settings'])
     for (const link of links) expect(link.querySelector('svg')).toBeNull()

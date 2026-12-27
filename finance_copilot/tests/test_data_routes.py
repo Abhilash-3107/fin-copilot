@@ -146,7 +146,7 @@ class TestRestore:
         c.close()
         r = _restore(client, other.read_bytes())
         assert r.status_code == 422
-        assert "Finance Copilot backup" in r.json()["detail"]
+        assert "Unomic backup" in r.json()["detail"]
 
     def test_rejects_a_backup_from_a_newer_version(self, file_db, tmp_path):
         import sqlite3

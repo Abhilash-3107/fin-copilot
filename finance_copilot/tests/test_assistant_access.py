@@ -136,7 +136,7 @@ def test_both_routers_under_api_assistant_answer(client):
 # --- The address offered has to work -----------------------------------------
 
 
-ELSEWHERE = "To connect an assistant, open Finance Copilot on this computer, at 127.0.0.1 or localhost."
+ELSEWHERE = "To connect an assistant, open Unomic on this computer, at 127.0.0.1 or localhost."
 
 
 @pytest.mark.parametrize(

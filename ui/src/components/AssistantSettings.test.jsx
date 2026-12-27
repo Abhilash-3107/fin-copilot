@@ -194,9 +194,9 @@ describe('access', () => {
   })
 
   it('says why it cannot be turned on here, and still lets it be turned off', async () => {
-    status = { mode: 'change', has_token: true, address: null, available: false, unavailable_reason: 'Open Finance Copilot on this computer.' }
+    status = { mode: 'change', has_token: true, address: null, available: false, unavailable_reason: 'Open Unomic on this computer.' }
     show()
-    expect(await screen.findByText('Open Finance Copilot on this computer.')).toBeInTheDocument()
+    expect(await screen.findByText('Open Unomic on this computer.')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^Read(?! and)/ })).toBeDisabled()
     expect(screen.queryByRole('region', { name: /^Setup for/ })).toBeNull()
     await userEvent.click(screen.getByRole('radio', { name: /^Off/ }))

@@ -661,7 +661,7 @@ describe('answering and undoing', () => {
     await act(async () => {})
     expect(loads).toBeGreaterThan(0)
     expect(toastSpy).not.toHaveBeenCalledWith('Undone', expect.anything())
-    expect(lastToast()[0]).toBe("Undone. Couldn't reload the list. Finance Copilot isn't answering.")
+    expect(lastToast()[0]).toBe("Undone. Couldn't reload the list. Unomic isn't answering.")
     expect(lastToast()[1]).toBe('error')
   })
 
@@ -1022,7 +1022,7 @@ describe('ReviewQueue payee groups', () => {
     await act(async () => {})
     await act(async () => {})
     expect(lastToast()[1]).toBe('error')
-    expect(lastToast()[0]).toBe("Added the rule for small payments to people. Couldn't reload the list. Finance Copilot isn't answering.")
+    expect(lastToast()[0]).toBe("Added the rule for small payments to people. Couldn't reload the list. Unomic isn't answering.")
   })
 
   it('keeps the suggested limit readable while amounts are hidden', async () => {
@@ -1777,7 +1777,7 @@ describe('Check as a page', () => {
     await renderQueue()
     expect(screen.getByRole('heading', { level: 1, name: '2 transactions to check' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Finish later' })).toHaveAttribute('href', '/month')
-    expect(document.title).toBe('Check - Finance Copilot')
+    expect(document.title).toBe('Check - Unomic')
     const bar = screen.getByRole('progressbar', { name: 'Check progress' })
     expect(bar).toHaveAttribute('aria-valuenow', '0')
     expect(bar).toHaveAttribute('aria-valuemax', '2')

@@ -324,7 +324,7 @@ def test_an_unexpected_failure_is_logged_and_says_nothing_inside(conn, monkeypat
     monkeypatch.setattr(get_action("list_accounts").handler, "run", broken)
     with pytest.raises(ActionError) as told:
         ask(conn, "list_accounts")
-    assert told.value.message == "That did not work. Finance Copilot's log has the detail."
+    assert told.value.message == "That did not work. Unomic's log has the detail."
     assert "secret_column" in caplog.text
 
 

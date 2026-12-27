@@ -1210,7 +1210,7 @@
         "added"
       ],
       "to": "054_chat",
-      "reason": "Migration 054 adds Ask AI's conversations and their messages."
+      "reason": "Migration 054 adds Solon's conversations and their messages."
     },
     {
       "id": "stored-migration-055",
@@ -1220,7 +1220,7 @@
         "added"
       ],
       "to": "055_chat_checks",
-      "reason": "Migration 055 adds the last check of each model Ask AI was connected to."
+      "reason": "Migration 055 adds the last check of each model Solon was connected to."
     },
     {
       "id": "stored-chat-tables-empty",

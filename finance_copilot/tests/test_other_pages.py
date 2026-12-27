@@ -51,7 +51,7 @@ def test_another_page_cannot_write(client, ledger, method, path, headers):
     before = count(ledger)
     answer = client.request(method, path, content=b"{}", headers={**headers, "Content-Type": "text/plain"})
     assert answer.status_code == 403
-    assert "Finance Copilot" in answer.json()["detail"]
+    assert "Unomic" in answer.json()["detail"]
     assert count(ledger) == before
 
 

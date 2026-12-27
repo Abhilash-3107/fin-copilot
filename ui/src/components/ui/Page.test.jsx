@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { Page, PageHeader, COLUMN } from './Page.jsx'
 
-afterEach(() => { document.title = 'Finance Copilot' })
+afterEach(() => { document.title = 'Unomic' })
 
 describe('PageHeader', () => {
   it('is the one h1, with a subtitle and actions', () => {
@@ -14,22 +14,22 @@ describe('PageHeader', () => {
 
   it('names the tab after the page', () => {
     render(<PageHeader title="Money Map" />)
-    expect(document.title).toBe('Money Map - Finance Copilot')
+    expect(document.title).toBe('Money Map - Unomic')
   })
 
   it('follows a changing title and puts the old one back when it goes', () => {
-    document.title = 'Finance Copilot'
+    document.title = 'Unomic'
     const { rerender, unmount } = render(<PageHeader title="People" />)
-    expect(document.title).toBe('People - Finance Copilot')
+    expect(document.title).toBe('People - Unomic')
     rerender(<PageHeader title="Groups" />)
-    expect(document.title).toBe('Groups - Finance Copilot')
+    expect(document.title).toBe('Groups - Unomic')
     unmount()
-    expect(document.title).toBe('Finance Copilot')
+    expect(document.title).toBe('Unomic')
   })
 
   it('can name the tab differently from the visible title', () => {
     render(<PageHeader title="Hello, Abhilash" documentTitle="Dashboard" />)
-    expect(document.title).toBe('Dashboard - Finance Copilot')
+    expect(document.title).toBe('Dashboard - Unomic')
   })
 
   it('is not a main landmark and holds no page chrome', () => {

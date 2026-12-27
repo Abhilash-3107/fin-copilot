@@ -6,13 +6,13 @@ from rich.console import Console
 
 from finance_copilot import app_version
 
-app = typer.Typer(help="Finance Copilot CLI", no_args_is_help=True)
+app = typer.Typer(help="Unomic CLI", no_args_is_help=True)
 console = Console()
 
 
 @app.callback()
 def main():
-    """Finance Copilot CLI."""
+    """Unomic CLI."""
 
 
 @app.command()

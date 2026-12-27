@@ -150,7 +150,7 @@ def _last(conn: sqlite3.Connection, model: Connected) -> sqlite3.Row | None:
         (model.provider, model.address, model.model, SUITE_VERSION)).fetchone()
 
 
-_OUTDATED = "The check has changed with this update. Check this model again to use Ask AI."
+_OUTDATED = "The check has changed with this update. Check this model again to use Solon."
 
 
 def _last_before(conn: sqlite3.Connection, model: Connected) -> sqlite3.Row | None:
@@ -166,7 +166,7 @@ def _passed(row: sqlite3.Row) -> bool:
 
 
 def status(conn: sqlite3.Connection) -> dict:
-    """Where Ask AI stands. Never calls a model or the network."""
+    """Where Solon stands. Never calls a model or the network."""
     model, job = connected(), _job
     row = _last(conn, model) if model else None
     hosted = bool(model and (model.away or (row and row["hosted"])))
@@ -178,7 +178,7 @@ def status(conn: sqlite3.Connection) -> dict:
     # It passed once: true until it passes the check as it now is, however a new one is getting on.
     outdated = bool(before and _passed(before) and not (row and _passed(row)))
     if model is None:
-        state, reason = "no_model", "Add a model in Settings to use Ask AI."
+        state, reason = "no_model", "Add a model in Settings to use Solon."
     elif job:
         state, reason = "checking", "The model is being checked."
     elif row is None:

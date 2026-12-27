@@ -38,7 +38,7 @@ _held: dict[Path, object] = {}
 class DataFolderInUse(RuntimeError):
     def __init__(self, folder: Path):
         super().__init__(
-            f"Finance Copilot is already running on {folder}. "
+            f"Unomic is already running on {folder}. "
             "Use that window, or stop it before starting another on the same folder."
         )
         self.folder = folder
