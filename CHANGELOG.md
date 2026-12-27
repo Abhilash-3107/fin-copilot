@@ -63,6 +63,12 @@ Everything else works as before.
 
 On our own check, GPT-6 Luna was sent about 30% less and answered about a quarter sooner.
 
+### Use your own API key
+
+- Settings > Categorising has one choice for a key of your own, with Claude, OpenAI or another service, and a list of models for the first two.
+- "Test connection" also categorises a made-up transaction, so it says when a model cannot do the work.
+- A saved key belongs to the address it was saved for, and is forgotten when the address changes.
+
 ### Changed
 
 - "Only answers" is now a setting for the whole app, in Settings > Assistant.
@@ -76,6 +82,8 @@ On our own check, GPT-6 Luna was sent about 30% less and answered about a quarte
 ### Fixed
 
 - Stop could, rarely, leave the model writing for a few seconds.
+- In Check, a name typed before the categories had loaded could be taken for a new category.
+- In Check, a payee's name could be squeezed to a letter a line in a small window.
 - An amount could stay in the text for screen readers after you hid amounts.
 
 ### For contributors

@@ -6,10 +6,12 @@ const KEY = 'fc-chat-panel-width'
 export const DEFAULT = 380
 const MIN = 320
 const STEP = 16
+// The menu (200px) and the narrowest the pages are drawn well at (660px).
+const BESIDE = 860
 
-// Beside the page it leaves the menu and a page that can still be used; over the page (below
-// 1240px, as in ChatPanel) it takes up to six tenths of the window.
-const widest = () => Math.max(DEFAULT, Math.round(window.innerWidth <= 1240 ? window.innerWidth * 0.6 : window.innerWidth - 660))
+// Beside the page it leaves the page whole; over the page (below 1240px, as in ChatPanel) it
+// takes up to six tenths of the window.
+const widest = () => Math.max(DEFAULT, Math.round(window.innerWidth <= 1240 ? window.innerWidth * 0.6 : window.innerWidth - BESIDE))
 const within = (width, max) => Math.min(max, Math.max(MIN, Math.round(width)))
 
 /** The panel's width: what the person chose, as far as this window has room for it. */

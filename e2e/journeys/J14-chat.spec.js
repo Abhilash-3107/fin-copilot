@@ -144,6 +144,28 @@ const misdrawn = (page) => page.evaluate(() => {
   return [...new Set(wrong)]
 })
 
+/** Words of the page broken over two lines or past its edge, and a page that scrolls sideways. */
+const squeezed = (page) => page.evaluate(() => {
+  const main = document.getElementById('main')
+  const edge = main.getBoundingClientRect().right
+  const wrong = new Set()
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // A name cut with an ellipsis is meant to be.
+    if (node.parentElement.closest('.sr-only, svg, option, .truncate, .invisible')) continue
+    for (const word of node.data.matchAll(/[\p{L}\p{N}₹,.]{3,14}/gu)) {
+      const range = document.createRange()
+      range.setStart(node, word.index)
+      range.setEnd(node, word.index + word[0].length)
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0)
+      if (new Set(rects.map((r) => Math.round(r.top))).size > 1) wrong.add(`split: ${word[0]}`)
+      if (rects.some((r) => r.right > edge + 1)) wrong.add(`past the edge: ${word[0]}`)
+    }
+  }
+  if (main.scrollWidth > main.clientWidth + 1) wrong.add('scrolls sideways')
+  return [...wrong]
+})
+
 const columns = (page) => page.evaluate(() => [...document.querySelectorAll('.md-table thead tr')]
   .map((tr) => [...tr.children].map((cell) => Math.round(cell.getBoundingClientRect().width))))
 
@@ -386,7 +408,7 @@ test.describe('J14 Ask Solon', () => {
       await page.mouse.move(at.x + at.width / 2 - by, 320, { steps: 8 })
       await page.mouse.up()
     }
-    for (const [by, wide] of [[200, 580], [2000, 780], [-2000, 320]]) {
+    for (const [by, wide] of [[100, 480], [2000, page.viewportSize().width - 860], [-2000, 320]]) {
       await drag(by)
       expect(await width()).toBe(wide)
       expect(await misdrawn(page)).toEqual([])
@@ -400,6 +422,30 @@ test.describe('J14 Ask Solon', () => {
     expect(await width()).toBe(450)
     await edge.dblclick()
     expect(await width()).toBe(380)
+  })
+
+  test('no page is squeezed by the panel at its widest', async ({ page, app }) => {
+    test.skip(page.viewportSize().width < 1440, 'the panel is beside the page on a wide window only')
+    await ready(app)
+    await page.goto('/#/transactions')
+    await waitForRows(page)
+    await askButton(page).click()
+    const panel = page.getByRole('complementary', { name: 'Ask Solon' })
+    await page.getByRole('separator', { name: 'Width of Ask Solon' }).press('End')
+    const found = []
+    for (const where of ['month', 'check', 'transactions', 'statements', 'money-map', 'money-map/year', 'people', 'people/groups',
+      'add', 'settings/categorising', 'settings/categories', 'settings/rules', 'settings/assistant', 'settings/data', 'settings/changes']) {
+      await page.goto(`/#/${where}`)
+      await expect(panel).toBeVisible()
+      await expect(page.getByRole('main').getByRole('heading').first()).toBeVisible()
+      await expect(page.getByRole('main').getByText(/^Loading/)).toHaveCount(0)
+      for (const width of [1280, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 900 })
+        await expect.poll(async () => Math.round((await panel.boundingBox()).width)).toBe(Math.min(580, width - 860))
+        found.push(...(await squeezed(page)).map((what) => `${where} at ${width}: ${what}`))
+      }
+    }
+    expect(found).toEqual([])
   })
 
   test('a change approved in another tab can be gone on from', async ({ page, app }) => {

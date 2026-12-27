@@ -63,7 +63,7 @@ Solon was the Athenian statesman who wrote a poem in praise of *eunomia*, and is
 
 ## Everything in it
 
-- **Local-first** - one SQLite file on your machine; AI runs through Ollama, a built-in local model, or an OpenAI-compatible endpoint you choose
+- **Local-first** - one SQLite file on your machine; AI is optional, and runs through Ollama, a built-in download, or your own API key with Claude, OpenAI or any OpenAI-compatible service (Settings › Categorising)
 - **Multi-stage annotation pipeline** - Your rules > built-in rules > learned merchants > RAG Direct > RAG Prompted > Plain LLM, with graceful fallbacks
 - **Your own rules** - Settings > Payees and rules: a word or phrase and a category, with a live preview of what it matches before you save
 - **Human-in-the-loop** - Every transaction that still needs an answer lands in one fast review queue (Check): guesses the AI was unsure about, transactions it could not categorise, and transactions never categorised at all, such as when AI is off

@@ -39,19 +39,19 @@ describe('the edge of the Ask Solon panel', () => {
   it('leaves room for the page, and never gets too narrow to read', () => {
     render(<Panel />)
     drag(1060, 0)
-    expect(width()).toBe(780)
+    expect(width()).toBe(580)
     drag(660, 1430)
     expect(width()).toBe(320)
   })
 
   it('gives way in a smaller window, and takes its width back in a larger one', () => {
     render(<Panel />)
-    drag(1060, 700)
-    expect(width()).toBe(740)
-    windowOf(1000)
-    expect(width()).toBe(600)
+    drag(1060, 900)
+    expect(width()).toBe(540)
+    windowOf(1300)
+    expect(width()).toBe(440)
     windowOf(1440)
-    expect(width()).toBe(740)
+    expect(width()).toBe(540)
   })
 
   it('is moved with the arrow keys, and starts over on Enter or a double click', async () => {
