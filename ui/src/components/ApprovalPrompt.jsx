@@ -390,7 +390,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
         if (folded) {
           return (
             <>
-              {onSuggest && <div data-wider className={cx(row, 'mt-1! justify-start! [&>button]:-ml-4 [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>}
+              {onSuggest && <div data-wider className={cx(row, 'mt-1! justify-start! [&>button]:-ml-3 [&>button]:px-3! [&>button]:justify-start!')}><Suggest onSuggest={onSuggest} /></div>}
               {detail.can_always && <Others>{<>{covered}<div data-wider className={row}>{allow}</div></>}</Others>}
             </>
           )
