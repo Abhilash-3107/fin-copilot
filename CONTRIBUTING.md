@@ -29,7 +29,7 @@ RELOAD=1 uv run python -m finance_copilot
 ```
 
 For UI work, also run `npm run dev` in `ui/` (Vite on :5173, proxying the API on :8000).
-The README has more on environment variables and the project layout.
+[docs/development.md](docs/development.md) has more on environment variables, the pipeline and the project layout.
 
 ## Checks
 
@@ -55,7 +55,7 @@ A bug fix should come with a test that fails without it.
 
 ## Adding a bank parser
 
-See "Adding a Dedicated Bank Parser" in the README.
+See [Adding a Dedicated Bank Parser](docs/development.md#adding-a-dedicated-bank-parser).
 Include a small synthetic PDF fixture (no real account data) and a test that parses it.
 
 ## License
