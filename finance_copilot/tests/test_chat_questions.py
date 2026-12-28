@@ -11,6 +11,7 @@ from chat_helpers import asks, call, ledger, says, snapshot
 from test_chat_changes import (  # noqa: F401
     category,
     client,
+    decide,
     model,
     new,
     payments,
@@ -420,3 +421,61 @@ def test_the_refusal_names_forty_ids_and_no_count(client):  # noqa: F811
         ask(conn, "confirm_guess", {"transaction_ids": ids[:12]})
     assert "and more" not in refused.value.message and "12" not in refused.value.message.split(":")[0]
     conn.close()
+
+
+# --- the form comes with what waits, whether or not the model asks for it --------------------
+
+
+def _look(how: str, month: str):
+    return {
+        "month": call("get_month_status", {"month": month}),
+        "search": call("search_payments", {"filter": {"period": {"month": month}, "state": "guessed"}, "limit": 1}),
+        "queue": call("get_sort_queue", {}),
+    }[how]
+
+
+def _month_of(tid: str) -> str:
+    conn = get_connection()
+    found = conn.execute("SELECT substr(txn_date, 1, 7) FROM transactions WHERE id = ?", (tid,)).fetchone()[0]
+    conn.close()
+    return found
+
+
+@pytest.mark.parametrize("how", ["month", "search", "queue"])
+def test_an_answer_about_what_waits_comes_with_the_form(client, script, how):  # noqa: F811
+    one, two, _ = payments()
+    guess(one)
+    unknown(two)
+    conversation = new(client)
+    script.steps = [asks(_look(how, _month_of(one))), says("Some still wait."), says("Yes.")]
+    message = told(client, conversation, text="Help me complete the month")
+    assert message["text"] == "Some still wait."
+    assert {one, two} <= set(the_questions(message)["transaction_ids"])
+    # The model is told that they were asked about, in a history it can go on from.
+    told(client, conversation, text="Go on")
+    asked = [m for m in script.seen[-1] if m.role == "tool" and m.tool_name == TOOL]
+    assert len(asked) == 1 and script.seen[-1][-2].content == "Some still wait."
+
+
+def test_an_approval_that_leaves_some_of_the_month_opens_the_form(client, script):  # noqa: F811
+    one, two, _ = payments()
+    guess(one)
+    guess(two)
+    write("UPDATE transactions SET txn_date = (SELECT txn_date FROM transactions WHERE id = ?) WHERE id = ?", one, two)
+    conversation = new(client)
+    script.steps = [asks(call("set_category", {"transaction_ids": [one], "category": "Travel"})), says("Done.")]
+    change = told(client, conversation, text="That one is travel")["blocks"][0]["id"]
+    assert decide(client, change).status_code == 200
+    left = the_questions(told(client, conversation, after=change))["transaction_ids"]
+    assert two in left and one not in left
+
+
+def test_no_form_for_other_answers_nor_in_only_answers(client, script):  # noqa: F811
+    one, *_ = payments()
+    guess(one)
+    conversation = new(client)
+    script.steps = [asks(call("search_payments", {"filter": {}})), says("These.")]
+    assert all(b["kind"] != "questions" for b in told(client, conversation, text="Show all")["blocks"])
+    script.steps = [asks(_look("month", _month_of(one))), says("One waits.")]
+    message = told(client, conversation, text="How is the month?", mode="answer")
+    assert all(b["kind"] != "questions" for b in message["blocks"])

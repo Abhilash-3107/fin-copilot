@@ -304,6 +304,34 @@ test.describe('J14 Ask Solon', () => {
     await expect.poll(() => ledger(app)).toEqual(before)
   })
 
+  test('asked to complete a month, the form opens though the model only talks, and again after an approval', async ({ page, app }) => {
+    await ready(app)
+    guessed(app, { [UBER[0]]: ['Transfers', 'Peer Transfer', 0.4], [ZEPTO]: ['Shopping', null, 0.4], [ZOMATO]: ['Shopping', null, 0.4] })
+    const month = (await app.api.get(`/transactions/${UBER[0]}`)).txn_date.slice(0, 7)
+    app.stub.chat.script = ({ question, turn }) => {
+      if (/cab/.test(question)) {
+        return turn.length ? { text: 'Done. The others still need checking.' }
+          : { calls: [['set_category', { transaction_ids: [UBER[0]], category: 'Transport', subcategory: 'Cab & Auto' }]] }
+      }
+      return turn.length ? { text: 'Some guesses are left. Would you like me to check them?' } : { calls: [['get_month_status', { month }]] }
+    }
+    await newChat(page)
+    await say(page, 'help me out to complete the month')
+    const questions = page.getByRole('region', { name: 'Questions', exact: true })
+    await expect(questions).toBeVisible()
+    await expect(questions).toContainText('What was this for?')
+    await say(page, 'not peer transfer, that one is cab')
+    await answer(page, change(page).getByRole('button', { name: 'Approve', exact: true }))
+    await expect(log(page)).toContainText('The others still need checking.')
+    // The new form is the one in front, and the old one does not come back after it.
+    await expect(questions).toContainText('1 of 2')
+    await questions.getByRole('button', { name: 'Skip' }).click()
+    await expect(questions).toContainText('2 of 2')
+    await questions.getByRole('button', { name: 'Skip' }).click()
+    await questions.getByRole('button', { name: 'Done' }).click()
+    await expect(questions).toHaveCount(0)
+  })
+
   test('asked to help sort, Solon confirms real guesses and asks about the rest, in one card', async ({ page, app }) => {
     await ready(app)
     const unknown = ['Miscellaneous', 'Unknown', 0.05]
