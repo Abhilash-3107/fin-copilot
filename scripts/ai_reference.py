@@ -34,7 +34,7 @@ os.environ.setdefault("FC_DATA_DIR", tempfile.gettempdir())
 from pydantic import ValidationError
 
 from finance_copilot import prompts
-from finance_copilot.actions import Period, Result, TransactionFilter, agent, get_action
+from finance_copilot.actions import Period, Result, TransactionFilter, agent, ask, get_action
 from finance_copilot.actions.filters import AmountRange
 from finance_copilot.assistant import server
 from finance_copilot.changes import permissions
@@ -187,6 +187,9 @@ REPLIES = (
     ("On a `search_payments` result that does not show every row, when changes are offered", "chat/tools.py",
      chat_tools._REACH),
     ("A change made at once because it is always allowed", "chat/tools.py", chat_tools._ALLOWED.format("<id>")),
+    ("After a question is asked of the person", "actions/ask.py", ask._ASKED),
+    ("Added when `confirm_guess` is refused because a transaction has no real guess", "chat/tools.py",
+     chat_tools._ASK_THEM),
     ("No restore point could be saved", "actions/agent.py", agent._NO_POINT),
     ("The ledger is busy", "actions/agent.py", agent._BUSY),
     ("The disk is full", "actions/agent.py", agent._DISK_FULL),
@@ -625,11 +628,17 @@ def _tool_section(name: str, sent, shared: tuple) -> list[str]:
     handler = found.handler
     lines = [f"### {name}", "", sent.description.rstrip(".") + ".", ""]
     kind = "Read" if found.effect == "read" else f"Change that {_always(found)}"
+    if found.chat_only:
+        kind = "A question to the person, only in the app's chat; it changes nothing"
     lines += [f"{kind}. Defined in {_place(handler)}.", ""]
     lines += ["**Input**", ""]
     lines += _fields(sent.schema, {}, given=True, shared=shared) or ["Nothing."]
     lines += ["", "**Output**", ""]
-    if found.effect == "read":
+    if found.chat_only:  # not the answer a read gives
+        output = found.output_schema
+        lines += _fields(output, output.get("$defs", {}), given=False)
+        lines += ["", "The model is not told `transaction_ids`: the chat takes them out.", ""]
+    elif found.effect == "read":
         output = found.output_schema
         own = {**output, "properties": {k: v for k, v in output["properties"].items() if k not in _READ_ANSWER}}
         lines += [*_fields(own, output.get("$defs", {}), given=False), f"- and {_READ_LINK}", ""]
@@ -695,7 +704,7 @@ def build() -> str:
     ]
     for tool in sent:
         found = get_action(tool.name)
-        kind = "read" if found.effect == "read" else f"change, {_always(found)}"
+        kind = "question" if found.chat_only else "read" if found.effect == "read" else f"change, {_always(found)}"
         lines.append(
             f"| [`{tool.name}`](#{tool.name}) | {kind} | {fit.tools_size([tool], hosted)} | {_cell(tool.description)} |")
     lines += [f"| **All {len(sent)}** | | **{fit.tools_size(sent, hosted)}** | |", ""]
@@ -708,7 +717,7 @@ def build() -> str:
     lines += [
         "## Tools only for outside assistants",
         "",
-        "A program connected over MCP is offered the chat's tools and these. With its access set to read "
+        "A program connected over MCP is offered the chat's tools, except `ask_about_transactions`, and these. With its access set to read "
         "only, it is offered the reads alone.",
         "",
         "| Tool | Kind | Defined in | What it does |",

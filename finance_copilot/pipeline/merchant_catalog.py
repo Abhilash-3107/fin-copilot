@@ -14,11 +14,14 @@ both (Rapido is 'Roppen Transportation', Zomato's parent is 'Eternal'). Every
 
 Only unambiguous entities belong here. Eternal Ltd, for example, is Zomato,
 Blinkit, and District (dining, groceries, events), so it is left to the user's
-own history (learned rules, RAG) rather than guessed.
+own history (learned rules, RAG) rather than guessed. An entity that is mostly
+one thing may be here with sure=False: its label is a guess that waits in Check,
+and the user's own answers for that payee come before it.
 """
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -26,12 +29,14 @@ from dataclasses import dataclass, field
 class DisambiguationRule:
     """Override a base rule when secondary patterns also match (more specific takes precedence)."""
     base_patterns: list[str]      # must match one of these first
-    override_patterns: list[str]  # if ANY of these also match → use override
+    override_patterns: list[str]  # if ANY of these also match → use override (or `when`)
     category: str
     subcategory: str | None = None
     merchant: str | None = None
     tags: list[str] = field(default_factory=list)
     match_fields: list[str] = field(default_factory=lambda: ["raw_description", "upi_note"])
+    sure: bool = True             # False: a guess, asked about in Check
+    when: Callable[[str, float], bool] | None = None  # in place of patterns: (raw line, amount)
 
 
 @dataclass
@@ -42,11 +47,24 @@ class MerchantRule:
     merchant: str | None = None  # canonical merchant name
     tags: list[str] = field(default_factory=list)
     match_fields: list[str] = field(default_factory=lambda: ["raw_description", "upi_note"])
+    sure: bool = True            # False: a guess, asked about in Check
+
+
+# Zomato's app takes delivery orders and restaurant bills alike. Bills are paid through
+# Razorpay, but so are some small orders: from this amount up it is taken to be a bill.
+RESTAURANT_BILL_FROM = 1000.0
+_VIA_RAZORPAY = re.compile(r"pay(?:ment)?\s*via\s*razo", re.IGNORECASE)
+
+
+def is_large_razorpay_payment(raw_description: str, amount: float) -> bool:
+    return abs(amount) >= RESTAURANT_BILL_FROM and _VIA_RAZORPAY.search(raw_description) is not None
 
 
 MERCHANT_RULES: list[MerchantRule] = [
     # --- Food Delivery ---
     MerchantRule(["swiggy", "bundl technologies"], "Food & Dining", "Food Delivery", "Swiggy", ["food"]),
+    # Printed 'RAZORPAY ZOMAT': seen on restaurant bills. Before 'zomato', which it contains.
+    MerchantRule(["razorpay zomato"], "Food & Dining", "Restaurants", "Zomato", ["food"], sure=False),
     MerchantRule(["zomato"], "Food & Dining", "Food Delivery", "Zomato", ["food"]),
     MerchantRule(["instamart"], "Food & Dining", "Food Delivery", "Swiggy Instamart", ["grocery"]),
 
@@ -181,6 +199,12 @@ DISAMBIGUATION_RULES: list[DisambiguationRule] = [
         override_patterns=["aws", "amazon web"],
         category="Finances", subcategory=None,
         merchant="AWS", tags=["business", "cloud"],
+    ),
+    # A large Zomato payment through Razorpay -> a restaurant bill, asked about
+    DisambiguationRule(
+        base_patterns=["zomato"], override_patterns=[], when=is_large_razorpay_payment,
+        category="Food & Dining", subcategory="Restaurants",
+        merchant="Zomato", tags=["food"], sure=False,
     ),
 ]
 

@@ -65,7 +65,7 @@ _DATES = [re.compile(p) for p in (
 # number the tools can answer to this one or to its list of money.
 NOT_MONEY = frozenset({
     "count", "more", "groups", "statements", "transactions", "payments", "unsorted", "guessed", "skipped",
-    "waiting", "questions", "to_confirm", "days_left", "usual_day", "times_sorted", "monthly_count",
+    "waiting", "questions", "payees", "to_confirm", "days_left", "usual_day", "times_sorted", "monthly_count",
     "your_rules", "remembered_payees", "small_payment_rules", "kept_rate",
     "limit", "financial_year",  # asked, never answered
 })

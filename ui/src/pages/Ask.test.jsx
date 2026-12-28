@@ -7,7 +7,6 @@ import { chatServer, READY } from '../test/chatServer.js'
 import { PrivacyProvider } from '../contexts/PrivacyContext.jsx'
 import { ToastProvider } from '../contexts/ToastContext.jsx'
 import { ChatProvider } from '../contexts/ChatContext.jsx'
-import { DevModeProvider } from '../contexts/DevModeContext.jsx'
 import { useOpenAsk } from '../lib/useOpenAsk.js'
 import ChatPanel from '../components/chat/ChatPanel.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
@@ -84,19 +83,17 @@ describe('the empty state', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
-  it.each([
-    [{}, 'Online, by OpenAI'],
-    [{ host: 'ollama.com' }, 'Online, at ollama.com'],
-    [{ hosted: false, host: null }, 'On this computer'],
-  ])('says where the model runs at a click on its name, %o', async (more, words) => {
-    chatServer({ status: { ...READY, ...more } })
+  it('says Fast, and names the model at a click, without where it runs', async () => {
+    chatServer()
     app()
-    const button = await screen.findByRole('button', { name: 'Model: GPT-6 Luna' })
-    expect(screen.queryByText(words)).toBeNull()
+    const button = await screen.findByRole('button', { name: 'Model: Fast' })
+    expect(button).toHaveTextContent(/^Fast$/)
+    expect(screen.queryByText('GPT-6 Luna')).toBeNull()
     await userEvent.click(button)
     const menu = screen.getByRole('dialog', { name: 'Model' })
     expect(menu).toHaveFocus()
-    expect(menu).toHaveTextContent(words)
+    expect(menu).toHaveTextContent('GPT-6 Luna')
+    expect(menu).not.toHaveTextContent(/online|openai/i)
     await userEvent.click(within(menu).getByRole('button', { name: 'What is sent' }))
     const sent = screen.getByRole('dialog', { name: 'What is sent' })
     expect(within(sent).getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings/assistant')
@@ -332,6 +329,24 @@ describe('an answer', () => {
     fireEvent.scroll(el)
     await server.turns[0].send('text', { delta: 'b' })
     expect(el.scrollTop).toBe(100)
+  })
+
+  it('does not take the log moving under a change of its size for the person', async () => {
+    const server = chatServer()
+    app()
+    await ask('Hi')
+    const el = log()
+    let height = 400
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 1000 })
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => height })
+    el.scrollTop = 600
+    fireEvent.scroll(el)
+    // The card opened under it: the log is shorter, and the browser says it scrolled.
+    height = 200
+    el.scrollTop = 500
+    fireEvent.scroll(el)
+    await server.turns[0].send('text', { delta: 'a' })
+    expect(el.scrollTop).toBe(1000)
   })
 })
 
@@ -604,7 +619,7 @@ describe('the model’s name', () => {
   it('is its proper name where we know it, and its id where not', async () => {
     const server = chatServer()
     app()
-    await userEvent.click(await screen.findByRole('button', { name: 'Model: GPT-6 Luna' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: Fast' }))
     const popover = screen.getByRole('dialog', { name: 'Model' })
     expect(popover).toHaveTextContent('GPT-6 Luna')
     expect(popover).not.toHaveTextContent('gpt-6-luna')
@@ -613,20 +628,7 @@ describe('the model’s name', () => {
 
     server.status = { ...server.status, model: 'mistral:7b' }
     await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
-    expect(screen.getByRole('button', { name: 'Model: mistral:7b' })).toBeInTheDocument()
-  })
-
-  it('has its id under it in developer mode', async () => {
-    chatServer().found['/config'] = { dev_mode: true }
-    render(
-      <DevModeProvider>
-        <PrivacyProvider><ToastProvider><ChatProvider><MemoryRouter initialEntries={['/ask']}>
-          <Routes><Route path="/ask/:id?" element={<Ask />} /></Routes>
-        </MemoryRouter></ChatProvider></ToastProvider></PrivacyProvider>
-      </DevModeProvider>,
-    )
-    await userEvent.click(await screen.findByRole('button', { name: 'Model: GPT-6 Luna' }))
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('gpt-6-luna'))
+    expect(screen.getByText('What is sent to mistral:7b')).toBeInTheDocument()
   })
 })
 
@@ -674,8 +676,9 @@ describe('two tabs', () => {
     await box()
     server.status = { ...READY, hosted: false, host: null }
     await focusWindow()
-    await userEvent.click(screen.getByRole('button', { name: 'Model: GPT-6 Luna' }))
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('On this computer'))
+    await userEvent.click(screen.getByRole('button', { name: 'Model: Fast' }))
+    await userEvent.click(screen.getByRole('button', { name: 'What is sent' }))
+    expect(await screen.findByText('Nothing leaves this computer: the model runs here.')).toBeInTheDocument()
   })
 })
 

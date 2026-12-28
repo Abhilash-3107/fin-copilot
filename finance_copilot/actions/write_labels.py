@@ -25,6 +25,7 @@ from finance_copilot.db.queries.annotations import (
     snooze_transaction,
     unsnooze_all,
     update_annotation,
+    waiting_ids,
 )
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.categories import (
@@ -32,7 +33,7 @@ from finance_copilot.db.queries.categories import (
     require_category_ids,
     resolve_category_ids,
 )
-from finance_copilot.db.queries.common import dump_string_list, parse_string_list
+from finance_copilot.db.queries.common import dump_string_list, is_unknown, parse_string_list
 from finance_copilot.db.queries.feedback_stats import classify_feedback, record_feedback
 from finance_copilot.db.queries.learned_rules import list_learned_rules, suppress_learned_rule
 from finance_copilot.db.queries.months import (
@@ -523,6 +524,10 @@ def _changed_guesses(conn: sqlite3.Connection, items: list[Seen]) -> list[str]:
     ))
 
 
+NO_REAL_GUESS = "no_real_guess"  # an ActionError's reason, for a door with more to say
+_NAMED = 40  # ids in that refusal
+
+
 @action(name="confirm_guess", effect="write", summary="Confirm the category a transaction was given",
         tier="change", destructive=False, idempotent=True, always=True)
 class ConfirmGuess:
@@ -542,12 +547,25 @@ class ConfirmGuess:
     @staticmethod
     def from_agent(conn, inp) -> ConfirmGuess.Input:
         """The labels are read now: these are the ones the person is shown."""
-        items = []
-        for tid in dict.fromkeys(inp.transaction_ids):
+        ids = list(dict.fromkeys(inp.transaction_ids))
+        waiting = waiting_ids(conn, get_confidence_threshold(conn), ids)
+        items, unknown = [], []
+        for tid in ids:
             found = get_annotation_by_transaction(conn, tid)
-            if found is not None:
-                items.append(Seen(transaction_id=tid, category=found["category"], subcategory=found["subcategory"]))
-        if len(items) != len(dict.fromkeys(inp.transaction_ids)) or _changed_guesses(conn, items):
+            label = (found["category"], found["subcategory"]) if found else (None, None)
+            if tid in waiting and is_unknown(*label):
+                unknown.append(tid)
+            elif found is not None:
+                items.append(Seen(transaction_id=tid, category=label[0], subcategory=label[1]))
+        if unknown:
+            # No count: where amounts are hidden, a number of 10 or more is rewritten.
+            named = ", ".join(unknown[:_NAMED]) + (", and more" if len(unknown) > _NAMED else "")
+            rest = ", and confirm the others in a separate call" if len(unknown) < len(ids) else ""
+            raise ActionError(
+                "invalid_input",
+                f"Some of these have no real guess (none, or Unknown), so nothing was confirmed: {named}. "
+                f"Ask the person what those were for{rest}.", reason=NO_REAL_GUESS)
+        if len(items) != len(ids) or _changed_guesses(conn, items):
             raise ActionError(
                 "invalid_input",
                 "Only guesses waiting to be checked can be confirmed. search_payments with state guessed lists them.")

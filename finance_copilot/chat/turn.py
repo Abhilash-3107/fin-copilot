@@ -324,6 +324,7 @@ class Turn:
         not_asked = 0  # changes the model wanted that were not run
         made: list[tuple[str, object, dict]] = []
         results: list[dict] = []
+        questions: list[str] = []  # the transactions the person is asked about
         steps: list[dict] = []
         done = None
         failure = None
@@ -355,15 +356,15 @@ class Turn:
 
                 def run(name: str, arguments: dict) -> dict:
                     # "Only answers" holds from the moment it is chosen, mid-turn too.
-                    if name in tools.CHANGES and self.mode.holds_now(conn, self.conversation_id):
+                    if name in tools.CHANGES + tools.ASKS and self.mode.holds_now(conn, self.conversation_id):
                         raise ActionError("invalid_input", _ONLY_ANSWERS)
                     result = tools.run(conn, name, arguments, conversation_id=self.conversation_id,
-                                       only=allowed)
+                                       only=allowed, asked=questions)
                     conn.rollback()
                     return result
 
                 events = run_turn(provider, sent, offered, run=run, end_on_waiting=True,
-                                  not_allowed=_ONLY_ANSWERS, added=added)
+                                  not_allowed=_ONLY_ANSWERS, added=added, changes=tools.CHANGES)
                 step = None
                 try:
                     for event in events:
@@ -454,7 +455,7 @@ class Turn:
         added = [*added_before, *added]
         stored = self._store(
             conn, text=text, turn=[asdict(m) for m in added], stopped=STOPPED[stopped] if stopped else None,
-            shown={"figures": figures, "blocks": shown.blocks(made, figures, text),
+            shown={"figures": figures, "blocks": shown.blocks(made, figures, text, questions),
                    "steps": [{"label": s["label"], "failed": s.get("failed", False)} for s in steps]},
             names=names.entries if self.hide else None, trace=self.trace and self.trace.dump(),
         )

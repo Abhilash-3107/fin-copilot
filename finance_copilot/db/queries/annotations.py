@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 
 from finance_copilot.db.queries.categories import resolve_category_ids
-from finance_copilot.db.queries.common import UNCATEGORIZED, unsorted_sql
+from finance_copilot.db.queries.common import UNCATEGORIZED, dump_string_list, unsorted_sql
 from finance_copilot.db.queries.months import OUTSIDE_CLOSED_MONTHS_SQL
 from finance_copilot.db.queries.transfers import unpair_if_relabelled
 from finance_copilot.models.annotation import Annotation
@@ -227,24 +227,30 @@ def guess_condition(threshold: float, *, closed_months: bool = False) -> tuple[s
     return f"({condition} AND NOT {unsorted_sql('a')})", params
 
 
-def list_review_queue(conn: sqlite3.Connection, threshold: float) -> list[dict]:
+_REVIEW_ITEMS = """
+SELECT t.id AS transaction_id, t.txn_date, t.amount, t.debit_credit, t.raw_description,
+       t.statement_id, t.counterparty_key, t.display_name, t.user_note, t.upi_meta,
+       a.id AS annotation_id, a.merchant, a.category, a.subcategory, a.tags,
+       COALESCE(a.confidence, 0.0) AS confidence, a.source, a.original_source,
+       a.annotated_at, a.reasoning
+FROM transactions t
+LEFT JOIN annotations a ON a.transaction_id = t.id
+"""
+
+
+def list_review_queue(conn: sqlite3.Connection, threshold: float, month: str | None = None) -> list[dict]:
     """Payments that still need a human answer, keyed by transaction, most
     worth asking about first.
 
     Items without an annotation carry annotation_id/category/source None and
     confidence 0. Snoozed payments (skipped by the user) are excluded so a skip
-    sticks across sessions; see snooze_transaction / count_snoozed.
+    sticks across sessions; see snooze_transaction / count_snoozed. `month`
+    (YYYY-MM) keeps to that month's payments.
     """
-    condition, params = _queue_condition(threshold)
+    condition, params = _in_month(_queue_condition(threshold), month)
     rows = conn.execute(
         f"""
-        SELECT t.id AS transaction_id, t.txn_date, t.amount, t.debit_credit, t.raw_description,
-               t.statement_id, t.counterparty_key, t.display_name, t.user_note, t.upi_meta,
-               a.id AS annotation_id, a.merchant, a.category, a.subcategory, a.tags,
-               COALESCE(a.confidence, 0.0) AS confidence, a.source, a.original_source,
-               a.annotated_at, a.reasoning
-        FROM transactions t
-        LEFT JOIN annotations a ON a.transaction_id = t.id
+        {_REVIEW_ITEMS}
         WHERE {condition} AND t.review_snoozed_at IS NULL
         -- Uncertainty x impact ordering: a wrong label on a large transaction
         -- costs more than one on a small one, so weight by log-amount instead of
@@ -256,25 +262,30 @@ def list_review_queue(conn: sqlite3.Connection, threshold: float) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def count_in_review_queue(conn: sqlite3.Connection, threshold: float, transaction_ids: list[str]) -> int:
-    """How many of these payments the review queue would ask about, by the
-    same condition list_review_queue uses (snoozing aside: a skip hides a
-    payment from Teach Me, it does not make it sorted)."""
+def review_items(conn: sqlite3.Connection, transaction_ids: list[str]) -> list[dict]:
+    """These payments as review-queue items, whether they wait or not. One that is not in
+    the ledger any more is left out."""
+    rows = conn.execute(
+        f"{_REVIEW_ITEMS} WHERE t.id IN (SELECT value FROM json_each(?))", (dump_string_list(transaction_ids),))
+    return [dict(row) for row in rows]
+
+
+def waiting_ids(conn: sqlite3.Connection, threshold: float, transaction_ids: list[str]) -> set[str]:
+    """Which of these payments the review queue would ask about, by the same condition
+    list_review_queue uses (snoozing aside: a skip hides a payment from Teach Me, it does
+    not make it sorted)."""
     condition, params = _queue_condition(threshold)
-    total = 0
-    for start in range(0, len(transaction_ids), 500):
-        chunk = transaction_ids[start:start + 500]
-        row = conn.execute(
-            f"""
-            SELECT COUNT(*) AS n
-            FROM transactions t
-            LEFT JOIN annotations a ON a.transaction_id = t.id
-            WHERE t.id IN ({','.join('?' for _ in chunk)}) AND {condition}
-            """,
-            (*chunk, *params),
-        ).fetchone()
-        total += row["n"]
-    return total
+    rows = conn.execute(
+        "SELECT t.id FROM transactions t LEFT JOIN annotations a ON a.transaction_id = t.id "
+        f"WHERE t.id IN (SELECT value FROM json_each(?)) AND {condition}",
+        (dump_string_list(transaction_ids), *params),
+    )
+    return {row[0] for row in rows}
+
+
+def count_in_review_queue(conn: sqlite3.Connection, threshold: float, transaction_ids: list[str]) -> int:
+    """How many of these payments the review queue would ask about (waiting_ids)."""
+    return len(waiting_ids(conn, threshold, transaction_ids))
 
 
 def snooze_transaction(conn: sqlite3.Connection, transaction_id: str) -> bool:
@@ -288,13 +299,36 @@ def snooze_transaction(conn: sqlite3.Connection, transaction_id: str) -> bool:
     return cur.rowcount > 0
 
 
-def queue_counts(conn: sqlite3.Connection, threshold: float) -> dict:
+def _in_month(condition: tuple[str, tuple], month: str | None) -> tuple[str, tuple]:
+    if month is None:
+        return condition
+    sql, params = condition
+    return f"({sql} AND substr(t.txn_date, 1, 7) = ?)", (*params, month)
+
+
+def waiting_by_month(conn: sqlite3.Connection, threshold: float) -> dict[str, int]:
+    """How many payments list_review_queue holds for each month that has any."""
+    condition, params = _queue_condition(threshold)
+    return {row["month"]: row["n"] for row in conn.execute(
+        f"""
+        SELECT substr(t.txn_date, 1, 7) AS month, COUNT(*) AS n
+        FROM transactions t
+        LEFT JOIN annotations a ON a.transaction_id = t.id
+        WHERE {condition} AND t.review_snoozed_at IS NULL
+        GROUP BY 1 ORDER BY 1
+        """,
+        params,
+    )}
+
+
+def queue_counts(conn: sqlite3.Connection, threshold: float, month: str | None = None) -> dict:
     """How many payments wait in the queue, without loading it: `unsorted` have
     no real category (no guess, or Uncategorized), `guesses` have a machine
     label below the bar, `set_aside` are skipped ones that would otherwise be
     queued (`set_aside_unsorted` of them have no real category). The first two
-    are what Teach Me will ask; unsorted, guesses and set_aside never overlap."""
-    condition, params = _queue_condition(threshold)
+    are what Teach Me will ask; unsorted, guesses and set_aside never overlap.
+    `month` (YYYY-MM) counts that month alone."""
+    condition, params = _in_month(_queue_condition(threshold), month)
     row = conn.execute(
         f"""
         SELECT

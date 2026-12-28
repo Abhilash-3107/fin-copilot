@@ -2,14 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ArrowDown, MessageSquare } from 'lucide-react'
 import { Button, IconButton, InlineError, Skeleton } from '../ui'
 import { askedLast, changesOf, useChat } from '../../contexts/ChatContext.jsx'
-import { useApprovals } from '../../contexts/ApprovalsContext.jsx'
 import { cx } from '../ui/cx.js'
 import Composer from './Composer.jsx'
 import Consent from './Consent.jsx'
 import Message from './Message.jsx'
 import Turn from './Turn.jsx'
 import CheckAgain from './CheckAgain.jsx'
-import ChangePane from './ChangePane.jsx'
+import AnswerCard, { questionsOf } from './AnswerCard.jsx'
+import { useQuestions } from './useQuestions.js'
+import { questionNames } from './AskedChange.jsx'
+import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { useAnnouncement } from './useAnnouncement.js'
 
 // They have to make sense for any ledger: no payee or month of one. The last asks for a
@@ -43,32 +45,6 @@ function useElsewhere({ running, turn }, look) {
   return waiting
 }
 
-function Sheet({ threadKey, from, toHead, onOpen, onClose }) {
-  const box = useRef(null)
-  // Opened from a line, the keyboard is on that change already.
-  useEffect(() => { if (!toHead) box.current.querySelector('[data-pane-title]')?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  function onKeyDown(event) {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-    // The panel under it stays open.
-    event.stopPropagation()
-    onClose()
-  }
-  return (
-    <>
-      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 z-sticky bg-black/55" />
-      <div
-        ref={box}
-        role="dialog"
-        aria-label="Changes to review"
-        onKeyDown={onKeyDown}
-        className="absolute inset-x-0 bottom-0 z-dropdown flex max-h-[88%] flex-col rounded-t-panel border-t border-rule bg-ground motion-safe:animate-fade"
-      >
-        <ChangePane threadKey={threadKey} from={from} toHead={toHead} sheet onOpen={onOpen} onClose={onClose} />
-      </div>
-    </>
-  )
-}
-
 // A list in a narrow column, above the box. With room (`wide`), a few rounded ones under it.
 function Examples({ onPick, wide, mode }) {
   return (
@@ -98,24 +74,14 @@ function Welcome({ className }) {
   return (
     <div className={className}>
       <h2 className={HERO}>What would you like to know?</h2>
-      <p className="mt-2 text-base text-muted">Solon is your AI for money questions.</p>
+      <p className="mt-2 text-balance text-base text-muted">Solon is your AI assistant for getting your personal finances in order.</p>
     </div>
   )
 }
 
 // One conversation with its message box: the body of the full screen and of the side panel
 // (`panel`). `focusRequest` puts the keyboard in the box each time it changes.
-export default function Conversation({ threadKey, panel = false, pane, focusRequest, onNotNow }) {
-  // Where the screen has no room beside it, the changes are answered in a sheet over it.
-  const [sheet, setSheet] = useState(null)
-  const [expanded, setExpanded] = useState(null)
-  useEffect(() => { setSheet(null) }, [threadKey])
-  const closeSheet = () => {
-    const from = sheet?.from
-    setSheet(null)
-    // Once the conversation under it can take the keyboard again.
-    requestAnimationFrame(() => document.querySelector(`[data-change="${from}"]`)?.focus())
-  }
+export default function Conversation({ threadKey, panel = false, focusRequest, onNotNow }) {
   const { status, outdated, threads, send, retry, goOn, open, reload, setOnScreen } = useChat()
   const thread = threads.get(threadKey)
   const drawn = Boolean(thread?.loaded && !thread.loadError)
@@ -130,10 +96,6 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
       thread={thread}
       threadKey={threadKey}
       panel={panel}
-      pane={pane ?? { open: sheet && expanded, shown: Boolean(sheet), show: (from, line) => setSheet({ from, line }) }}
-      sheet={pane ? null : sheet}
-      onSheet={setExpanded}
-      onCloseSheet={closeSheet}
       focusRequest={focusRequest}
       onNotNow={onNotNow}
       consent={Boolean(status?.consent_needed)}
@@ -148,7 +110,7 @@ export default function Conversation({ threadKey, panel = false, pane, focusRequ
 }
 
 function Open({
-  thread, threadKey, panel, pane, sheet, onSheet, onCloseSheet, focusRequest, onNotNow, consent, outdated, send, retry, goOn, refresh, reload,
+  thread, threadKey, panel, focusRequest, onNotNow, consent, outdated, send, retry, goOn, refresh, reload,
 }) {
   const box = useRef(null)
   const scroll = useRef(null)
@@ -158,17 +120,15 @@ function Open({
   // Where the log was at the last look, to tell which way it went.
   const last = useRef(0)
   const spacer = useRef(null)
+  // The log's height and its content's at the last look: a scroll that comes with a change of
+  // either is the browser's doing.
+  const sizes = useRef('')
   // Whether an answer has been written here since the last question: room is then kept
   // under it, so the answer fills space that is already there.
   const roomy = useRef(false)
   const [away, setAway] = useState(false)
   const observers = useRef(null)
   const announcement = useAnnouncement(thread)
-  const behind = useRef(null)
-  const open = Boolean(sheet)
-  useLayoutEffect(() => {
-    if (behind.current) behind.current.inert = open
-  }, [open])
   const { messages, turn } = thread
   const { onlyAnswers } = useChat()
   const mode = onlyAnswers ? 'answer' : 'ask'
@@ -177,12 +137,15 @@ function Open({
   const unanswered = !turn && !thread.running && messages.at(-1)?.role === 'user'
   const started = messages.length > 0 || Boolean(turn)
   const asked = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0)
-  // One button counts every change that waits here, under the last answer that has one.
-  const { waiting } = useApprovals()
-  const waits = new Set(waiting.map(w => w.id))
-  const waitsIn = m => changesOf(m).filter(c => !c.at_once && waits.has(c.id))
-  const toReview = messages.reduce((n, m) => n + waitsIn(m).length, 0)
-  const reviewAt = messages.findLast(m => waitsIn(m).length > 0)?.id
+  const { hidden } = usePrivacy()
+  const blocks = thread.loaded ? messages.flatMap(questionsOf) : []
+  const questions = useQuestions(threadKey, blocks.map(b => b.id))
+  const names = questionNames(blocks, questions.get, hidden)
+  // The line last pressed, and what the card has in sight.
+  const [picked, setPicked] = useState(null)
+  const [inSight, setInSight] = useState(null)
+  const presses = useRef(0)
+  const card = { open: inSight, show: (id, kind) => setPicked({ uid: thread.uid, id, kind, at: ++presses.current }) }
 
   useEffect(() => {
     if (focusRequest) box.current?.focus()
@@ -206,6 +169,7 @@ function Open({
   // Kept at the end.
   const follow = useCallback(el => {
     makeRoom(el)
+    sizes.current = `${el.clientHeight} ${el.scrollHeight}`
     if (!atEnd.current) {
       look(el)
       return
@@ -243,6 +207,10 @@ function Open({
     const el = event.currentTarget
     const up = el.scrollTop < last.current - 2
     last.current = el.scrollTop
+    if (sizes.current !== `${el.clientHeight} ${el.scrollHeight}`) {
+      follow(el)
+      return
+    }
     if (put.current != null && Math.abs(el.scrollTop - put.current) <= 1) return
     // Content that got shorter: the browser brought the log back to its new end.
     if (put.current > el.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) {
@@ -303,12 +271,12 @@ function Open({
   } else {
     body = (
       <>
-        <div className="relative flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
           ref={stayAtEnd}
           onScroll={onScroll}
           data-testid="chat-log"
-          className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none]', gutter)}
+          className={cx('relative min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [overflow-anchor:none] [@media(max-height:40rem)]:py-0', gutter)}
         >
           <div className={cx('flex flex-col gap-6', column, !started && !consent && 'min-h-full')}>
             {!started && !consent && !outdated && (
@@ -319,7 +287,7 @@ function Open({
             )}
             {messages.map((message, i) => {
               const latest = i === messages.length - 1 && !turn && !thread.running
-              return <Message key={message.id} message={message} pane={pane} review={message.id === reviewAt ? toReview : 0} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
+              return <Message key={message.id} message={message} card={card} questions={questions} names={names} latest={latest} onRetry={latest && !outdated && (message.stopped || !holdsChange) ? again : undefined} />
             })}
             {elsewhere && (
               <p className="flex items-center gap-2.5 text-muted">
@@ -366,7 +334,24 @@ function Open({
           />
         )}
         </div>
-        <div className={cx('shrink-0 pb-3', gutter, !panel && 'sm:pb-6')}>
+        {/* What Solon asks of the person sits on the box, and the log gives up the room for it. */}
+        {/* On a short window the log gives way first, to nothing if need be. */}
+        <div className={cx('flex max-h-[max(55%,20rem)] max-sm:max-h-[max(65%,20rem)] [@media(max-height:40rem)]:max-h-full! [@media(max-height:40rem)]:pt-1 min-h-0 flex-col', (consent || outdated) && 'shrink-0', gutter)}>
+          <div className={cx('flex min-h-0 flex-col', column)}>
+            <AnswerCard
+              key={thread.uid}
+              uid={thread.uid}
+              threadKey={threadKey}
+              messages={messages}
+              questions={questions}
+              picked={picked?.uid === thread.uid ? picked : null}
+              detached={consent || outdated}
+              onOpen={setInSight}
+            />
+          </div>
+        </div>
+        {/* What stands in for the box may be tall: it scrolls, so that a folded card stays in reach. */}
+        <div className={cx(consent || outdated ? 'min-h-0 overflow-y-auto' : 'shrink-0', 'pb-3 [@media(max-height:40rem)]:pb-1.5', gutter, !panel && 'sm:pb-6 sm:[@media(max-height:40rem)]:pb-1.5')}>
           <div className={column}>{composer}</div>
         </div>
       </>
@@ -374,10 +359,17 @@ function Open({
   }
 
   return (
-    <div className="@container relative flex min-h-0 flex-1 flex-col">
-      {/* Behind the sheet, nothing is reached. */}
-      <div ref={behind} className="flex min-h-0 flex-1 flex-col">{body}</div>
-      {sheet && <Sheet threadKey={threadKey} from={sheet.from} toHead={sheet.line} onOpen={onSheet} onClose={onCloseSheet} />}
+    // With a card on it, the box loses the corners where they meet, and the two are outlined
+    // as one while the words are being typed.
+    <div
+      className={cx(
+        '@container relative flex min-h-0 flex-1 flex-col [&:has([data-answer-card]:not([hidden]))_[data-composer-box]]:rounded-t-none',
+        started && '[&:has(textarea[data-composer]:focus)_[data-answer-card]]:border-accent',
+        // On a short window the box is one line while a card stands on it, for the rows' sake.
+        '[@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_[data-composer-box]]:flex [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_[data-composer-box]]:items-center [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_[data-composer-box]]:py-1 [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_textarea[data-composer]]:min-w-0 [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_textarea[data-composer]]:flex-1 [@media(max-height:35rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_textarea[data-composer]]:pb-0',
+      )}
+    >
+      {body}
       <p className="sr-only" aria-live="polite" data-testid="chat-announcement">{announcement}</p>
     </div>
   )

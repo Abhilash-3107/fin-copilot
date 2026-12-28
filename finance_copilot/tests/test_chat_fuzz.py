@@ -28,7 +28,7 @@ from finance_copilot.db.queries.annotations import guess_condition
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.pipeline.pairing import check_can_pair
 
-CHANGES = set(tools.NAMES[tools.NAMES.index("set_category"):])
+CHANGES = set(tools.CHANGES)
 NOTES = ["{} for cab", "rent {}", "Rs{}", "{}/-", "\u20b9 {}", "$ {}", "UPI-RAM-{}-OK", "advance {}", "{} each x3",
          "EMI {}/12", "AMT{}", "({})", "owes {}, paid {}", "{}.50", "bal:{}", "Ph {}", "{} payments", "AMOUNT_{}",
          "{}rs", "{} rupaye", "Day 12:{}", "Mar 12 {}", "10/12/{}", "{} pm", "FY {}", "{} debit", "{}'12 Mar 2026"]
@@ -253,9 +253,10 @@ def _conversation(random_, seen):
             added += [*([Message("user", question)] if question else []), *done.messages]
             if done.stopped != "waiting":
                 break
-            change = next(e.result["change_id"] for e in events
-                          if isinstance(e, ToolFinished) and e.result.get("status") == "waiting")
-            if not _answer(random_, conn, change, seen):
+            change = next((e.result["change_id"] for e in events
+                           if isinstance(e, ToolFinished) and e.result.get("status") == "waiting"), None)
+            # A question alone leaves nothing to decide or go on from.
+            if change is None or not _answer(random_, conn, change, seen):
                 break
             question, model.left = None, random_.randint(0, 2)
         turns.append(added)

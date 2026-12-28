@@ -23,6 +23,13 @@ from finance_copilot.pipeline.merchant_catalog import (
 __all__ = ["DISAMBIGUATION_RULES", "MERCHANT_RULES", "DisambiguationRule", "MerchantRule", "apply_rules"]
 
 RULE_CONFIDENCE = 0.95
+# Money back from a known merchant. Below RULE_CONFIDENCE, so that what the user has taught
+# about the payee's refunds comes first (annotate.rule_annotation).
+REFUND_CONFIDENCE = 0.9
+# A rule that only guesses: under the lowest level Settings offers (0.7), so it is always asked.
+GUESS_CONFIDENCE = 0.6
+
+_REFUND = re.compile(r"\b(?:refund(?:ed)?|reversal)\b")
 
 
 @cache
@@ -121,10 +128,25 @@ def _allowed(category: str, debit_credit: str) -> bool:
     return debit_credit in CATEGORY_DIRECTIONS.get(category, SPENDING)
 
 
+def _refund(txn: dict, view: MatchView) -> AnnotationCreate | None:
+    """Money in that a known merchant's line calls a refund. Every screen takes an
+    Income > Refund off the category of the payment it returns."""
+    if txn["debit_credit"] != "credit" or not _REFUND.search(view.description):
+        return None
+    for rule, compiled in _MERCHANTS:
+        if rule.merchant and _hits(compiled, view, rule.match_fields):
+            return AnnotationCreate(
+                transaction_id=txn["id"], merchant=rule.merchant, category="Income", subcategory="Refund",
+                tags=[], confidence=REFUND_CONFIDENCE, source="rule",
+            )
+    return None
+
+
 def _annotation(txn: dict, rule: MerchantRule | DisambiguationRule) -> AnnotationCreate:
     return AnnotationCreate(
         transaction_id=txn["id"], merchant=rule.merchant, category=rule.category,
-        subcategory=rule.subcategory, tags=rule.tags, confidence=RULE_CONFIDENCE, source="rule",
+        subcategory=rule.subcategory, tags=rule.tags,
+        confidence=RULE_CONFIDENCE if rule.sure else GUESS_CONFIDENCE, source="rule",
     )
 
 
@@ -133,12 +155,18 @@ def apply_rules(txn: dict) -> AnnotationCreate | None:
 
     Disambiguation rules go first (more specific), then merchant rules in
     catalog order. A rule only fires in the directions its category describes.
+    A refund from a known merchant is settled before either.
     """
     view = match_view(txn)
     direction = txn["debit_credit"]
+    refund = _refund(txn, view)
+    if refund is not None:
+        return refund
     for rule, base, override in _DISAMBIGUATIONS:
-        if (_allowed(rule.category, direction) and _hits(base, view, rule.match_fields)
-                and override.regex.search(view.haystack(rule.match_fields))):
+        if not _allowed(rule.category, direction) or not _hits(base, view, rule.match_fields):
+            continue
+        if (rule.when(txn["raw_description"], txn["amount"]) if rule.when
+                else override.regex.search(view.haystack(rule.match_fields))):
             return _annotation(txn, rule)
     for rule, compiled in _MERCHANTS:
         if _allowed(rule.category, direction) and _hits(compiled, view, rule.match_fields):

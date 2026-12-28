@@ -310,6 +310,15 @@ def with_payee(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
     return rows
 
 
+def name_groups(conn: sqlite3.Connection, items: list[dict], payees: PayeeGroups) -> None:
+    """Add what each grouped review-queue item calls its payee (with_payee), in place."""
+    with_payee(conn, items)
+    # A group with no UPI payee is still called one thing (what "the same for all" names).
+    for item in items:
+        if item["group_size"] > 1 and item["payee_all"] is None:
+            item["payee_all"] = payees.labels[payees.keys[item["transaction_id"]]]
+
+
 def set_payment_name(conn: sqlite3.Connection, transaction_id: str, name: str | None) -> bool:
     """Name one payment (None or blank clears it). False when it does not exist."""
     cur = conn.execute(

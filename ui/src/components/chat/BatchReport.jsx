@@ -3,27 +3,11 @@ import { endedWords } from '../ApprovalPrompt.jsx'
 import { usePrivacy } from '../../contexts/PrivacyContext.jsx'
 import { api } from '../../lib/api.js'
 import { said } from '../../lib/assistant.js'
-import { couldnt } from '../../lib/errors.js'
 
 // How often a change whose answer was lost is read again until it can be.
 const CHECK_MS = 2000
 
 const read = id => api.get(`/changes/${id}`).catch(error => (error.status === 404 ? { status: 'gone' } : null))
-
-/** Decline a change that was never opened, and return what a card's `decide` returns. */
-export async function declineById(id) {
-  try {
-    await api.post(`/changes/${id}/decide`, { approve: false, without: [] })
-    return { ok: true }
-  } catch (error) {
-    const unheard = !error.status || error.status >= 500
-    const now = await read(id)
-    if (now && now.status !== 'pending') {
-      return { ok: now.status === 'cancelled', why: endedWords({ status: now.status, reason: now.reason }) }
-    }
-    return { ok: false, unheard, unread: !now, why: unheard ? couldnt('do that', error) : error.message }
-  }
-}
 
 /**
  * What became of several answered together, where one of them stopped it:

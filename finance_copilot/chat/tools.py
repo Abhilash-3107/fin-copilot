@@ -10,8 +10,9 @@ import json
 import sqlite3
 from typing import Any
 
-from finance_copilot.actions import agent
+from finance_copilot.actions import ActionError, agent
 from finance_copilot.actions.registry import readable
+from finance_copilot.actions.write_labels import NO_REAL_GUESS
 from finance_copilot.chat.prompt import clean_name
 from finance_copilot.chat.types import Tool
 from finance_copilot.db.queries.payee import MAX_NAME_LENGTH
@@ -24,11 +25,16 @@ NAMES = (
     # changes
     "set_category", "confirm_guess", "rename_payee", "rename_transaction", "add_note", "set_tags",
     "create_rule", "create_subcategory", "create_group", "add_to_group", "pair_movements",
+    # a question to the person: barred in "Only answers" as changes are
+    "ask_about_transactions",
 )
-READS, CHANGES = NAMES[:14], NAMES[14:]
+READS, CHANGES, ASKS = NAMES[:14], NAMES[14:25], NAMES[25:]
+_ASK_THEM = "Use ask_about_transactions for that."
 _REACH = "The same filter in set_category reaches all of them; ids reach only those shown."
 # Said to the grammar and checked by the action; a model reads a description instead.
-_UNREAD = frozenset({"additionalProperties", "default", "format", "maxLength", "minLength", "maximum", "minimum", "pattern"})
+_UNREAD = frozenset({
+    "additionalProperties", "default", "format", "maxItems", "maxLength", "minLength", "maximum", "minimum",
+    "pattern"})
 # Arguments whose name, choices or format say all their description does.
 _SAYS_ITSELF = frozenset({"direction", "tags"})
 # Tools that take search_payments' filter are not told its fields again.
@@ -222,13 +228,23 @@ def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
 
 def run(
     conn: sqlite3.Connection, name: str, arguments: dict, *, conversation_id: str | None = None,
-    only: tuple[str, ...] = NAMES,
+    only: tuple[str, ...] = NAMES, asked: list[str] | None = None,
 ) -> dict:
     """Run one call and answer with what the model is told. A change waits for the person,
-    or is made because they allowed exactly that. Raises ActionError."""
-    result = agent.call(
-        conn, name, _ledger_names(conn, arguments), actor="chat", origin="chat",
-        conversation_id=conversation_id, only=only)
+    or is made because they allowed exactly that. The ids a question is asked about are added to
+    `asked` and kept from the model. Raises ActionError."""
+    try:
+        result = agent.call(
+            conn, name, _ledger_names(conn, arguments), actor="chat", origin="chat",
+            conversation_id=conversation_id, only=only)
+    except ActionError as error:
+        if error.extra.get("reason") != NO_REAL_GUESS:
+            raise
+        raise ActionError(error.code, f"{error.message} {_ASK_THEM}") from None
+    if name in ASKS:
+        ids = result.pop("transaction_ids")
+        if asked is not None:
+            asked.extend(ids)
     if name in CHANGES and result["status"] == "applied":
         result["message"] = _ALLOWED.format(result["change_id"])
     # A model that can change things would name the rows it sees, and miss the rest.

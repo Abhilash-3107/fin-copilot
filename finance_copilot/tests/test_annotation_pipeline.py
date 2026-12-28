@@ -82,7 +82,7 @@ class TestRuleEngine:
         assert result is None
 
     def test_case_insensitive(self):
-        txn = {"id": "t4", "raw_description": "ZOMATO ORDER PAYMENT", "debit_credit": "debit", "upi_meta": None}
+        txn = {"id": "t4", "amount": 100.0, "raw_description": "ZOMATO ORDER PAYMENT", "debit_credit": "debit", "upi_meta": None}
         result = apply_rules(txn)
         assert result is not None
         assert result.merchant == "Zomato"

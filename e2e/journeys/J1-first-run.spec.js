@@ -40,7 +40,7 @@ test.describe('J1 first run', () => {
       ? `${guesses} are our best guess, ${bare} ${bare === 1 ? 'has' : 'have'} no category`
       : `${guesses} transactions are our best guess`
     await expect(page.getByText(says)).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '#/check')
+    await expect(page.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', `#/check?month=${month}`)
   })
 
   test('Settings > Categories shows no tidy-up warnings', async ({ page, app }) => {

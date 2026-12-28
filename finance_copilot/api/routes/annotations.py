@@ -24,19 +24,21 @@ from finance_copilot.db.queries.annotations import (
     get_annotation_by_transaction,
     list_review_queue,
     queue_counts,
+    waiting_by_month,
 )
 from finance_copilot.db.queries.app_settings import get_confidence_threshold, get_dev_mode
 from finance_copilot.db.queries.common import parse_string_list
 from finance_copilot.db.queries.embeddings import find_similar
 from finance_copilot.db.queries.feedback_stats import category_accuracy
-from finance_copilot.db.queries.months import ids_touching_closed
-from finance_copilot.db.queries.payee import payee_groups, payee_labels, with_payee
+from finance_copilot.db.queries.months import MONTH_PATTERN, ids_touching_closed
+from finance_copilot.db.queries.payee import name_groups, payee_groups, payee_labels, with_payee
 from finance_copilot.models.annotation import (
     Annotation,
     AnnotationCreate,
     AnnotationPatch,
     AutoAnnotateResult,
 )
+from finance_copilot.parsers.description import parse_description
 from finance_copilot.pipeline.annotate import (
     auto_annotate,
     rescore_review_queue,
@@ -742,23 +744,24 @@ def dismiss_learned_rule(
 # payment is queued, so the list must not grow with the ledger; the counts
 # endpoint says how many wait in all.
 REVIEW_QUEUE_PAGE = 200
+_QUEUE_MONTH = Query(None, pattern=MONTH_PATTERN, description="YYYY-MM; every month without it")
 
 
 @router.get("/review-queue")
-def review_queue(conn: sqlite3.Connection = Depends(get_db)):
+def review_queue(month: str | None = _QUEUE_MONTH, conn: sqlite3.Connection = Depends(get_db)):
     dev_mode = get_dev_mode(conn)
     payees = payee_groups(conn)
     items = take_whole_groups(
-        group_review_queue(list_review_queue(conn, get_confidence_threshold(conn)), payees.keys), REVIEW_QUEUE_PAGE
+        group_review_queue(list_review_queue(conn, get_confidence_threshold(conn), month), payees.keys),
+        REVIEW_QUEUE_PAGE,
     )
-    with_payee(conn, items)
-    # A group with no UPI payee is still called one thing (what "the same for all" names).
-    for item in items:
-        if item["group_size"] > 1 and item["payee_all"] is None:
-            item["payee_all"] = payees.labels[payees.keys[item["transaction_id"]]]
+    name_groups(conn, items, payees)
     with_account(conn, items)
     attach_suggestions(conn, items)
     for item in items:
+        # The bank's own name for the payee (None when the line has none that can be told
+        # apart), for when it is shown under another.
+        item["printed"] = parse_description(item["raw_description"]).counterparty
         item["tags"] = parse_string_list(item.get("tags"))
         # Dev mode: surface the captured reasoning trace; otherwise drop the raw
         # column so the UI never sees it. Older rows have reasoning=NULL → None.
@@ -772,13 +775,15 @@ def review_queue(conn: sqlite3.Connection = Depends(get_db)):
 
 
 @router.get("/review-queue/counts")
-def review_queue_counts(conn: sqlite3.Connection = Depends(get_db)):
+def review_queue_counts(month: str | None = _QUEUE_MONTH, conn: sqlite3.Connection = Depends(get_db)):
     """What waits in the review queue, counted without loading it: payments with
     no real category (`unsorted`), machine guesses below the confidence bar
     (`guesses`), and payments the user set aside (`set_aside`, of which
     `set_aside_unsorted` have no real category). The queue list is capped, so
-    this is also where its true size comes from."""
-    return queue_counts(conn, get_confidence_threshold(conn))
+    this is also where its true size comes from. `month` counts one month;
+    `months` is what waits in each, whichever is asked for."""
+    threshold = get_confidence_threshold(conn)
+    return {**queue_counts(conn, threshold, month), "months": waiting_by_month(conn, threshold)}
 
 
 @router.post("/review-queue/rescore", status_code=200)

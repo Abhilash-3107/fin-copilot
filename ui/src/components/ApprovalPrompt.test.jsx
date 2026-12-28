@@ -62,6 +62,13 @@ describe('what an approval shows', () => {
     expect(mockApi.get).toHaveBeenCalledWith('/changes/c1')
   })
 
+  it('says a label that is confirmed once, as nothing about it changes', async () => {
+    const label = 'Transfers › Peer Transfer'
+    served = detail({ rows: [row('t1', 'Anil', { facts: [{ fact: 'Category', kind: 'words', before: label, after: label }] })] })
+    show()
+    expect((await screen.findByText(label)).closest('dd')).toHaveTextContent(/^Transfers › Peer Transfer$/)
+  })
+
   it('words what waits as a request, not as done', async () => {
     served = detail({ summary: 'Made the group Goa', request: 'Make the group Goa' })
     show()
@@ -596,5 +603,141 @@ describe('the order of the answers', () => {
     await approve()
     const above = screen.getByText(/^Always allow covers/).nextElementSibling
     expect(within(above).getAllByRole('button')).toHaveLength(2)
+  })
+})
+
+describe('a long confirmation, grouped by label', () => {
+  const UNKNOWN = 'Miscellaneous › Unknown'
+  const FOOD = 'Food & Dining › Restaurants'
+  const sure = (id, name, label, extra = {}) => row(id, name, {
+    facts: [{ fact: 'Category', kind: 'words', before: label, after: label }], ...extra,
+  })
+  const many = () => detail({
+    summary: 'Confirm 7 guesses',
+    rows: [
+      sure('f1', 'Zomato', FOOD, { amount: 100 }),
+      sure('u1', 'Asha Verma', UNKNOWN, { amount: 10 }),
+      sure('u2', 'Kiran', UNKNOWN, { amount: 20 }),
+      sure('u3', 'Anil', UNKNOWN, { amount: 30 }),
+      sure('u4', 'Asha Verma', UNKNOWN, { amount: 40, direction: 'credit' }),
+      sure('u5', 'Sunita', UNKNOWN, { amount: 50 }),
+      sure('f2', 'Swiggy', FOOD, { amount: 200 }),
+    ],
+  })
+  const groups = () => within(screen.getByRole('list', { name: 'What changes' })).getAllByRole('listitem')
+  const all = label => screen.getByRole('checkbox', { name: new RegExp(`^All \\d+ in ${label}`) })
+  const sent = () => mockApi.post.mock.calls[0][1].without
+
+  it('is a line for each label, largest first, with money in and out apart', async () => {
+    served = many()
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    const [unknown, food] = groups()
+    expect(groups()).toHaveLength(2)
+    expect(unknown).toHaveTextContent(UNKNOWN)
+    expect(unknown).toHaveTextContent('5 transactions')
+    expect(unknown).toHaveTextContent('−₹110.00')
+    expect(unknown).toHaveTextContent('+₹40.00')
+    expect(unknown).not.toHaveTextContent('₹150')
+    expect(unknown).toHaveTextContent('Asha Verma, Kiran and 2 more')
+    expect(food).toHaveTextContent('2 transactions')
+    expect(food).toHaveTextContent('Zomato and Swiggy')
+    expect(screen.queryByRole('button', { name: /^See all/ })).toBeNull()
+    expect(button('Approve')).toBeEnabled()
+  })
+
+  it('unticks a whole group, and shows a partly ticked one as mixed', async () => {
+    served = many()
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    await userEvent.click(all(UNKNOWN))
+    expect(all(UNKNOWN)).not.toBeChecked()
+    expect(button('Approve 2 of 7')).toBeEnabled()
+
+    await userEvent.click(button(new RegExp(`^${UNKNOWN}`)))
+    expect(button(new RegExp(`^${UNKNOWN}`))).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Anil/ }))
+    expect(all(UNKNOWN).indeterminate).toBe(true)
+    expect(button('Approve 3 of 7')).toBeEnabled()
+
+    // A mixed box ticks all of its group.
+    await userEvent.click(all(UNKNOWN))
+    expect(all(UNKNOWN)).toBeChecked()
+    expect(all(UNKNOWN).indeterminate).toBe(false)
+    await userEvent.click(all(FOOD))
+    await userEvent.click(button('Approve 5 of 7'))
+    expect([...sent()].sort()).toEqual(['f1', 'f2'])
+  })
+
+  it('cannot be approved with every group unticked', async () => {
+    served = many()
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    await userEvent.click(all(UNKNOWN))
+    await userEvent.click(all(FOOD))
+    expect(screen.getByRole('button', { name: /^Approve/ })).toBeDisabled()
+  })
+
+  it('ticks rows that go together as one', async () => {
+    served = many()
+    served.rows[1].together = ['u2']
+    served.rows[2].together = ['u1']
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    await userEvent.click(button(new RegExp(`^${UNKNOWN}`)))
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Kiran/ }))
+    expect(button('Approve 5 of 7')).toBeEnabled()
+  })
+
+  it('ignores the second click of a double click on a group', async () => {
+    served = many()
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    fireEvent.click(all(UNKNOWN), { detail: 1 })
+    fireEvent.click(all(UNKNOWN), { detail: 2 })
+    expect(all(UNKNOWN)).not.toBeChecked()
+  })
+
+  it('covers digits in names and amounts while they are hidden', async () => {
+    localStorage.setItem('fc_privacy_hidden', '1')
+    served = many()
+    served.rows[1].name = 'Flat 402'
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    expect(screen.getByRole('list', { name: 'What changes' })).not.toHaveTextContent('402')
+    expect(within(groups()[0]).getAllByText('Amount hidden')).toHaveLength(2)
+  })
+
+  it.each([
+    ['five rows or fewer', d => { d.rows = d.rows.slice(0, 5) }],
+    ['a row whose label changes', d => { d.rows[0].facts = [{ fact: 'Category', kind: 'words', before: UNKNOWN, after: FOOD }] }],
+    ['a row with another fact', d => { d.rows[0].facts = [...d.rows[0].facts, { fact: 'Merchant', kind: 'words', before: 'a', after: 'b' }] }],
+    ['a row with no fact', d => { d.rows[0].facts = [] }],
+  ])('leaves the rows as they are with %s', async (_, change) => {
+    served = many()
+    change(served)
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    expect(screen.queryByRole('checkbox', { name: /^All / })).toBeNull()
+  })
+
+  it('gives no count or total where rows were cut off', async () => {
+    served = many()
+    served.status = 'applied'
+    served.more = 40
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    expect(groups()[0]).not.toHaveTextContent('5 transactions')
+    expect(groups()[0]).not.toHaveTextContent('₹')
+    expect(screen.getByText('40 more are not shown.')).toBeInTheDocument()
+  })
+
+  it('stays grouped, with no tick boxes, once it is done', async () => {
+    served = many()
+    served.status = 'applied'
+    show()
+    await screen.findByRole('list', { name: 'What changes' })
+    expect(groups()).toHaveLength(2)
+    expect(screen.queryByRole('checkbox')).toBeNull()
   })
 })

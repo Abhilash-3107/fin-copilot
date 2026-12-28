@@ -139,7 +139,7 @@ describe('This month', () => {
     expect(await screen.findByText('6 are our best guess, 2 have no category')).toBeInTheDocument()
     expect(screen.getByText('16 transactions')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '2 have no category' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '/check')
+    expect(screen.getByRole('link', { name: 'Check them' })).toHaveAttribute('href', '/check?month=2026-10')
     expect(screen.getByRole('link', { name: 'Check them' }).className).toContain('bg-accent')
     expect(screen.getByRole('link', { name: 'Add statement' })).toHaveAttribute('href', '/add')
     fireEvent.click(screen.getByRole('button', { name: 'October' }))
@@ -157,7 +157,7 @@ describe('This month', () => {
     insights = guesses(6)
     reviewCounts = { unsorted: 3, guesses: 6 }
     renderMonth()
-    expect(await screen.findByText('Check shows every month, 9 in all.')).toBeInTheDocument()
+    expect(await screen.findByText('9 to check in all months.')).toBeInTheDocument()
   })
 
   it('says how far the statements reach while they stop short of the month\'s end', async () => {
@@ -213,7 +213,7 @@ describe('This month', () => {
     renderMonth()
     expect(await screen.findByText('38 transactions are our best guess')).toBeInTheDocument()
     const check = screen.getByRole('link', { name: 'Check them' })
-    expect(check).toHaveAttribute('href', '/check')
+    expect(check).toHaveAttribute('href', '/check?month=2026-10')
     expect(check.className).toContain('bg-accent')
   })
 
@@ -300,7 +300,7 @@ describe('Closing a month', () => {
   it('says what blocks it, with the way to deal with it in the note', async () => {
     renderMonth()
     expect(await screen.findByText('October can close once 2 transactions have a category.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Categorise them' })).toHaveAttribute('href', '/check')
+    expect(screen.getByRole('link', { name: 'Categorise them' })).toHaveAttribute('href', '/check?month=2026-10')
     expect(screen.queryByRole('button', { name: 'Close October' })).toBeNull()
   })
 

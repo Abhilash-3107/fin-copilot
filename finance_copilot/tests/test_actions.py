@@ -93,6 +93,8 @@ def every_call(conn) -> list[tuple[str, dict]]:
     }
     # These two need something to have happened first (test_agent_tools.py).
     later = {"get_change", "get_job"}
+    # A question to the person, not a read of the ledger (test_chat_questions.py).
+    later.add("ask_about_transactions")
     return [(a.name, inputs.get(a.name, {})) for a in actions() if a.effect == "read" and a.name not in later]
 
 
@@ -102,6 +104,7 @@ class TestRegistry:
         surface = {a.name: (a.effect, sorted(a.input_schema.get("properties", {}))) for a in actions()}
         assert surface == {
             "add_note": ("write", ["note", "transaction_id"]),
+            "ask_about_transactions": ("read", ["transaction_ids"]),
             "apply_to_similar": ("write", ["annotation_id", "transaction_ids"]),
             "confirm_guess": ("write", ["guesses_only", "items"]),
             "forget_payee": ("write", ["counterparty_key", "direction"]),
@@ -187,7 +190,7 @@ class TestRegistry:
             # Tool formats take an object at the top, never a union.
             assert schema["type"] == "object" and "anyOf" not in schema
             assert schema["additionalProperties"] is False
-            if a.effect == "read":
+            if a.effect == "read" and not a.chat_only:
                 assert {"facts", "rows", "more", "link", "ref"} <= set(a.output_schema["properties"])
             assert '"title": "' not in json.dumps([schema, a.output_schema])
 

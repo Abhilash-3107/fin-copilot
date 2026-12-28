@@ -224,7 +224,7 @@ export default function AskSettings() {
   return (
     <section aria-labelledby={titleId}>
       <h2 id={titleId} className="mb-1 text-base font-medium text-ink">Ask Solon</h2>
-      <p className="mb-3 max-w-xl text-sm text-muted">Solon is your AI for money questions. Ask about your transactions in your own words.</p>
+      <p className="mb-3 max-w-xl text-sm text-muted">Solon is your AI assistant for getting your personal finances in order. Ask a question or for a change, in your own words.</p>
       {body}
     </section>
   )

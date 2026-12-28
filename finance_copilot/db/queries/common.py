@@ -33,6 +33,12 @@ UNCATEGORIZED = "Uncategorized"
 TRANSFERS_CATEGORY = "Transfers"
 
 
+def is_unknown(category: str | None, subcategory: str | None) -> bool:
+    """Whether a label says nothing about what a payment was for: none at all,
+    Uncategorized, or one named Unknown."""
+    return category in (None, "", UNCATEGORIZED) or "Unknown" in (category, subcategory)
+
+
 def waiting_on_pair_sql(alias: str = "a", txn: str = "t") -> str:
     """SQL predicate: payment `txn` (annotations `alias`, LEFT JOINed) carries a guess in
     the Transfers category and could be one side of a transfer between the user's own

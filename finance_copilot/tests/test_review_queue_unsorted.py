@@ -56,9 +56,9 @@ def _txn(conn, txn_id, label=None, *, source="llm", confidence=0.95, dc="debit",
 
 
 def _counts(client):
-    """The queue counts, without the undo-window figures that ride along."""
+    """The queue counts, without what waits in each month."""
     got = client.get("/api/annotations/review-queue/counts").json()
-    return {k: v for k, v in got.items() if not k.startswith("undo_")}
+    return {k: v for k, v in got.items() if k != "months"}
 
 
 def _queue(client):
@@ -408,3 +408,34 @@ class TestSnoozeMigration:
         init_db(c)
         assert [tuple(r) for r in c.execute("SELECT id, review_snoozed_at FROM transactions ORDER BY id")] == before
         assert count_snoozed(c, 0.85) == 1
+
+
+class TestOneMonth:
+    @pytest.fixture(autouse=True)
+    def two_months(self, conn):
+        for txn_id, label in (("june", None), ("june_guess", "Shopping"), ("july", None), ("july_later", None)):
+            _txn(conn, txn_id, label, confidence=0.6)
+        conn.execute("UPDATE transactions SET txn_date = '2026-07-02' WHERE id LIKE 'july%'")
+        conn.execute("UPDATE transactions SET review_snoozed_at = '2026-07-03' WHERE id = 'july_later'")
+        conn.commit()
+
+    def test_the_queue_and_its_counts_keep_to_the_month(self, client):
+        def ids(month):
+            return {i["transaction_id"] for i in client.get(f"/api/annotations/review-queue?month={month}").json()}
+
+        assert ids("2026-06") == {"june", "june_guess"}
+        assert ids("2026-07") == {"july"}
+        assert ids("2026-08") == set()
+        assert set(_queue(client)) == {"june", "june_guess", "july"}
+        counts = client.get("/api/annotations/review-queue/counts?month=2026-07").json()
+        assert (counts["unsorted"], counts["guesses"], counts["set_aside"]) == (1, 0, 1)
+
+    def test_what_waits_in_each_month_is_counted_whichever_is_asked_for(self, client):
+        for query in ("", "?month=2026-07"):
+            assert client.get(f"/api/annotations/review-queue/counts{query}").json()["months"] == {"2026-06": 2, "2026-07": 1}
+
+    def test_a_month_that_is_not_one_is_refused(self, client):
+        assert client.get("/api/annotations/review-queue?month=July").status_code == 422
+
+    def test_an_item_carries_the_name_the_bank_printed(self, client):
+        assert _queue(client)["june"]["printed"] == "SHOP june"

@@ -178,7 +178,7 @@ export default function Month() {
     }
     // What stayed has to be read: it goes to Check with the person.
     if (stays) toast(message, type, { duration: 0 })
-    navigate('/check')
+    navigate(checkPath(checked?.month))
   }
 
   const pick = useCallback(next => navigate(`/month/${next}`), [navigate])
@@ -191,7 +191,7 @@ export default function Month() {
   // A transfer question asked in another month is answered there: this month's list of
   // transactions without a category does not have it.
   const elsewhere = checklist?.uncategorised?.other_months?.[0]
-  const uncategorisedPath = checkPath(elsewhere)
+  const uncategorisedPath = checkPath(month, elsewhere)
 
   // The month after the latest one with a statement, once it is over: its statement is
   // what to do next.
@@ -235,7 +235,7 @@ export default function Month() {
       : `${guesses} ${guesses === 1 ? 'is' : 'are'} our best guess, ${noCategory}`
   const elsewhereCount = setAside > 0
     ? `${setAside} ${setAside === 1 ? 'is' : 'are'} set aside for later.`
-    : inAll != null && inAll !== guesses + uncategorised && inAll > 0 ? `Check shows every month, ${inAll} in all.` : null
+    : inAll != null && inAll !== guesses + uncategorised && inAll > 0 ? `${inAll} to check in all months.` : null
 
   // How far the statements reach, while they stop short of the month's end.
   const through = figures?.period?.covered_through
@@ -304,7 +304,7 @@ export default function Month() {
               sub={elsewhereCount ?? (due ? `Still open from ${name}.` : 'Check them whenever you like.')}
               subWideOnly={!due && !elsewhereCount}
               action={(
-                <Button as={Link} to={uncategorised > 0 ? uncategorisedPath : '/check'} variant={due ? 'secondary' : 'primary'}>
+                <Button as={Link} to={uncategorised > 0 ? uncategorisedPath : checkPath(month)} variant={due ? 'secondary' : 'primary'}>
                   {guesses > 0 ? 'Check' : 'Categorise'} {guesses + uncategorised === 1 ? 'it' : 'them'}
                 </Button>
               )}

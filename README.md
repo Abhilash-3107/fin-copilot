@@ -43,7 +43,7 @@ Money Map looks at a whole year: what keeps rising, which month stood out, and w
 
 ### Answers your questions
 
-Solon is your AI for money questions.
+Solon is your AI assistant for getting your personal finances in order.
 Ask in your own words, or ask for a change and approve it before anything happens.
 Solon needs an AI model that passes a check first: see [Ask Solon](#ask-solon).
 

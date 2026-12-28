@@ -12,6 +12,16 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 - Assistant apps you connected stay connected, under the name they had.
 - The browser tab has a new icon.
 
+### Solon asks what it cannot guess
+
+- Asked to help sort, Solon no longer asks you to confirm a guess that says Unknown, or nothing at all.
+  It asks you what those transactions were for, one payee at a time, with a few categories to pick from.
+- What you pick is saved as your own answer and can be undone.
+  Those you skip stay in Check.
+- Changes and questions wait in one card on top of the message box, on every screen size.
+  It replaces the panel at the side, and folds to one line when you want to read or type.
+- A long list of guesses to confirm is grouped by category, and says which category each one gets.
+
 ## 0.10.0rc1 - 2026-12-27
 
 A release candidate: Ask AI is faster, sends much less to the model, and has new screens.
@@ -35,7 +45,8 @@ Everything else works as before.
 
 ### New screens
 
-- The message box holds only what you need: add a statement, the model's name, and send.
+- The message box holds only what you need: add a statement, "Fast", and send.
+  A click on "Fast" names the model.
 - Answers arrive at a steady pace, with headings, lists, code and tables.
   A wide table scrolls by itself, and an amount is never cut.
 - Copy and "Try again" are always there on the latest answer.
@@ -70,6 +81,15 @@ On our own check, GPT-6 Luna was sent about 30% less and answered about a quarte
 - A saved key belongs to the address it was saved for, and is forgotten when the address changes.
 
 ### Changed
+
+- Check lists every transaction that "Confirm" would confirm.
+  Those that need a look come after them, a few at first.
+- Check can be about one month: choose it at the top, or open Check from that month.
+- A row in Check says the whole category it would save, and the name on your statement where that is a different one.
+- A refund from a shop the app knows is filed as a refund without asking.
+- A Zomato payment of 1,000 rupees or more through Razorpay is taken to be a restaurant bill, and asked about, instead of being filed as food delivery.
+  This applies to statements added from now on.
+  Transactions you already have keep their category.
 
 - "Only answers" is now a setting for the whole app, in Settings > Assistant.
   It holds in every window.

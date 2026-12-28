@@ -66,7 +66,7 @@ test.describe('J11 close a month', () => {
     await another.fill('shop')
     // On a card with nothing to suggest, choosing is the answer.
     const atOnce = (await another.getAttribute('aria-label')) === 'Choose a category'
-    await page.getByRole('option').first().click()
+    await page.getByRole('listbox').getByRole('option').first().click()
     if (!atOnce) await page.getByRole('button', { name: /^(Yes,|Save as) / }).click()
     await expect.poll(async () => (await app.api.get(`/months/${MONTH}`)).checklist.uncategorised.count).toBe(0)
 

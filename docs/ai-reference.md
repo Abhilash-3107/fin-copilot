@@ -307,6 +307,18 @@ A change made at once because it is always allowed (`chat/tools.py`):
 Done at once: the person has allowed this, so it was not asked again. Change id <id>.
 ```
 
+After a question is asked of the person (`actions/ask.py`):
+
+```text
+The app is asking the person now and saves their answers without you. Look these up again before you speak of them.
+```
+
+Added when `confirm_guess` is refused because a transaction has no real guess (`chat/tools.py`):
+
+```text
+Use ask_about_transactions for that.
+```
+
 No restore point could be saved (`actions/agent.py`):
 
 ```text
@@ -385,7 +397,8 @@ Size is the app's own careful estimate, in tokens, of what a tool's name, descri
 | [`create_group`](#create_group) | change, asks every time | 114 | Make a group of transactions |
 | [`add_to_group`](#add_to_group) | change, can be always allowed | 227 | Add a transaction to a group |
 | [`pair_movements`](#pair_movements) | change, can be always allowed | 121 | Pair a debit and a credit as a transfer between the person's own accounts |
-| **All 25** | | **3578** | |
+| [`ask_about_transactions`](#ask_about_transactions) | question | 115 | Ask the person what transactions with no guess, or Unknown, were for; the app offers categories. To help sort, confirm real guesses and ask the rest, in one reply. |
+| **All 26** | | **3693** | |
 
 ## Described once
 
@@ -1093,8 +1106,10 @@ Exactly [what every change answers](#what-every-change-answers).
 - `db.queries.annotations.get_annotation_by_transaction`
 - `db.queries.annotations.guess_condition`
 - `db.queries.annotations.update_annotation`
+- `db.queries.annotations.waiting_ids`
 - `db.queries.app_settings.get_confidence_threshold`
 - `db.queries.common.dump_string_list`
+- `db.queries.common.is_unknown`
 - `db.queries.feedback_stats.record_feedback`
 - `db.queries.months.refuse_closed_payments`
 - `db.queries.payee.with_payee`
@@ -1345,9 +1360,37 @@ Exactly [what every change answers](#what-every-change-answers).
 
 Nothing more.
 
+### ask_about_transactions
+
+Ask the person what transactions with no guess, or Unknown, were for; the app offers categories. To help sort, confirm real guesses and ask the rest, in one reply.
+
+A question to the person, only in the app's chat; it changes nothing. Defined in `actions/ask.py`, class `AskAboutTransactions`.
+
+**Input**
+
+- `transaction_ids`: list of string (1 items or more), required
+
+**Output**
+
+- `status`: always `asked`
+- `transactions`: integer
+- `payees`: integer
+- `message`: string
+- `transaction_ids`: list of string
+
+The model is not told `transaction_ids`: the chat takes them out.
+
+**Runs**
+
+- `db.queries.annotations.review_items`
+- `db.queries.annotations.waiting_ids`
+- `db.queries.app_settings.get_confidence_threshold`
+- `db.queries.payee.payee_groups`
+- `pipeline.review_queue.group_review_queue`
+
 ## Tools only for outside assistants
 
-A program connected over MCP is offered the chat's tools and these. With its access set to read only, it is offered the reads alone.
+A program connected over MCP is offered the chat's tools, except `ask_about_transactions`, and these. With its access set to read only, it is offered the reads alone.
 
 | Tool | Kind | Defined in | What it does |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { monthName } from '../lib/months.js'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { checkPath, monthName, MONTH_PATTERN } from '../lib/months.js'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ListChecks, Sparkles, Undo2 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { api } from '../lib/api.js'
@@ -14,7 +14,8 @@ import QueuePanel from '../components/QueuePanel.jsx'
 import Steps from '../components/Steps.jsx'
 import BatchList from '../components/check/BatchList.jsx'
 import CheckSide from '../components/check/CheckSide.jsx'
-import { Button, Card, Checkbox, Dialog, Drawer, InlineError, Page, PageHeader } from '../components/ui'
+import { pickerTitle } from '../components/MonthPicker.jsx'
+import { Button, Card, Checkbox, Dialog, Drawer, InlineError, Page, PageHeader, Select } from '../components/ui'
 import { groupName, payeeName } from '../components/PayeeHeading.jsx'
 import { resetCategoryPickerCache } from '../components/CategoryPicker.jsx'
 import { labelOf } from '../lib/categoryOptions.js'
@@ -94,7 +95,7 @@ const POLICY_DEFAULT_MAX = 500
 // What the server says is waiting: payments with no real category, guesses to
 // check, and payments the user set aside (of which set_aside_unsorted have no
 // real category either).
-const NO_COUNTS = { unsorted: 0, guesses: 0, set_aside: 0, set_aside_unsorted: 0 }
+const NO_COUNTS = { unsorted: 0, guesses: 0, set_aside: 0, set_aside_unsorted: 0, months: {} }
 
 // What this visit did, under the finish when something is still set aside.
 function statsLine(stats) {
@@ -150,13 +151,39 @@ function focusHeading() {
 // An undo can take a category, or its old name, back.
 window.addEventListener(UNDONE_EVENT, () => { _catCache = null })
 
+// Which month Check asks about, with how many wait in each. Nothing to choose, no control.
+function MonthChoice({ month, waiting, disabled, focused, onPick }) {
+  const months = [...new Set([...Object.keys(waiting), ...(month ? [month] : [])])].sort().reverse()
+  if (!month && months.length < 2) return null
+  const all = Object.values(waiting).reduce((t, n) => t + n, 0)
+  return (
+    <div className="w-52 max-w-full">
+      <Select autoFocus={focused} value={month ?? ''} disabled={disabled} onChange={e => onPick(e.target.value || null)} aria-label="Month to check">
+        <option value="">All months ({all})</option>
+        {months.map(m => <option key={m} value={m}>{pickerTitle(m)} ({waiting[m] ?? 0})</option>)}
+      </Select>
+    </div>
+  )
+}
+
+// One visit to Check is about one month, or all of them; another choice starts it afresh.
 export default function ReviewQueue() {
+  const [params] = useSearchParams()
+  const { state } = useLocation()
+  const asked = params.get('month')
+  const month = asked && MONTH_PATTERN.test(asked) ? asked : null
+  return <Check key={month ?? 'all'} month={month} picked={state?.picked === true} />
+}
+
+function Check({ month, picked }) {
   const toast = useToast()
   const say = useChangeMessage()
   const navigate = useNavigate()
   // A transfer question asked in another month, to open on (This month's way here).
   const [params, setParams] = useSearchParams()
   const pairMonth = params.get('pair')
+  const inMonth = month ? `?month=${month}` : ''
+  const monthPath = month ? `/month/${month}` : '/month'
   const { job, startAnnotation } = useAnnotationJob()
   // What is still waiting, first card first. Answered and skipped cards leave it.
   const [queue, setQueue] = useState([])
@@ -245,7 +272,8 @@ export default function ReviewQueue() {
 
   // Where the keyboard goes on the list once an answer has left it: the row now in the
   // answered one's place.
-  const listFocusRef = useRef(0)
+  // Right after a month was chosen it stays on the choice.
+  const listFocusRef = useRef(picked ? null : 0)
 
   // Skips are written in order and the done check waits for them, so a card
   // skipped a moment ago never comes back from the server's list.
@@ -268,8 +296,8 @@ export default function ReviewQueue() {
     await writesRef.current
     try {
       const [data, nextCounts, anyTxn] = await Promise.all([
-        api.get('/annotations/review-queue'),
-        api.get('/annotations/review-queue/counts'),
+        api.get(`/annotations/review-queue${inMonth}`),
+        api.get(`/annotations/review-queue/counts${inMonth}`),
         api.get('/transactions?limit=1'),
       ])
       const front = first ? new Set(first) : null
@@ -288,7 +316,7 @@ export default function ReviewQueue() {
       setLoadError(e)
       return e
     }
-  }, [toast])
+  }, [toast, inMonth])
 
   useEffect(() => { refresh().finally(() => setLoading(false)) }, [refresh])
 
@@ -359,10 +387,10 @@ export default function ReviewQueue() {
   // The counts (set aside, still waiting) follow the server after every answer
   // and skip, never a local tally that an answer to a skipped card could leave stale.
   const syncCounts = useCallback(() => {
-    return api.get('/annotations/review-queue/counts')
+    return api.get(`/annotations/review-queue/counts${inMonth}`)
       .then(r => setCounts({ ...NO_COUNTS, ...r }))
       .catch(() => {})
-  }, [])
+  }, [inMonth])
 
   // Out of cards locally: ask the server before saying so. Anything still
   // waiting there (new rows, a re-decided label, the next page of a long queue)
@@ -1010,10 +1038,10 @@ export default function ReviewQueue() {
       : Promise.resolve(0)
     learned.then(newRules => {
       const tokens = stepOf(undoRef.current.at(-1)).flatMap(e => e.changes)
-      if (!stale) navigate('/month', { state: { checked: { count: answeredCount, tokens, newRules, remembered: remembers } } })
+      if (!stale) navigate(monthPath, { state: { checked: { count: answeredCount, tokens, newRules, remembered: remembers, month } } })
     })
     return () => { stale = true }
-  }, [finished, answeredCount, remembers, navigate])
+  }, [finished, answeredCount, remembers, navigate, month, monthPath])
 
   // Payments no sorting run has touched yet (a statement added since, or a run
   // that failed): they are in the queue and can be sorted by hand, or the
@@ -1053,6 +1081,16 @@ export default function ReviewQueue() {
       setPropagate(null)
     }
   }
+
+  // Another month: once what was set aside a moment ago is written, or it would be asked again.
+  async function pickMonth(next) {
+    await writesRef.current
+    navigate(checkPath(next), { state: { picked: true } })
+  }
+  const monthChoice = (
+    <MonthChoice month={month} waiting={counts.months} disabled={busy} focused={picked} onPick={pickMonth} />
+  )
+  const elsewhere = Object.values(counts.months).reduce((t, n) => t + n, 0)
 
   if (loading) {
     return (
@@ -1148,16 +1186,19 @@ export default function ReviewQueue() {
                     ? `${many ? 'They are' : 'It is'} still unchecked.`
                     : `${counts.set_aside_unsorted} still with no category, the rest unchecked.`}
               </p>
-              <Button variant="ghost" onClick={restoreSnoozed}>Check {many ? 'them' : 'it'} now</Button>
+              <Button variant="ghost" onClick={restoreSnoozed}>
+                {month ? 'Bring back everything set aside' : `Check ${many ? 'them' : 'it'} now`}
+              </Button>
             </>
           ) : (
-            <h2 className="text-base font-medium text-ink">Nothing to check</h2>
+            <h2 className="text-base font-medium text-ink">Nothing to check{month ? ` in ${monthName(month)}` : ''}</h2>
           )}
           {handled > 0 && <p className="text-sm text-muted">{statsLine(stats)}</p>}
           <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
             {hasTransactions && (
-              <Button variant="primary" as={Link} to="/month">Back to This month</Button>
+              <Button variant="primary" as={Link} to={monthPath}>Back to {month ? monthName(month) : 'This month'}</Button>
             )}
+            {month && elsewhere > 0 && <Button as={Link} to="/check">Check the other months</Button>}
             {undoCount > 0 && (
               <Button icon={Undo2} onClick={undoLast} disabled={saving}>Undo</Button>
             )}
@@ -1213,7 +1254,8 @@ export default function ReviewQueue() {
         actions={(
           <>
             {!listView && <Button variant="ghost" icon={ListChecks} onClick={() => { toast.clear?.(); setPanelOpen(true) }}>Queue</Button>}
-            <Button as={Link} to="/month">Finish later</Button>
+            {monthChoice}
+            <Button as={Link} to={monthPath}>Finish later</Button>
           </>
         )}
       />

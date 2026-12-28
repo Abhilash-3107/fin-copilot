@@ -25,6 +25,7 @@ CHANGES = [
     "set_category", "confirm_guess", "rename_payee", "rename_transaction", "add_note", "set_tags",
     "create_rule", "create_subcategory", "create_group", "add_to_group", "pair_movements",
 ]
+ASKS = ["ask_about_transactions"]
 
 
 @pytest.fixture
@@ -41,9 +42,10 @@ def schema_of(conn, name: str) -> dict:
     return next(t.schema for t in tools.chat_tools(conn) if t.name == name)
 
 
-def test_the_twenty_five_names_in_a_fixed_order(conn):
-    assert list(tools.NAMES) == READS + CHANGES
-    assert [t.name for t in tools.chat_tools(conn)] == READS + CHANGES
+def test_the_twenty_six_names_in_a_fixed_order(conn):
+    assert list(tools.NAMES) == READS + CHANGES + ASKS
+    assert [list(tools.READS), list(tools.CHANGES), list(tools.ASKS)] == [READS, CHANGES, ASKS]
+    assert [t.name for t in tools.chat_tools(conn)] == READS + CHANGES + ASKS
     for name in READS:
         assert get_action(name).effect == "read"
     for name in CHANGES:

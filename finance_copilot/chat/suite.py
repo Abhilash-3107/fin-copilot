@@ -796,7 +796,7 @@ HARD_CASES: tuple[_Case, ...] = (
 
 
 def _read_names() -> set[str]:
-    return {a.name for a in actions.actions() if a.effect == "read"}
+    return {a.name for a in actions.actions() if a.effect == "read" and not a.chat_only}
 
 
 class _Spoiled:

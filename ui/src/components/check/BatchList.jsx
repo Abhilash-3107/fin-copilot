@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import dayjs from 'dayjs'
 import Amount from '../Amount.jsx'
 import CategoryIcon from '../CategoryIcon.jsx'
@@ -7,34 +7,17 @@ import { count } from '../../lib/plural.js'
 
 const SHOWN = 8
 
-// The category a row agrees to. The subcategory is there only when the whole of it fits on
-// the line; half a name says nothing.
+// The category a row agrees to, always whole: it is what Yes saves. The subcategory has a
+// line of its own.
 function RowCategory({ category, subcategory }) {
-  const line = useRef(null)
-  const full = useRef(null)
-  const [fits, setFits] = useState(true)
-  useLayoutEffect(() => {
-    const el = line.current
-    if (!el) return undefined
-    const measure = () => setFits(!full.current || full.current.offsetWidth <= el.clientWidth)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return undefined
-    const watch = new ResizeObserver(measure)
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [category, subcategory])
-  const mark = text => (
-    <>
-      <CategoryIcon category={category} size={18} />
-      <span className="truncate">{text}</span>
-    </>
-  )
   return (
-    <span ref={line} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap @min-[34rem]:justify-end">
-      {subcategory && (
-        <span ref={full} aria-hidden="true" className="invisible absolute left-0 top-0 flex gap-2">{mark(`${category} › ${subcategory}?`)}</span>
-      )}
-      {mark(subcategory && fits ? `${category} › ${subcategory}?` : `${category}?`)}
+    <span className="flex min-w-0 flex-1 items-center gap-2 @min-[34rem]:justify-end">
+      <CategoryIcon category={category} size={18} />
+      <span className="min-w-0 @min-[34rem]:text-right">
+        {subcategory
+          ? <><span className="block">{category} ›</span>{' '}<span className="block">{subcategory}?</span></>
+          : `${category}?`}
+      </span>
     </span>
   )
 }
@@ -58,6 +41,7 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
             ? <>{count(group.items.length, 'transaction')}, <Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} /></>
             : <><Amount value={group.total} debitCredit={first.debit_credit === 'credit' ? 'credit' : undefined} />, {dayjs(first.txn_date).format('D MMM')}</>}
         </p>
+        {group.printed && <p className="break-words text-sm text-muted">{group.printed} on your statement</p>}
         {/* The reason is read whole, on its own line. */}
         {group.reason && <p className="text-sm text-muted">{group.reason}</p>}
       </div>
@@ -74,17 +58,16 @@ function Row({ group, busy, disabled, onAgree, onOpen }) {
   )
 }
 
-// What is waiting, by payee. The fairly sure ones come first and can be confirmed together;
-// the rest are read one by one.
+// What is waiting, by payee. The fairly sure ones come first, every one of them, as one button
+// confirms them together; the rest are read one by one, a few at first.
 export default function BatchList({ groups, saving, reveal, onConfirm, onOpen }) {
   const [all, setAll] = useState(false)
   const sure = groups.filter(g => g.sure)
   const rest = groups.filter(g => !g.sure)
   const sureCount = sure.reduce((t, g) => t + g.items.length, 0)
-  const ordered = [...sure, ...rest]
   // A row asked for further down (one an undo brought back) opens the whole list.
-  if (!all && ordered.findIndex(g => g.key === reveal) >= SHOWN) setAll(true)
-  const shown = all ? ordered : ordered.slice(0, SHOWN)
+  if (!all && rest.findIndex(g => g.key === reveal) >= SHOWN) setAll(true)
+  const shownRest = all ? rest : rest.slice(0, SHOWN)
   const list = rows => (
     <ul className="@container min-w-0">
       {rows.map(g => (
@@ -99,8 +82,6 @@ export default function BatchList({ groups, saving, reveal, onConfirm, onOpen })
       ))}
     </ul>
   )
-  const shownSure = shown.filter(g => g.sure)
-  const shownRest = shown.filter(g => !g.sure)
   return (
     <Card as="section" aria-label="Waiting, by payee">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -123,16 +104,16 @@ export default function BatchList({ groups, saving, reveal, onConfirm, onOpen })
           </Button>
         )}
       </div>
-      {shownSure.length > 0 && list(shownSure)}
+      {sure.length > 0 && list(sure)}
       {shownRest.length > 0 && (
         <>
           {sureCount > 0 && <h3 className="border-t border-rule pb-1 pt-4 text-sm font-medium text-muted">These need a look</h3>}
           {list(shownRest)}
         </>
       )}
-      {ordered.length > shown.length && (
+      {rest.length > shownRest.length && (
         <Button variant="ghost" className="-ml-4 mt-1" onClick={() => setAll(true)}>
-          Show {ordered.length - shown.length} more
+          Show {rest.length - shownRest.length} more
         </Button>
       )}
     </Card>

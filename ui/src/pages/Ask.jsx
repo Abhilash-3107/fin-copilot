@@ -1,15 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Button, Drawer, InlineError, Skeleton } from '../components/ui'
 import { dotDigits } from '../components/Amount.jsx'
-import { changesOf, isDraft, useChat } from '../contexts/ChatContext.jsx'
-import { useApprovals } from '../contexts/ApprovalsContext.jsx'
+import { isDraft, useChat } from '../contexts/ChatContext.jsx'
 import { usePrivacy } from '../contexts/PrivacyContext.jsx'
 import { useSideMenu } from '../lib/useSideMenu.js'
 import { askPath } from '../lib/useOpenAsk.js'
 import { plainDirection } from '../lib/bidi.js'
-import { useMediaQuery } from '../lib/useMediaQuery.js'
-import ChangePane from '../components/chat/ChangePane.jsx'
 import Conversation from '../components/chat/Conversation.jsx'
 import RecentChats from '../components/chat/RecentChats.jsx'
 
@@ -21,29 +18,7 @@ export default function Ask() {
   const wide = useSideMenu()
   const navigate = useNavigate()
   const [listOpen, setListOpen] = useState(false)
-  const roomForPane = useMediaQuery('(min-width: 1100px)')
-  // What the pane was opened at ({ from, at: a count of the asking, line }), the change open
-  // in it, and whether the keyboard goes to the pane.
-  const [reviewing, setReviewing] = useState(null)
-  const [expanded, setExpanded] = useState(null)
-  const asks = useRef(0)
-  const taken = useRef(false)
   const key = id ?? currentKey
-  const review = (from, line = false) => setReviewing({ from, line, at: ++asks.current })
-  // A change that waits, just asked for, opens by itself.
-  const { waiting } = useApprovals()
-  const last = threads.get(key)?.messages.at(-1)
-  const first = changesOf(last).find(c => !c.at_once && waiting.some(w => w.id === c.id))?.id
-  const answer = first ? last.id : null
-  useEffect(() => { setReviewing(null) }, [key])
-  useEffect(() => { if (answer) review(first) }, [answer]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!taken.current) return
-    taken.current = false
-    document.querySelector('[data-pane-title]')?.focus()
-  }, [reviewing])
-  // Where the pane was opened from, and where the keyboard goes back.
-  const opener = useRef(null)
 
   useEffect(() => {
     if (offered && id) open(id)
@@ -71,24 +46,9 @@ export default function Ask() {
   const title = hidden ? dotDigits(plain) : plain
   const startNew = () => { newChat(); navigate('/ask') }
 
-  const pane = roomForPane
-    ? {
-      open: reviewing && expanded,
-      shown: Boolean(reviewing),
-      show: (change, line) => {
-        taken.current = !line
-        opener.current = change
-        review(change, line)
-      },
-    }
-    : undefined
-  const closePane = () => {
-    document.querySelector(`[data-change="${opener.current ?? reviewing?.from}"]`)?.focus()
-    setReviewing(null)
-  }
-
   return (
-    <div className="flex h-full">
+    // On a short window the card takes the heading's room.
+    <div className="flex h-full [@media(max-height:40rem)]:[&:has([data-answer-card]:not([hidden]):not([data-folded]))_header]:hidden">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-14 shrink-0 items-center gap-1 px-4 nav:px-6">
           <h1 className={title ? 'mr-auto min-w-0 truncate text-[0.9375rem] font-medium text-ink' : 'sr-only'}>
@@ -103,16 +63,11 @@ export default function Ask() {
           )}
         </header>
         {/* On a phone the keyboard would cover the screen, so the box waits to be tapped. */}
-        <Conversation threadKey={key} pane={pane} focusRequest={wide ? 1 : 0} onNotNow={() => navigate('/month')} />
+        <Conversation threadKey={key} focusRequest={wide ? 1 : 0} onNotNow={() => navigate('/month')} />
         <Drawer open={!wide && listOpen} side="bottom" title="Chats" onClose={() => setListOpen(false)}>
           <RecentChats onChoose={() => setListOpen(false)} />
         </Drawer>
       </div>
-      {roomForPane && reviewing && (
-        <aside aria-label="Changes to review" className="flex w-[23.75rem] shrink-0 flex-col border-l border-rule">
-          <ChangePane key={key} threadKey={key} from={reviewing.from} at={reviewing.at} toHead={reviewing.line} onOpen={setExpanded} onClose={closePane} />
-        </aside>
-      )}
     </div>
   )
 }
