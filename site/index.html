@@ -3,135 +3,194 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Unomic - your bank statements, understood, on your machine</title>
-<meta name="description" content="A local-first personal finance copilot: parses bank statement PDFs, verifies every row against the running balance, and categorizes transactions on your own machine. No cloud, no account, no data leaving your computer.">
+<title>Unomic - good order for your money</title>
+<meta name="description" content="Unomic reads your bank statements on your own computer, sorts the transactions, and remembers your answers. No account, and AI is optional.">
+<meta name="color-scheme" content="light dark">
+<!-- The app's own colours (ui/src/index.css). -->
 <style>
   :root {
-    --bg: #0f1117; --card: #13151f; --border: #2d3148; --text: #e2e8f0;
-    --muted: #94a3b8; --dim: #64748b; --accent: #6366f1; --green: #86efac;
+    color-scheme: light dark;
+    --ground: #ffffff; --surface: #f7f7f5; --ink: #171717; --muted: #5c5c58;
+    --accent: #1c6b45; --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #141414; --surface: #1b1b1b; --ink: #f3f3f1; --muted: #a6a6a2;
+      --accent: #7ccf9f; --on-accent: #0b1f14;
+    }
   }
   * { box-sizing: border-box; margin: 0; }
   body {
-    background: var(--bg); color: var(--text);
-    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
-    display: flex; flex-direction: column; align-items: center;
-    padding: 0 20px 80px;
+    background: var(--ground); color: var(--ink);
+    font: 1.125rem/1.55 "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 720px; width: 100%; }
-  header { text-align: center; padding: 72px 0 8px; }
-  h1 { font-size: 2.1rem; line-height: 1.2; letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin: 16px auto 0; max-width: 560px; }
-  .badge {
-    display: inline-flex; align-items: center; gap: 6px;
-    background: #14532d; color: var(--green); border-radius: 999px;
-    padding: 4px 14px; font-size: 0.8rem; font-weight: 600; margin-bottom: 20px;
+  .wrap { max-width: 76rem; margin: 0 auto; padding: 0 clamp(1.25rem, 4vw, 3rem); }
+  nav { display: flex; justify-content: space-between; align-items: center; padding: 1.5rem 0; }
+  nav b { font-weight: 600; }
+  a { color: inherit; text-underline-offset: 0.2em; }
+  a:hover { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  h1 { font-size: clamp(2.5rem, 7vw, 5.5rem); line-height: 1; letter-spacing: -0.035em; font-weight: 600; text-wrap: balance; }
+  h2 { font-size: clamp(1.75rem, 3.4vw, 2.75rem); line-height: 1.1; letter-spacing: -0.02em; font-weight: 600; text-wrap: balance; }
+  h3 { font-size: 1.125rem; font-weight: 600; }
+  p { max-width: 36rem; text-wrap: pretty; }
+  h2 + p, p + p { margin-top: 1rem; }
+  img { display: block; width: 100%; height: auto; border-radius: 12px; }
+  header { padding: clamp(2.5rem, 7vw, 6rem) 0 clamp(3rem, 6vw, 5rem); }
+  header p { margin-top: 2rem; }
+  .act { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; margin-top: 2rem; }
+  .button {
+    background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0.75rem 1.25rem;
+    font-weight: 600; text-decoration: none;
   }
-  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin: 36px 0 10px; }
-  .btn {
-    display: inline-block; padding: 12px 22px; border-radius: 10px;
-    font-weight: 600; text-decoration: none; font-size: 0.95rem;
+  .button:hover { color: var(--on-accent); opacity: 0.9; }
+  .frame { background: var(--surface); border-radius: 12px; padding: clamp(0.5rem, 1.5vw, 1.25rem); }
+  section { margin-top: clamp(5rem, 11vw, 9rem); }
+  .beside { display: grid; gap: 2rem clamp(2rem, 5vw, 5rem); align-items: center; }
+  @media (min-width: 60rem) {
+    .beside { grid-template-columns: 5fr 7fr; }
+    .beside.flip { grid-template-columns: 7fr 5fr; }
+    .beside.flip > :first-child { order: 2; }
   }
-  .btn-primary { background: var(--accent); color: #fff; }
-  .btn-primary:hover { opacity: 0.9; }
-  .btn-ghost { border: 1px solid var(--border); color: var(--text); }
-  .btn-ghost:hover { border-color: var(--accent); }
-  .cmd {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 16px; margin: 18px auto 6px; max-width: 460px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.95rem;
-  }
+  .sent { display: grid; gap: 1.5rem clamp(2rem, 5vw, 5rem); margin-top: 2.5rem; }
+  @media (min-width: 48rem) { .sent { grid-template-columns: 1fr 1fr; } }
+  .sent dt { font-weight: 600; }
+  .sent dd { margin-top: 0.25rem; max-width: 34rem; }
+  .run { background: var(--surface); border-radius: 12px; padding: clamp(1.5rem, 5vw, 4rem); }
+  .cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin: 1.75rem 0; }
+  .cmd code { font: 1.25rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   .cmd button {
-    background: none; border: 1px solid var(--border); color: var(--muted);
-    border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 0.75rem;
+    font: inherit; font-size: 1rem; color: var(--on-accent); background: var(--accent);
+    border: 0; border-radius: 8px; padding: 0.5rem 1rem; cursor: pointer;
   }
-  .cmd button:hover { border-color: var(--accent); color: var(--text); }
-  .alt { color: var(--dim); font-size: 0.8rem; text-align: center; }
-  .alt code { color: var(--muted); }
-  section { margin-top: 64px; }
-  h2 { font-size: 1.15rem; margin-bottom: 14px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
-  .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-    padding: 18px;
-  }
-  .card h3 { font-size: 0.95rem; margin-bottom: 6px; }
-  .card p { color: var(--dim); font-size: 0.85rem; }
-  .privacy p { color: var(--muted); font-size: 0.92rem; margin-bottom: 12px; }
-  footer { margin-top: 72px; color: var(--dim); font-size: 0.85rem; text-align: center; }
-  a { color: #818cf8; }
+  .limits { margin-top: 1.5rem; padding-left: 1.2rem; max-width: 40rem; }
+  .limits li + li { margin-top: 0.5rem; }
+  footer { margin-top: clamp(5rem, 11vw, 9rem); padding-bottom: 3rem; color: var(--muted); font-size: 1rem; }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <div class="badge">✓ 412/412 rows balanced</div>
-    <h1>Your bank statements, understood.<br>On your machine, and nowhere else.</h1>
-    <p class="sub">
-      Drop in a statement PDF. Unomic parses it, checks every row against the
-      running balance, and categorizes every transaction with rules it learns from you.
-      No account, no cloud, no data leaving your computer.
-    </p>
-    <div class="cta">
-      <a class="btn btn-primary" href="https://demo.example.com">Try the demo</a>
-      <a class="btn btn-ghost" href="#run">Run it locally</a>
-    </div>
-  </header>
+<div class="wrap">
+  <nav aria-label="Main">
+    <b>Unomic</b>
+    <a href="https://github.com/Abhilash-3107/fin-copilot">GitHub</a>
+  </nav>
 
-  <section id="run">
-    <h2>Run it locally</h2>
-    <div class="cmd">
-      <span id="uvx-cmd">uvx finance-copilot</span>
-      <button onclick="navigator.clipboard.writeText('uvx finance-copilot').then(()=>{this.textContent='copied';setTimeout(()=>this.textContent='copy',1500)})">copy</button>
-    </div>
-    <p class="alt">
-      Needs <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a> (one installer command).
-      Prefer pipx? <code>pipx run finance-copilot</code>. First run takes a minute.
-    </p>
-  </section>
+  <main>
+    <header>
+      <h1>Good order for your money.</h1>
+      <p>
+        Unomic reads your bank statements on your own computer, sorts the transactions,
+        and remembers your answers. There's no account to make, and AI is optional.
+      </p>
+      <div class="act">
+        <a class="button" href="#run">Run it on your computer</a>
+        <a href="#sent">What leaves your computer</a>
+      </div>
+    </header>
 
-  <section>
-    <h2>What you get out of the box</h2>
-    <div class="cards">
-      <div class="card">
-        <h3>Parsing you can check</h3>
-        <p>Every row is verified against the statement's running balance. The green badge means the parse is internally consistent, and you can see it.</p>
-      </div>
-      <div class="card">
-        <h3>Categorization that learns</h3>
-        <p>Rules, your own history, and an optional AI stage. Corrections become learned rules, so it leans on AI less every month.</p>
-      </div>
-      <div class="card">
-        <h3>Insights without logging</h3>
-        <p>Money Map, recurring commitments, expense groups with friends, and a review queue that takes seconds, not evenings.</p>
-      </div>
+    <div class="frame">
+      <img width="2560" height="1600" src="https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/this-month.png"
+        alt="October in Unomic: what was spent in each category, what came in, was saved and left">
     </div>
-  </section>
 
-  <section class="privacy">
-    <h2>How it stays private</h2>
-    <p>
-      The database is a SQLite file in your app-data folder. The server binds to
-      127.0.0.1, so nothing is reachable from the network unless you deliberately expose it.
-      There are no accounts, no telemetry, and no cloud services in the architecture at all.
-      Open your browser's network tab while it categorizes a hundred transactions; you'll
-      see zero outbound requests.
-    </p>
-    <p>
-      The demo above is the one exception, and it holds only generated sample data.
-      Uploads are rejected by the demo server itself, so your statements cannot land
-      there even by accident.
-    </p>
-    <p>
-      Want AI categorization? Point it at <a href="https://ollama.com">Ollama</a> on your
-      machine or bring any OpenAI-compatible key. Both are optional; the app works with AI
-      switched off.
-    </p>
-  </section>
+    <section class="beside">
+      <div>
+        <h2>You add a file.<br>It does the filing.</h2>
+        <p>
+          Drop in a PDF, CSV or Excel statement. Unomic checks each row against the running
+          balance and tells you if something doesn't add up.
+        </p>
+        <p>
+          Transactions it isn't sure about wait for you, most with a suggestion you can accept
+          in one click. Give a UPI payee a category once and its later payments go there too.
+        </p>
+      </div>
+      <div class="frame">
+        <img loading="lazy" width="2560" height="1600" src="https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/check.png"
+          alt="Transactions to check, each with a suggested category and a Yes button">
+      </div>
+    </section>
+
+    <section class="beside flip">
+      <div>
+        <h2>See what a single month hides</h2>
+        <p>
+          Money Map looks across a year and says what stands out: a category that keeps rising,
+          a month unlike the others, the total that repeats every month.
+        </p>
+        <p>
+          Close a month when it's done, and Unomic tells you what changed since the last one,
+          such as a price that went up or something you may have paid twice.
+        </p>
+      </div>
+      <div class="frame">
+        <img loading="lazy" width="2560" height="1600" src="https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/money-map.png"
+          alt="Money Map: spending for twelve months, with three findings above the chart">
+      </div>
+    </section>
+
+    <section id="sent">
+      <h2>What leaves your computer</h2>
+      <p>
+        Your ledger is one file on your computer. Unomic has no analytics and no server of its
+        own. What is sent depends on what you switch on.
+      </p>
+      <dl class="sent">
+        <div>
+          <dt>AI off, or a model on your computer</dt>
+          <dd>None of your transactions. Rules, remembered payees and matching all run on your computer.</dd>
+        </div>
+        <div>
+          <dt>An online model for categorising</dt>
+          <dd>The transactions the earlier steps couldn't place, amounts included, with a few similar ones as examples.</dd>
+        </div>
+        <div>
+          <dt>Solon, the assistant, on an online model</dt>
+          <dd>Your question and what it looks up to answer. Amounts are replaced by placeholders unless you turn that off.</dd>
+        </div>
+        <div>
+          <dt>Claude Code, Codex or Cursor</dt>
+          <dd>Whatever the assistant reads, amounts included. Off until you turn it on.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section id="run" class="run">
+      <h2>Run it on your computer</h2>
+      <div class="cmd">
+        <code>uvx finance-copilot</code>
+        <button type="button" id="copy">Copy</button>
+      </div>
+      <p>
+        It needs <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, which is one
+        command to install. The first run takes a minute, and there is sample data to look around with.
+        The command still has the original name, Finance Copilot.
+      </p>
+      <ul class="limits">
+        <li>Amounts are in Indian rupees for now.</li>
+        <li>Statements need a running balance. Scans and most credit card statements can't be read.</li>
+        <li>It's in beta, for one person on one computer.</li>
+      </ul>
+    </section>
+  </main>
 
   <footer>
-    <a href="https://github.com/Abhilash-3107/fin-copilot">Source on GitHub</a>
+    <p>
+      Unomic comes from <i>eunomia</i>, Greek for good order.
+      The <a href="https://github.com/Abhilash-3107/fin-copilot">source is on GitHub</a>.
+    </p>
   </footer>
-</main>
+</div>
+<script>
+  const copy = document.getElementById('copy')
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText('uvx finance-copilot')
+      copy.textContent = 'Copied'
+      setTimeout(() => { copy.textContent = 'Copy' }, 1500)
+    } catch { /* the command can still be selected by hand */ }
+  })
+</script>
 </body>
 </html>
