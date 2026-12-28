@@ -40,6 +40,10 @@ USER_LABEL_SOURCES: frozenset[str] = VERIFIED_SOURCES | {"user_rule"}
 # its labels are machine labels: re-decided when policies change, never trusted.
 MACHINE_SOURCES: frozenset[str] = frozenset({"llm", "rag_prompted", "rag_direct", "learned_rule", "policy"})
 
+# What the app may decide again while it waits to be checked: a machine label, and a
+# built-in rule's own guess. A built-in rule that is sure is never below the review bar.
+GUESS_SOURCES: frozenset[str] = MACHINE_SOURCES | {"rule"}
+
 # Sources whose corrections/confirmations are recorded as calibration feedback.
 # rule, user_rule and learned_rule ride along so their thresholds and bad donors
 # (or a user rule that catches the wrong transactions) surface too.

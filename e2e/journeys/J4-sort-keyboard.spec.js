@@ -81,30 +81,39 @@ async function watchPointerClicks(page) {
   return () => page.evaluate(() => window.__pointerClicks)
 }
 
+const CAFE = { category: 'Food & Dining', subcategory: 'Cafe & Snacks' }
+const CHAI_WALA = 'CHAI WALA CORNER'
+
+/** CHAI WALA CORNER's waiting transaction, and its earlier ones that have a category. */
+async function chaiWalaIn(app) {
+  const waiting = (await app.api.get('/annotations/review-queue')).find((i) => i.payee === CHAI_WALA)
+  const earlier = (await app.api.get('/transactions?limit=500&include=annotation'))
+    .filter((t) => t.counterparty_key === waiting.counterparty_key && t.id !== waiting.transaction_id && t.annotation_id)
+  expect(earlier.length, `earlier payments to ${CHAI_WALA}`).toBeGreaterThanOrEqual(3)
+  return { waiting, earlier }
+}
+const answerFor = (app, transaction, label) => app.api.patch(`/annotations/${transaction.annotation_id}`, label)
+const waits = async (app, { transaction_id: id }) => (await app.api.get('/annotations/review-queue'))
+  .some((i) => i.transaction_id === id || i.members?.some((m) => m.transaction_id === id))
+
 test.describe('J4 sort from the keyboard', () => {
   test.beforeEach(async ({ app }) => {
     await app.loadDemo()
   })
 
   test('every waiting payment is sorted without the mouse, and the finish says what was achieved', async ({ page, app }) => {
-    // Two earlier answers about one payee make the next one the third: it
-    // becomes a payee the app sorts by itself, and the finish should say so.
-    // (A payee with a built-in rule would leave the queue as soon as it is
-    // taught, so this one is chosen because it has none.)
-    const [chaiWala] = (await app.api.get('/annotations/review-queue')).filter((i) => i.payee === 'CHAI WALA CORNER')
-    const earlier = (await app.api.get('/transactions?limit=500&include=annotation'))
-      .filter((t) => t.counterparty_key === chaiWala.counterparty_key && t.id !== chaiWala.transaction_id && t.annotation_id)
-    expect(earlier.length, 'earlier payments to CHAI WALA CORNER').toBeGreaterThanOrEqual(2)
-    for (const t of earlier.slice(0, 2)) {
-      await app.api.patch(`/annotations/${t.annotation_id}`, { category: 'Food & Dining', subcategory: 'Cafe & Snacks' })
-    }
-    const rulesBefore = (await app.api.get('/annotations/learned-rules')).length
+    // One answer about a payee settles its waiting transaction, so that one never comes up.
+    // (Chosen because no built-in rule settles it.)
+    const chaiWala = await chaiWalaIn(app)
+    await answerFor(app, chaiWala.earlier[0], CAFE)
+    expect(await waits(app, chaiWala.waiting), 'the waiting payment after one answer about its payee').toBe(false)
     const waiting = (await app.api.get('/annotations/review-queue')).length
     expect(waiting, 'payments waiting in Check').toBeGreaterThanOrEqual(13)
 
     const posted = []
     page.on('request', (r) => { if (r.method() === 'POST' && answers.test(r.url())) posted.push(r.url()) })
-    const few = (await fewWaiting(app, (i) => i.payee === 'CHAI WALA CORNER')).length
+    const few = (await fewWaiting(app)).length
+    const rulesBefore = (await app.api.get('/annotations/learned-rules')).length
     await open(page, '/check')
     await expect(card(page)).toBeFocused()
     await expectProgress(page, 0, few)
@@ -136,18 +145,11 @@ test.describe('J4 sort from the keyboard', () => {
     await expect(card(page)).toHaveAttribute('aria-label', first)
 
     // Now the whole queue, one card at a time, from the keyboard.
-    let sawChaiWala = false
     for (let i = 0; i < few + 5 && (await settled(page)) !== 'done'; i++) {
-      if ((await card(page).getAttribute('aria-label')) === 'Payment to CHAI WALA CORNER') {
-        sawChaiWala = true
-        // The payee's own history is the first suggestion, with its reason.
-        await expect(card(page).getByText(/You chose this 2 times for CHAI WALA CORNER/)).toBeVisible()
-      }
       await sortWithKeys(page)
     }
 
     await expect(done(page)).toBeVisible()
-    expect(sawChaiWala, 'the payee with history came up in the queue').toBe(true)
     expect(await app.api.get('/annotations/review-queue'), 'payments still waiting').toEqual([])
     const counts = await app.api.get('/annotations/review-queue/counts')
     expect(counts).toMatchObject({ unsorted: 0, guesses: 0, set_aside: 0 })
@@ -160,6 +162,22 @@ test.describe('J4 sort from the keyboard', () => {
     const sentence = newRules === 1 ? '1 payee will be categorised on its own from now on.' : `${newRules} payees will be categorised on their own from now on.`
     await expect(page.getByText(sentence)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Undo' }).first()).toBeVisible()
+  })
+
+  test('a payee whose answers disagree keeps what is sorted, and asks with what was chosen before', async ({ page, app }) => {
+    const { waiting, earlier } = await chaiWalaIn(app)
+    await answerFor(app, earlier[0], CAFE)
+    await answerFor(app, earlier[1], CAFE)
+    expect(await waits(app, waiting), 'the waiting payment after two answers that agree').toBe(false)
+    await answerFor(app, earlier[2], { category: 'Shopping', subcategory: null })
+    expect(await waits(app, waiting), 'the sorted payment once the answers disagree').toBe(false)
+    // Left without a category, it is asked about.
+    const sorted = (await app.api.get('/transactions?limit=500&include=annotation')).find((t) => t.id === waiting.transaction_id)
+    await answerFor(app, sorted, { category: 'Uncategorized', subcategory: null })
+    expect(await waits(app, waiting), 'the payment with no category').toBe(true)
+    await open(page, '/check')
+    const asked = await skipToPayment(page, new RegExp(CHAI_WALA))
+    await expect(asked.getByText(`You chose this 2 times for ${CHAI_WALA}`)).toBeVisible()
   })
 
   test('a payment is sorted with Tab, Space and Enter alone: reaching Check, choosing, confirming and moving on, with no pointer click at all', async ({ page, app }) => {

@@ -247,7 +247,8 @@ def test_unticked_guesses_are_not_confirmed(conn):
     change = propose(conn, "confirm_guess", {
         "items": [{"transaction_id": t, "category": "Shopping"} for t in ("t1", "v1")]})
     changes.decide(conn, change, True, without=["v1"])
-    assert dict(conn.execute("SELECT transaction_id, source FROM annotations")) == {"t1": "manual", "v1": "llm"}
+    assert dict(conn.execute("SELECT transaction_id, source FROM annotations WHERE transaction_id IN ('t1', 'v1')")) == {
+        "t1": "manual", "v1": "llm"}
 
 
 def test_an_unticked_match_of_a_rule_is_left_alone_and_not_decided_again(conn, monkeypatch):
@@ -500,7 +501,7 @@ def test_a_log_written_before_the_marker_can_still_be_undone(conn):
         "UPDATE change_log SET before_json = json_remove(before_json, '$.no_teach'), "
         "after_json = json_remove(after_json, '$.no_teach') WHERE table_name = 'annotations'")
     conn.commit()
-    assert changes.undo(conn, first).restored == 1
+    assert "t1" in changes.undo(conn, first).transactions
     assert one(conn, "SELECT category FROM annotations") == "Shopping"
 
 

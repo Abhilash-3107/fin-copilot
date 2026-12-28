@@ -5,6 +5,26 @@
   "binFrom": { "version": "0.6.0rc1", "commit": "4d01c6677b8fb2d90bfe7689a67c56fc2acad9a0" },
   "changes": [
     {
+      "id": "stored-remembered-after-one-answer",
+      "ledger": ["statements", "sample"],
+      "scope": "stored",
+      "path": "learnedRules[*]",
+      "kinds": [
+        "added"
+      ],
+      "reason": "One answer is enough to remember a payee, where it used to take three, so payees answered once or twice are now in Settings > Rules. No stored category changes."
+    },
+    {
+      "id": "stored-remembered-only-for",
+      "ledger": ["statements", "sample"],
+      "scope": "stored",
+      "path": "learnedRules[*].only_for",
+      "kinds": [
+        "added"
+      ],
+      "reason": "A remembered payee now says which of its payments it holds for, when Unomic's own rules tell them apart."
+    },
+    {
       "id": "stored-migration-046",
       "ledger": ["statements", "sample"],
       "scope": "stored",

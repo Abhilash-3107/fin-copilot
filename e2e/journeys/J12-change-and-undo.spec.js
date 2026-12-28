@@ -138,13 +138,16 @@ test.describe('J12 change and undo', () => {
   test('an edit that has others categorised again is undone with them', async ({ page, app }) => {
     await app.loadDemo()
     const before = await rows(app)
-    const ids = (await listed(app)).filter((t) => t.payee === PAYEE).slice(0, 3).map((t) => t.id)
+    // The payee has a transaction that waits, which the answer settles.
+    const waiting = (await app.api.get('/annotations/review-queue')).find((i) => i.payee === 'CHAI WALA CORNER')
+    const ids = (await listed(app)).filter((t) => t.payee === waiting.payee && t.id !== waiting.transaction_id)
+      .slice(0, 3).map((t) => t.id)
     await app.api.post('/annotations/bulk-category', { transaction_ids: ids, category: 'Shopping' })
     await expect.poll(async () => (await latestChange(app)).again_others).toBeGreaterThan(0)
     const others = (await latestChange(app)).again_others
 
     await openSettingsView(page, 'Changes')
-    await expect(latest(page)).toContainText(`and ${others} others categorised again because of it`)
+    await expect(latest(page)).toContainText(`and ${others} ${others === 1 ? 'other' : 'others'} categorised again because of it`)
     await latest(page).getByRole('button', { name: /^Undo:/ }).click()
 
     await expect(latest(page)).toContainText('Undone')

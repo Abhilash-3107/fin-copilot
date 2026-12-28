@@ -190,7 +190,9 @@ class ListRules:
                     subcategory=r["subcategory"], direction=None, enabled=r["enabled"], times_sorted=None)
             for r in rules
         ] + [
-            RuleRow(kind="remembered_payee", id=None, matches=names.get(r.counterparty_key, r.counterparty_key),
+            RuleRow(kind="remembered_payee", id=None,
+                    matches=names.get(r.counterparty_key, r.counterparty_key)
+                    + (f" (only transactions that look like {r.only_for})" if r.only_for else ""),
                     category=r.category, subcategory=r.subcategory,
                     direction="out" if r.direction == "debit" else "in", enabled=True, times_sorted=r.support,
                     payee_key=r.counterparty_key)

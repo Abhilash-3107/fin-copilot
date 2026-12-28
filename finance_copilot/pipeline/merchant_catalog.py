@@ -24,6 +24,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from finance_copilot.config import settings
+
 
 @dataclass
 class DisambiguationRule:
@@ -238,3 +240,39 @@ def strip_payment_app(note: str | None) -> str | None:
         return None
     rest = " ".join(_PAYMENT_APP.sub(" ", note).split())
     return rest if re.search(r"[A-Za-z0-9]", rest) else None
+
+
+# A payee printed as nothing but the app, wallet or bank the money went through ('PAYTM',
+# 'RAZORPAY SOFTWA', 'HDFC BANK LTD'): every shop behind it shares that name.
+_CHANNELS = (
+    # payment apps, gateways and wallets
+    "paytm", "paytm payments bank", "one97 communications", "phonepe", "google pay", "googlepay", "gpay", "google india digital",
+    "amazon pay", "amazonpay", "bharatpe", "mobikwik", "freecharge", "lazypay", "cred", "bhim upi", "upi",
+    "razorpay", "cashfree", "ccavenue", "pine labs", "pinelabs", "billdesk", "juspay", "easebuzz", "instamojo",
+    "mswipe", "payu",
+    # banks
+    "bank", "hdfc", "hdfc bank", "icici", "icici bank", "sbi", "state bank", "state bank of india", "axis bank",
+    "kotak bank", "kotak mahindra bank", "yes bank", "idfc bank", "idfc first bank", "indusind bank", "rbl bank",
+    "federal bank", "canara bank", "union bank", "union bank of india", "indian bank", "bank of india",
+    "bank of baroda", "punjab national bank", "pnb", "airtel payments bank", "jio payments bank",
+)
+# What may follow one of them and still name no shop.
+_CHANNEL_WORDS = ("payments", "software", "technologies", "services", "solutions", "internet", "private", "pvt",
+                  "limited", "ltd", "india", "merchant", "merchants", "wallet", "upi", "qr", "club")
+
+
+def only_a_payment_app(payee: str) -> bool:
+    """Whether the payee's name says only how the money went, not who got it. Any word that
+    is not on the lists is a shop's ('RAZORPAY ZOMAT'), unless the name is as long as the
+    bank prints and its last word is one of theirs cut short."""
+    name = " ".join(payee.lower().split())
+    may_be_cut = len(name) >= settings.counterparty_truncated_min_len
+    for channel in _CHANNELS:
+        if name == channel or may_be_cut and channel.startswith(name):
+            return True
+        if name.startswith(channel + " "):
+            *words, last = name[len(channel):].split()
+            if all(w in _CHANNEL_WORDS for w in words) and (
+                    last in _CHANNEL_WORDS or may_be_cut and any(w.startswith(last) for w in _CHANNEL_WORDS)):
+                return True
+    return False

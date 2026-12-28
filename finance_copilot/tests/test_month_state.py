@@ -293,7 +293,7 @@ def test_closing_stores_the_snapshot_and_logs_it(conn):
     assert summary["version"] == 1 and summary["month"] == "2026-10"
     assert summary["checklist"]["statements"]["done"] is True
     assert set(summary["figures"]) >= {"verdict", "breakdown", "recurring"}
-    assert summary["learned"] == {"count": 0, "names": []}
+    assert summary["learned"]["count"] == 3  # one answer for each payee
     # stored as JSON, and the state read back is the same
     stored = json.loads(conn.execute("SELECT summary FROM month_closes").fetchone()[0])
     assert stored == summary
@@ -340,6 +340,10 @@ def test_what_was_learned_names_the_payees_that_now_sort_themselves(conn):
     conn.execute(
         "INSERT INTO user_rules (id, pattern, category_id, enabled) VALUES ('r1', 'swiggy', ?, 1)", (cat,)
     )
+    # The others were answered too, and then forgotten in Settings.
+    conn.execute(
+        "INSERT INTO learned_rule_suppressions (counterparty_key, direction) "
+        "SELECT DISTINCT counterparty_key, debit_credit FROM transactions")
     learned = close_month(conn, "2026-10")["summary"]["learned"]
     assert learned == {"count": 1, "names": ["Swiggy"]}
 

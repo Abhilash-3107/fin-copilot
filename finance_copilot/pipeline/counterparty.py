@@ -37,6 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from finance_copilot.config import settings
+from finance_copilot.db.queries.common import TEACHES_SQL
 from finance_copilot.parsers.description import ParsedDescription, parse_description
 
 # Sources whose labels are trustworthy enough to seed a counterparty prior at full
@@ -208,13 +209,13 @@ def counterparty_history(
     given (see learned_rules.verified_labels); None means every label.
     """
     rows = conn.execute(
-        """
+        f"""
         SELECT t.id AS transaction_id, t.txn_date, t.debit_credit,
                a.category, a.source
         FROM annotations a
         JOIN transactions t ON t.id = a.transaction_id
         WHERE t.counterparty_key = ? AND t.debit_credit = ? AND (? IS NULL OR t.txn_date < ?)
-          AND t.id IS NOT ? AND NOT a.no_teach
+          AND t.id IS NOT ? AND {TEACHES_SQL}
         """,
         (identity, direction, before_txn_date, before_txn_date, exclude_transaction_id),
     ).fetchall()

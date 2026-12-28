@@ -691,7 +691,9 @@ def learned_rules(conn: sqlite3.Connection = Depends(get_db)):
     """Merchant memories the pipeline would apply deterministically right now.
 
     Transparency for the learned-rule stage: each entry is a counterparty the
-    user has verified enough times at high purity. Computed live from present-day
+    user has categorised, one answer being enough while all of them agree
+    (learned_rules._promote). A payee whose payments the built-in rules tell apart has
+    one per kind, and only_for says which. Computed live from present-day
     annotations (no stored table), so correcting transactions is how a user
     changes or retires one.
     """
@@ -712,6 +714,7 @@ def learned_rules(conn: sqlite3.Connection = Depends(get_db)):
             "total": r.total,
             "purity": r.purity,
             "direction": r.direction,
+            "only_for": r.only_for,
         }
         for r in rules
     ]

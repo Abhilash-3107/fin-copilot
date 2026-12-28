@@ -23,10 +23,11 @@ import { couldnt } from '../lib/errors.js'
 import { SETTINGS_VIEWS, settingsViewFor } from '../lib/legacyRoutes.jsx'
 import { shortName } from '../lib/text.js'
 
+const which = r => (r.direction === 'credit' ? ' (money in)' : '')
 const ruleId = r => `${r.counterparty_key}|${r.direction}`
 
 // The payees Unomic categorises without asking, and without an AI model:
-// you gave each one the same category enough times. The list is computed from your
+// you gave each one a category, and almost always the same one. The list is computed from your
 // own choices, so choosing differently for a payee is how you change one.
 function RememberedPayees() {
   const toast = useToast()
@@ -42,8 +43,7 @@ function RememberedPayees() {
         `/annotations/learned-rules/${encodeURIComponent(rule.counterparty_key)}?direction=${rule.direction}`
       )
       setRules(rs => rs.filter(r => ruleId(r) !== ruleId(rule)))
-      const which = rule.direction === 'credit' ? ' (money in)' : ''
-      say(`Stopped categorising "${shortName(rule.payee)}"${which} on its own`, forgot?.change_id, { type: 'info' })
+      say(`Stopped categorising "${shortName(rule.payee)}"${which(rule)} on its own`, forgot?.change_id, { type: 'info' })
     } catch (e) {
       toast(couldnt('stop that', e), 'error')
     } finally {
@@ -62,13 +62,13 @@ function RememberedPayees() {
             {r.payee}
           </Link>
           {r.direction === 'credit' && <span className="ml-2 text-sm text-muted">money in</span>}
+          {r.only_for && <span className="block text-sm text-muted">Only transactions that look like {r.only_for}</span>}
         </span>
       ),
     },
     {
       key: 'category',
       header: 'Category',
-      className: 'whitespace-nowrap',
       // One element, so a phone's stacked row keeps "Housing › Rent" together.
       cell: r => (
         <span>
@@ -79,15 +79,17 @@ function RememberedPayees() {
     },
     {
       key: 'support',
-      header: 'Chosen this way',
+      // Short, and free to wrap, so the table fits beside the Solon panel at its widest.
+      header: 'Chosen',
       align: 'right',
-      className: 'whitespace-nowrap text-muted',
+      className: 'text-muted',
       cell: r => `${r.support} of ${r.total} ${r.total === 1 ? 'time' : 'times'}`,
     },
     {
       // Beside the payee on a phone's stacked row.
       key: 'remove',
-      header: 'Remove',
+      header: <span className="sr-only">Remove</span>,
+      label: 'Remove',
       align: 'right',
       stackRole: 'end',
       cell: r => (
@@ -95,7 +97,7 @@ function RememberedPayees() {
           size="sm"
           variant="danger"
           icon={X}
-          label={`Stop categorising ${r.payee} on its own`}
+          label={`Stop categorising ${r.payee}${which(r)} on its own`}
           onClick={() => dismiss(r)}
           disabled={dismissing === ruleId(r)}
         />
@@ -107,10 +109,12 @@ function RememberedPayees() {
     <section aria-labelledby="remembered-title">
       <h2 id="remembered-title" className="mb-1 text-base font-medium text-ink">Remembered payees</h2>
       <p className="mb-3 max-w-xl text-sm text-muted">
-        When you give a payee the same category enough times, Unomic categorises
-        its transactions for you, no AI needed. This list follows your choices: choose
-        differently to change one. Remove (×) one to stop it, for example once you have
-        added that person to People and they are handled there.
+        Give a payee a category once and Unomic uses it for that payee's transactions
+        that wait in Check and for all later ones, no AI needed. The ones already
+        categorised stay as they are. If you give the same payee different categories, it asks you
+        about new ones until almost all your choices agree. Remove (×) a payee to
+        stop using your choices for it. If it has more than one row, they all go; money
+        in is kept apart.
       </p>
 
       {error ? (
@@ -120,11 +124,11 @@ function RememberedPayees() {
       ) : rules.length === 0 ? (
         <EmptyState
           title="No remembered payees yet"
-          description="As you categorise transactions, payees you give the same category again and again show up here."
+          description="When you categorise a UPI transaction, its payee shows up here."
         />
       ) : (
         <Card padded={false} className="overflow-hidden">
-          <DataTable caption="Remembered payees" columns={columns} rows={rules} rowKey={ruleId} stackBelow />
+          <DataTable caption="Remembered payees" columns={columns} rows={rules} rowKey={r => `${ruleId(r)}|${r.only_for}`} stackBelow />
         </Card>
       )}
     </section>

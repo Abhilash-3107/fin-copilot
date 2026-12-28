@@ -185,7 +185,8 @@ def _guesses(conn, *ids):
 
 
 def test_more_is_decided_again_only_when_something_could_be(conn):
-    assert detail(conn, "set_category", put("t1"))["relabels"] is False  # no guess to decide
+    assert detail(conn, "set_category", put("t3"))["relabels"] is False  # nothing else of the payee's
+    assert detail(conn, "set_category", put("t1"))["relabels"] is True  # v1 and v2 have no category yet
     _guesses(conn, "v1", "v2")
     assert detail(conn, "set_category", put("t1"))["relabels"] is True
     assert detail(conn, "set_tags", {"transaction_id": "v1", "tags": ["a"]})["relabels"] is True
@@ -201,11 +202,11 @@ def test_a_payment_not_yet_embedded_may_turn_out_to_have_guesses_near_it(conn, m
     from finance_copilot.db.queries.embeddings import current_embedding_model, upsert_embedding
 
     monkeypatch.setattr(settings, "embedding_provider", "ollama")
-    assert detail(conn, "set_category", put("t1"))["relabels"] is False  # no guess anywhere has a vector
+    assert detail(conn, "set_category", put("t3"))["relabels"] is False  # no guess anywhere has a vector
     _guesses(conn, "w1")
     upsert_embedding(conn, "w1", [1.0] + [0.0] * 767, current_embedding_model(), "h")
     conn.commit()
-    assert detail(conn, "set_category", put("t1"))["relabels"] is True
+    assert detail(conn, "set_category", put("t3"))["relabels"] is True
 
 
 def test_a_policy_decides_again(conn):

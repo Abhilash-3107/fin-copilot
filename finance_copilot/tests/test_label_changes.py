@@ -317,7 +317,8 @@ def test_a_change_undone_before_its_follow_up_takes_nothing_more(client, conn, m
 def test_undoing_apply_to_similar_decides_again_what_it_taught(client, conn):
     from finance_copilot.pipeline.annotate import rescore_review_queue
 
-    _named(conn, "donor", "CHAI WALA", label="Food & Dining", source="manual", confidence=1.0)
+    # The donor's own label is a built-in rule's, so only the copies teach the payee.
+    _named(conn, "donor", "CHAI WALA", label="Food & Dining", source="rule", confidence=0.95)
     for n in range(2):
         _named(conn, f"t{n}", "CHAI WALA", label="Shopping", day=n + 2)
     body = client.post("/api/annotations/a_donor/apply-to-similar", json={"transaction_ids": ["t0", "t1"]}).json()
@@ -460,11 +461,11 @@ def test_a_transaction_with_nothing_to_call_it_is_one_transaction(client, conn):
 
 def test_a_changed_subcategory_is_named(client, conn):
     _named(conn, "t", "CHAI", label="Health", source="manual", confidence=1.0)
-    _named(conn, "u", "CHAI", label="Shopping", day=2)
+    _named(conn, "u", "CHAI TWO", label="Shopping", day=2)
     assert _summary(client, client.patch("/api/annotations/a_t", json={"subcategory": "Pharmacy"})) == \
         "Put a transaction to CHAI in Health › Pharmacy"
     assert _summary(client, _label(client, ["u"], "Health", subcategory="Pharmacy")) == \
-        "Put a transaction to CHAI in Health › Pharmacy"
+        "Put a transaction to CHAI TWO in Health › Pharmacy"
 
 
 def test_an_edit_that_only_changes_tags_says_it_tagged(client, conn):

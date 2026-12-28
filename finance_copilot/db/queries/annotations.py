@@ -84,20 +84,20 @@ def replace_machine_annotation(
     source: str,
     reasoning: str | None,
 ) -> bool:
-    """Overwrite a machine-produced annotation with a re-evaluated one.
+    """Overwrite a machine-produced annotation, or a built-in rule's, with a re-evaluated one.
 
-    The WHERE clause refuses any non-machine row, so a human label can never be
+    The WHERE clause refuses any other row, so a human label can never be
     replaced even if a caller gets the candidate set wrong. The payment's snooze
     survives when the category is unchanged (the user already skipped this exact
     question) and clears when the answer changed. Caller commits.
     """
-    from finance_copilot.pipeline.sources import MACHINE_SOURCES
+    from finance_copilot.pipeline.sources import GUESS_SOURCES
 
     category_id, subcategory, subcategory_id = _resolve_label(conn, category, subcategory)
-    placeholders = ",".join("?" * len(MACHINE_SOURCES))
+    placeholders = ",".join("?" * len(GUESS_SOURCES))
     previous = conn.execute(
         f"SELECT transaction_id, category FROM annotations WHERE id = ? AND source IN ({placeholders})",
-        (annotation_id, *sorted(MACHINE_SOURCES)),
+        (annotation_id, *sorted(GUESS_SOURCES)),
     ).fetchone()
     if previous is None:
         return False

@@ -57,8 +57,9 @@ def test_hindi_names_come_back_as_stored_and_match_when_sent_back(conn):
     made(conn, "set_category", {"transaction_ids": ["t3"], "category": CATEGORY})
     rule = ask(conn, "create_rule", {"pattern": RYA, "category": CATEGORY})
     approve(conn, rule)
-    [found] = ask(conn, "list_rules")["rows"]
-    assert (found["matches"], found["category"]) == (RYA, CATEGORY)
+    found = {r["kind"]: (r["matches"], r["category"]) for r in ask(conn, "list_rules")["rows"]}
+    assert found["your_rule"] == (RYA, CATEGORY)
+    assert found["remembered_payee"][1] == CATEGORY
 
 
 HIDDEN = "\u200b\u202e\u2066\ufeff\U000e0041\U000e0049\x00\x1b\u3164"

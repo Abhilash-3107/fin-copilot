@@ -1414,7 +1414,8 @@ class TestRAGDirectAmbiguity:
     def test_far_neighbours_are_not_dissenting_evidence(self):
         """A taught merchant at similarity 1.0 auto-accepts even when top-K is padded
         with unrelated merchants below the similarity floor (the PVR case)."""
-        self._insert_donor("pvr_old", "UPI/GALAXY CINEMAS/400200039595/UPI", "Entertainment", source="manual")
+        # A built-in rule's label: one the user gave would settle the payee before retrieval.
+        self._insert_donor("pvr_old", "UPI/GALAXY CINEMAS/100000000001/UPI", "Entertainment")
         self._insert_donor("air", "UPI/AIR INDIA LIMIT/400200047514/Pay", "Travel")
         self._insert_donor("rapido", "UPI/Rapido/400200071271/UPI", "Transport")
         ann, trace = self._run("pvr_new", "UPI/GALAXY CINEMAS/400200102947/UPI", [
@@ -1452,9 +1453,6 @@ class TestRAGDirectAmbiguity:
         desc = "UPI/RAVI KUMAR SHA/{}/UPI"
         for i, cat in enumerate(labels):
             self._insert_donor(f"h{i}", desc.format(f"11111111111{i}"), cat, source="manual")
-        # History is strictly causal (same-day labels are invisible), so date it earlier.
-        self.conn.execute("UPDATE transactions SET txn_date = '2026-01-01' WHERE id LIKE 'h%'")
-        self.conn.commit()
         return self._run("target", desc.format("444444444444"), [{"transaction_id": "h0", "distance": 0.0}])
 
     def test_split_verified_history_goes_to_a_human(self):
@@ -1468,9 +1466,12 @@ class TestRAGDirectAmbiguity:
         assert "counterparty_conflict" in trace["caps_applied"]
 
     def test_one_stray_label_does_not_lock_a_merchant_out(self):
-        ann, trace = self._history(["Food & Dining"] * 8 + ["Groceries"])
-        assert ann["confidence"] == 1.0
-        assert trace["caps_applied"] == []
+        ann, trace = self._history(["Food & Dining"] * 8 + ["Shopping"])
+        assert "counterparty_conflict" in trace["caps_applied"]
+        # The bar is 90%: one more answer the usual way and the payee is remembered again.
+        self._insert_donor("h9", "UPI/RAVI KUMAR SHA/111111111119/UPI", "Food & Dining", source="manual")
+        ann, _ = self._run("next", "UPI/RAVI KUMAR SHA/555555555555/UPI", [{"transaction_id": "h0", "distance": 0.0}])
+        assert (ann["source"], ann["confidence"]) == ("learned_rule", settings.learned_rule_confidence)
 
     def test_refund_from_the_payee_is_not_a_conflict(self):
         desc = "UPI/HEALWELL CLINIC/{}/UPI"
@@ -1481,7 +1482,7 @@ class TestRAGDirectAmbiguity:
         self.conn.execute("UPDATE transactions SET debit_credit = 'credit' WHERE id = 'rf'")
         self.conn.commit()
         ann, trace = self._run("p3", desc.format("444444444444"), [{"transaction_id": "p1", "distance": 0.0}])
-        assert ann["confidence"] == 1.0
+        assert (ann["source"], ann["category"]) == ("learned_rule", "Health")
         assert trace["caps_applied"] == []
 
 
@@ -2318,16 +2319,19 @@ class TestLearnedRules:
         self._add(conn, "r0", "PRACTO TECHNOLO", "Income", debit_credit="credit")
         debit_rule = lookup_learned_rule(conn, "PRACTO TECHNOLO", "debit", before_txn_date="2099-01-01")
         assert debit_rule is not None and debit_rule.category == "Health" and debit_rule.purity == 1.0
-        assert lookup_learned_rule(conn, "PRACTO TECHNOLO", "credit", before_txn_date="2099-01-01") is None
+        credit_rule = lookup_learned_rule(conn, "PRACTO TECHNOLO", "credit", before_txn_date="2099-01-01")
+        assert credit_rule.category == "Income"
         listed = list_learned_rules(conn)
-        assert [(r.counterparty_key, r.direction) for r in listed] == [("PRACTO TECHNOLO", "debit")]
+        assert [(r.direction, r.category) for r in listed] == [("debit", "Health"), ("credit", "Income")]
 
-    def test_below_support_not_promoted(self):
+    def test_below_support_not_promoted_once_labels_disagree(self):
         from finance_copilot.db.queries.learned_rules import lookup_learned_rule
         conn = self._conn()
         self._add(conn, "s0", "SWIGGY", "Food & Dining")
         self._add(conn, "s1", "SWIGGY", "Food & Dining")
-        assert lookup_learned_rule(conn, "SWIGGY", "debit", before_txn_date="2099-01-01") is None  # only 2 < min_support 3
+        assert lookup_learned_rule(conn, "SWIGGY", "debit", before_txn_date="2099-01-01").support == 2
+        self._add(conn, "s2", "SWIGGY", "Shopping")
+        assert lookup_learned_rule(conn, "SWIGGY", "debit", before_txn_date="2099-01-01") is None
 
     def test_low_purity_not_promoted(self):
         from finance_copilot.db.queries.learned_rules import lookup_learned_rule
@@ -2359,9 +2363,7 @@ class TestLearnedRules:
     def test_excludes_self(self):
         from finance_copilot.db.queries.learned_rules import lookup_learned_rule
         conn = self._conn()
-        for i in range(3):
-            self._add(conn, f"e{i}", "SWIGGY", "Food & Dining")
-        # Excluding one of the 3 drops support to 2 → not established.
+        self._add(conn, "e0", "SWIGGY", "Food & Dining")
         assert lookup_learned_rule(conn, "SWIGGY", "debit", before_txn_date="2099-01-01", exclude_transaction_id="e0") is None
 
     def test_list_matches_per_key_lookup(self):

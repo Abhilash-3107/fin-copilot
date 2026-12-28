@@ -174,7 +174,7 @@ flowchart TD
 | Stage | Source tag | Trigger | Confidence formula |
 |---|---|---|---|
 | 1 - Rules | `rule` | Known-person match (people table), or word-boundary keyword/merchant match | Fixed **0.95** (person-history gate may cap) |
-| 1.5 - Learned merchant memory | `learned_rule` | Counterparty has ≥ 3 human-verified labels for its modal category at ≥ 0.9 purity | Fixed **0.95** |
+| 1.5 - Learned merchant memory | `learned_rule` | Counterparty has a human-verified label and all of them agree on the category; once they have disagreed (and always for a payment app's own name), ≥ 3 labels for the modal category at ≥ 0.9 purity | Fixed **0.95** |
 | 2 - RAG Direct | `rag_direct` | cosine ≥ 0.92 AND nearest donor is trusted (`manual`/`rule`/`imported`) | `cosine × agreement × margin` |
 | 3 - RAG Prompted | `rag_prompted` | Similar found but Stage 2 didn't fire (below 0.92, or donor untrusted) | `llm_conf × dampen(rag_prompted, category)`, then off-example cap / defer band / counterparty prior |
 | 4 - Plain LLM | `llm` | No embeddings, novelty gate tripped, or RAG found nothing | `llm_conf × dampen(llm, category)` |
@@ -201,8 +201,8 @@ flowchart TD
 | `counterparty_dominance_floor` | 0.65 | Shrunk P(category·counterparty) needed for the prior to count as established |
 | `counterparty_prior_weight` | 2.0 | Empirical-Bayes pseudo-count; higher = more evidence before history dominates |
 | `learned_rule_enabled` | true | Master switch for stage 1.5 |
-| `learned_rule_min_support` | 3 | Human-verified labels for the modal category needed to promote a merchant |
-| `learned_rule_purity` | 0.9 | Minimum purity (support / total) to promote |
+| `learned_rule_min_support` | 3 | Once a payee's labels disagree: human-verified labels for the modal category needed to promote it |
+| `learned_rule_purity` | 0.9 | Once a payee's labels disagree: minimum purity (support / total) to promote it |
 | `learned_rule_confidence` | 0.95 | Confidence assigned to a learned-rule label |
 | `llm_logprob_confidence` | true | Use token-logprob mass on the category as confidence instead of the verbalized number |
 
@@ -247,20 +247,45 @@ Eval note (e6, 2026-07-03): null on current data - the wrong person-rule labels 
 **Phase 2** - a flat `MERCHANT_RULES` list, first match wins.
 Matching uses a **word-boundary regex** (lookarounds, not `\b`, so `d-mart` and `cult.fit` anchor correctly) - this stops `emi` matching inside `premium`.
 Each rule matches against `raw_description` + `upi_note` unless it restricts the fields (e.g. `salary` only matches `raw_description`).
-Both phases assign a fixed 0.95 and `source="rule"`.
+Both phases assign `source="rule"` and a fixed 0.95, or 0.6 for a rule that only guesses.
+A refund line of a known merchant gets 0.9.
+All of them give way to what the user has answered for the payee, as the next section says.
 
 ## Learned Merchant Memory (stage 1.5)
 
-Between the hand-authored rules and RAG, a counterparty the user has verified enough times gets a deterministic label with no embedding or LLM call - the recurring, single-purpose bulk of a mature user's statement (SWIGGY, LICIOUS, DISTRICT DINING, …).
-A merchant is *promoted* when it has ≥ `learned_rule_min_support` (3) **human-verified** labels (`manual`/`imported` only - machine sources never promote, so a recurring mislabel can't bootstrap itself) for its modal category at ≥ `learned_rule_purity` (0.9) purity.
+Between the hand-authored rules and RAG, a counterparty the user has answered for gets a deterministic label with no embedding or LLM call - the recurring, single-purpose bulk of a mature user's statement (SWIGGY, LICIOUS, DISTRICT DINING, …).
+A payee and direction is *promoted* by its first **human-verified** label (`manual`/`imported` only - machine sources never promote, so a recurring mislabel can't bootstrap itself), for as long as all its labels agree on the category.
+Once two of them disagree, it needs ≥ `learned_rule_min_support` (3) labels for its modal category at ≥ `learned_rule_purity` (0.9) purity.
+Until it has them its payments are asked about: `gate_fact_categories` caps what retrieval or a model says at `rag_defer_confidence_cap` (`counterparty_conflict` in the trace).
+A label that says "I don't know" (`Uncategorized`, or `Unknown` as category or subcategory) and one marked `no_teach` neither promote nor disagree, and are not used as retrieval donors.
+Labels that agree on the category and differ in the subcategory are not a disagreement.
+Only labels of payments that draw the same built-in result count, or that draw none for a payment that draws none.
+So a delivery order never decides a restaurant bill, and an answer about an Amazon order never touches Prime Video.
+A refund line counts with the payee's other money in.
+An agreed answer beats a built-in rule, a certain one too; an answer that only repeats a certain rule leaves the rule's own label.
+While the answers disagree, a certain built-in rule decides and nothing is asked.
+A payee that is only a payment app's, wallet's or bank's name (`PAYTM`, `RAZORPAY SOFTWA`; `only_a_payment_app`) stands for every shop behind it, so it always needs the 3 labels at 0.9.
+Until it has them, what retrieval or a model says about it is capped into review (`payment_app_name` in the trace).
 The label copies the *most recent* verified annotation's category/subcategory/merchant/tags at `learned_rule_confidence` (0.95), `source=learned_rule`.
 
-Rules are **computed on-demand** from the annotations table (indexed by `counterparty_key`), not materialized: single source of truth, no staleness, automatic demotion (a correction lowers purity on the next lookup), and identical code in production and the causal eval (`before_txn_date` bounds it to labels older than the scored transaction).
-Personal counterparties are handled by the stage-1 person rule and never reach here; the purity bar blocks mixed-purpose names.
+Rules are **computed on-demand** from the annotations table (indexed by `counterparty_key`), not materialized: single source of truth, no staleness, automatic demotion (a disagreement raises the bar on the next lookup), and identical code in production and the causal eval.
+The app counts every label known now, whatever its date, so an older statement added later is sorted from today's answers; the eval passes `before_txn_date` to see only labels older than the scored transaction.
 
-Users can **explicitly dismiss** a learned rule (`learned_rule_suppressions` table via `suppress_learned_rule`): a suppressed key never fires and never shows in the transparency list, and the dismissal is sticky - re-verifying the counterparty does not clear it; the user restores it via `restore_learned_rule`.
-`GET /api/annotations/learned-rules` lists the currently-established rules for transparency.
+What an answer does to the payee's other transactions (`reevaluation_candidates`):
+
+- It settles the ones that wait in Check, a built-in rule's own guesses too, and all later ones.
+- What is already sorted stays as it is, a different answer later included.
+- The exception is a label taken straight from an answer (`learned_rule`, or `rag_direct` whose evidence holds that answer) which has since been corrected: when no answer of the user's says its category any more, it is decided again.
+  A label the model gave with the user's answers as examples (`rag_prompted`) stays, and so does one copied from a payment that a rule or a model had labelled.
+- Undoing an answer takes back what rested on it, and settles what waited because it disagreed.
+
+Personal counterparties are handled by the stage-1 person rule and never reach here.
+Transactions with no `counterparty_key` (card, ATM, NEFT and NACH lines) are not learned.
+
+Users can **explicitly dismiss** a learned rule (`learned_rule_suppressions` table via `suppress_learned_rule`): a suppressed key never fires and never shows in the transparency list, what retrieval or a model says about it is capped into review (`payee_forgotten` in the trace), and the dismissal is sticky - re-verifying the counterparty does not clear it; the user restores it via `restore_learned_rule`.
+`GET /api/annotations/learned-rules` lists the currently-established rules for transparency, one per payee, direction and built-in result; `only_for` names that result.
 Gated by `learned_rule_enabled` (on by default since 2026-07-03: clean-DB eval showed accuracy-neutral, better Brier/auto-accept/latency, 21/234 recurring merchants labeled deterministically at 100% causal precision).
+Those figures predate one-answer promotion (2026-12-28), which has not been evaluated.
 
 ## Stages 2 + 3 - RAG
 
@@ -306,7 +331,8 @@ The prompt adds a majority hint (*"N of the examples were categorized as X"*) an
 Confidence: `llm_conf × get_calibrated_dampening(rag_prompted, category)`, then, in order:
 1. **off-example cap** - if the chosen category appears in none of the examples, cap to `rag_offexample_confidence_cap` (0.5) → review (label unchanged);
 2. **defer band** - only when the LLM is itself uncertain (`llm_conf < rag_defer_llm_confidence` = 0.85) *and* the trusted donors are split (`vote_share < rag_consensus_floor` = 0.6), cap to `rag_defer_confidence_cap` (0.5) → review;
-3. **counterparty prior fusion** (below).
+3. **counterparty prior fusion** (below);
+4. **payee conflict** - if the user's own labels for the payee disagree, cap to `rag_defer_confidence_cap` (0.5) → review. The same check runs after Stages 2 and 4.
 
 `_normalize_category` / `_normalize_subcategory` validate the LLM output against the taxonomy (exact → case-insensitive → fuzzy for category; drop-to-None for an invented subcategory) as a backstop to the enum-constrained schema.
 
@@ -338,7 +364,7 @@ This signal is computed **out-of-band** and **late-fused** into confidence/routi
 It powers both the Stage-1 person-history gate and the Stage-3 fusion.
 
 - **Identity:** `upper(trim())` of the UPI name segment (2nd `/`-field of `UPI/NAME/ref/note`), stored+indexed as `transactions.counterparty_key` at ingest. Consistent truncation means an entity collides with itself; the only failure mode is *false-split* (one entity seen as two), which merely under-counts recurrence - never over-merges two people.
-- **Empirical-Bayes shrinkage (uninformed prior):** `P(c·cp) = (m·base + w_c) / (m + W)` over the counterparty's *prior* labels only (causal: bounded by the txn's date, excludes self; trusted sources full weight, machine guesses downweighted). At `W=0` the prior is **inert** - a new user or first-time counterparty behaves exactly as before.
+- **Empirical-Bayes shrinkage (uninformed prior):** `P(c·cp) = (m·base + w_c) / (m + W)` over the counterparty's *prior* labels only (excludes self; bounded by the txn's date in the eval; trusted sources full weight, machine guesses downweighted). At `W=0` the prior is **inert** - a new user or first-time counterparty behaves exactly as before.
 - **Fusion (`_fuse_counterparty_prior`):** only when the prior is *established* (`n ≥ counterparty_min_observations` and `P ≥ counterparty_dominance_floor`):
   - **agrees** with the chosen label → **rescue**: lift confidence toward `P` (recovers genuine recurring transfers that category-level calibration over-punishes, e.g. MEENA VERMA).
   - **disagrees** → **tighten**: cap to `rag_defer_confidence_cap` → routes to review.
