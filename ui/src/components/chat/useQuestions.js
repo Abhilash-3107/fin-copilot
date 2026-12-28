@@ -27,6 +27,17 @@ export function useQuestions(conversationId, ids) {
   const list = ids.join()
   useEffect(() => { for (const id of list ? list.split(',') : []) load(id) }, [list, load])
   useOnUndone(() => ids.forEach(load))
+  // Answered in another tab meanwhile: read again on coming back, before a pick can replace it.
+  useEffect(() => {
+    if (!list) return undefined
+    const again = () => { if (!document.hidden) list.split(',').forEach(load) }
+    window.addEventListener('focus', again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      window.removeEventListener('focus', again)
+      document.removeEventListener('visibilitychange', again)
+    }
+  }, [list, load])
 
   return { get: id => found[`${conversationId}/${id}`], load }
 }

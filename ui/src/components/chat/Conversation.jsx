@@ -336,7 +336,7 @@ function Open({
         </div>
         {/* What Solon asks of the person sits on the box, and the log gives up the room for it. */}
         {/* On a short window the log gives way first, to nothing if need be. */}
-        <div className={cx('flex max-h-[max(55%,20rem)] max-sm:max-h-[max(65%,20rem)] [@media(max-height:40rem)]:max-h-full! [@media(max-height:40rem)]:pt-1 min-h-0 flex-col', gutter)}>
+        <div className={cx('flex max-h-[max(55%,20rem)] max-sm:max-h-[max(65%,20rem)] [@media(max-height:40rem)]:max-h-full! [@media(max-height:40rem)]:pt-1 min-h-0 flex-col', (consent || outdated) && 'shrink-0', gutter)}>
           <div className={cx('flex min-h-0 flex-col', column)}>
             <AnswerCard
               key={thread.uid}
@@ -350,7 +350,8 @@ function Open({
             />
           </div>
         </div>
-        <div className={cx('shrink-0 pb-3 [@media(max-height:40rem)]:pb-1.5', gutter, !panel && 'sm:pb-6 sm:[@media(max-height:40rem)]:pb-1.5')}>
+        {/* What stands in for the box may be tall: it scrolls, so that a folded card stays in reach. */}
+        <div className={cx(consent || outdated ? 'min-h-0 overflow-y-auto' : 'shrink-0', 'pb-3 [@media(max-height:40rem)]:pb-1.5', gutter, !panel && 'sm:pb-6 sm:[@media(max-height:40rem)]:pb-1.5')}>
           <div className={column}>{composer}</div>
         </div>
       </>

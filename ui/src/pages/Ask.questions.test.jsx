@@ -294,6 +294,19 @@ describe('questions from Solon', () => {
     await waitFor(() => expect(line()).toHaveTextContent('1 of 4 done'))
   })
 
+  it('reads again on coming back to the tab, before a pick can replace an answer given in another', async () => {
+    const book = ledger()
+    await app()
+    await asked(book)
+    await open()
+    await waitFor(() => expect(title()).toHaveTextContent('Zoran Pellur'))
+    book.labels.set('t1', { category: 'Travel', subcategory: null })
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(card()).toHaveTextContent('Saved as Travel'))
+    expect(line()).toHaveTextContent('1 of 4 done')
+    expect(shown().getByRole('button', { name: 'Next' })).toBeInTheDocument()
+  })
+
   it('offers to try again where it cannot be read', async () => {
     const book = ledger()
     book.broken = true

@@ -64,8 +64,9 @@ function Change({ block, shown, active, framed, threadKey, onDecided, handle, on
  * - onState({ visible, pending }), onOpen(id | null): whether there is a card and how many wait
  *   in it, and the change in sight.
  * - questions: how many questions wait behind them, said on the folded line.
+ * - onNext(): the last change is answered and questions follow: the keyboard goes to them.
  */
-export default function ChangeCards({ threadKey, picked, folded, onFold, away, detached, questions, onState, onOpen }) {
+export default function ChangeCards({ threadKey, picked, folded, onFold, away, detached, questions, onNext, onState, onOpen }) {
   const { threads, decidedChange } = useChat()
   const { waiting, refresh } = useApprovals()
   const toast = useToast()
@@ -135,10 +136,11 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, d
     onFold(false)
   }
 
-  // The card goes, and the keyboard back to the line it came from.
+  // The card goes, and the keyboard on to the questions behind it, or back to its line.
   function close() {
     if (root.current?.contains(document.activeElement)) {
-      document.querySelector(`[data-change="${block.id}"]`)?.focus({ preventScroll: true })
+      if (questions > 0) onNext()
+      else document.querySelector(`[data-change="${block.id}"]`)?.focus({ preventScroll: true })
     }
     kept.current.clear()
     setFrom(null)
@@ -187,8 +189,7 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, d
   const open = visible && !folded && !away ? block.id : null
   useEffect(() => { onOpen(open) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // One decision for each, and none after the first that is not taken. A no needs only the
-  // id, so one that was never opened is declined without it.
+  // One decision for each, and none after the first that is not taken.
   async function every(approve) {
     if (busy || (approve && (!ready || performance.now() - readyAt.current < SEEN_MS))) return
     const whole = namesOf(blocks, state, false)

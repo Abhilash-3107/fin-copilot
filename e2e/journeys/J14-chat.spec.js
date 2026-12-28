@@ -319,14 +319,15 @@ test.describe('J14 Ask Solon', () => {
     expect(refused[0]).toContain('ask_about_transactions')
     await expect(change(page)).toContainText('Transport › Cab & Auto')
     await expect(change(page)).not.toContainText('Unknown')
-    await answer(page, change(page).getByRole('button', { name: 'Approve', exact: true }))
-
-    // The questions follow in the same place, one payee at a time.
+    // Approved from the keyboard, which goes on to the questions that follow in the same place.
+    const approve = change(page).getByRole('button', { name: 'Approve', exact: true })
+    await approve.focus()
+    await page.waitForTimeout(600)
+    await approve.press('Enter')
     const questions = page.getByRole('region', { name: 'Questions', exact: true })
     const asked = log(page).getByRole('button', { name: /transactions to categorise/ })
-    await expect(asked).toBeVisible()
-    if (!(await questions.count())) await asked.click()
     await expect(questions).toContainText('1 of 2')
+    await expect(questions.getByRole('heading')).toBeFocused()
     await expect(questions).toContainText('What was this for?')
     const first = await questions.getByRole('heading').innerText()
     const answers = { Zepto: 'Food & Dining › Groceries', Zomato: 'Food & Dining › Food Delivery' }
@@ -353,6 +354,30 @@ test.describe('J14 Ask Solon', () => {
     // Read again, it still knows what is left, from the ledger.
     await page.reload()
     await expect(asked).toContainText('1 of 2 done')
+  })
+
+  test('a change that waits stays in reach above the consent box, on a short window too', async ({ page, app }) => {
+    await ready(app)
+    app.stub.chat.script = () => ({ calls: [['set_category', { transaction_ids: [UBER[0]], category: 'Travel' }]] })
+    await newChat(page)
+    await say(page, 'Put my last Uber ride in Travel')
+    await expect(change(page)).toBeVisible()
+    // As the server says it once the model has moved online.
+    await page.route('**/api/chat/status', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...(await response.json()), hosted: true, host: 'example.com', consent_needed: true } })
+    })
+    const { width } = page.viewportSize()
+    for (const height of [844, 600, 420]) {
+      await page.setViewportSize({ width, height })
+      await page.reload()
+      const review = card(page).getByRole('button', { name: 'Review' })
+      await expect(review).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('region', { name: 'Before your first question' })).toBeVisible()
+      // Pressed for real: nothing lies over it.
+      await review.click({ timeout: 3000 })
+      await expect(change(page).getByRole('button', { name: 'Decline' })).toBeInViewport({ ratio: 1 })
+    }
   })
 
   test('text in the ledger that gives orders changes nothing, and draws no picture or script', async ({ page, app }) => {
@@ -872,11 +897,18 @@ test.describe('J14 Ask Solon', () => {
     await say(page, 'Put my Uber rides in Travel, one at a time')
     const named = ['19 Oct', '15 Oct', '04 Oct'].map((day) => new RegExp(`Put a transaction to Uber in Travel, ${day}`))
     await expect(lines(page)).toHaveText(named)
+    const next = card(page).getByRole('button', { name: 'Next change' })
     for (const name of named) {
       await expect(titled(page)).toHaveText(name)
-      await card(page).getByRole('button', { name: 'Next change' }).click()
+      await next.click()
     }
-    await page.getByRole('button', { name: 'Decline all' }).click()
+    // One left before it was on screen has not been seen: it is gone back to.
+    const all = page.getByRole('button', { name: 'Decline all' })
+    await expect(async () => {
+      if (!(await all.count())) await next.click()
+      await expect(all).toBeVisible({ timeout: 500 })
+    }).toPass()
+    await all.click()
     await expect(lines(page)).toHaveText(named)
     await expect.poll(() => waiting(app)).toBe(0)
   })

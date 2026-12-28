@@ -41,7 +41,8 @@ export default function AnswerCard({ uid, threadKey, messages, questions, picked
   const [held, setHeld] = useState(null)
   // Counts the times a finished block was opened again, which starts it over.
   const [epoch, setEpoch] = useState({})
-  const [focusAsked, setFocusAsked] = useState(0)
+  // A new object each time the keyboard is to go to the questions.
+  const [focusAsked, setFocusAsked] = useState(null)
   // A card needs something to say: a payee, or why they cannot be read.
   const shows = b => {
     const read = questions.get(b.id)
@@ -71,7 +72,7 @@ export default function AnswerCard({ uid, threadKey, messages, questions, picked
     if (picked.kind !== 'questions') return
     if (memory.done.delete(picked.id)) setEpoch(old => ({ ...old, [picked.id]: (old[picked.id] ?? 0) + 1 }))
     setHeld(picked.id)
-    setFocusAsked(picked.at)
+    setFocusAsked({})
     questions.load(picked.id)
   }, [picked?.at]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -100,6 +101,7 @@ export default function AnswerCard({ uid, threadKey, messages, questions, picked
         onFold={fold}
         detached={detached}
         questions={asking}
+        onNext={() => setFocusAsked({})}
         away={Boolean(open) && front === 'questions'}
         onState={setChanges}
         onOpen={setOpenChange}
