@@ -1164,3 +1164,52 @@ def test_a_correction_in_words_replaces_the_request(client, script):  # noqa: F8
     changed = changes_of(told(client, conversation, text="No, they are travel"))
     assert len(changed) == 2 and sorted(waiting(client)) == sorted(changed)
     assert client.get(f"/api/changes/{old}").json()["replaced"]
+
+
+def all_checked() -> None:
+    conn = get_connection()
+    conn.execute("INSERT INTO annotations (id, transaction_id, category, confidence, source) SELECT 'a' || id, id, "
+                 "'Shopping', 1, 'manual' FROM transactions WHERE id NOT IN (SELECT transaction_id FROM annotations)")
+    conn.execute("UPDATE annotations SET category = 'Shopping', source = 'manual', confidence = 1")
+    conn.commit()
+    conn.close()
+
+
+def guess(tid: str, *label: str) -> None:
+    conn = get_connection()
+    conn.execute("UPDATE annotations SET category = ?, subcategory = ?, source = 'llm', confidence = 0.3 "
+                 "WHERE transaction_id = ?", (*label, tid))
+    conn.commit()
+    conn.close()
+
+
+def test_after_an_approval_the_model_is_told_what_still_waits(client, script):  # noqa: F811
+    one, two, _ = payments()
+    all_checked()
+    conn = get_connection()
+    conn.execute("UPDATE transactions SET txn_date = '2026-04-10' WHERE id IN (?, ?)", (one, two))
+    conn.commit()
+    conn.close()
+    for tid in (one, two):
+        guess(tid, "Miscellaneous", "Unknown")
+    conversation = new(client)
+    for tid, waits in ((one, True), (two, False)):
+        script.steps = [asks(moves(tid)), says("Done.")]
+        change = the_change(told(client, conversation, text="Sort it"))
+        assert decide(client, change).status_code == 200
+        told(client, conversation, after=change)
+        found = results(script.seen[-1])[-1]
+        assert found["status"] == "approved"
+        assert ("2026-04 still wait" in found.get("message", "")) == waits
+
+
+def test_a_search_for_the_unsorted_says_that_guesses_wait(client):  # noqa: F811
+    all_checked()
+    conn = get_connection()
+    search = {"filter": {"state": "unsorted", "direction": "out"}}
+    try:
+        assert "note" not in tools.run(conn, "search_payments", search)
+        guess(payments(1)[0], "Miscellaneous", "Unknown")
+        assert "state guessed" in tools.run(conn, "search_payments", search)["note"]
+    finally:
+        conn.close()

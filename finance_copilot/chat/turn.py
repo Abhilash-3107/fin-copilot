@@ -348,7 +348,7 @@ class Turn:
                     sent += added_before
                 earlier = [json.loads(m.content) for m in sent if m.role == "tool"]
                 # What waits from the answers before the person wrote again.
-                before = changed.waiting_ids(conn, self.conversation_id) if asking else []
+                before = changed.asked_for(conn, self.conversation_id) if asking else []
                 conn.rollback()  # no read is held while the model is asked
                 # Cut to the window as it is sent: after the names are in.
                 provider = Fitted(
