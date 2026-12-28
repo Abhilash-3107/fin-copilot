@@ -1,6 +1,6 @@
 # Unomic
 
-**Good order for your money.**
+**Money well understood.**
 
 Your bank statement already knows where the money went.
 It's just written for the bank.
