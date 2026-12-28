@@ -310,7 +310,7 @@ def _learned(conn: sqlite3.Connection, month: str) -> dict:
     from finance_copilot.db.queries.user_rules import list_user_rules, match_user_rule
 
     rows = conn.execute(
-        "SELECT t.id, t.counterparty_key, t.debit_credit, t.raw_description, t.upi_meta "
+        "SELECT t.id, t.counterparty_key, t.debit_credit, t.raw_description, t.upi_meta, t.amount "
         "FROM transactions t JOIN annotations a ON a.transaction_id = t.id "
         "WHERE substr(t.txn_date, 1, 7) = ? AND a.source = 'manual' AND t.counterparty_key IS NOT NULL "
         "ORDER BY t.txn_date, t.id",
@@ -318,15 +318,10 @@ def _learned(conn: sqlite3.Connection, month: str) -> dict:
     ).fetchall()
     rules = list_user_rules(conn, enabled_only=True)
     sorts_itself: dict[str, int] = {}
-    seen: dict[str, bool] = {}
-    for r in rows:
+    for r in map(dict, rows):
         key = r["counterparty_key"]
-        if key not in seen:
-            seen[key] = (
-                lookup_learned_rule(conn, key, r["debit_credit"], before_txn_date=None) is not None
-                or match_user_rule(rules, dict(r)) is not None
-            )
-        if seen[key]:
+        if (lookup_learned_rule(conn, key, r["debit_credit"], before_txn_date=None, txn=r) is not None
+                or match_user_rule(rules, r) is not None):
             sorts_itself[key] = sorts_itself.get(key, 0) + 1
     labels = payee_labels(conn, list(sorts_itself))
     ranked = sorted(sorts_itself, key=lambda k: (-sorts_itself[k], labels.get(k, k).lower()))

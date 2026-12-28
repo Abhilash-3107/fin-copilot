@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, apiStream } from '../lib/api.js'
 import { readEvents } from '../lib/chatStream.js'
 import { couldnt } from '../lib/errors.js'
@@ -136,6 +136,7 @@ export function ChatProvider({ children }) {
   const counter = useRef(0)
   const controllers = useRef(new Map())
   const opener = useRef(null)
+  const givesBack = useRef(false)
   const latestStatus = useRef(0)
   const statusNow = useRef(status)
   // The conversation now drawn, so that its changes are not also said by the card.
@@ -626,12 +627,19 @@ export function ChatProvider({ children }) {
   }, [])
   // `keepFocus`: the person is going on to the full screen, which takes the keyboard itself.
   const closePanel = useCallback(({ keepFocus = false } = {}) => {
+    givesBack.current = !keepFocus
     setPanelOpen(false)
-    if (keepFocus) return
-    const back = opener.current?.isConnected && opener.current !== document.body
-      ? opener.current : document.getElementById('main')
-    back?.focus()
   }, [])
+  // The keyboard goes back to what opened the panel once the page is drawn without it: Ask
+  // Solon's own button is on the page only then, and is a new one.
+  useLayoutEffect(() => {
+    if (panelOpen || !givesBack.current) return
+    givesBack.current = false
+    const from = opener.current
+    const back = from?.matches('[data-ask-button]') ? document.querySelector('[data-ask-button]')
+      : from?.isConnected && from !== document.body && from
+    ;(back || document.getElementById('main'))?.focus()
+  }, [panelOpen])
 
   const value = useMemo(() => ({
     cardMemory: cardMemory.current,

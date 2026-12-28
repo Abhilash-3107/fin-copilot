@@ -7,14 +7,15 @@ real figures, and the whole history goes through it each time.
 
 A name stands for a value (a number in a result, closed by default: every one whose key is
 not in NOT_MONEY) or for a piece of text exactly as it was written (any number of two or
-more digits in any text, unless it is a date, a time or an id). What the person typed is
-sent as typed.
+more digits in any text, unless it is a date, a time or an id). A zero, and what the person
+typed, are sent as they are.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 
@@ -147,6 +148,8 @@ class Names:
             marked = number["cur"] or number["scale"] or number["word"]
             if not marked and sum(c.isdigit() for c in number["n"]) < 2:
                 continue
+            if not any(unicodedata.digit(c, 0) for c in number["n"]):
+                continue  # a zero is no secret, here as in a result (hide)
             if any(a < end and start < b for a, b in names):
                 continue
             if not number["cur"] and any(a <= start and end <= b for a, b in kept):
@@ -170,6 +173,8 @@ class Names:
         if isinstance(value, int | float):
             if key in NOT_MONEY:
                 return value
+            if not argument and not round(value, 2):
+                return 0  # no secret, and a model cannot know that a name stands for nothing
             return ("-" if value < 0 else "") + self.name(value)
         return self.hide_text(value, quoted=argument or key == "error")
 

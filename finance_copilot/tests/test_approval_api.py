@@ -84,7 +84,8 @@ def test_the_waiting_list_the_detail_and_deciding(app):
         "origin": "mcp", "conversation_id": None, "created_at": waiting["created_at"],
         "expires_at": waiting["expires_at"], "tier": "change", "count": 2, "can_always": True,
         "always_covers": "SHOP ONE",
-        "can_leave_out": True, "consequence": None, "relabels": False, "kind": "Categorise transactions",
+        "can_leave_out": True, "consequence": None, "relabels": False,
+        "teaches": {"payee": "SHOP ONE", "category": "Shopping"}, "kind": "Categorise transactions",
         "request": "Put 2 transactions to SHOP ONE in Shopping",
     }
     detail = client.get(f"/api/changes/{change}").json()

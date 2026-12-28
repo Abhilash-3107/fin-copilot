@@ -83,6 +83,23 @@ describe('what an approval shows', () => {
     expect(screen.queryByText(/categorise similar/)).toBeNull()
   })
 
+  it('says that the payee will be remembered only when the server says so, and only while it waits', async () => {
+    served = detail({ teaches: null })
+    const { unmount } = show()
+    await screen.findAllByRole('listitem')
+    expect(screen.queryByText(/^Future transactions/)).toBeNull()
+    unmount()
+    served = detail({ rows: [row('t1', 'Uber')], teaches: { payee: 'Uber', category: 'Travel' } })
+    const waits = show()
+    const line = await screen.findByText(/^Future transactions/)
+    expect(line).toHaveTextContent('Future transactions like this one with Uber will go to Travel too.')
+    waits.unmount()
+    served = { ...served, status: 'applied' }
+    show()
+    await screen.findAllByRole('listitem')
+    expect(screen.queryByText(/^Future transactions/)).toBeNull()
+  })
+
   const goingAndNew = () => [row('t1', 'Swiggy', { removed: true, facts: [] }), row(null, 'Goa', { added: true, amount: null, facts: [] })]
 
   it('says what will happen to a row while it waits, and what did once applied', async () => {

@@ -37,6 +37,7 @@ from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
 from finance_copilot.config import settings
 from finance_copilot.db.connection import write_transaction
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.embeddings import stored_embedding
 from finance_copilot.db.queries.months import MonthConflict
 from finance_copilot.db.restore_points import (
@@ -45,7 +46,7 @@ from finance_copilot.db.restore_points import (
     list_restore_points,
 )
 from finance_copilot.pipeline.annotate import reevaluation_candidates
-from finance_copilot.pipeline.sources import MACHINE_SOURCES
+from finance_copilot.pipeline.sources import GUESS_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -371,8 +372,8 @@ def _may_relabel(conn, found: Action, inp: BaseModel, change: Change, rows: list
         return False
     return conn.execute(
         "SELECT 1 FROM annotations a JOIN embedding_meta e ON e.transaction_id = a.transaction_id "
-        f"WHERE a.source IN ({','.join('?' * len(MACHINE_SOURCES))}) AND a.transaction_id != ? LIMIT 1",
-        (*MACHINE_SOURCES, taught[0])).fetchone() is not None
+        f"WHERE a.source IN ({','.join('?' * len(GUESS_SOURCES))}) AND a.confidence < ? AND a.transaction_id != ? LIMIT 1",
+        (*GUESS_SOURCES, get_confidence_threshold(conn), taught[0])).fetchone() is not None
 
 
 def _refuse_too_large(change: Change, entries: list[store.Entry]) -> None:

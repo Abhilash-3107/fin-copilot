@@ -119,17 +119,15 @@ def test_a_closed_month_is_refused_as_elsewhere(client, conn, monkeypatch):
     assert _state(conn) == before and month_state(conn, "2026-06")["state"] == "closed"
 
 
-def _comparable(conn):
-    state = _state(conn)
-    for row in state["annotations"]:
-        row.pop("annotated_at")
-        row.pop("reasoning")
-    return state
+def _labels(conn):
+    return [tuple(r) for r in conn.execute(
+        "SELECT transaction_id, category, subcategory, source, confidence FROM annotations ORDER BY transaction_id")]
 
 
 def test_it_does_what_confirming_one_at_a_time_does(client, conn):
-    """Three confirmed payments teach the payee, so a fourth guess of another category is
-    decided again, whichever way the three were confirmed."""
+    """Confirming teaches the payee, so a fourth guess of another category is decided
+    again, whichever way the three were confirmed. One at a time, the first answer has
+    already settled the other two, which only their record of what was confirmed shows."""
     def build(c):
         for n in range(3):
             _pay(c, f"t{n}", "CHAI WALA", "Food & Dining", day=n + 1)
@@ -138,12 +136,12 @@ def test_it_does_what_confirming_one_at_a_time_does(client, conn):
     build(conn)
     together = confirm(client, *[item(f"t{n}", "Food & Dining") for n in range(3)])
     assert together.status_code == 200 and [c["transaction_id"] for c in together.json()["reevaluated"]] == ["t9"]
-    after_together = _comparable(conn)
+    after_together = _labels(conn)
     assert _undo(client, together.json()["change_id"]).status_code == 200
     assert conn.execute("SELECT category, source FROM annotations WHERE transaction_id = 't9'").fetchone()[0] == "Shopping"
     for n in range(3):
         assert client.post(f"/api/annotations/a_t{n}/confirm", json={"category": "Food & Dining"}).status_code == 200
-    assert _comparable(conn) == after_together
+    assert _labels(conn) == after_together
 
 
 @pytest.mark.parametrize("category", ["Food & Dining", "Travel"])
@@ -346,7 +344,7 @@ def test_an_undo_leaves_what_the_answer_did_not_teach(client, conn):
     token = one_answer(client, conn, "together").json()["change_id"]
     later(conn, "taught", "Food & Dining", "rag_prompted")
     rested_on(conn, "taught", "t0", "Food & Dining")
-    later(conn, "mine", "Food & Dining", "manual", day=21)
+    later(conn, "mine", "Food & Dining", "manual", payee="ONE I ANSWERED", day=21)
     later(conn, "policy", "Food & Dining", "policy", day=22)
     later(conn, "other_category", "Travel", "learned_rule", day=23)
     later(conn, "other_payee", "Food & Dining", "learned_rule", payee="SOMEONE", day=24)
@@ -419,7 +417,7 @@ def test_a_payment_linked_to_a_closed_month_can_be_confirmed_but_not_relabelled(
 
 
 def test_a_label_with_no_recorded_evidence_is_left_alone(client, conn):
-    """One confirmation teaches no rule, so nothing shows these labels rested on it."""
+    """Nothing shows these labels rested on the confirmation: no rule made them."""
     _pay(conn, "t0", "CHAI WALA", "Food & Dining")
     token = confirm(client, item("t0", "Food & Dining")).json()["change_id"]
     later(conn, "prompted", "Food & Dining", "rag_prompted")
@@ -538,8 +536,7 @@ def test_a_payment_the_person_answered_stays_through_an_overlapping_undo(client,
     _arrived, tokens = overlapping(client, conn, answers)
     conn.execute("UPDATE annotations SET category = 'Travel', source = 'manual' WHERE transaction_id = 'r'")
     conn.commit()
-    holder = 0 if answers is AGAINST else 1
-    resp = _undo(client, tokens[holder])
+    resp = _undo(client, tokens[0])  # one answer was enough to decide `r`
     assert resp.status_code == 200, resp.text
     assert [i["transaction_id"] for i in resp.json()["left"]] == ["r"]
     assert (source_of(conn, "r")["category"], source_of(conn, "r")["source"]) == ("Travel", "manual")

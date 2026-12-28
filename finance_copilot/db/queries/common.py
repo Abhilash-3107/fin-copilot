@@ -29,6 +29,16 @@ def dump_string_list(values: list[str] | None) -> str:
 
 
 UNCATEGORIZED = "Uncategorized"
+
+# Names that say "I don't know" (lowercased): an answer, but not one anybody would teach.
+NO_ANSWER = (UNCATEGORIZED.lower(), "unknown")
+
+# Which labels (annotations a) say anything about their payee.
+TEACHES_SQL = (
+    f"NOT a.no_teach AND lower(a.category) NOT IN {NO_ANSWER} "
+    f"AND lower(COALESCE(a.subcategory, '')) NOT IN {NO_ANSWER}"
+)
+
 # The top-level category of payments between people (Peer Transfer and similar).
 TRANSFERS_CATEGORY = "Transfers"
 

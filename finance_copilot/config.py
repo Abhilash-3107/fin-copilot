@@ -165,13 +165,15 @@ class Settings(BaseSettings):
     # Brier at identical labels on the golden-set eval.
     llm_logprob_confidence: bool = True
     # --- Learned merchant memory (stage 1.5) ---
-    # A counterparty is promoted to a deterministic rule once it has
-    # >= learned_rule_min_support human-verified labels for its modal category at
-    # >= learned_rule_purity purity. Computed on-demand from annotations (no
-    # materialized table); rules demote automatically when a correction lowers
-    # purity. Personal counterparties are handled by the stage-1 person rule and
-    # never reach here; the purity bar blocks mixed-purpose names. Adopted
-    # 2026-07-03: clean-DB eval (e7b_control vs e7b_learned) showed accuracy
+    # A counterparty becomes a deterministic rule with its first human-verified
+    # label, for as long as all its labels agree on the category. Once two
+    # disagree it needs >= learned_rule_min_support labels for its modal category
+    # at >= learned_rule_purity purity, and is asked about until then. Computed
+    # on-demand from annotations (no materialized table), so a disagreement takes
+    # effect at once. Personal counterparties are handled by the stage-1 person
+    # rule and never reach here. Adopted 2026-07-03, when every payee needed the
+    # support and purity bar (one label is enough since 2026-12-28; the figures
+    # below are from before that): clean-DB eval (e7b_control vs e7b_learned) showed accuracy
     # neutral, Brier -0.0015, auto-accept +0.85pp, review -0.85pp, and 21/234
     # recurring merchants labeled deterministically with no embedding/LLM call
     # at 100% causal precision, no learned-rule-caused regressions.

@@ -188,22 +188,43 @@ describe('Settings', () => {
         { counterparty_key: 'RAVI KUMAR', payee: 'Ravi Kumar', merchant: null, category: 'Self Transfers',
           subcategory: 'Self Transfer', support: 3, total: 3, purity: 1, direction: 'credit' },
         { counterparty_key: 'PRACTO TECHNOLO', payee: 'Practo', merchant: 'Practo', category: 'Health',
-          subcategory: null, support: 3, total: 3, purity: 1, direction: 'debit' },
+          subcategory: null, support: 3, total: 3, purity: 1, direction: 'debit',
+          only_for: 'Health › Pharmacy' },
       ])
       return Promise.resolve([])
     })
     renderSettings('/settings/rules')
     await waitFor(() => expect(screen.getByText('Ravi Kumar')).toBeInTheDocument())
     expect(screen.getAllByText('money in')).toHaveLength(1)
+    expect(screen.getAllByText(/^Only transactions that look like/)).toHaveLength(1)
+    expect(screen.getByText('Only transactions that look like Health › Pharmacy')).toBeInTheDocument()
     // One name for this list, and the count reads as a sentence.
     expect(screen.getByRole('heading', { name: 'Remembered payees' })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Chosen this way' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Chosen' })).toBeInTheDocument()
     expect(screen.getAllByText('3 of 3 times')).toHaveLength(2)
     expect(screen.getByText('Practo')).toBeInTheDocument()
     expect(screen.queryByText('RAVI KUMAR')).not.toBeInTheDocument()
     expect(screen.queryByText('PRACTO TECHNOLO')).not.toBeInTheDocument()
     // The link filters by payee, not by the typed merchant name.
     expect(screen.getByRole('link', { name: 'Practo' })).toHaveAttribute('href', '/transactions?payee_key=PRACTO+TECHNOLO')
+  })
+
+  it('removes every row of a payee at once, and leaves its money in', async () => {
+    const row = { counterparty_key: 'ZOMATO LTD', payee: 'Zomato', category: 'Food & Dining', support: 1, total: 1 }
+    const baseGet = mockApi.get.getMockImplementation()
+    mockApi.get.mockImplementation(path => (path === '/annotations/learned-rules' ? Promise.resolve([
+      { ...row, subcategory: 'Restaurants', direction: 'debit', only_for: 'Food & Dining › Restaurants' },
+      { ...row, subcategory: 'Groceries', direction: 'debit', only_for: 'Food & Dining › Food Delivery' },
+      { ...row, category: 'Income', subcategory: 'Cashback', direction: 'credit', only_for: null },
+    ]) : baseGet(path)))
+    mockApi.delete.mockResolvedValue({ change_id: null })
+    renderSettings('/settings/rules')
+    expect(await screen.findAllByRole('link', { name: 'Zomato' })).toHaveLength(3)
+    expect(screen.getByText(/If it has more than one row, they all go; money in is kept apart/)).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Stop categorising Zomato on its own' })[0])
+    await waitFor(() => expect(screen.getAllByRole('link', { name: 'Zomato' })).toHaveLength(1))
+    expect(mockApi.delete).toHaveBeenCalledWith('/annotations/learned-rules/ZOMATO%20LTD?direction=debit')
+    expect(screen.getByRole('button', { name: 'Stop categorising Zomato (money in) on its own' })).toBeInTheDocument()
   })
 
   it('writes the view into the path when you pick one', async () => {

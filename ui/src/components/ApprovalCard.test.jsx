@@ -140,6 +140,52 @@ describe('the card', () => {
   })
 })
 
+describe("on Solon's full screen", () => {
+  const room = () => document.documentElement.style.getPropertyValue('--approval-room')
+  // The widths of the page, of what stands in the message box's place, and of the button.
+  async function beside({ page, column = 720, button = 130 }) {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return { width: this.id === 'main' ? page : column, right: this.id === 'main' ? page : 0 }
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(button)
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(page)
+    document.documentElement.style.fontSize = '16px'
+    waiting = [item('a')]
+    render(
+      <PrivacyProvider><ApprovalsProvider>
+        <main id="main"><section data-consent /></main><ApprovalCard floating chat />
+      </ApprovalsProvider></PrivacyProvider>,
+    )
+    await screen.findByRole('button', { name: /^(1 waiting for you|Review)$/ })
+  }
+  afterEach(() => { vi.restoreAllMocks(); document.documentElement.style.fontSize = '' })
+
+  it('shows the card where it fits beside the column, and keeps no room', async () => {
+    await beside({ page: 1600 })
+    expect(card()).toHaveTextContent('Change a')
+    expect(room()).toBe('0px')
+  })
+
+  it('shows the small button where only that fits, which opens the request itself', async () => {
+    await beside({ page: 1240 })
+    expect(card()).toBeNull()
+    expect(room()).toBe('0px')
+    expect(document.body).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: '1 waiting for you' }))
+    const dialog = screen.getByRole('dialog', { name: 'Waiting for you' })
+    expect(await within(dialog).findByText('Change a')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('button', { name: '1 waiting for you' })).toHaveFocus()
+  })
+
+  it('keeps room for the small button where not even that fits', async () => {
+    await beside({ page: 900 })
+    expect(card()).toBeNull()
+    expect(room()).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--approval-space')).not.toBe('')
+  })
+})
+
 describe('asking, when things go wrong', () => {
   const focus = () => act(async () => { window.dispatchEvent(new Event('focus')) })
 

@@ -267,6 +267,8 @@ test.describe('J14 Ask Solon', () => {
       return [Math.round(below.y - above.y - above.height), Math.round(above.x - below.x), Math.round(above.width - below.width)]
     }
     expect(await joined()).toEqual([0, 0, 0])
+    // What a yes teaches is said before it is given.
+    await expect(shown).toContainText('Future transactions like these with Uber will go to Travel too.')
     // Folded, it is one line, and a follow-up can be typed. Escape folds it too.
     await card(page).getByRole('button', { name: 'Minimise' }).click()
     await expect(change(page)).toHaveCount(0)
@@ -292,6 +294,8 @@ test.describe('J14 Ask Solon', () => {
     for (const moveId of moved) expect(await categoryOf(app, moveId)).toBe('Travel')
     expect(await categoryOf(app, left)).toBe('Transport')
     await expect(lines(page)).toContainText('Approved')
+    const remembered = await app.api.get('/annotations/learned-rules')
+    expect(remembered.filter((r) => r.direction === 'debit' && r.category === 'Travel').map((r) => r.support)).toContain(2)
 
     await cardGone(page)
     // Undo is a line away.

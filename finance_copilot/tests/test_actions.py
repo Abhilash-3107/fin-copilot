@@ -555,5 +555,7 @@ class TestLedger:
                 steps["uncategorised"]["count"], steps["uncategorised"]["amount"],
                 steps["to_confirm"]["count"], steps["month_over"]["days_left"])
             assert f.steps_left == [name for name, step in steps.items() if step["required"] and not step["done"]]
+            # Said beside the count: without it "ready" and guesses left read as a contradiction.
+            assert bool(f.guesses_note) == (f.to_confirm > 0 and state != "closed")
             assert [(r.id, r.statements) for r in out.rows] == [
                 (a["account_id"], a["state"]) for a in steps["statements"]["accounts"]]

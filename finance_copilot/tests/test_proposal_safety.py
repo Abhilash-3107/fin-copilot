@@ -376,7 +376,7 @@ def test_the_persons_yes_to_a_label_that_taught_nothing_survives_an_undo(conn):
     changes.decide(conn, second, True)
     changes.apply_now(conn, "set_category", put("t1", category="Travel"))  # only the marker changes
     changes.undo(conn, second)
-    assert dict(conn.execute("SELECT transaction_id, category FROM annotations")) == {
+    assert dict(conn.execute("SELECT transaction_id, category FROM annotations WHERE transaction_id IN ('t1', 't3')")) == {
         "t1": "Travel", "t3": "Shopping"}
 
 

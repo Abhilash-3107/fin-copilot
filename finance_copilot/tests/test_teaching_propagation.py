@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from finance_copilot.config import current_embedding_model, settings
+from finance_copilot.config import current_embedding_model
 from finance_copilot.db.connection import get_connection, init_db
 from finance_copilot.db.queries.embeddings import ensure_vec_dimension, upsert_embedding
 from finance_copilot.pipeline.annotate import (
@@ -85,7 +85,7 @@ class TestPropagation:
 
     def test_rag_sibling_resolves_from_its_stored_vector(self, conn):
         _row(conn, "taught", "Food & Dining", "manual", 1.0, key="BEAN THERE CAFE", vec=_vec(0.0))
-        _row(conn, "sib", "Miscellaneous", "llm", 0.17, key="BEAN THERE CAFE", day=5, vec=_vec(0.0))
+        _row(conn, "sib", "Miscellaneous", "llm", 0.17, key="BEAN THERE KIOSK", day=5, vec=_vec(0.0))
         changed = reevaluate_after_teaching(conn, ["taught"])
         assert changed[0]["source"] == "rag_direct" and changed[0]["resolved"]
 
@@ -93,6 +93,7 @@ class TestPropagation:
         # An embedding outage (or a row never embedded) is not evidence that a
         # rag_direct label lost its donor.
         _row(conn, "m0", "Food & Dining", "manual", 1.0, key="CAFE X")
+        _row(conn, "m1", "Travel", "manual", 1.0, key="CAFE X", day=2)  # so no learned rule decides it
         _row(conn, "auto", "Food & Dining", "rag_direct", 0.97, key="CAFE X", day=5)
         assert reevaluate_after_teaching(conn, ["m0"]) == []
         assert _ann(conn, "auto")["confidence"] == 0.97
@@ -107,27 +108,32 @@ class TestPropagation:
         assert {t: _ann(conn, t) for t in ("human_other", "ur")} == before
 
     def test_llm_guess_survives_when_nothing_deterministic_fires(self, conn):
-        _row(conn, "m0", "Food & Dining", "manual", 1.0, day=1)  # support 1: no rule yet
+        _row(conn, "m0", "Food & Dining", "manual", 1.0, day=1)
+        _row(conn, "m1", "Travel", "manual", 1.0, day=2)  # 1 against 1: no rule
         _row(conn, "q1", "Miscellaneous", "llm", 0.15, day=20)
         assert reevaluate_after_teaching(conn, ["m0"]) == []
         assert _ann(conn, "q1")["source"] == "llm"
 
-    def test_rule_loses_purity_and_its_labels_return_to_review(self, conn):
+    def test_rule_loses_purity_and_what_it_sorted_stays(self, conn):
         for i in range(3):
             _row(conn, f"m{i}", "Food & Dining", "manual", 1.0, day=i + 1)
         _row(conn, "auto", "Food & Dining", "learned_rule", 0.95, day=20, vec=_vec(0.0))
         _row(conn, "m3", "Housing", "manual", 1.0, day=4)
         _row(conn, "m4", "Housing", "manual", 1.0, day=5)
         changed = reevaluate_after_teaching(conn, ["m4"])
-        assert [(c["transaction_id"], c["resolved"]) for c in changed] == [("auto", False)]
-        assert _ann(conn, "auto")["confidence"] < settings.confidence_threshold
+        assert changed == []
+        assert _ann(conn, "auto")["confidence"] == 0.95
 
     def test_subcategory_correction_reaches_learned_rule_labels(self, conn):
+        """Once no answer says the old subcategory any more."""
         for i in range(3):
             _row(conn, f"m{i}", "Food & Dining", "manual", 1.0, day=i + 1, subcategory="Groceries")
         _row(conn, "auto", "Food & Dining", "learned_rule", 0.95, day=20, subcategory="Groceries")
-        conn.execute("UPDATE annotations SET subcategory = 'Restaurants', annotated_at = '2099-01-01' "
-                     "WHERE transaction_id = 'm2'")
+        correct = "UPDATE annotations SET subcategory = 'Restaurants', annotated_at = '2099-01-01' WHERE transaction_id "
+        conn.execute(correct + "= 'm2'")
+        conn.commit()
+        assert reevaluate_after_teaching(conn, ["m2"]) == []
+        conn.execute(correct + "IN ('m0', 'm1')")
         conn.commit()
         reevaluate_after_teaching(conn, ["m2"])
         assert _ann(conn, "auto")["subcategory"] == "Restaurants"

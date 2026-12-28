@@ -28,7 +28,7 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
   }
 
   return (
-    <Card as="section" aria-labelledby={titleId} className="text-left">
+    <Card as="section" data-consent aria-labelledby={titleId} className="text-left">
       <h2 id={titleId} className="text-base font-medium text-ink">Before your first question</h2>
       <div className="mt-1 space-y-2 text-sm text-muted [overflow-wrap:anywhere]">
         <p>
@@ -39,7 +39,7 @@ export default function Consent({ threadKey, waiting, onNotNow }) {
         </p>
         <p>
           {status.hide_amounts
-            ? 'Amounts are replaced with placeholders and filled in on your computer. Counts, dates and the share of your income you kept are not. A provider that tried could still work some amounts out.'
+            ? 'Amounts are replaced with placeholders and filled in on your computer. Counts, dates, zeros and the share of your income you kept are not. A provider that tried could still work some amounts out.'
             : 'Amounts are sent as they are.'}
         </p>
         <p>

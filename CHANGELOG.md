@@ -22,6 +22,30 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
   It replaces the panel at the side, and folds to one line when you want to read or type.
 - A long list of guesses to confirm is grouped by category, and says which category each one gets.
 
+### One answer is enough
+
+- Give a payee a category once and Unomic uses it for that payee's transactions that wait in Check and for all later ones.
+  It used to take three answers.
+- Before you approve a category Solon or a connected assistant suggests, the request says when it will count for future transactions too.
+- What is already categorised stays as it is, unless it was copied straight from an answer you have since corrected.
+  What an AI model chose with your answers as examples stays too.
+- If you give the same payee different categories, you are asked about its new transactions until almost all your answers agree.
+- Your answer also beats what Unomic knows by itself, such as Swiggy being food delivery, as long as your answers agree.
+- A payee that is only a payment app's or bank's name, like PAYTM, still takes three answers, because many shops share it.
+  Until then you are asked about each one.
+- A payee you remove in Settings > Rules is asked about, and is no longer categorised from your earlier answers.
+- Settings > Rules says which of a payee's transactions a remembered category is for, when it is not for all.
+- An older statement added later is categorised from the answers you have already given.
+- Undoing an answer takes back what was categorised from it, and settles what waited because it disagreed.
+- This works for UPI payees, as before. Card, ATM and bank transfer lines are not remembered.
+
+### Fixed
+
+- Solon says that checking best guesses is optional when a month is ready to close, and what happens to them.
+- With amounts hidden, an online model is told when an amount is zero, so Solon no longer writes "₹0" where a count belongs.
+- "Ask Solon" is no longer on a page while Solon is already open beside it.
+- A request from another chat or a connected assistant no longer moves the message box on Solon's full screen where there is room beside it.
+
 ## 0.10.0rc1 - 2026-12-27
 
 A release candidate: Ask AI is faster, sends much less to the model, and has new screens.

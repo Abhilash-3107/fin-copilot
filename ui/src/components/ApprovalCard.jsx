@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Dialog } from './ui'
 import ApprovalPrompt from './ApprovalPrompt.jsx'
 import { useApprovals } from '../contexts/ApprovalsContext.jsx'
@@ -10,12 +10,62 @@ import { said } from '../lib/assistant.js'
 const SPACE = '--approval-space'
 const STAYS_MS = 10000
 
+// On Solon's full screen the page leaves this much instead, where it is set.
+const ROOM = '--approval-room'
+const GAP = 16
+const CARD_REM = 22
+// The message box, or what stands in its place: as wide as the conversation's column.
+const COLUMN = 'form:has([data-composer]), [data-check-again], [data-consent]'
+
+/**
+ * On Solon's full screen (`on`): what fits beside the conversation's column, which is
+ * measured. `card`: the whole card fits. `fits`: the notice does, so no room is kept for it.
+ */
+function useSide(on, small) {
+  const [side, setSide] = useState({ card: false, fits: true })
+  const look = useCallback(() => {
+    const main = document.getElementById('main')
+    const column = main?.querySelector(COLUMN)
+    if (!column) return  // still loading: it stays as it was
+    // From the widths, since a scroll bar moves the column.
+    const free = (main.getBoundingClientRect().width - column.getBoundingClientRect().width) / 2 - 2 * GAP
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+    const card = free >= CARD_REM * rem
+    const fits = card || !small.current || free >= small.current.offsetWidth
+    setSide(was => (was.card === card && was.fits === fits ? was : { card, fits }))
+  }, [small])
+
+  // Before it is painted, whatever changed.
+  useLayoutEffect(() => { if (on) look() })
+  useEffect(() => {
+    const main = document.getElementById('main')
+    if (!on || !main || typeof ResizeObserver === 'undefined') return undefined
+    const resized = new ResizeObserver(look)
+    resized.observe(main)
+    const redrawn = new MutationObserver(look)
+    redrawn.observe(main, { childList: true, subtree: true })
+    return () => { resized.disconnect(); redrawn.disconnect() }
+  }, [on, look])
+
+  const clear = on && side.fits
+  useLayoutEffect(() => {
+    if (!clear) return undefined
+    const { style } = document.documentElement
+    style.setProperty(ROOM, '0px')
+    return () => style.removeProperty(ROOM)
+  }, [clear])
+  return side
+}
+
 /**
  * Says over any screen that something waits for the person, and opens it. It never takes
  * the focus and answers nothing itself: asking goes on while the person types.
  * `floating` puts it in the corner; without it, it is a strip in the page's column (a phone).
+ * `chat`: Solon has the full screen. The message box stays where it is, so the card shows only
+ * where it fits beside the conversation, and otherwise the small button, which opens the
+ * request itself.
  */
-export default function ApprovalCard({ floating = false }) {
+export default function ApprovalCard({ floating = false, chat = false }) {
   const { waiting: all } = useApprovals()
   const { onScreen, threads } = useChat()
   // The conversation on the screen says its own changes, and one it is just asking for.
@@ -28,7 +78,7 @@ export default function ApprovalCard({ floating = false }) {
   // The one being looked at: it does not move on when the queue does.
   const [reviewing, setReviewing] = useState(null)
   // Where the keyboard goes after the person collapses or opens the card.
-  const next = useRef(null)
+  const next = useRef(false)
   // While an answer is on its way the dialog stays, but not for ever.
   const [sending, setSending] = useState(false)
   const [waited, setWaited] = useState(false)
@@ -48,13 +98,18 @@ export default function ApprovalCard({ floating = false }) {
   const review = useRef(null)
   const count = waiting.length
   const first = waiting[0]
+  const side = useSide(chat && Boolean(first), small)
+  const noCard = chat && !side.card
+  const folded = collapsed || noCard
+  // A window made narrower or wider swaps the two, and the keyboard goes along.
+  const focused = useRef(false)
 
   useEffect(() => {
-    if (!next.current) return
-    const target = next.current === 'small' ? small.current : review.current
-    next.current = null
-    target?.focus()
-  }, [collapsed])
+    if (!next.current && !focused.current) return
+    next.current = false
+    ;(folded ? small : review).current?.focus()
+  }, [folded])
+  useEffect(() => { if (!first) focused.current = false }, [first])
 
   const observer = useRef(null)
   const measure = useCallback(node => {
@@ -71,6 +126,13 @@ export default function ApprovalCard({ floating = false }) {
       observer.current.observe(node)
     }
   }, [floating])
+  const holds = {
+    ref: measure,
+    onFocus: () => { focused.current = true },
+    onBlur: () => { focused.current = false },
+    style: { width: floating && !folded ? `${CARD_REM}rem` : undefined },
+    'data-print-hide': true,
+  }
 
   // The dialog gives the keyboard back to Review; with nothing left to review there is none.
   const wasReviewing = useRef(false)
@@ -97,28 +159,34 @@ export default function ApprovalCard({ floating = false }) {
       <p className="sr-only" aria-live="polite" data-testid="approval-announcement">
         {first ? `${who} is waiting for you: ${summary}${count > 1 ? `. ${count} waiting.` : ''}` : ''}
       </p>
-      {first && (collapsed ? (
+      {first && (folded ? (
         <div
-          ref={measure}
-          data-print-hide
+          {...holds}
           className={floating ? 'fixed bottom-4 right-4 z-drawer' : 'flex shrink-0 justify-end px-4 py-1'}
         >
           <Button
             ref={small}
             size="sm"
             className={floating ? 'border-border! shadow-popover' : undefined}
-            onClick={() => { next.current = 'review'; setCollapsed(false) }}
+            onClick={event => {
+              if (noCard) {
+                event.currentTarget.focus()
+                setReviewing(first.id)
+              } else {
+                next.current = true
+                setCollapsed(false)
+              }
+            }}
           >
             {count} waiting for you
           </Button>
         </div>
       ) : (
         <section
-          ref={measure}
-          data-print-hide
+          {...holds}
           aria-label="Waiting for your approval"
           className={floating
-            ? 'fixed bottom-4 right-4 z-drawer w-[22rem] rounded-panel border border-border bg-surface p-4 shadow-popover'
+            ? 'fixed bottom-4 right-4 z-drawer rounded-panel border border-border bg-surface p-4 shadow-popover'
             : 'shrink-0 border-t border-rule bg-surface px-4 py-3'}
         >
           <div className="flex items-baseline justify-between gap-3 text-sm text-muted">
@@ -127,7 +195,7 @@ export default function ApprovalCard({ floating = false }) {
           </div>
           <p dir="auto" className="mt-1 line-clamp-2 text-base text-ink [overflow-wrap:anywhere]">{summary}</p>
           <div className="mt-2 flex justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => { next.current = 'small'; setCollapsed(true) }}>Not now</Button>
+            <Button size="sm" variant="ghost" onClick={() => { next.current = true; setCollapsed(true) }}>Not now</Button>
             <Button
               ref={review}
               size="sm"
