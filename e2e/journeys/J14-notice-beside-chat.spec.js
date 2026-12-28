@@ -14,7 +14,7 @@ const composer = (page) => page.locator('form').filter({ has: box(page) })
 const card = (page) => page.getByRole('region', { name: 'Waiting for your approval' })
 const small = (page) => page.getByRole('button', { name: /^\d+ waiting for you$/ })
 const dialog = (page) => page.getByRole('dialog', { name: 'Waiting for you' })
-const pane = (page) => page.getByRole('complementary', { name: 'Changes to review' })
+const changes = (page) => page.getByRole('region', { name: 'Changes to review' })
 
 /** The sample ledger, Solon ready, and an assistant that may ask for changes. */
 async function start(app) {
@@ -109,7 +109,7 @@ for (const [state, begin] of [
   })
 }
 
-test('the notice follows the window, the pane beside the conversation and the page', async ({ page, app }) => {
+test('the notice follows the window and the page, and keeps off a change Solon asks for', async ({ page, app }) => {
   wideOnly(page)
   const agent = await start(app)
   await page.setViewportSize({ width: 1920, height: 900 })
@@ -141,17 +141,17 @@ test('the notice follows the window, the pane beside the conversation and the pa
   await expect(small(page)).toBeVisible()
   await expect(card(page)).toHaveCount(0)
 
-  // Solon's own change opens a pane beside the conversation. The notice keeps off both.
+  // Solon's own change waits in a card on the message box. The notice keeps off both.
   app.stub.chat.script = ({ turn }) => (turn.length
     ? { text: 'It waits for you.' }
     : { calls: [['set_category', { transaction_ids: UBER, category: 'Travel' }]] })
   await say(page, 'Put my Uber rides in Travel')
-  await expect(pane(page)).toBeVisible()
+  await expect(changes(page)).toBeVisible()
   for (const width of [1920, 1440, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(async () => {
       const there = await small(page).boundingBox()
-      return apart(there, await pane(page).boundingBox()) && apart(there, await composer(page).boundingBox())
+      return apart(there, await changes(page).boundingBox()) && apart(there, await composer(page).boundingBox())
     }, `at ${width}`).toBe(true)
   }
 })

@@ -19,24 +19,20 @@ const COLUMN = 'form:has([data-composer]), [data-check-again], [data-consent]'
 
 /**
  * On Solon's full screen (`on`): what fits beside the conversation's column, which is
- * measured, and how far from the window's right edge it goes. `card`: the whole card fits.
- * `fits`: the notice does, so no room is kept for it. `look` measures again.
+ * measured. `card`: the whole card fits. `fits`: the notice does, so no room is kept for it.
  */
 function useSide(on, small) {
-  const [side, setSide] = useState({ card: false, fits: true, right: GAP })
+  const [side, setSide] = useState({ card: false, fits: true })
   const look = useCallback(() => {
     const main = document.getElementById('main')
     const column = main?.querySelector(COLUMN)
     if (!column) return  // still loading: it stays as it was
-    // A change's own pane may stand to the right of the log.
-    const area = (main.querySelector('[data-testid="chat-log"]') ?? main).getBoundingClientRect()
     // From the widths, since a scroll bar moves the column.
-    const free = (area.width - column.getBoundingClientRect().width) / 2 - 2 * GAP
+    const free = (main.getBoundingClientRect().width - column.getBoundingClientRect().width) / 2 - 2 * GAP
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
     const card = free >= CARD_REM * rem
     const fits = card || !small.current || free >= small.current.offsetWidth
-    const right = fits ? document.documentElement.clientWidth - area.right + GAP : GAP
-    setSide(was => (was.card === card && was.fits === fits && was.right === right ? was : { card, fits, right }))
+    setSide(was => (was.card === card && was.fits === fits ? was : { card, fits }))
   }, [small])
 
   // Before it is painted, whatever changed.
@@ -134,7 +130,7 @@ export default function ApprovalCard({ floating = false, chat = false }) {
     ref: measure,
     onFocus: () => { focused.current = true },
     onBlur: () => { focused.current = false },
-    style: { width: floating && !folded ? `${CARD_REM}rem` : undefined, right: chat ? side.right : undefined },
+    style: { width: floating && !folded ? `${CARD_REM}rem` : undefined },
     'data-print-hide': true,
   }
 
