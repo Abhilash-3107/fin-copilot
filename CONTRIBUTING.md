@@ -42,6 +42,7 @@ cd ui && npm run lint && npm test && npm run build
 ```
 
 CI also runs the browser journeys in `e2e/` against the built wheel.
+It runs only the checks your changed files can affect; the rules are in the `changes` job of `.github/workflows/ci.yml`.
 To run them locally, build the UI and see `e2e/README.md`.
 
 Add or update tests for the behaviour you change.

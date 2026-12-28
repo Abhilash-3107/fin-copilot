@@ -5,14 +5,64 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel superseded runs on the same ref to save runner time.
+# Cancel superseded runs of a pull request to save runner time. Each push to main keeps
+# its own run: a README merge that checks nothing must not cancel the run of the code
+# merged just before it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Decides which checks the changed files need. A path no rule names runs everything,
+    # and so does a failure of this job (the others only skip on an explicit 'false').
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.areas.outputs.python }}
+      ui: ${{ steps.areas.outputs.ui }}
+      e2e: ${{ steps.areas.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Match the changed files to checks
+        id: areas
+        env:
+          # A pull request is checked out as its merge into main, so its first parent is main.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          set -euo pipefail
+          # --no-renames lists a moved file under its old path too.
+          files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)
+          python=false ui=false e2e=false
+          # The first match wins, so the exceptions come before the folder they are in.
+          while IFS= read -r file; do
+            case "$file" in
+              # Read by Python tests as well as by the UI.
+              ui/src/lib/bannedWords.json | ui/src/lib/serverReasons.json | ui/public/* | ui/vite.config.js)
+                python=true ui=true e2e=true ;;
+              # The page is generated from the code by the script; a Python test runs it and compares.
+              docs/ai-reference.md | scripts/ai_reference.py) python=true ;;
+              finance_copilot/tests/*.py) python=true ;;
+              # Includes the prompts, which are .md files, and the fixtures the journeys upload.
+              finance_copilot/*) python=true e2e=true ;;
+              # Nothing tests these. The other scripts are run by hand; the em dash guard
+              # reads them, but only when Python is checked for another reason.
+              *.md | docs/* | site/* | deploy/* | scripts/*) ;;
+              ui/*) ui=true e2e=true ;;
+              e2e/*) e2e=true ;;
+              *) python=true ui=true e2e=true ;;
+            esac
+          done <<< "$files"
+          printf '%s\n' "python=$python" "ui=$ui" "e2e=$e2e" | tee -a "$GITHUB_OUTPUT"
+
   backend:
     name: Backend (pytest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,28 +99,41 @@ jobs:
     # machine, and requires-python cannot steer that choice. Resolve and test
     # fresh (no lockfile, like uvx does) on every supported version plus the
     # newest one, so a dependency without wheels for it fails here, not on a tag.
+    # Branch protection requires each version's check by name, and a matrix job that is
+    # skipped never reports those names, which would block the merge. So when Python is not
+    # affected the job still starts and its steps are skipped instead.
     name: Python ${{ matrix.python }} (fresh resolve)
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      AFFECTED: ${{ needs.changes.outputs.python != 'false' }}
     strategy:
       fail-fast: false
       matrix:
         python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v4
+        if: env.AFFECTED == 'true'
 
       - name: Install uv
+        if: env.AFFECTED == 'true'
         uses: astral-sh/setup-uv@v3
 
       - name: Install the package and its test dependencies
+        if: env.AFFECTED == 'true'
         run: |
           uv venv --python ${{ matrix.python }}
           uv pip install -e . --group test
 
       - name: Run tests
+        if: env.AFFECTED == 'true'
         run: .venv/bin/python -m pytest -q
 
   frontend:
     name: Frontend (lint, test, build)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ui != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -101,6 +164,8 @@ jobs:
     # The Python tests against the built wheel, beside the journeys and not before them:
     # together they outgrew the time one job has.
     name: Installed wheel (pytest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -141,6 +206,8 @@ jobs:
     # Drives the real app in a real browser, from the built wheel, so a
     # packaging fault (missing UI bundle, missing package data) fails here too.
     name: End to end (Playwright, built wheel)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
