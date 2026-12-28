@@ -385,6 +385,14 @@ describe('What This month says after an action', () => {
     expect(screen.queryAllByText('Your answers will be used for the same payees next month.')).toHaveLength(times)
   })
 
+  it('says nothing of the check once the month is closed: what was learned is said for the whole month', async () => {
+    monthState = CLOSED
+    after({ checked: { count: 1, tokens: ['a'], newRules: 1 } })
+    expect(await screen.findAllByText(/categorised on (its|their) own from now on|No new payee to remember/)).toHaveLength(1)
+    expect(screen.queryByText('1 transaction checked')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Undo last' })).toBeNull()
+  })
+
   it('puts the keyboard on what it says after the last answer', async () => {
     after({ checked: { count: 3, tokens: ['a'] } })
     await waitFor(() => expect(screen.getByRole('status')).toHaveFocus())

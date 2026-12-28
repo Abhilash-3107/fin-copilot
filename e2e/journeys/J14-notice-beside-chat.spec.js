@@ -150,7 +150,7 @@ test('the notice follows the window and the page, and keeps off a change Solon a
   for (const width of [1920, 1440, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(async () => {
-      const there = await small(page).boundingBox()
+      const there = await (width === 1920 ? card : small)(page).boundingBox()
       return apart(there, await changes(page).boundingBox()) && apart(there, await composer(page).boundingBox())
     }, `at ${width}`).toBe(true)
   }

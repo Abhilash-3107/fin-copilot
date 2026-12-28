@@ -185,7 +185,8 @@ export default function Month() {
 
   if (data && !data.month) return <Navigate to="/add" replace />
 
-  const checked = said?.at === location.pathname ? said : null
+  // A closed month says what was learned in all of it, and nothing in it can be undone.
+  const checked = said?.at === location.pathname && !closed ? said : null
   const guesses = figures?.guesses?.count ?? 0
   const uncategorised = checklist?.uncategorised?.count ?? 0
   // A transfer question asked in another month is answered there: this month's list of
