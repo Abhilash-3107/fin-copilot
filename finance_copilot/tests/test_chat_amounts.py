@@ -10,6 +10,7 @@ from chat_helpers import FakeServer, delta, sse
 from finance_copilot.actions import ActionError, agent
 from finance_copilot.chat import amounts, tools
 from finance_copilot.chat.amounts import Filler, Hidden, Names, hide_messages
+from finance_copilot.chat.figures import unsupported_figures
 from finance_copilot.chat.fixture import TODAY, fixture_ledger
 from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.prompt import system_prompt
@@ -53,6 +54,40 @@ def test_one_name_for_a_value_and_the_minus_outside():
                       "rows": [{"total": "AMOUNT_2", "id": "12"}]}
     assert names.entries == {1: 500.0, 2: 0.5}
     assert Names({"1": 500.0, "2": "12 000"}).name(500) == "AMOUNT_1"
+
+
+def test_a_zero_in_a_result_is_sent_as_it_is():
+    """A name for it once stood where a count belonged: "review \u20b90 in guessed transactions"."""
+    names = Names()
+    sent = names.hide({"to_confirm": 9, "unsorted_total": 0.0, "change": -0.0, "balance": 0, "kept": 0.004,
+                       "spent": 0.01, "rows": [{"total": 0}]})
+    assert json.dumps(sent) == json.dumps({
+        "to_confirm": 9, "unsorted_total": 0, "change": 0, "balance": 0, "kept": 0, "spent": "AMOUNT_1",
+        "rows": [{"total": 0}]})
+    assert names.entries == {1: 0.01}
+    # In someone's words too.
+    assert names.hide({"note": "\u20b90 due"}) == {"note": "\u20b90 due"}
+
+
+def test_an_older_conversations_name_for_zero_still_stands_for_it():
+    names = Names({"1": 0.0, "2": 500.0})
+    assert names.hide({"total_in": 0.0, "total_out": 500.0}) == {"total_in": 0, "total_out": "AMOUNT_2"}
+    assert names.fill("AMOUNT_1 in, AMOUNT_2 out") == "\u20b90 in, \u20b9500 out"
+    asked = {"filter": {"amount": {"min": "AMOUNT_1", "max": "AMOUNT_2"}}}
+    ran = names.unhide(asked)
+    assert ran == {"filter": {"amount": {"min": 0, "max": 500}}}
+    assert names.hide(ran, argument=True) == asked, "a call goes back as the model wrote it"
+    # A model that reads 0 may ask with it.
+    assert names.unhide({"filter": {"amount": {"min": 0}}}) == {"filter": {"amount": {"min": 0}}}
+
+
+def test_a_zero_the_model_writes_is_a_figure_the_result_holds():
+    result = {"facts": {"to_confirm": 9, "unsorted_total": 0.0}}
+    names = Names()
+    names.hide(result)
+    said = names.fill("Nothing is unsorted: \u20b90. 9 guesses wait.")
+    assert said == "Nothing is unsorted: \u20b90. 9 guesses wait." and unsupported_figures(said, [result]) == []
+    assert unsupported_figures(said, [{"facts": {"unsorted_total": 12.0}}]) == ["\u20b90"]
 
 
 # --- one rule for numbers in any text ------------------------------------------------------
@@ -346,3 +381,12 @@ def test_a_name_the_model_wrote_stays_the_same_name():
     assert sent[0].tool_calls[0].arguments == {"limit": "AMOUNT_1"}
     assert json.loads(sent[1].content) == {"error": 'no payee matches "AMOUNT_1"'}
     assert names.entries == {1: 8404.0}
+
+
+def test_a_zero_in_text_is_sent_as_it_is():
+    """An answer that said "₹0" goes back with the next question: named, the zero would again
+    be a name that stands for nothing."""
+    names = Names()
+    text = "₹0 is unsorted, Rs 0.00 is owed, and ₹1,200 is left."
+    assert names.hide_text(text, quoted=True) == "₹0 is unsorted, Rs 0.00 is owed, and AMOUNT_1 is left."
+    assert names.fill(names.hide_text(text, quoted=True)) == text

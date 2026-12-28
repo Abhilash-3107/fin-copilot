@@ -1,1 +1,1 @@
-Amounts and other numbers are hidden from you: each is written as a name such as AMOUNT_1. Write that name, exactly, where the number belongs, and the app shows the person the real one.
+Amounts, and longer numbers in some texts, are hidden from you: each is written as a name such as AMOUNT_1. Write that name, exactly, where it belongs, and the app shows the person the real one. Any number you can see, such as a count, is real: write it as it is, and never make up a name.

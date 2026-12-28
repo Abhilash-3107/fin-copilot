@@ -273,14 +273,20 @@ class GetSortQueue:
 Step = Literal["statements", "uncategorised", "month_over"]
 
 
+# Beside the count, because "ready" and "21 to confirm" read as a contradiction without it.
+_GUESSES_NOTE = ("Checking these is optional. The month can be closed without it: they then keep the "
+                 "category they were given, and are not asked about unless it is reopened.")
+
+
 class MonthFacts(MoneyFacts):
     month: str
-    state: Literal["open", "ready", "closed"] = Field(description="ready: every step is done and it can be closed")
+    state: Literal["open", "ready", "closed"] = Field(description="ready: nothing stops it from being closed; guesses never do")
     closed_at: UtcTime | None
     steps_left: list[Step]
     unsorted: int = Field(description="Transactions with no category yet")
     unsorted_total: float
     to_confirm: int = Field(description="Transactions with a guess waiting to be checked")
+    guesses_note: str | None = Field(description="What the guesses mean for closing, while any wait")
     days_left: int = Field(description="Days until the month is over")
 
 
@@ -307,6 +313,7 @@ class GetMonthStatus:
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
         found = month_state(conn, inp.month)
         steps = found["checklist"]
+        guesses = steps["to_confirm"]["count"]
         rows = [
             MonthAccountRow(id=a["account_id"], name=a["name"], statements=a["state"], covered_from=a["from"],
                             covered_through=a["through"], balanced=a["balanced"])
@@ -316,7 +323,8 @@ class GetMonthStatus:
             facts=MonthFacts(
                 month=inp.month, state=found["state"], closed_at=found["closed_at"], steps_left=open_steps(steps),
                 unsorted=steps["uncategorised"]["count"], unsorted_total=steps["uncategorised"]["amount"],
-                to_confirm=steps["to_confirm"]["count"], days_left=steps["month_over"]["days_left"],
+                to_confirm=guesses, guesses_note=_GUESSES_NOTE if guesses and found["state"] != "closed" else None,
+                days_left=steps["month_over"]["days_left"],
             ),
             **capped(rows), link=f"#/month/{inp.month}",
         )

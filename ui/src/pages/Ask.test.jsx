@@ -727,26 +727,50 @@ it('opens no conversation for an address that names part of the app', async () =
 describe('the side panel', () => {
   async function open(server) {
     app('/month')
-    const button = await screen.findByRole('button', { name: 'Ask Solon' })
-    await userEvent.click(button)
-    return { server, button }
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
+    return { server }
   }
+  const button = () => screen.queryByRole('button', { name: 'Ask Solon' })
 
   it('opens beside the page with the keyboard in its box, and gives it back on Close', async () => {
-    const { button } = await open(chatServer())
+    await open(chatServer())
     const panel = screen.getByRole('complementary', { name: 'Ask Solon' })
     expect(within(panel).getByRole('textbox', { name: 'Your message' })).toHaveFocus()
-    expect(button).toHaveAttribute('aria-expanded', 'true')
+    expect(button()).toBeNull()
     await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('complementary')).toBeNull()
-    expect(button).toHaveFocus()
+    expect(button()).toHaveFocus()
   })
 
   it('closes on Escape', async () => {
-    const { button } = await open(chatServer())
+    await open(chatServer())
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('complementary')).toBeNull()
-    expect(button).toHaveFocus()
+    expect(button()).toHaveFocus()
+  })
+
+  it('gives the keyboard back to what else opened it, or to the page once that has gone', async () => {
+    chatServer()
+    app('/month')
+    await screen.findByRole('button', { name: 'Ask Solon' })
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Search' })).toHaveFocus()
+    const passing = document.body.appendChild(document.createElement('input'))
+    passing.focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    passing.remove()
+    await userEvent.type(await box(), '{Escape}')
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
+  it('leaves the button on a narrow window, where nothing is beside the page', async () => {
+    await open(chatServer())
+    expect(button()).toBeNull()
+    wide = false
+    await userEvent.click(screen.getByRole('link', { name: 'Go to chat' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Go to the month' }))
+    expect(button()).toBeInTheDocument()
   })
 
   it('goes full screen with the same conversation while it is being written', async () => {
@@ -792,7 +816,7 @@ describe('the first time with a hosted model', () => {
     const said = [...consent.querySelectorAll('p')].map(p => p.textContent.replace(/\s+/g, ' '))
     expect(said).toEqual([
       'Solon uses GPT-6 Luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.',
-      'Amounts are replaced with placeholders and filled in on your computer. Counts, dates and the share of your income you kept are not. A provider that tried could still work some amounts out.',
+      'Amounts are replaced with placeholders and filled in on your computer. Counts, dates, zeros and the share of your income you kept are not. A provider that tried could still work some amounts out.',
       'It can prepare changes, and nothing changes without your approval.',
     ])
     expect(screen.queryByRole('textbox')).toBeNull()
@@ -1191,7 +1215,7 @@ describe('an update that asks for a new check', () => {
     await refocus()
     const panel = screen.getByRole('complementary', { name: 'Ask Solon' })
     expect(within(panel).getByRole('button', { name: 'Check this model' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Ask Solon' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ask Solon' })).toBeNull()
     server.status = { ...READY }
     await refocus()
     expect(await box()).toHaveValue('half a question')

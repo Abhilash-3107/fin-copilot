@@ -94,7 +94,7 @@ So with a model on your computer, the check will probably not pass for you today
 With an online model, the app asks you before the first question.
 It is then sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.
 Amounts are replaced with placeholders and filled in on your computer, unless you turn that off.
-Counts, dates and the share of your income you kept are not.
+Counts, dates, zeros and the share of your income you kept are not.
 A provider that tried could still work some amounts out.
 It is not sent your statement files or your whole ledger.
 With a model on your computer, nothing leaves it.

@@ -22,6 +22,13 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
   It replaces the panel at the side, and folds to one line when you want to read or type.
 - A long list of guesses to confirm is grouped by category, and says which category each one gets.
 
+### Fixed
+
+- Solon says that checking best guesses is optional when a month is ready to close, and what happens to them.
+- With amounts hidden, an online model is told when an amount is zero, so Solon no longer writes "₹0" where a count belongs.
+- "Ask Solon" is no longer on a page while Solon is already open beside it.
+- A request from another chat or a connected assistant no longer moves the message box on Solon's full screen where there is room beside it.
+
 ## 0.10.0rc1 - 2026-12-27
 
 A release candidate: Ask AI is faster, sends much less to the model, and has new screens.
