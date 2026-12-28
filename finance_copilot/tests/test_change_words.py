@@ -217,6 +217,34 @@ def test_a_policy_decides_again(conn):
     assert detail(conn, "delete_policy", {"policy_id": policy})["relabels"] is True
 
 
+# --- will the payee be remembered? -------------------------------------------------------
+
+
+def test_a_request_says_what_it_teaches_and_then_does_that(conn):
+    from finance_copilot.db.queries.learned_rules import list_learned_rules
+
+    lesson = {"payee": "SHOP ONE", "category": "Travel"}
+    assert detail(conn, "set_category", put("v1", category="Travel"))["teaches"] == lesson
+    assert detail(conn, "set_category", put("v1", "v2", category="Travel"))["teaches"] == lesson
+    _guesses(conn, "v1")
+    change = propose(conn, "confirm_guess", {"items": [{"transaction_id": "v1", "category": "Travel"}]})
+    assert changes.get_change(conn, change)["teaches"] == lesson
+    engine.decide(conn, change, True)
+    assert [(r.category, r.support) for r in list_learned_rules(conn) if r.counterparty_key == "SHOP ONE"] == [("Travel", 1)]
+    # The next answer disagrees with that one, so nothing is promised.
+    assert detail(conn, "set_category", put("v2"))["teaches"] is None
+
+
+@pytest.mark.parametrize("name, data", [
+    ("set_category", put("v1", "w1")),  # two payees: weak evidence about each
+    ("set_category", put("v1", category="Uncategorized")),
+    ("add_note", {"transaction_id": "v1", "note": "x"}),
+    ("delete_statement", {"statement_id": "s2"}),
+])
+def test_a_request_that_teaches_nothing_promises_nothing(conn, name, data):
+    assert detail(conn, name, data)["teaches"] is None
+
+
 # --- why it did not happen ---------------------------------------------------------------
 
 

@@ -17,9 +17,15 @@ from finance_copilot.changes.store import Entry
 from finance_copilot.db.queries.accounts import account_label, account_labels, label_for_statement
 from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.common import parse_string_list
+from finance_copilot.db.queries.learned_rules import would_teach
 from finance_copilot.db.queries.months import month_label
 from finance_copilot.db.queries.payee import with_payee
-from finance_copilot.pipeline.sources import MACHINE_SOURCES, REVIEWABLE_SOURCES, USER_LABEL_SOURCES
+from finance_copilot.pipeline.sources import (
+    MACHINE_SOURCES,
+    REVIEWABLE_SOURCES,
+    USER_LABEL_SOURCES,
+    VERIFIED_SOURCES,
+)
 
 DETAIL_ROWS = 100
 _LISTED = "('applied', 'reverted')"
@@ -213,6 +219,7 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
         if permissions.origin_of(row["actor"]) == "mcp" else None
     return {
         "request": _whole_request(conn, row, entries),
+        "teaches": _teaches(conn, entries),
         "relabels": bool(json.loads(row["remember_json"] or "{}").get("relabels")),
         "actor": _who(row["actor"]),
         "origin": permissions.origin_of(row["actor"]),
@@ -226,6 +233,23 @@ def _request(conn: sqlite3.Connection, row: sqlite3.Row, entries: list[Entry]) -
         "always_covers": permissions.covers_words(conn, subjects) if subjects else None,
         "can_leave_out": bool(found and found.can_leave_out and _parts(entries, ids) > 1),
     }
+
+
+def _teaches(conn: sqlite3.Connection, entries: list[Entry]) -> dict | None:
+    """{payee, category} when a yes means that later transactions like these, with their one
+    payee, go to the category without asking. None when it teaches nothing new to say: several
+    payees or categories, an answer that others dispute, or one that a rule settles first."""
+    answers = [e.full_after for e in entries if e.table == "annotations" and e.after is not None]
+    answers = [a for a in answers if a["source"] in VERIFIED_SOURCES and not a["no_teach"]]
+    if len({a["category"] for a in answers}) != 1:
+        return None
+    ids = [a["transaction_id"] for a in answers]
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM transactions WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))]
+    if len({(r["counterparty_key"], r["debit_credit"]) for r in rows}) != 1 or not all(
+            would_teach(conn, a["transaction_id"], a["category"], a["subcategory"]) for a in answers):
+        return None
+    return {"payee": clean_text(with_payee(conn, rows[:1])[0]["payee_all"]), "category": answers[0]["category"]}
 
 
 def _parts(entries: list[Entry], ids: set[str]) -> int:

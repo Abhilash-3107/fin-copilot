@@ -26,6 +26,7 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 
 - Give a payee a category once and Unomic uses it for that payee's transactions that wait in Check and for all later ones.
   It used to take three answers.
+- Before you approve a category Solon or a connected assistant suggests, the request says when it will count for future transactions too.
 - What is already categorised stays as it is, unless it was copied straight from an answer you have since corrected.
   What an AI model chose with your answers as examples stays too.
 - If you give the same payee different categories, you are asked about its new transactions until almost all your answers agree.

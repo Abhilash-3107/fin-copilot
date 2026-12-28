@@ -395,7 +395,7 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
   const covers = said(detail.always_covers ?? '', hidden)
   const described = [who && `${uid}-who`, sentence && `${uid}-what`, consequence && `${uid}-means`].filter(Boolean).join(' ') || undefined
 
-  const listClass = cx('divide-y divide-rule', framed && 'border-t border-rule', (!framed || consequence || (pending && detail.relabels)) && 'mt-3')
+  const listClass = cx('divide-y divide-rule', framed && 'border-t border-rule', (!framed || consequence || (pending && (detail.relabels || detail.teaches))) && 'mt-3')
   const suggest = onSuggest && <Suggest onSuggest={onSuggest} />
   const covered = pending && detail.can_always && (
     <p id={coverId} className="mt-3 text-sm text-muted">
@@ -423,6 +423,11 @@ function Prompt({ id, onDecided, onSuggest, onSending, asker = true, titled = tr
           <AlertTriangle size={16} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
           <p id={`${uid}-means`} dir="auto" className="min-w-0 text-base text-ink [overflow-wrap:anywhere]">{said(consequence, hidden)}</p>
         </div>
+      )}
+      {pending && detail.teaches && (
+        <p className="mt-2 text-sm text-muted [overflow-wrap:anywhere]">
+          Future transactions like {kept === 1 ? 'this one' : 'these'} with <bdi>{said(detail.teaches.payee, hidden)}</bdi> will go to {detail.teaches.category} too.
+        </p>
       )}
       {pending && detail.relabels && (
         <p className="mt-2 text-sm text-muted">Unomic may categorise similar transactions again because of this.</p>
