@@ -45,6 +45,7 @@ export const SETTINGS_VIEWS = [
   { id: 'assistant', label: 'Assistant' },
   { id: 'changes', label: 'Changes' },
   { id: 'data', label: 'Your data' },
+  { id: 'appearance', label: 'Appearance' },
 ]
 export const DEFAULT_SETTINGS_VIEW = 'categorising'
 

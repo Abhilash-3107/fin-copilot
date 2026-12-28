@@ -53,7 +53,7 @@ describe('Settings', () => {
     mockApi.put.mockResolvedValue({ dev_mode: false, confidence_threshold: 0.7 })
   })
 
-  it('lists the six views as links, not tabs, with the current one marked', async () => {
+  it('lists the seven views as links, not tabs, with the current one marked', async () => {
     renderSettings('/settings/rules')
     const links = within(settingsNav()).getAllByRole('link')
     expect(links.map(l => [l.textContent, l.getAttribute('href')])).toEqual([
@@ -63,8 +63,9 @@ describe('Settings', () => {
       ['Assistant', '/settings/assistant'],
       ['Changes', '/settings/changes'],
       ['Your data', '/settings/data'],
+      ['Appearance', '/settings/appearance'],
     ])
-    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null, null, null])
+    expect(links.map(l => l.getAttribute('aria-current'))).toEqual([null, null, 'page', null, null, null, null])
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     await screen.findByRole('heading', { name: 'Remembered payees' })
   })

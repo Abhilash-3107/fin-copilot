@@ -6,7 +6,7 @@ import path from 'node:path'
 const css = fs.readFileSync(path.resolve(import.meta.dirname, '../index.css'), 'utf8')
 
 // The token layer lives in index.css as raw variables: dark on :root, light under
-// prefers-color-scheme. This test reads both blocks and holds every pair a screen
+// data-theme='light'. This test reads both blocks and holds every pair a screen
 // can draw to WCAG: 4.5:1 for text, 3:1 for control borders, the focus ring and
 // chart marks (WCAG 1.4.3 and 1.4.11).
 
@@ -27,7 +27,7 @@ function variables(text) {
 
 const fonts = variables(block(css, '@theme {'))
 const dark = { ...variables(block(css, ':root {')), 'font-sans': fonts['font-sans'], 'font-mono': fonts['font-mono'] }
-const light = { ...dark, ...variables(block(block(css, '@media (prefers-color-scheme: light)'), ':root')) }
+const light = { ...dark, ...variables(block(css, ":root[data-theme='light'] {")) }
 const themes = { dark, light }
 
 function luminance(hex) {
@@ -151,7 +151,7 @@ describe.each(Object.keys(themes))('%s tokens', name => {
 describe('token layer wiring', () => {
   it('declares the theme in both modes', () => {
     expect(block(css, ':root {')).toMatch(/color-scheme:\s*dark/)
-    expect(block(block(css, '@media (prefers-color-scheme: light)'), ':root')).toMatch(/color-scheme:\s*light/)
+    expect(block(css, ":root[data-theme='light'] {")).toMatch(/color-scheme:\s*light/)
   })
 
   it('exposes every colour to Tailwind through @theme inline', () => {
@@ -169,7 +169,7 @@ describe('token layer wiring', () => {
   it('leaves no colour literal outside the two token blocks', () => {
     const stripped = css
       .replace(block(css, ':root {'), '')
-      .replace(block(css, '@media (prefers-color-scheme: light)'), '')
+      .replace(block(css, ":root[data-theme='light'] {"), '')
     expect(stripped.match(/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\(/g) ?? []).toEqual([])
   })
 

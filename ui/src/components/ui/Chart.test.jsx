@@ -18,13 +18,7 @@ const data = {
 }
 
 function mockMedia(matches = {}) {
-  const listeners = new Set()
-  window.matchMedia = q => ({
-    matches: !!matches[q],
-    addEventListener: (_, fn) => listeners.add(fn),
-    removeEventListener: (_, fn) => listeners.delete(fn),
-  })
-  return listeners
+  window.matchMedia = q => ({ matches: !!matches[q], addEventListener() {}, removeEventListener() {} })
 }
 
 beforeEach(() => {
@@ -86,13 +80,13 @@ describe('Chart', () => {
     expect(props.last.options.animation).toBe(false)
   })
 
-  it('rebuilds with the new colours when the system theme changes', () => {
-    const listeners = mockMedia()
+  it('rebuilds with the new colours when the theme changes', async () => {
     render(<Chart data={data} summary="Balance" />)
     expect(props.last.data.datasets[0].borderColor).toBe('#0000ff')
     document.documentElement.style.setProperty('--chart-1', '#ff0000')
-    act(() => { listeners.forEach(fn => fn()) })
+    await act(async () => { document.documentElement.dataset.theme = 'light' })
     expect(props.last.data.datasets[0].borderColor).toBe('#ff0000')
+    await act(async () => { delete document.documentElement.dataset.theme })
   })
 
   it('passes caller options through without losing the theme', () => {
