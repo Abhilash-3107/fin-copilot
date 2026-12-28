@@ -12,6 +12,11 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 - Assistant apps you connected stay connected, under the name they had.
 - The browser tab has a new icon.
 
+### Light or dark, as you choose
+
+- Settings > Appearance sets the theme to light, dark or the same as your device, which is how it was before.
+  The choice is kept in that browser.
+
 ### Solon asks what it cannot guess
 
 - Asked to help sort, Solon no longer asks you to confirm a guess that says Unknown, or nothing at all.

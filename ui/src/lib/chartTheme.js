@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react'
 // theme. House rules: one accent, straight lines, 3 to 5 gridlines, no legend for one
 // series, no animation for a person who asked for less motion.
 
-const SCHEME_QUERY = '(prefers-color-scheme: light)'
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 // A token that is not defined stays undefined, so Chart.js uses its own default
@@ -109,8 +108,8 @@ function readTheme() {
 }
 
 /**
- * The tokens and the motion preference, read again when the system theme or the
- * motion setting changes, so a chart re-colours without a reload, and once more when
+ * The tokens and the motion preference, read again when the theme (data-theme,
+ * lib/theme.js) or the motion setting changes, so a chart re-colours without a reload, and once more when
  * the web fonts have loaded (the font stack is read at first render, and the font may
  * still be on its way then). Chart.js draws on a canvas, so it needs the new read.
  */
@@ -119,14 +118,16 @@ export function useChartTheme() {
   useEffect(() => {
     let live = true
     const update = () => { if (live) setTheme(readTheme()) }
+    const observer = new MutationObserver(update)
+    observer.observe(document.documentElement, { attributeFilter: ['data-theme'] })
     // document.fonts is missing in jsdom and in old browsers: nothing to wait for there.
     document.fonts?.ready?.then(update)
-    if (typeof window.matchMedia !== 'function') return () => { live = false }
-    const queries = [window.matchMedia(SCHEME_QUERY), window.matchMedia(MOTION_QUERY)]
-    queries.forEach(q => q.addEventListener('change', update))
+    const motion = window.matchMedia?.(MOTION_QUERY)
+    motion?.addEventListener('change', update)
     return () => {
       live = false
-      queries.forEach(q => q.removeEventListener('change', update))
+      observer.disconnect()
+      motion?.removeEventListener('change', update)
     }
   }, [])
   return theme
