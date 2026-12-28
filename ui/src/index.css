@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /* The token layer.
-   Raw variables: dark on :root (the default), light under prefers-color-scheme.
-   A person who has not stated a preference gets dark. There is no toggle.
+   Raw variables: dark on :root (the default), light under data-theme='light'.
+   src/lib/theme.js sets data-theme from Settings > Appearance, or from the device.
    Colours are exposed to Tailwind by `@theme inline` below, so utilities read
    bg-ground, bg-surface, text-ink, border-border and so on.
    Every colour pair on these screens is checked against WCAG in src/lib/tokens.test.js. */
@@ -69,44 +69,42 @@
   --shadow-toast: 0 6px 24px rgb(0 0 0 / 0.5);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
+:root[data-theme='light'] {
+  color-scheme: light;
 
-    --ground: #ffffff;
-    --surface: #f7f7f5;
-    --raised: #ebebe8;
-    --active: #ebebe8;
-    --hover: #e0e0dc;
+  --ground: #ffffff;
+  --surface: #f7f7f5;
+  --raised: #ebebe8;
+  --active: #ebebe8;
+  --hover: #e0e0dc;
 
-    --border: #e4e4e0;
-    --rule: #e4e4e0;
-    --control: #82827d;
-    --border-strong: #b9b9b3;
+  --border: #e4e4e0;
+  --rule: #e4e4e0;
+  --control: #82827d;
+  --border-strong: #b9b9b3;
 
-    --ink: #171717;
-    --muted: #5c5c58;
-    --faint: #63635f;
+  --ink: #171717;
+  --muted: #5c5c58;
+  --faint: #63635f;
 
-    --accent: #1c6b45;
-    --on-accent: #ffffff;
-    --tint: #e8f4ed;
-    --accent-faded: #9cc8b0;
+  --accent: #1c6b45;
+  --on-accent: #ffffff;
+  --tint: #e8f4ed;
+  --accent-faded: #9cc8b0;
 
-    --positive: #1c6b45;
-    --negative: #ad2b22;
-    --warning: #7a5200;
+  --positive: #1c6b45;
+  --negative: #ad2b22;
+  --warning: #7a5200;
 
-    --chart-1: #1c6b45;
-    --chart-2: #898984;
-    --chart-muted: #9cc8b0;
-    --grid: #e4e4e0;
-    --axis: #5c5c58;
+  --chart-1: #1c6b45;
+  --chart-2: #898984;
+  --chart-muted: #9cc8b0;
+  --grid: #e4e4e0;
+  --axis: #5c5c58;
 
-    --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.12);
-    --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.18);
-    --shadow-toast: 0 6px 24px rgb(0 0 0 / 0.18);
-  }
+  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.12);
+  --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.18);
+  --shadow-toast: 0 6px 24px rgb(0 0 0 / 0.18);
 }
 
 /* The currency signs. Instrument Sans has no rupee (or won, and so on), and a system fallback
