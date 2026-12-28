@@ -548,14 +548,16 @@ class TestLedger:
             want = api(f"/months/{month}")
             f = (out := run(conn, "get_month_status", {"month": month})).facts
             steps = want["checklist"]
-            assert f.state == want["state"] == state
+            assert want["state"] == state and f.can_close == (state == "ready")
+            # A month with guesses to check may be closed, but it is not done.
+            waits = state != "closed" and f.to_confirm > 0
+            assert f.state == ("open" if waits else state)
             at = want["closed_at"]
             assert f.closed_at == (at and at.replace(" ", "T") + "Z")
             assert (f.unsorted, f.unsorted_total, f.to_confirm, f.days_left) == (
                 steps["uncategorised"]["count"], steps["uncategorised"]["amount"],
                 steps["to_confirm"]["count"], steps["month_over"]["days_left"])
-            assert f.steps_left == [name for name, step in steps.items() if step["required"] and not step["done"]]
-            # Said beside the count: without it "ready" and guesses left read as a contradiction.
-            assert bool(f.guesses_note) == (f.to_confirm > 0 and state != "closed")
+            assert f.steps_left == ([] if state == "closed" else [n for n, step in steps.items() if not step["done"]])
+            assert ("to_confirm" in f.steps_left) == waits
             assert [(r.id, r.statements) for r in out.rows] == [
                 (a["account_id"], a["state"]) for a in steps["statements"]["accounts"]]

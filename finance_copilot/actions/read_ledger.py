@@ -25,7 +25,7 @@ from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.categories import get_category_tree
 from finance_copilot.db.queries.coverage import covered_ranges, statement_spans
 from finance_copilot.db.queries.learned_rules import list_learned_rules
-from finance_copilot.db.queries.months import month_state, open_steps
+from finance_copilot.db.queries.months import month_state
 from finance_copilot.db.queries.payee import payee_groups, payee_labels, with_payee
 from finance_copilot.db.queries.review_policies import list_policies
 from finance_copilot.db.queries.taxonomy import taxonomy_health
@@ -271,24 +271,20 @@ class GetSortQueue:
         )
 
 
-# What can keep a month from closing. A guess to check never does.
-Step = Literal["statements", "uncategorised", "month_over"]
-
-
-# Beside the count, because "ready" and "21 to confirm" read as a contradiction without it.
-_GUESSES_NOTE = ("The month can be closed without checking these: they then keep the "
-                 "category they were given, and are not asked about unless it is reopened.")
+# What can be left to do in a month. Guesses to check are left to do and never keep it from
+# being closed, which `can_close` says.
+Step = Literal["statements", "uncategorised", "to_confirm", "month_over"]
 
 
 class MonthFacts(MoneyFacts):
     month: str
-    state: Literal["open", "ready", "closed"] = Field(description="ready: nothing stops it from being closed; guesses never do")
+    state: Literal["open", "ready", "closed"] = Field(description="ready: nothing is left to do but to close it")
     closed_at: UtcTime | None
     steps_left: list[Step]
     unsorted: int = Field(description="Transactions with no category yet")
     unsorted_total: float
     to_confirm: int = Field(description="Transactions with a guess waiting to be checked")
-    guesses_note: str | None = Field(description="What the guesses mean for closing, while any wait")
+    can_close: bool = Field(description="Whether it may be closed now, even with guesses left to check")
     days_left: int = Field(description="Days until the month is over")
 
 
@@ -315,7 +311,8 @@ class GetMonthStatus:
     def run(conn: sqlite3.Connection, inp: Input) -> Output:
         found = month_state(conn, inp.month)
         steps = found["checklist"]
-        guesses = steps["to_confirm"]["count"]
+        closed = found["state"] == "closed"
+        left = [] if closed else [n for n, s in steps.items() if not s["done"]]
         rows = [
             MonthAccountRow(id=a["account_id"], name=a["name"], statements=a["state"], covered_from=a["from"],
                             covered_through=a["through"], balanced=a["balanced"])
@@ -323,9 +320,10 @@ class GetMonthStatus:
         ]
         return GetMonthStatus.Output(
             facts=MonthFacts(
-                month=inp.month, state=found["state"], closed_at=found["closed_at"], steps_left=open_steps(steps),
+                month=inp.month, state="closed" if closed else "open" if left else "ready",
+                closed_at=found["closed_at"], steps_left=left,
                 unsorted=steps["uncategorised"]["count"], unsorted_total=steps["uncategorised"]["amount"],
-                to_confirm=guesses, guesses_note=_GUESSES_NOTE if guesses and found["state"] != "closed" else None,
+                to_confirm=steps["to_confirm"]["count"], can_close=found["state"] == "ready",
                 days_left=steps["month_over"]["days_left"],
             ),
             **capped(rows), link=f"#/month/{inp.month}",

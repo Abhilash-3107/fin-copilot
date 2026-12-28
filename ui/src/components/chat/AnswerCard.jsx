@@ -62,7 +62,9 @@ export default function AnswerCard({ uid, threadKey, messages, questions, picked
   useEffect(() => { setHeld(null) }, [newest])
   // Once shown with something waiting, a block stays until Done, answered or not.
   const waits = Boolean(read?.data) && waitingIn(read.data).length > 0
-  useEffect(() => { if (waits && held !== open.id) setHeld(open.id) }, [waits, open?.id, held])
+  // An older one is not kept in front while the newest is still being read.
+  const unread = Boolean(newest) && newest !== open?.id && !questions.get(newest)
+  useEffect(() => { if (waits && !unread && held !== open.id) setHeld(open.id) }, [waits, unread, open?.id, held])
   useEffect(() => { setFront('changes') }, [latest])
 
   useEffect(() => {
@@ -87,6 +89,12 @@ export default function AnswerCard({ uid, threadKey, messages, questions, picked
     setFinished(n => n + 1)
     const back = root.current?.contains(document.activeElement)
     memory.done.add(open.id)
+    // An earlier block that has nothing more to ask than this one is finished with too.
+    const seen = new Set((read?.data?.groups ?? []).flatMap(g => g.transactions.map(t => t.id)))
+    for (const b of blocks.slice(0, blocks.indexOf(open))) {
+      const { data } = questions.get(b.id) ?? {}
+      if (data && waitingIn(data).every(t => seen.has(t.id))) memory.done.add(b.id)
+    }
     if (back) document.querySelector(`[data-questions="${open.id}"]`)?.focus({ preventScroll: true })
     setHeld(null)
     setFront('changes')

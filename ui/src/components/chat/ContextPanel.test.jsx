@@ -66,7 +66,11 @@ const open = async (messages, options) => {
   await userEvent.click(button())
   return view
 }
-const openSent = () => userEvent.click(within(panel()).getByText('What was sent'))
+// A <details> says that it opened a moment after the click, and only then are the messages drawn.
+const openSent = async () => {
+  await userEvent.click(within(panel()).getByText('What was sent'))
+  await within(panel()).findAllByRole('group', { name: /^Message/ })
+}
 const rows = () => within(within(panel()).getByRole('table')).getAllByRole('row').slice(1)
 
 describe('the context button', () => {
