@@ -47,7 +47,7 @@ class AskAboutTransactions:
         if not waiting:
             raise ActionError(
                 "invalid_input",
-                "None of these waits to be checked (they are sorted or in a closed month), so there is nothing "
+                "None of these waits to be checked (they are categorised or in a closed month), so there is nothing "
                 "to ask. search_payments with state unsorted or guessed lists what waits.")
         # In the queue's order, which the screen keeps as answers come in.
         return AskAboutTransactions.Output(
