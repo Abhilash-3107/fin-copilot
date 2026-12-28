@@ -276,9 +276,8 @@ Step = Literal["statements", "uncategorised", "month_over"]
 
 
 # Beside the count, because "ready" and "21 to confirm" read as a contradiction without it.
-_GUESSES_NOTE = ("Checking these is optional. The month can be closed without it: they then keep the "
-                 "category they were given, and are not asked about unless it is reopened. "
-                 "Asked to help with what is left, help with these.")
+_GUESSES_NOTE = ("The month can be closed without checking these: they then keep the "
+                 "category they were given, and are not asked about unless it is reopened.")
 
 
 class MonthFacts(MoneyFacts):

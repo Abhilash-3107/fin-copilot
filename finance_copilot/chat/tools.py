@@ -30,8 +30,7 @@ NAMES = (
 )
 READS, CHANGES, ASKS = NAMES[:14], NAMES[14:25], NAMES[25:]
 _ASK_THEM = "Use ask_about_transactions for that."
-_GUESSES_WAIT = ("None of these is without a category, but some have only a guess that waits to be checked: "
-                 "look with state guessed before you say that nothing is left.")
+_GUESSES_WAIT = "None of these is without a category, but some have only a guess that waits to be checked (state guessed)."
 _REACH = "The same filter in set_category reaches all of them; ids reach only those shown."
 # Said to the grammar and checked by the action; a model reads a description instead.
 _UNREAD = frozenset({

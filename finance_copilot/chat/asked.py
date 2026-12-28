@@ -25,9 +25,7 @@ logger = logging.getLogger(__name__)
 _STATUS = {"applied": "approved"}  # as the person would say it
 _GONE = "There is no record of this change any more. Do not assume it was made."
 _SORTS = ("set_category", "confirm_guess")
-_STILL = ("Transactions of {} still wait to be checked. If the person is working through them, go on now, in this "
-          "reply: look up what is left (search_payments, state guessed, then unsorted), then ask for the changes "
-          "and ask about the rest. Do not only say what is left.")
+_STILL = "Other transactions of {} still wait to be checked."
 _LEFT_OUT_NAMED = 40  # more would fill a small model's window, and it cannot be cut
 
 
