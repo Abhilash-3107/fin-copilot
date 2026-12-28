@@ -22,7 +22,7 @@ from finance_copilot.chat import cancel, measure, prompt, shown, store, tools
 from finance_copilot.chat.amounts import Hidden, Names
 from finance_copilot.chat.fit import Fitted
 from finance_copilot.chat.greeting import is_greeting
-from finance_copilot.chat.loop import run_turn
+from finance_copilot.chat.loop import compact_json, run_turn
 from finance_copilot.chat.providers import common
 from finance_copilot.chat.types import (
     ChatProvider,
@@ -443,6 +443,8 @@ class Turn:
             added = _as_sent(added)
             if text and not (added and added[-1].role == "assistant" and added[-1].content):
                 added.append(Message("assistant", text))
+        if done and done.stopped == "answered" and not questions:
+            added = self._ask_what_is_left(conn, made, added_before, added, questions)
         if failure == "replaced":
             self._emit("error", {"message": STOPPED["replaced"], "can_retry": True})
             return
@@ -476,6 +478,38 @@ class Turn:
         else:
             row, title = stored
             self._emit("done", {"message": {**message(row), **measure.kept(row, get_dev_mode(conn))}, "title": title})
+
+    def _ask_what_is_left(
+        self, conn: sqlite3.Connection, made: list[tuple[str, object, dict]], told: list[Message],
+        added: list[Message], questions: list[str],
+    ) -> list[Message]:
+        """An answer that looked at what waits to be checked, or that follows an approval
+        which left some of a month, comes with the form to check it: whether it opens is not
+        left to the model. Fills `questions`, and gives `added` with the asking in it, so
+        that the model knows."""
+        if any(name in tools.CHANGES for name, _, _ in made):
+            return added  # the screen goes on from the change, and this is seen to then
+        try:
+            if self.mode.holds_now(conn, self.conversation_id):
+                return added
+            left = next((ids for name, arguments, result in reversed(made)
+                         if (ids := tools.left_to_check(conn, name, arguments, result))), [])
+            if not left:
+                changed_now = [json.loads(m.content) for m in told if m.role == "tool"]
+                left = tools.month_left(conn, sorted({
+                    month for one in changed_now if one["status"] == "approved"
+                    for month in changed.left_after(conn, one["change_id"])}))
+            if not left:
+                return added
+            call = ToolCall(f"left_{len(added)}_{left[0]}"[:40], tools.ASKS[0], {"transaction_ids": left[:100]})
+            result = tools.run(conn, call.name, call.arguments, conversation_id=self.conversation_id, asked=questions)
+        except ActionError:  # none waits any more, or a restore has its turn
+            return added
+        finally:
+            conn.rollback()
+        asking = [Message("assistant", "", (call,)),
+                  Message("tool", compact_json(result), tool_call_id=call.id, tool_name=call.name)]
+        return [*added[:-1], *asking, *added[-1:]]
 
     def _store(self, conn: sqlite3.Connection, **answer):
         # A short write is refused while a restore or a change of access has its turn, and

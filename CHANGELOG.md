@@ -22,7 +22,9 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 - Asked to help sort, Solon no longer asks you to confirm a guess that says Unknown, or nothing at all.
   It asks you what those transactions were for, one payee at a time, with a few categories to pick from.
 - Asked to help with what is left in a month, Solon now usually starts on it at once, instead of only telling you how many are left.
-  After you approve something, it is told when the same month has more to check.
+  When it looks at what is left, or you approve something and the month has more to check, the form to check the rest opens by itself.
+- Solon and connected assistants no longer call a month ready to close while guesses in it wait to be checked.
+  You can still close it, as before.
 - What you pick is saved as your own answer and can be undone.
   Those you skip stay in Check.
 - Changes and questions wait in one card on top of the message box, on every screen size.

@@ -14,11 +14,9 @@ import sqlite3
 from finance_copilot import changes
 from finance_copilot.actions import ActionError
 from finance_copilot.changes import permissions, view
-from finance_copilot.chat import store
+from finance_copilot.chat import store, tools
 from finance_copilot.chat.loop import compact_json
 from finance_copilot.chat.types import Message, ToolCall
-from finance_copilot.db.queries.annotations import waiting_ids
-from finance_copilot.db.queries.app_settings import get_confidence_threshold
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +60,13 @@ def outcome(conn: sqlite3.Connection, change_id: str) -> dict:
     return told
 
 
-def _still(conn: sqlite3.Connection, change_id: str) -> str | None:
-    """After an approval that categorised: that the same months hold more to check."""
+def left_after(conn: sqlite3.Connection, change_id: str) -> list[str]:
+    """The months a change categorised transactions of that hold more to check."""
     months = [row[0] for row in conn.execute(
         "SELECT DISTINCT substr(t.txn_date, 1, 7) FROM change_log l JOIN change_sets s ON s.id = l.change_set_id "
         "JOIN transactions t ON t.id = l.transaction_id WHERE s.id = ? AND NOT l.followed "
         f"AND s.action IN ({', '.join('?' * len(_SORTS))}) ORDER BY 1", (change_id, *_SORTS))]
-    bar = get_confidence_threshold(conn)
-    left = [m for m in months if waiting_ids(conn, bar, [
-        row[0] for row in conn.execute("SELECT id FROM transactions WHERE substr(txn_date, 1, 7) = ?", (m,))])]
-    return _STILL.format(", ".join(left)) if left else None
+    return [m for m in months if tools.month_left(conn, [m])]
 
 
 def news(conn: sqlite3.Connection, said: list[Message]) -> list[Message]:
@@ -95,8 +90,8 @@ def news(conn: sqlite3.Connection, said: list[Message]) -> list[Message]:
         # One forgotten after it was declined or undone says nothing new.
         if now["status"] == last or (now["status"] == "gone" and last not in ("waiting", "approved")):
             continue
-        if now["status"] == "approved" and (still := _still(conn, change_id)):
-            now["message"] = still
+        if now["status"] == "approved" and (left := left_after(conn, change_id)):
+            now["message"] = _STILL.format(", ".join(left))
         call = ToolCall(f"told{times}_{change_id}"[:40], "get_change", {"change_id": change_id})
         calls.append(call)
         results.append(Message("tool", compact_json(now), tool_call_id=call.id, tool_name=call.name))

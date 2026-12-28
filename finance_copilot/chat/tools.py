@@ -15,6 +15,8 @@ from finance_copilot.actions.registry import readable
 from finance_copilot.actions.write_labels import NO_REAL_GUESS
 from finance_copilot.chat.prompt import clean_name
 from finance_copilot.chat.types import Tool
+from finance_copilot.db.queries.annotations import waiting_ids
+from finance_copilot.db.queries.app_settings import get_confidence_threshold
 from finance_copilot.db.queries.payee import MAX_NAME_LENGTH
 
 NAMES = (
@@ -234,6 +236,36 @@ def _guesses_wait(conn: sqlite3.Connection, arguments: dict, only: tuple[str, ..
         return False
     again = {"filter": {**asked, "state": "guessed"}, "limit": 1}
     return bool(agent.call(conn, "search_payments", again, actor="chat", origin="chat", only=only)["rows"])
+
+
+def left_to_check(conn: sqlite3.Connection, name: str, arguments: dict, result: dict) -> list[str]:
+    """The transactions a look at what waits to be checked was about: a month's, the queue's
+    or those a search for them found. None for any other look."""
+    if name == "get_month_status":
+        return month_left(conn, [result["facts"]["month"]]) if result["facts"]["state"] != "closed" else []
+    if name == "get_sort_queue":
+        return [tid for row in result["rows"] for tid in row["payment_ids"]]
+    asked = _ledger_names(conn, arguments).get("filter") if name == "search_payments" else None
+    if isinstance(asked, str):
+        try:
+            asked = json.loads(asked)
+        except (ValueError, RecursionError):
+            return []
+    if not isinstance(asked, dict) or asked.get("state") not in ("guessed", "unsorted"):
+        return []
+    # All of them, up to what one block asks about: the model may have asked for a few.
+    every = {"filter": asked, "limit": _MAX_ITEMS["transaction_ids"]}
+    found = agent.call(conn, name, every, actor="chat", origin="chat", only=READS)
+    return [row["id"] for row in found["rows"]]
+
+
+def month_left(conn: sqlite3.Connection, months: list[str]) -> list[str]:
+    """The transactions of these months that wait to be checked, latest first."""
+    ids = [row[0] for row in conn.execute(
+        f"SELECT id FROM transactions WHERE substr(txn_date, 1, 7) IN ({', '.join('?' * len(months))}) "
+        "ORDER BY txn_date DESC, id DESC", months)]
+    waiting = waiting_ids(conn, get_confidence_threshold(conn), ids)
+    return [tid for tid in ids if tid in waiting]
 
 
 def run(

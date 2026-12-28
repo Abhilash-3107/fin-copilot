@@ -870,13 +870,13 @@ Read. Defined in `actions/read_ledger.py`, class `GetMonthStatus`.
 - `facts`: object
   - `currency`: always `INR`
   - `month`: string
-  - `state`: one of `open`, `ready`, `closed`. ready: nothing stops it from being closed; guesses never do
+  - `state`: one of `open`, `ready`, `closed`. ready: nothing is left to do but to close it
   - `closed_at`: string or null
-  - `steps_left`: list of one of `statements`, `uncategorised`, `month_over`
+  - `steps_left`: list of one of `statements`, `uncategorised`, `to_confirm`, `month_over`
   - `unsorted`: integer. Transactions with no category yet
   - `unsorted_total`: number
   - `to_confirm`: integer. Transactions with a guess waiting to be checked
-  - `guesses_note`: string or null. What the guesses mean for closing, while any wait
+  - `can_close`: boolean. Whether it may be closed now, even with guesses left to check
   - `days_left`: integer. Days until the month is over
 - `rows`: list of object
   - `id`: string or null
@@ -890,7 +890,6 @@ Read. Defined in `actions/read_ledger.py`, class `GetMonthStatus`.
 **Runs**
 
 - `db.queries.months.month_state`
-- `db.queries.months.open_steps`
 
 ### list_people
 
