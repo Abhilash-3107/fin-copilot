@@ -16,7 +16,7 @@ from __future__ import annotations
 
 _EXPORTS = {
     "apply_now": "engine", "propose": "engine", "decide": "engine", "carrying": "engine",
-    "Change": "engine", "propose_or_apply": "engine", "Submitted": "engine", "Decided": "engine",
+    "Change": "engine", "propose_or_apply": "engine", "replace_earlier": "engine", "Submitted": "engine", "Decided": "engine",
     "undo": "restore", "Undone": "restore",
     "list_changes": "view", "get_change": "view", "waiting": "view", "outcome": "view",
     "prune": "store",

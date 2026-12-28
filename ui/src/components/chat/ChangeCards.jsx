@@ -78,9 +78,11 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, d
   const [current, setCurrent] = useState(null)
   // One that has been answered here stays in sight.
   const kept = useRef(new Set())
-  const blocks = listed(messages, from, waiting, kept.current)
-  for (const block of blocks) kept.current.add(block.id)
-  const state = useChangeStates(blocks.map(b => b.id))
+  const all = listed(messages, from, waiting, kept.current)
+  for (const block of all) kept.current.add(block.id)
+  const state = useChangeStates(all.map(b => b.id))
+  // One that a later request replaced is not among those to go through. Its line opens it.
+  const blocks = all.filter(b => !state(b.id)?.replaced || (pinned && b.id === from))
   const pending = blocks.filter(b => state(b.id)?.status === 'pending')
   const block = blocks.find(b => b.id === current) ?? pending[0] ?? blocks[0]
   // `opened` is mounted; `read` has had its content put on screen.
@@ -179,7 +181,7 @@ export default function ChangeCards({ threadKey, picked, folded, onFold, away, d
 
   // Once all that waited is answered the card goes by itself, and each line opens its change
   // again, with its Undo. Not where one was not made, or a report is to be read.
-  const answered = blocks.length > 0 && blocks.every(b => DONE.includes(state(b.id)?.status))
+  const answered = blocks.length > 0 && blocks.every(b => DONE.includes(state(b.id)?.status) || state(b.id)?.replaced)
   useEffect(() => {
     if (answered && pending.length === 0 && !pinned && !busy && !report) close()
   }, [answered, pending.length, pinned, busy, report]) // eslint-disable-line react-hooks/exhaustive-deps

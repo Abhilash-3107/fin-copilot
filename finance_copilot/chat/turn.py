@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, replace
 
-from finance_copilot import clock
+from finance_copilot import changes, clock
 from finance_copilot.actions import ActionError
 from finance_copilot.chat import asked as changed
 from finance_copilot.chat import cancel, measure, prompt, shown, store, tools
@@ -347,6 +347,8 @@ class Turn:
                     added_before = changed.news(conn, sent)
                     sent += added_before
                 earlier = [json.loads(m.content) for m in sent if m.role == "tool"]
+                # What waits from the answers before the person wrote again.
+                before = changed.asked_for(conn, self.conversation_id) if asking else []
                 conn.rollback()  # no read is held while the model is asked
                 # Cut to the window as it is sent: after the names are in.
                 provider = Fitted(
@@ -361,6 +363,8 @@ class Turn:
                     result = tools.run(conn, name, arguments, conversation_id=self.conversation_id,
                                        only=allowed, asked=questions)
                     conn.rollback()
+                    if before and name in tools.CHANGES and result["status"] == "waiting":
+                        changes.replace_earlier(conn, result["change_id"], before)
                     return result
 
                 events = run_turn(provider, sent, offered, run=run, end_on_waiting=True,

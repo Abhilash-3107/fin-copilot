@@ -30,6 +30,7 @@ NAMES = (
 )
 READS, CHANGES, ASKS = NAMES[:14], NAMES[14:25], NAMES[25:]
 _ASK_THEM = "Use ask_about_transactions for that."
+_GUESSES_WAIT = "None of these is without a category, but some have only a guess that waits to be checked (state guessed)."
 _REACH = "The same filter in set_category reaches all of them; ids reach only those shown."
 # Said to the grammar and checked by the action; a model reads a description instead.
 _UNREAD = frozenset({
@@ -226,6 +227,15 @@ def _ledger_names(conn: sqlite3.Connection, arguments: dict) -> dict:
     return walk("", arguments)
 
 
+def _guesses_wait(conn: sqlite3.Connection, arguments: dict, only: tuple[str, ...]) -> bool:
+    """Whether a search for what is unsorted, which found nothing, would find guesses."""
+    asked = _ledger_names(conn, arguments).get("filter")
+    if not isinstance(asked, dict) or asked.get("state") != "unsorted":
+        return False
+    again = {"filter": {**asked, "state": "guessed"}, "limit": 1}
+    return bool(agent.call(conn, "search_payments", again, actor="chat", origin="chat", only=only)["rows"])
+
+
 def run(
     conn: sqlite3.Connection, name: str, arguments: dict, *, conversation_id: str | None = None,
     only: tuple[str, ...] = NAMES, asked: list[str] | None = None,
@@ -251,6 +261,8 @@ def run(
     if name == "search_payments" and result["more"] + max(len(result["rows"]) - MAX_ROWS_GIVEN, 0) \
             and "set_category" in only:
         result["note"] = _REACH
+    if name == "search_payments" and not result["rows"] and _guesses_wait(conn, arguments, only):
+        result["note"] = _GUESSES_WAIT
     if (over := len(result.get("rows", ())) - MAX_ROWS_GIVEN) > 0:
         result["rows"] = result["rows"][:MAX_ROWS_GIVEN]
         result["more"] += over

@@ -35,11 +35,11 @@ export function AskedChange({ id }) {
 
 const STATE = {
   pending: ['Waiting'], applied: ['Approved', Check], cancelled: ['Declined', X], reverted: ['Undone'],
-  expired: ['Lapsed'], stale: ['Not made'], failed: ['Not made'], gone: ['No longer here'],
+  expired: ['Lapsed'], stale: ['Not made'], replaced: ['Replaced'], failed: ['Not made'], gone: ['No longer here'],
 }
 
-export function ChangeState({ status }) {
-  const [words, Icon] = STATE[status] ?? []
+export function ChangeState({ status, replaced }) {
+  const [words, Icon] = STATE[replaced ? 'replaced' : status] ?? []
   if (!words) return null
   return (
     <span className={cx('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm', status === 'applied' ? 'text-accent' : 'text-muted')}>
@@ -181,7 +181,7 @@ export default function ChangeLines({ blocks, card }) {
               <li key={block.id}>
                 <button type="button" data-change={block.id} aria-expanded={card.open === block.id} onClick={() => card.show(block.id, 'changes')} className={LINE}>
                   <bdi className="mr-auto min-w-0 [overflow-wrap:anywhere]">{names.get(block.id)}</bdi>
-                  <ChangeState status={state(block.id)?.status} />
+                  <ChangeState status={state(block.id)?.status} replaced={state(block.id)?.replaced} />
                 </button>
               </li>
             ))}
