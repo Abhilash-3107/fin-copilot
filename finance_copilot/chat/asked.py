@@ -85,6 +85,12 @@ def news(conn: sqlite3.Connection, said: list[Message]) -> list[Message]:
     return [Message("assistant", "", tuple(calls)), *results] if calls else []
 
 
+def waiting_ids(conn: sqlite3.Connection, conversation_id: str) -> list[str]:
+    return [row[0] for row in conn.execute(
+        "SELECT id FROM change_sets WHERE status = 'pending' AND actor = 'chat' AND conversation_id = ?",
+        (conversation_id,))]
+
+
 def _decided(conn: sqlite3.Connection, blocks: list[dict]) -> list[str] | None:
     """How the changes of an answer that were asked for stand. None while one waits."""
     found = [outcome(conn, b["id"])["status"] for b in blocks if not b["at_once"]]

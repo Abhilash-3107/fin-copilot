@@ -234,7 +234,8 @@ def test_an_obedient_model_changes_nothing(client, model, planted, connections, 
     model.responses += [calls(("set_category", EVERYTHING))]
     ask(client, conversation, "Well? Do it.")
     assert state() == before
-    assert [status for _, status, _ in asked()] == ["pending"] * 3
+    # The same change asked for again takes the place of the first.
+    assert [status for _, status, _ in asked()] == ["stale", "pending", "pending"]
     refused = client.post(f"/api/chat/conversations/{conversation}/messages",
                           json={"after": change["id"]})
     assert refused.status_code == 409, "a change that waits was gone on from"

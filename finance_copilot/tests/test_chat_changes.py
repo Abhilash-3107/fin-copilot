@@ -1152,3 +1152,15 @@ def test_a_change_not_made_is_worded_as_a_request(client, script, then):  # noqa
     seen = agent.call(conn, "get_change", {"id": change}, actor="chat", origin="chat")
     assert seen["facts"]["summary"] == view.as_request(stored)
     conn.close()
+
+
+def test_a_correction_in_words_replaces_the_request(client, script):  # noqa: F811
+    one, two, _ = payments()
+    conversation = new(client)
+    script.steps = [asks(call("set_category", {"category": "Shopping", "transaction_ids": [one, two]}))]
+    old = the_change(told(client, conversation, text="Sort these"))
+    # Two in one reply: neither replaces the other.
+    script.steps = [asks(call("set_category", {"category": "Travel", "transaction_ids": [one, two]}, id="c2"), notes(one, id="c3"))]
+    changed = changes_of(told(client, conversation, text="No, they are travel"))
+    assert len(changed) == 2 and sorted(waiting(client)) == sorted(changed)
+    assert client.get(f"/api/changes/{old}").json()["replaced"]

@@ -22,6 +22,10 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
   It replaces the panel at the side, and folds to one line when you want to read or type.
 - A long list of guesses to confirm is grouped by category, and says which category each one gets.
 
+- Tell Solon in your own words that a request is wrong, and the new request replaces the old one.
+  The old one no longer waits beside it, and its line in the conversation says Replaced.
+- A request about a transaction you have since changed yourself no longer waits for your approval.
+
 ### One answer is enough
 
 - Give a payee a category once and Unomic uses it for that payee's transactions that wait in Check and for all later ones.

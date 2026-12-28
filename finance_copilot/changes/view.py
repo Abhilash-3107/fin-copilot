@@ -197,6 +197,7 @@ def get_change(conn: sqlite3.Connection, change_id: str) -> dict:
     item = _item(conn, restore.record_of(row), row["decided_by"])
     # Why it did not happen, when it was meant to: stale or failed.
     item["reason"] = None if engine.running(change_id) or row["status"] not in ("stale", "cancelled") else row["error"]
+    item["replaced"] = row["status"] == "stale" and "replaced" in json.loads(row["remember_json"] or "{}")
     limit = DETAIL_ROWS
     if row["status"] == "pending":
         item.update(_request(conn, row, entries), undo_until=None)
