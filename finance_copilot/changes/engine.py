@@ -32,7 +32,7 @@ from finance_copilot.actions import ActionError, get_action, parse_input
 from finance_copilot.actions.registry import SUMMARY_LENGTH, Action, clean_text, in_summary
 from finance_copilot.actions.write_common import payee_of
 from finance_copilot.changes import permissions, store
-from finance_copilot.changes.recorder import Row, held, key_json, read_row, recording
+from finance_copilot.changes.recorder import Row, held, key_json, read_row, recording, same
 from finance_copilot.changes.replacing import ledger_write
 from finance_copilot.changes.rules import CLOCK_COLUMNS, COUNTERS
 from finance_copilot.config import settings
@@ -57,6 +57,8 @@ _NOT_PENDING = {
     "expired": "That request has lapsed. Ask for it again.",
     "stale": "The transactions have changed since this was asked for. Ask for it again.",
 }
+
+_REPLACED = "Replaced by a later request. Nothing was changed."
 
 # How many proposals may wait for one origin, and how many transactions one of them may
 # change: more than a person can look through is not an approval.
@@ -264,6 +266,7 @@ def apply_now(conn: sqlite3.Connection, name: str, data=None, actor: str = "ui")
         if rows is None or rows:
             change.id = _store(conn, found, inp, change, rows, "applied")
             store.prune(conn)
+            _withdraw_overtaken(conn, change.id)
     if change.id is not None:
         _follow_up(conn, found, inp, out, change)
     return out, change.id
@@ -277,6 +280,9 @@ def _follow_up(conn, found: Action, inp: BaseModel, out: BaseModel, change: Chan
         return
     try:
         follow_up(conn, inp, out, change)
+        if change.id is not None:
+            with write_transaction(conn):
+                _withdraw_overtaken(conn, change.id)
     except Exception:
         logger.exception("follow-up of change %s (%s) failed", change.id, found.name)
     finally:
@@ -374,6 +380,47 @@ def _may_relabel(conn, found: Action, inp: BaseModel, change: Change, rows: list
         "SELECT 1 FROM annotations a JOIN embedding_meta e ON e.transaction_id = a.transaction_id "
         f"WHERE a.source IN ({','.join('?' * len(GUESS_SOURCES))}) AND a.confidence < ? AND a.transaction_id != ? LIMIT 1",
         (*GUESS_SOURCES, get_confidence_threshold(conn), taught[0])).fetchone() is not None
+
+
+def replace_earlier(conn: sqlite3.Connection, change_id: str, earlier: Collection[str]) -> None:
+    """End those of the `earlier` requests that the waiting `change_id` decides all of again:
+    the person corrected them, and only the new one is meant."""
+    with ledger_write(), write_transaction(conn):
+        decides = {
+            (e.table, key_json(e.key)): e.watched
+            for e in store.entries_of(conn, change_id) if e.table not in COUNTERS}
+        for (old,) in conn.execute(
+            "SELECT id FROM change_sets WHERE status = 'pending' AND id != ? "
+            "AND id IN (SELECT value FROM json_each(?))", (change_id, json.dumps(list(earlier))),
+        ).fetchall():
+            entries = [e for e in store.entries_of(conn, old) if e.table not in COUNTERS]
+            if entries and all(e.watched <= decides.get((e.table, key_json(e.key)), set()) for e in entries):
+                _withdraw(conn, old, _REPLACED, {"replaced": True})
+
+
+def _withdraw_overtaken(conn: sqlite3.Connection, change_id: str) -> None:
+    """End each waiting request about a row that this change has just made different: what it
+    showed is no longer so, and approving it would be refused."""
+    touched = store.entries(
+        conn, "s.status = 'pending' AND EXISTS (SELECT 1 FROM change_log mine WHERE mine.change_set_id = ? "
+        "AND mine.table_name = l.table_name AND mine.row_id = l.row_id)", (change_id,))
+    for waiting in {e.change_set_id for e in touched if e.table not in COUNTERS and _moved(conn, e)}:
+        _withdraw(conn, waiting, _NOT_PENDING["stale"])
+
+
+def _moved(conn: sqlite3.Connection, entry: store.Entry) -> bool:
+    """Is the row no longer as the proposal found it?"""
+    now, then = read_row(conn, entry.table, entry.key), entry.before
+    if now is None or then is None:
+        return now is not then
+    return any(not same(now[c], then[c]) for c in then if c in now and c not in CLOCK_COLUMNS)
+
+
+def _withdraw(conn: sqlite3.Connection, change_id: str, why: str, remember: dict | None = None) -> None:
+    store.drop_rows(conn, change_id)
+    conn.execute(
+        "UPDATE change_sets SET status = 'stale', decided_at = datetime('now'), error = ?, remember_json = ? "
+        "WHERE id = ?", (why, json.dumps(remember) if remember else None, change_id))
 
 
 def _refuse_too_large(change: Change, entries: list[store.Entry]) -> None:
@@ -503,6 +550,8 @@ def _decide_and_run(
             else:
                 status, out, conflict = _apply_pending(conn, found, inp, change, proposed, row, remember, without)
                 _close(conn, change_id, status, by)
+                if status == "applied":
+                    _withdraw_overtaken(conn, change_id)
     # Raised after the commit, which records that it lapsed or went stale.
     if conflict:
         raise ActionError("conflict", conflict)

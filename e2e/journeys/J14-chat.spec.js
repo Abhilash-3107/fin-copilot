@@ -660,6 +660,39 @@ test.describe('J14 Ask Solon', () => {
     await expect(context).toHaveCount(0)
   })
 
+  test('a request the person corrects in words gives way to the new one', async ({ page, app }) => {
+    await ready(app)
+    const two = UBER.slice(0, 2)
+    app.stub.chat.script = ({ turn, question }) => {
+      if (turn.length) return { text: 'Both are in Travel now.' }
+      return { calls: [['set_category', { transaction_ids: two, category: /not shopping/.test(question) ? 'Travel' : 'Shopping' }]] }
+    }
+    await newChat(page)
+    await say(page, 'Help me with these two rides')
+    await expect(titled(page)).toHaveText('Put 2 transactions to Uber in Shopping')
+    // Said in the message box, and not under "Suggest something else".
+    await say(page, 'they are not shopping, they are travel')
+    await expect(titled(page)).toHaveText('Put 2 transactions to Uber in Travel')
+    await expect(lines(page)).toHaveCount(2)
+    await expect(lines(page).first()).toContainText('Replaced')
+    await expect(lines(page).last()).toContainText('Waiting')
+    // The card holds the new one alone.
+    await expect(card(page).getByRole('button', { name: 'Previous change' })).toHaveCount(0)
+    await expect.poll(() => waiting(app)).toBe(1)
+
+    await answer(page, change(page).getByRole('button', { name: /^Approve/ }))
+    await expect(log(page).getByText('Both are in Travel now.')).toBeVisible()
+    await cardGone(page)
+    for (const id of two) expect(await categoryOf(app, id)).toBe('Travel')
+    // Its line still says what became of it, with nothing to approve.
+    await lines(page).first().click()
+    await expect(change(page)).toContainText('Replaced by a later request')
+    await expect(change(page).getByRole('button', { name: /^Approve/ })).toHaveCount(0)
+    await page.reload()
+    await expect(lines(page).first()).toContainText('Replaced')
+    await cardGone(page)
+  })
+
   test('several changes wait together, and are approved together once each has been opened', async ({ page, app }) => {
     await ready(app)
     app.stub.chat.script = ({ turn, question }) => {
