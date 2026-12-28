@@ -204,6 +204,7 @@ describe('CommandPalette results', () => {
   it.each([
     ['model', 'Categorising', 'categorising'], ['sorting', 'Categorising', 'categorising'], ['developer', 'Categorising', 'categorising'],
     ['categories', 'Categories', 'categories'], ['rules', 'Payees and rules', 'rules'], ['backup', 'Your data', 'data'], ['changes', 'Changes', 'changes'],
+    ['dark mode', 'Appearance', 'appearance'], ['theme', 'Appearance', 'appearance'],
   ])('finds Settings by the word %s and opens %s', async (word, label, view) => {
     renderWithLocation()
     fireEvent.keyDown(window, { key: 'k', metaKey: true })
