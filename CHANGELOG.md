@@ -18,6 +18,9 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
   It asks you what those transactions were for, one payee at a time, with a few categories to pick from.
 - What you pick is saved as your own answer and can be undone.
   Those you skip stay in Check.
+- Changes and questions wait in one card on top of the message box, on every screen size.
+  It replaces the panel at the side, and folds to one line when you want to read or type.
+- A long list of guesses to confirm is grouped by category, and says which category each one gets.
 
 ## 0.10.0rc1 - 2026-12-27
 

@@ -271,9 +271,13 @@ export default function Questions({ read, onRetry, folded, onFold, away, detache
   }
 
   const line = notice?.label ?? group?.answered
+  // The next payee is in sight by now, so what was saved says whose it was.
+  const whose = notice && notice.key !== key && groups.find(g => keyOf(g) === notice.key)?.name
   const status = line && (
     <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-      <span className="min-w-0 [overflow-wrap:anywhere]">Saved as {labelWords(line)}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {whose ? <><bdi>{hidden ? dotDigits(whose) : whose}</bdi> saved as </> : 'Saved as '}{labelWords(line)}
+      </span>
       {notice?.change && <Button size="sm" variant="ghost" className="h-6! px-1.5! underline underline-offset-2" onClick={undoLast}>Undo</Button>}
     </p>
   )

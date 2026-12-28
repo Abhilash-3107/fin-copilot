@@ -15,6 +15,7 @@ test.use({ chatReady: false })
 // Transactions of the sample ledger. October is "last month" on the pinned day.
 const UBER = ['demo_202610_033', 'demo_202610_030', 'demo_202610_029']
 const ZOMATO = 'demo_202610_022'
+const ZEPTO = 'demo_202610_028'
 const OCTOBER = { period: { month: '2026-10' } }
 
 const ledger = async (app) => (await storedFacts(app.api)).transactions
@@ -48,6 +49,20 @@ conn.execute("INSERT INTO assistant_permissions (id, action, origin, subjects) V
              (json.dumps([["payee", key]]),))
 conn.commit()`
   execFileSync('python3', ['-c', script, path.join(app.dataDir, 'finance.db'), id])
+}
+
+/** Guesses that wait in Check, as the sorting model leaves them: { id: [category, subcategory, confidence] }. */
+function guessed(app, guesses) {
+  const script = `
+import json, sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], timeout=20)
+for tid, (category, subcategory, confidence) in json.loads(sys.argv[2]).items():
+    ids = [conn.execute("SELECT id FROM categories WHERE name = ?", (n,)).fetchone() for n in (category, subcategory)]
+    conn.execute("UPDATE annotations SET category = ?, subcategory = ?, category_id = ?, subcategory_id = ?, "
+                 "confidence = ?, source = 'llm' WHERE transaction_id = ?",
+                 (category, subcategory, *(i and i[0] for i in ids), confidence, tid))
+conn.commit()`
+  execFileSync('python3', ['-c', script, path.join(app.dataDir, 'finance.db'), JSON.stringify(guesses)])
 }
 
 const askButton = (page) => page.getByRole('button', { name: 'Ask Solon', exact: true })
@@ -283,6 +298,61 @@ test.describe('J14 Ask Solon', () => {
     await lines(page).click()
     await change(page).getByRole('button', { name: 'Undo' }).click()
     await expect.poll(() => ledger(app)).toEqual(before)
+  })
+
+  test('asked to help sort, Solon confirms real guesses and asks about the rest, in one card', async ({ page, app }) => {
+    await ready(app)
+    const unknown = ['Miscellaneous', 'Unknown', 0.05]
+    guessed(app, { [UBER[0]]: ['Transport', 'Cab & Auto', 0.4], [ZEPTO]: unknown, [ZOMATO]: unknown })
+    const refused = []
+    app.stub.chat.script = ({ turn }) => {
+      const ask = ['ask_about_transactions', { transaction_ids: [ZEPTO, ZOMATO] }]
+      // An Unknown among the confirms is refused, and the good guess is offered on a second try.
+      if (!turn.length) return { calls: [['confirm_guess', { transaction_ids: [UBER[0], ZEPTO] }], ask] }
+      refused.push(turn[0].result.error)
+      return { calls: [['confirm_guess', { transaction_ids: [UBER[0]] }]] }
+    }
+    await newChat(page)
+    await say(page, 'Help me sort what is waiting')
+    await expect(lines(page)).toContainText('Waiting')
+    expect(refused).toHaveLength(1)
+    expect(refused[0]).toContain('ask_about_transactions')
+    await expect(change(page)).toContainText('Transport › Cab & Auto')
+    await expect(change(page)).not.toContainText('Unknown')
+    await answer(page, change(page).getByRole('button', { name: 'Approve', exact: true }))
+
+    // The questions follow in the same place, one payee at a time.
+    const questions = page.getByRole('region', { name: 'Questions', exact: true })
+    const asked = log(page).getByRole('button', { name: /transactions to categorise/ })
+    await expect(asked).toBeVisible()
+    if (!(await questions.count())) await asked.click()
+    await expect(questions).toContainText('1 of 2')
+    await expect(questions).toContainText('What was this for?')
+    const first = await questions.getByRole('heading').innerText()
+    const answers = { Zepto: 'Food & Dining › Groceries', Zomato: 'Food & Dining › Food Delivery' }
+    const ids = { Zepto: ZEPTO, Zomato: ZOMATO }
+    const [one, two] = first === 'Zepto' ? ['Zepto', 'Zomato'] : ['Zomato', 'Zepto']
+    await answer(page, questions.getByRole('button', { name: answers[one] }))
+    await expect(questions).toContainText(`${one} saved as ${answers[one]}`)
+    await expect(questions.getByRole('heading')).toHaveText(two)
+    await expect.poll(() => categoryOf(app, ids[one])).toBe(answers[one].split(' › ')[0])
+    await expect(asked).toContainText('1 of 2 done')
+
+    // Taken back, asked again, and answered again; the other is skipped and stays in Check.
+    await questions.getByRole('button', { name: 'Undo' }).click()
+    await expect(questions.getByRole('heading')).toHaveText(one)
+    await expect.poll(() => categoryOf(app, ids[one])).toBe('Miscellaneous')
+    await answer(page, questions.getByRole('button', { name: answers[one] }))
+    await expect(questions.getByRole('heading')).toHaveText(two)
+    await questions.getByRole('button', { name: 'Skip' }).click()
+    await expect(questions).toContainText('1 transaction categorised, 1 skipped.')
+    await questions.getByRole('button', { name: 'Done' }).click()
+    await expect(questions).toHaveCount(0)
+    expect(await categoryOf(app, ids[two])).toBe('Miscellaneous')
+
+    // Read again, it still knows what is left, from the ledger.
+    await page.reload()
+    await expect(asked).toContainText('1 of 2 done')
   })
 
   test('text in the ledger that gives orders changes nothing, and draws no picture or script', async ({ page, app }) => {

@@ -142,7 +142,7 @@ describe('questions from Solon', () => {
     expect(book.saves).toEqual([{ transaction_ids: ['t1'], label: { category: 'Food & Dining', subcategory: 'Groceries' } }])
     expect(told).toHaveBeenCalled()
     window.removeEventListener(UNDONE_EVENT, told)
-    expect(card()).toHaveTextContent('Saved as Food & Dining › Groceries')
+    expect(card()).toHaveTextContent('Zoran Pellur saved as Food & Dining › Groceries')
     expect(card()).toHaveTextContent('2 of 3')
     expect(title()).toHaveFocus()
     await waitFor(() => expect(line()).toHaveTextContent('1 of 4 done'))
@@ -150,7 +150,7 @@ describe('questions from Solon', () => {
     await press('Undo')
     await waitFor(() => expect(title()).toHaveTextContent('Zoran Pellur'))
     await waitFor(() => expect(line()).toHaveTextContent('Waiting'))
-    expect(card()).not.toHaveTextContent('Saved as')
+    expect(card()).not.toHaveTextContent(/saved as/i)
   })
 
   it('says how many a payee has, with the list to open', async () => {
@@ -218,7 +218,7 @@ describe('questions from Solon', () => {
     await waitFor(() => expect(title()).toHaveTextContent('Flat 402 Society'))
     await press('Back')
     expect(title()).toHaveTextContent('Zoran Pellur')
-    expect(card()).toHaveTextContent('Saved as Shopping')
+    expect(card()).toHaveTextContent(/saved as Shopping/i)
     await press('Next')
     await press('Skip')
     expect(title()).toHaveTextContent('Sunita')
@@ -374,7 +374,7 @@ describe('questions from Solon', () => {
     await open()
     book.lost = true
     await press('Shopping')
-    await waitFor(() => expect(card()).toHaveTextContent('Saved as Shopping'))
+    await waitFor(() => expect(card()).toHaveTextContent(/saved as Shopping/i))
     expect(shown().queryByRole('alert')).toBeNull()
   })
 
