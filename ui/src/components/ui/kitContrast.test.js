@@ -19,7 +19,7 @@ function block(source, opener) {
 }
 const variables = text => Object.fromEntries([...text.matchAll(/^\s*--([\w-]+):\s*([^;]+);/gm)].map(m => [m[1], m[2].trim()]))
 const dark = variables(block(css, ':root {'))
-const light = { ...dark, ...variables(block(block(css, '@media (prefers-color-scheme: light)'), ':root')) }
+const light = { ...dark, ...variables(block(css, ":root[data-theme='light'] {")) }
 
 function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map(i => {

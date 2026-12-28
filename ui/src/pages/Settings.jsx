@@ -12,6 +12,7 @@ import CategorySettings from '../components/CategorySettings.jsx'
 import UserRules from '../components/UserRules.jsx'
 import ReviewPolicies from '../components/ReviewPolicies.jsx'
 import AssistantSettings from '../components/AssistantSettings.jsx'
+import AppearanceSettings from '../components/AppearanceSettings.jsx'
 import ChangesSettings from '../components/ChangesSettings.jsx'
 import {
   Button, Card, DataTable, EmptyState, IconButton, InlineError, Page, PageHeader, Skeleton, Switch,
@@ -383,6 +384,8 @@ export default function Settings() {
               {view === 'changes' && <ChangesSettings />}
 
               {view === 'data' && <DataSettings />}
+
+              {view === 'appearance' && <AppearanceSettings />}
             </>
           )}
         </div>

@@ -25,6 +25,13 @@
     "export",
     "delete"
   ],
+  "/settings/appearance": [
+    "theme",
+    "dark mode",
+    "light mode",
+    "night mode",
+    "day mode"
+  ],
   "/check": [
     "to sort",
     "sort",
