@@ -33,7 +33,7 @@ test.describe('J3 add a statement', () => {
     await expect(page.getByText('Drop your statement here')).toBeVisible()
     await expect(page.getByText('Your statement stays on this computer.', { exact: true })).toBeVisible()
     await page.getByText('What can be added?').click()
-    await expect(page.getByText(/Kotak statements, and other banks when the statement has a running-balance column/)).toBeVisible()
+    await expect(page.getByText(/Statements from any bank, when the PDF has a running-balance column/)).toBeVisible()
     await expect(page.getByText(/Password-protected PDFs/)).toBeVisible()
     await expect(page.getByText(
       /If you connect an online AI model in Settings, each transaction.s date, amount, description and note are sent to it for categorising, along with a few similar ones you have already categorised\./,
@@ -230,12 +230,12 @@ test.describe('J3 add a statement', () => {
 
   test('one bad file does not lose the others', async ({ page, app, tolerate }) => {
     await tolerate(/\/api\/statements\/upload/, 422)
-    // A PDF the parser cannot read: right bytes at the front, no table inside.
+    // A PDF that cannot be opened: right bytes at the front, nothing inside.
     const blank = { name: 'blank.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') }
     await addAndStay(page, [blank, asUpload('sample_statement.pdf', FIXTURE_PDF)])
 
     await expect(fileRow(page, 'sample_statement.pdf')).toContainText('8 transactions added')
-    await expect(fileRow(page, 'blank.pdf')).toContainText("no table of transactions that Unomic can read")
+    await expect(fileRow(page, 'blank.pdf')).toContainText("could not be opened")
     // Sending the same file again cannot help, so it is not offered.
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
     expect(await app.api.get('/statements')).toHaveLength(1)

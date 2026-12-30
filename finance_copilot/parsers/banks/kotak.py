@@ -24,8 +24,8 @@ import pdfplumber
 from finance_copilot.config import settings
 from finance_copilot.models.transaction import Transaction
 from finance_copilot.parsers.bank_identity import identify_bank
-from finance_copilot.parsers.base import StatementParser
-from finance_copilot.parsers.generic import extract_transactions
+from finance_copilot.parsers.base import StatementParser, head_text
+from finance_copilot.parsers.generic import extract_transactions, read_statement
 from finance_copilot.parsers.upi import parse_upi_description
 
 DATE_PATTERN = re.compile(r"^\d{1,2}\s+\w{3},\s+\d{4}$")
@@ -50,11 +50,9 @@ class KotakParser(StatementParser):
 
     def detect(self, pdf_path: str, password: str | None = None) -> bool:
         try:
-            with pdfplumber.open(pdf_path, password=password) as pdf:
-                text = pdf.pages[0].extract_text() or ""
+            return identify_bank(head_text(pdf_path, password).text) == "kotak"
         except Exception:
             return False
-        return identify_bank(text) == "kotak"
 
     def parse(self, pdf_path: str, password: str | None = None) -> list[Transaction]:
         with pdfplumber.open(pdf_path, password=password) as pdf:
@@ -66,7 +64,14 @@ class KotakParser(StatementParser):
         transactions = self._parse_legacy([main for main, _ in pages if main])
         if transactions:
             return transactions
-        return self._parse_current([t for _, tables in pages for t in tables])
+        try:
+            return self._parse_current([t for _, tables in pages for t in tables])
+        except ValueError:
+            # Not ruled as we know it: read it as any other bank's, by position too.
+            result = read_statement(pdf_path, password).result
+            if not result.is_confident:
+                raise
+            return self._cleaned(result.transactions)
 
     def _parse_legacy(self, tables: list[list[list[str | None]]]) -> list[Transaction]:
         transactions: list[Transaction] = []
@@ -91,12 +96,15 @@ class KotakParser(StatementParser):
                 f"(read {len(result.transactions)} rows, running balance matched "
                 f"{result.verified_fraction:.0%} of them)."
             )
-        for txn in result.transactions:
+        return self._cleaned(result.transactions)
+
+    def _cleaned(self, transactions: list[Transaction]) -> list[Transaction]:
+        for txn in transactions:
             cleaned = self._clean_description(txn.raw_description)
             if cleaned != txn.raw_description:
                 txn.raw_description = cleaned
                 txn.upi_meta = parse_upi_description(cleaned, settings.upi_noise_keywords)
-        return result.transactions
+        return transactions
 
     def _is_transaction_row(self, row: list) -> bool:
         if len(row) < 6:

@@ -406,7 +406,7 @@ describe('AddStatements', () => {
       await waitFor(() => expect(mockApi.get).toHaveBeenCalled())
       expect(screen.getByText('Drop your statement here')).toBeInTheDocument()
       expect(screen.getByText('What can be added?').closest('details')).not.toHaveAttribute('open')
-      expect(screen.getByText(/Kotak statements/)).toBeInTheDocument()
+      expect(screen.getByText(/Statements from any bank/)).toBeInTheDocument()
       expect(screen.getByText(/running-balance column/)).toBeInTheDocument()
       expect(screen.getByText(/Password-protected PDFs/)).toBeInTheDocument()
       expect(screen.getByText(
@@ -430,7 +430,7 @@ describe('AddStatements', () => {
     it('gives way to the files once some are chosen', async () => {
       const { container } = renderUpload()
       fireEvent.change(container.querySelector('input[type=file]'), { target: { files: [pdf()] } })
-      expect(screen.queryByText(/Kotak statements/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Statements from any bank/)).not.toBeInTheDocument()
       await settle()
     })
   })

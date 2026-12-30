@@ -30,3 +30,9 @@ def detect_parser(pdf_path: str, password: str | None = None) -> StatementParser
         if inst.detect(pdf_path, password=password):
             return inst
     return None
+
+
+def why_unreadable(pdf_path: str, password: str | None = None) -> str:
+    """Why no parser claimed the PDF, in words for the person. Reads the file again:
+    a refusal is rare, and detect_parser stays a plain question."""
+    return GenericStatementParser().refusal(pdf_path, password) or "This PDF could not be opened. It may be damaged."

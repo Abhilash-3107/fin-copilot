@@ -18,6 +18,12 @@ Parsing is by token class, not position:
     ("UPI/M/S.HARRISONS /ICIC/<ref>", i.e. "Messrs Harrisons"),
   - everything after the reference is the note (re-joined: notes may hold '/').
 
+Other banks order the same parts differently, and those orders are told apart by
+what stands where, never by the bank's name (_other_order):
+    [<full name> ]UPI/<name, cut>/<vpa>/<note>/<bank>/<ref>/<id>      ICICI
+    [TO TRANSFER-]UPI/DR|CR|P2A|P2M/<ref>/<name>/<bank, vpa, note>    SBI, Axis
+    UPI-<name>-<vpa>-<ifsc>-<ref>[-<note>]                            HDFC
+
 Non-UPI rails (NEFT/IMPS/POS/ATM/...) are returned as rail "other" with no
 structure: stripping their refs and dates was evaluated (E5, 2026-07-02) and
 rejected for retrieval, so they stay verbatim.
@@ -32,7 +38,7 @@ from dataclasses import dataclass
 # app_settings; a mismatch on startup re-derives upi_meta and counterparty_key
 # for every stored transaction (pipeline/derived.py). A migration that repairs
 # raw descriptions deletes the stored value instead of bumping this.
-DESCRIPTION_PARSER_VERSION = 3
+DESCRIPTION_PARSER_VERSION = 4
 
 SHAPE_UNRECOGNIZED = "unrecognized"
 
@@ -48,6 +54,22 @@ _STRICT_BANK_RE = re.compile(r"^[A-Z]{4}$")
 # 'Oid4002002454@A' that merely contain an '@'.
 _VPA_RE = re.compile(r"^[\w.\-]{2,}@[A-Za-z]{2,}\w*$")
 _VALUE_DATE_RE = re.compile(r"\s*\(\s*Value Date:\s*([^)]*)\)\s*$", re.IGNORECASE)
+
+
+# The UPI reference (RRN) is twelve digits; a wrapped line can put a space in it.
+_RRN_RE = re.compile(r"^\d{12}$")
+_NAME_VPA_RE = re.compile(r"^(?P<lead>.*?)\s*\bUPI/(?P<rest>[^/]+/[^/]*@.*)$", re.IGNORECASE | re.DOTALL)
+_FLAGGED_RE = re.compile(
+    r"^(?:(?:TO|BY)\s+TRANSFER\s*-\s*)?UPI/(?:DR|CR|P2A|P2M)/(?P<rest>.+)$", re.IGNORECASE | re.DOTALL
+)
+_DASHED_RE = re.compile(
+    r"^UPI-(?P<name>.+?)-(?P<vpa>\S+@\s?\S+?)-(?P<bank>[A-Z]{4})0[A-Z0-9]{6}-(?P<ref>\d{12})(?:-(?P<note>.*))?$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+SHAPE_NAME_VPA = "upi/name/vpa/note/bank/ref"
+SHAPE_FLAGGED = "upi/flag/ref/name"
+SHAPE_DASHED = "upi-name-vpa-ifsc-ref"
 
 
 @dataclass(frozen=True)
@@ -85,6 +107,10 @@ def parse_description(raw: str | None, noise_keywords: Iterable[str] = ()) -> Pa
     if m:
         value_date = m.group(1).strip() or None
         text = text[: m.start()].rstrip()
+
+    other = _other_order(text, noise_keywords, value_date)
+    if other is not None:
+        return other
 
     tokens = text.split("/")
     rail = _RAIL_HEADS.get(tokens[0].strip().upper())
@@ -132,6 +158,53 @@ def parse_description(raw: str | None, noise_keywords: Iterable[str] = ()) -> Pa
     )
 
 
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _other_order(
+    text: str, noise_keywords: Iterable[str], value_date: str | None
+) -> ParsedDescription | None:
+    """The line read in another bank's order, or None when it is in none of them."""
+
+    def upi(shape: str, name: str, bank: str | None, ref: str, vpa: str | None, note: str) -> ParsedDescription:
+        handle = re.sub(r"\s", "", vpa or "")
+        handle_or_none = handle if _VPA_RE.match(handle) else None
+        note_raw = _collapse(note) or None
+        return ParsedDescription(
+            rail="upi", shape=shape, counterparty=_collapse(name) or None,
+            bank_code=bank.upper() if bank else None, ref=ref, vpa=handle_or_none, note_raw=note_raw,
+            note=_clean_note(note_raw, noise_keywords, handle_or_none, ref), value_date=value_date,
+        )
+
+    dashed = _DASHED_RE.match(text)
+    if dashed:
+        return upi(SHAPE_DASHED, dashed["name"], dashed["bank"], dashed["ref"], dashed["vpa"], dashed["note"] or "")
+
+    flagged = _FLAGGED_RE.match(text)
+    if flagged:
+        ref, *rest = [t.strip() for t in flagged["rest"].split("/")]
+        if _RRN_RE.match(re.sub(r"\s", "", ref)) and rest and rest[0]:
+            vpa = next((t for t in rest[1:] if "@" in t), None)
+            bank = next((t for t in rest[1:] if _BANK_RE.match(t) and t.upper() not in ("PAID", "NONE")), None)
+            note = "/".join(t for t in rest[1:] if t and t not in (vpa, bank))
+            return upi(SHAPE_FLAGGED, rest[0], bank, re.sub(r"\s", "", ref), vpa, note)
+
+    named = _NAME_VPA_RE.match(text)
+    if named:
+        name, vpa, *rest = [t.strip() for t in named["rest"].split("/")]
+        refs = [i for i, t in enumerate(rest) if _RRN_RE.match(re.sub(r"\s", "", t))]
+        # A note and the payee's bank stand between the VPA and the reference.
+        if refs and refs[-1] >= 2:
+            at = refs[-1]
+            # The name after UPI/ is cut to about ten letters, which would make one
+            # payee of every "RAHUL KUMA"; the whole one is printed in front.
+            lead = _collapse(named["lead"])
+            whole = lead if _letters(name) and _letters(lead).startswith(_letters(name)) else name
+            return upi(SHAPE_NAME_VPA, whole, None, re.sub(r"\s", "", rest[at]), vpa, "/".join(rest[:at - 1]))
+    return None
+
+
 def _is_payee_continuation(tokens: list[str]) -> bool:
     """Whether the tokens read as the rest of a payee name that contained '/'.
 
@@ -158,6 +231,7 @@ def _clean_note(
 KNOWN_SHAPES = frozenset({
     "upi/name/ref/note", "upi/name/bank/ref/note",
     "rev-upi/name/ref/note", "rev-upi/name/bank/ref/note",
+    SHAPE_NAME_VPA, SHAPE_FLAGGED, SHAPE_DASHED,
 })
 
 

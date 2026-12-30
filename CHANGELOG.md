@@ -17,6 +17,19 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 - Settings > Appearance sets the theme to light, dark or the same as your device, which is how it was before.
   The choice is kept in that browser.
 
+### Statements from more banks
+
+- PDF statements no longer need lines drawn around every transaction.
+  Unomic also reads a table from where its words sit on the page, tested on made-up statements in the styles of ICICI, HDFC, SBI, Axis, PNB, IndusInd, Canara and Bank of Baroda.
+  As before, a PDF is refused when the running balance does not back up what was read.
+- A statement can open with an advertisement or a summary.
+  The bank, the account number and the period are read from the page the transactions start on.
+- The payee is found in UPI lines as ICICI, SBI, Axis and HDFC write them, so an answer about a payee counts for its later transactions there too.
+- Slanted watermarks no longer get mixed into the text.
+- An overdrawn balance is kept as below zero.
+- A month with one or two transactions can be added when the statement prints its opening balance.
+- When a PDF cannot be read, the message says why: it is a scan, it has no table, or the balance does not add up.
+
 ### Solon asks what it cannot guess
 
 - Asked to help sort, Solon no longer asks you to confirm a guess that says Unknown, or nothing at all.

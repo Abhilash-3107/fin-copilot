@@ -12,7 +12,8 @@ from finance_copilot.models.transaction import Transaction
 from finance_copilot.parsers.banks.kotak import KotakParser
 from finance_copilot.parsers.registry import detect_parser, get_parser
 
-REAL_PDF = Path("/Users/abhilashbora/Projects/finance-copilot/data/10002000-XXXXXXX-400097.pdf")
+# Optional: a statement file to run the integration tests on.
+REAL_PDF = Path(os.environ.get("KOTAK_PDF_PATH") or "no-real-statement.pdf")
 _PASSWORD = os.environ.get("KOTAK_PDF_PASSWORD")
 
 # ---------------------------------------------------------------------------
@@ -161,11 +162,11 @@ class TestRegistry:
 
 
 # ---------------------------------------------------------------------------
-# Integration tests - require real PDF + KOTAK_PDF_PASSWORD env var
+# Integration tests - require KOTAK_PDF_PATH and KOTAK_PDF_PASSWORD env vars
 # ---------------------------------------------------------------------------
 
 _SKIP_INTEGRATION = not REAL_PDF.exists() or not _PASSWORD
-_SKIP_REASON = "Real Kotak PDF not found or KOTAK_PDF_PASSWORD not set"
+_SKIP_REASON = "KOTAK_PDF_PATH or KOTAK_PDF_PASSWORD not set"
 
 
 @pytest.mark.skipif(_SKIP_INTEGRATION, reason=_SKIP_REASON)

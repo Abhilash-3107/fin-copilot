@@ -752,7 +752,7 @@ describe('Upload', () => {
       Object.assign(demoCtx, { sample: true, hosted: true })
       renderUpload()
       await waitFor(() => expect(mockApi.get).toHaveBeenCalled())
-      expect(screen.queryByText(/Kotak statements/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Statements from any bank/)).not.toBeInTheDocument()
     })
 
   })

@@ -218,7 +218,7 @@ A real `rag_prompted` trace (a monthly salary credit whose bank reference rotate
 raw_description: IFT- EXAMPLE TECHNOLOGIES PRI-FCM- 260430ABC1DE
 embed_text:      credit ift- example technologies pri-fcm- 260430abc1de
 best_similarity: 0.8211            (< 0.92 → not rag_direct)
-neighbours:      2× prior "EXAMPLE CYBERSECURITY" credits, both manual → Income
+neighbours:      2× prior "EXAMPLE TECHNOLOGIES" credits, both manual → Income
 vote_category:   Income   vote_share: 1.0   trusted_weight: 2.0
 majority_category: Income (5 of 5 examples)
 raw_confidence:  0.9993 (logprob)  dampening: 0.9333
