@@ -79,11 +79,11 @@ local-llm = ["llama-cpp-python>=0.3"]
 finance-copilot = "finance_copilot.app:main"
 
 [project.urls]
-Homepage = "https://github.com/Abhilash-3107/fin-copilot"
-Source = "https://github.com/Abhilash-3107/fin-copilot"
-Documentation = "https://github.com/Abhilash-3107/fin-copilot/tree/main/docs"
-Changelog = "https://github.com/Abhilash-3107/fin-copilot/blob/main/CHANGELOG.md"
-Issues = "https://github.com/Abhilash-3107/fin-copilot/issues"
+Homepage = "https://github.com/Abhilash-3107/unomic"
+Source = "https://github.com/Abhilash-3107/unomic"
+Documentation = "https://github.com/Abhilash-3107/unomic/tree/main/docs"
+Changelog = "https://github.com/Abhilash-3107/unomic/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Abhilash-3107/unomic/issues"
 
 [dependency-groups]
 # What the test suite needs beyond the app itself. CI and the Release workflow install

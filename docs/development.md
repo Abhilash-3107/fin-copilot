@@ -17,8 +17,8 @@ The package, the command, the repository and the data folder still carry its ori
 ## Run it from source
 
 ```bash
-git clone https://github.com/Abhilash-3107/fin-copilot.git
-cd fin-copilot
+git clone https://github.com/Abhilash-3107/unomic.git
+cd unomic
 uv sync
 (cd ui && npm ci && npm run build)
 uv run python -m finance_copilot
