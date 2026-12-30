@@ -23,7 +23,7 @@ export default function DemoBanner() {
         <Button
           as="a"
           size="sm"
-          href="https://github.com/Abhilash-3107/fin-copilot#unomic"
+          href="https://github.com/Abhilash-3107/unomic#unomic"
           target="_blank"
           rel="noreferrer"
         >

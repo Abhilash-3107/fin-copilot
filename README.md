@@ -13,7 +13,7 @@ After a few months it can show you the things a single statement never will, lik
 It runs on your own computer and keeps everything in one file there.
 There's no account to make, and AI is optional.
 
-![October in Unomic: what was spent in each category, what came in, was saved and left](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/this-month.png)
+![October in Unomic: what was spent in each category, what came in, was saved and left](https://raw.githubusercontent.com/Abhilash-3107/unomic/main/docs/screenshots/this-month.png)
 
 ## Try it
 
@@ -32,7 +32,7 @@ If your newest Python is 3.15, use `uvx --python 3.14 finance-copilot`: the buil
 > **This page is ahead of the released version.**
 > It describes 0.10, which is a release candidate.
 > The command above installs 0.3.0, the last stable release, which still has the old name, Finance Copilot, and the old design, and doesn't have Solon, assistant apps, closing a month or undo for every edit.
-> To use what you see here today, [run it from source](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/development.md#run-it-from-source).
+> To use what you see here today, [run it from source](https://github.com/Abhilash-3107/unomic/blob/main/docs/development.md#run-it-from-source).
 
 ## What it's like to use
 
@@ -42,7 +42,7 @@ Drop in a PDF, CSV or Excel statement.
 Unomic checks each row against the running balance and tells you if something doesn't add up.
 Then it works through the transactions, and the ones it isn't sure about wait for you in Check, most with a suggestion you can accept in one click.
 
-![Transactions to check, each with a suggested category and a Yes button](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/check.png)
+![Transactions to check, each with a suggested category and a Yes button](https://raw.githubusercontent.com/Abhilash-3107/unomic/main/docs/screenshots/check.png)
 
 ### You answer once
 
@@ -57,7 +57,7 @@ Money Map looks across a year and says what stands out in plain figures: a categ
 When a month is finished you can close it, like a page in an account book.
 Unomic keeps a summary, locks the transactions, and tells you what changed since the last one: a price that went up, a payment that didn't arrive, something you may have paid twice.
 
-![Money Map: spending for twelve months, with three findings above the chart](https://raw.githubusercontent.com/Abhilash-3107/fin-copilot/main/docs/screenshots/money-map.png)
+![Money Map: spending for twelve months, with three findings above the chart](https://raw.githubusercontent.com/Abhilash-3107/unomic/main/docs/screenshots/money-map.png)
 
 ### You can just ask
 
@@ -67,7 +67,7 @@ Ask it to tidy something and it prepares the change, shows you before and after,
 
 Solon needs an AI model that passes a 24-question check first.
 At the moment that means an online one: GPT-6 Luna passes, and the 4B model we tried on a Mac did not.
-[More about Solon](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/assistants.md#solon)
+[More about Solon](https://github.com/Abhilash-3107/unomic/blob/main/docs/assistants.md#solon)
 
 ### And the rest
 
@@ -76,7 +76,7 @@ At the moment that means an online one: GPT-6 Luna passes, and the 4B model we t
 - **Your own rules**: a word and a category, with a preview of what it matches before you save.
 - **Undo**: your edits and deletions are listed for 12 months, and can be undone.
 - **Hide amounts**: Shift+P blurs every figure when someone is looking over your shoulder.
-- **Assistant apps**: Claude Code, Codex or Cursor can read the ledger and ask to change it. [Off until you turn it on](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/assistants.md#claude-code-codex-or-cursor).
+- **Assistant apps**: Claude Code, Codex or Cursor can read the ledger and ask to change it. [Off until you turn it on](https://github.com/Abhilash-3107/unomic/blob/main/docs/assistants.md#claude-code-codex-or-cursor).
 
 ## What leaves your computer
 
@@ -94,7 +94,7 @@ Unomic has no analytics and no server of its own.
 It does download itself, and a small matching model the first time it's needed.
 The ledger file isn't encrypted by Unomic, so it is as safe as your computer's login and disk.
 
-[Your data](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/your-data.md) has the details, along with where the file lives, backups, and what stays after you delete something.
+[Your data](https://github.com/Abhilash-3107/unomic/blob/main/docs/your-data.md) has the details, along with where the file lives, backups, and what stays after you delete something.
 
 ## How it decides
 
@@ -112,7 +112,7 @@ The AI's own confidence is marked down, and by how much is adjusted for each cat
 A past guess by a model is never copied as if it were your answer.
 With AI off, steps 3 and 4 are skipped and those transactions come to you.
 
-The [pipeline write-up](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/annotation-pipeline.md) has every threshold, and the [AI reference](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/ai-reference.md) lists every prompt and tool.
+The [pipeline write-up](https://github.com/Abhilash-3107/unomic/blob/main/docs/annotation-pipeline.md) has every threshold, and the [AI reference](https://github.com/Abhilash-3107/unomic/blob/main/docs/ai-reference.md) lists every prompt and tool.
 
 ## Good to know before you start
 
@@ -130,10 +130,10 @@ It's built for one person on one computer.
 
 ## Documentation
 
-- [Solon and other assistants](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/assistants.md): setting them up, what they see, what they can't do
-- [Your data](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/your-data.md): what is stored and sent, backups, undo
-- [Developing](https://github.com/Abhilash-3107/fin-copilot/blob/main/docs/development.md): running from source, the pipeline, bank parsers, project structure
-- [Changelog](https://github.com/Abhilash-3107/fin-copilot/blob/main/CHANGELOG.md)
+- [Solon and other assistants](https://github.com/Abhilash-3107/unomic/blob/main/docs/assistants.md): setting them up, what they see, what they can't do
+- [Your data](https://github.com/Abhilash-3107/unomic/blob/main/docs/your-data.md): what is stored and sent, backups, undo
+- [Developing](https://github.com/Abhilash-3107/unomic/blob/main/docs/development.md): running from source, the pipeline, bank parsers, project structure
+- [Changelog](https://github.com/Abhilash-3107/unomic/blob/main/CHANGELOG.md)
 
 Under the hood it's FastAPI and React over a single SQLite file, with sqlite-vec for finding similar transactions.
 
@@ -141,7 +141,7 @@ Under the hood it's FastAPI and React over a single SQLite file, with sqlite-vec
 
 Bug reports, bank parsers and fixes are welcome.
 If your bank's statement doesn't load, that is one of the most useful things you can report: describe the layout, and never attach a real statement.
-[CONTRIBUTING.md](https://github.com/Abhilash-3107/fin-copilot/blob/main/CONTRIBUTING.md) has the setup, and the one-click contributor agreement a first pull request asks for.
+[CONTRIBUTING.md](https://github.com/Abhilash-3107/unomic/blob/main/CONTRIBUTING.md) has the setup, and the one-click contributor agreement a first pull request asks for.
 
 ## The name
 
@@ -154,7 +154,7 @@ The command, the package and the data folder keep that name for now, so nothing 
 
 ## License
 
-Unomic is source-available under the [Functional Source License, Version 1.1, MIT Future License](https://github.com/Abhilash-3107/fin-copilot/blob/main/LICENSE) (FSL-1.1-MIT).
+Unomic is source-available under the [Functional Source License, Version 1.1, MIT Future License](https://github.com/Abhilash-3107/unomic/blob/main/LICENSE) (FSL-1.1-MIT).
 You can use it, self-host it, read and modify the code, and contribute back.
 What you can't do is offer it, or something substantially similar built from it, as a commercial product or service.
 Each release becomes available under the MIT license two years after it ships.
