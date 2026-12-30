@@ -1,12 +1,11 @@
 {
   "version": "0.10.0",
   "from": "0.3.0",
-  "closedFrom": { "version": "0.5.0rc1", "commit": "c2012ebb65a3a078d2325022f5311adb944b002a" },
-  "binFrom": { "version": "0.6.0rc1", "commit": "4d01c6677b8fb2d90bfe7689a67c56fc2acad9a0" },
+  "closedFrom": { "version": "0.5.0rc1", "commit": "61a8388a3167aa34995acf899f732c2e95d623d4" },
+  "binFrom": { "version": "0.6.0rc1", "commit": "4bb7090cbebdcc8d686d1d609282ff27f810f21f" },
   "changes": [
     {
       "id": "stored-remembered-after-one-answer",
-      "ledger": ["statements", "sample"],
       "scope": "stored",
       "path": "learnedRules[*]",
       "kinds": [
@@ -16,13 +15,22 @@
     },
     {
       "id": "stored-remembered-only-for",
-      "ledger": ["statements", "sample"],
+      "ledger": "sample",
       "scope": "stored",
       "path": "learnedRules[*].only_for",
       "kinds": [
         "added"
       ],
       "reason": "A remembered payee now says which of its payments it holds for, when Unomic's own rules tell them apart."
+    },
+    {
+      "id": "stored-review-count-by-month",
+      "scope": "stored",
+      "path": "reviewCounts.months",
+      "kinds": [
+        "added"
+      ],
+      "reason": "Check can be about one month, so the count of what waits there is also given for each month. The journey checks that the months add up to the whole count, which does not change."
     },
     {
       "id": "stored-migration-046",

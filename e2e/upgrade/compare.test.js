@@ -1270,13 +1270,15 @@ test('an entry may describe several ledgers, and is not looked for on another', 
 const DELETED_AT = '2026-11-15 10:00:00'
 const listed = { id: 'bin_s_gone', summary: 'Deleted SBI savings (Oct 2026), 2 transactions', status: 'applied', can_undo: true, undo_until: '2026-12-15 10:00:00' }
 
+const ONCE = { counterparty_key: 'ONCE', direction: 'debit', category: 'Food & Dining', payee: 'ONCE', total: 1 }
+
 /** The ledger as the old release leaves it after the delete, and the same ledger upgraded, the delete then undone. */
 function ledgerWithABin() {
   const before = ledgerOfStatements()
   const whole = {
     transactions: [txn('G1'), txn('G2')], accounts: [{ id: 'acc_gone' }],
     feedbackStats: [{ source: 'llm', category: 'Shopping', confirmed: 1, refined: 0, corrected: 0, updated_at: DELETED_AT }],
-    matchingVectors: 2,
+    matchingVectors: 2, learnedRules: structuredClone(before.facts.learnedRules), reviewCounts: { unsorted: 2, guesses: 0 },
   }
   Object.assign(before.facts.schema.tableRows, { statement_bin: 1, change_sets: null, change_log: null, review_undo: 2, assistant_permissions: null, chat_conversations: null, chat_messages: null, chat_checks: null })
   before.facts.statementBin = [{ id: 's_gone', account_label: 'SBI savings', span: 'Oct 2026', payments: 2, deleted_at: DELETED_AT, contents: 'abc' }]
@@ -1287,12 +1289,16 @@ function ledgerWithABin() {
   Object.assign(after.facts.schema.tableRows, { change_sets: 1, change_log: 0, review_undo: null, assistant_permissions: 0, chat_conversations: 0, chat_messages: 0, chat_checks: 0 })
   after.facts.schema.addedColumns.push('annotations.no_teach', 'change_sets.conversation_id', 'change_sets.decided_by', 'change_sets.consequence', 'change_sets.result_json', 'change_sets.error', 'chat_messages.trace_json')
   for (const label of after.facts.annotationRows) label.no_teach = 0
+  // Payees answered fewer than three times are remembered now, and Check counts by month.
+  after.facts.learnedRules.push(structuredClone(ONCE))
+  after.facts.reviewCounts.months = {}
   after.facts.changeSets = [{
     id: 'bin_s_gone', action: 'delete_statement', input_json: '{"statement_id":"s_gone"}', summary: listed.summary, actor: 'ui', status: 'applied',
     transactions: 2, created_at: DELETED_AT, decided_at: DELETED_AT, reverted_at: null, expires_at: null, remember_json: null, forgotten: 0,
     conversation_id: null, decided_by: null, consequence: null, result_json: null, error: null,
   }]
   after.copies.binUndo = { listed: [{ ...listed }], answer: { restored: 2, already_there: 0, groups_missing: 0, left: [] }, ledger: structuredClone(whole) }
+  Object.assign(after.copies.binUndo.ledger, { learnedRules: [...whole.learnedRules, structuredClone(ONCE)], reviewCounts: { ...whole.reviewCounts, months: { '2026-10': 2 } } })
   return { before, after }
 }
 
@@ -1341,6 +1347,10 @@ for (const [name, damage, message] of [
   ['the account does not come back', (a) => { a.copies.binUndo.ledger.accounts = [] }, /after undoing the delete, accounts\[acc_gone\]/],
   ['the app lists a second change', (a) => { a.copies.binUndo.listed.push({ ...listed, id: 'chg_other' }) }, /2 changes in the list the app shows, 1 expected/],
   ['the undo leaves what was learned changed', (a) => { a.copies.binUndo.ledger.feedbackStats[0].confirmed = 2 }, /after undoing the delete, feedbackStats/],
+  ['the undo makes up a payee with enough answers', (a) => { a.copies.binUndo.ledger.learnedRules.at(-1).total = 3 }, /after undoing the delete, learnedRules\[ONCE\]/],
+  ['the undo forgets a payee', (a) => { a.copies.binUndo.ledger.learnedRules.shift() }, /after undoing the delete, learnedRules\[GROCER\]/],
+  ['the undo changes what waits in Check', (a) => { a.copies.binUndo.ledger.reviewCounts.unsorted = 1 }, /after undoing the delete, reviewCounts\.unsorted/],
+  ['Check by month does not add up', (a) => { a.facts.reviewCounts.months = { '2026-11': 1 } }, /Check counts 1 by month and 0 in all/],
   ['the undo loses a matching vector', (a) => { a.copies.binUndo.ledger.matchingVectors = 1 }, /after undoing the delete, matchingVectors/],
 ]) {
   test(`with a deleted statement, ${name}: the comparison fails`, () => {

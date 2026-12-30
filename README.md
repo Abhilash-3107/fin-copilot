@@ -29,11 +29,6 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which is
 The first run takes a minute while it downloads.
 If your newest Python is 3.15, use `uvx --python 3.14 finance-copilot`: the built-in matching of similar transactions can't run on 3.15 yet.
 
-> **This page is ahead of the released version.**
-> It describes 0.10, which is a release candidate.
-> The command above installs 0.3.0, the last stable release, which still has the old name, Finance Copilot, and the old design, and doesn't have Solon, assistant apps, closing a month or undo for every edit.
-> To use what you see here today, [run it from source](https://github.com/Abhilash-3107/unomic/blob/main/docs/development.md#run-it-from-source).
-
 ## What it's like to use
 
 ### You add a file, and it does the filing
