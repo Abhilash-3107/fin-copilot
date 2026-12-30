@@ -529,7 +529,7 @@ export default function AddStatements() {
             <details className="min-w-0 text-muted">
               <summary className="min-h-11 w-fit cursor-pointer content-center rounded-control">What can be added?</summary>
               <ul className="list-disc space-y-1.5 pl-5 text-sm marker:text-faint">
-                <li>Kotak statements, and other banks when the statement has a running-balance column.</li>
+                <li>Statements from any bank, when the PDF has a running-balance column. Not scans or photos.</li>
                 <li>Any date range, a mid-month download included. Transactions you already have are skipped, so statements can overlap.</li>
                 <li>Spreadsheets (CSV, XLSX, XLS) from any bank. A new layout asks what each column is, and the next file like it goes in by itself.</li>
                 <li>Password-protected PDFs: you are asked for the password if a file needs it.</li>

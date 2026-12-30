@@ -125,12 +125,18 @@ Uploads are auto-detected by the parser registry (`finance_copilot/parsers/regis
 
 1. **Dedicated parsers** (currently Kotak) are tried first.
 2. The **generic parser** (`finance_copilot/parsers/generic.py`) handles everything else: it
-   extracts tables from the PDF, infers which columns are date / description /
+   reads the table twice, from its ruled lines and from where its words sit on the page
+   (`finance_copilot/parsers/layout.py`), and keeps the reading more balances agree with. It infers which columns are date / description /
    debit / credit / balance from the header row, and then **verifies every row
    arithmetically against the running balance** (`balance[i] == balance[i-1] ± amount`).
    It only claims a statement when at least 80% of those checks pass; other
    layouts are rejected with an error. A statement that is accepted with some steps
    that do not add up says how many when it is added.
+
+Pages before the table (a cover, an advertisement) are skipped, and the bank, account and
+period come from the page the table starts on.
+`scripts/make_layout_statements.py` draws one fictional statement for each style we know of;
+when a bank's layout fails, add its style there first.
 
 Limitations of the generic parser: it needs a text-native PDF (no scans/OCR), a
 tabular layout with a header row, and a running-balance column (so most savings

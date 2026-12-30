@@ -27,7 +27,7 @@ from finance_copilot.models.transaction import Statement, Transaction
 from finance_copilot.money import rupees
 from finance_copilot.parsers.description import KNOWN_SHAPES
 from finance_copilot.parsers.period import MAX_PERIOD_DAYS
-from finance_copilot.parsers.registry import detect_parser
+from finance_copilot.parsers.registry import detect_parser, why_unreadable
 from finance_copilot.pipeline.dedup import split_new_rows
 from finance_copilot.pipeline.pairing import pair_transfers
 
@@ -569,11 +569,9 @@ def ingest_pdf(
         _check_unlocks(pdf_path, password)
         parser = detect_parser(pdf_path, password=password)
         if parser is None:
-            raise ValueError(
-                "This PDF has no table of transactions that Unomic can read. "
-                "Kotak statements are supported, and other banks work when the "
-                "statement has a running-balance column."
-            )
+            reason = why_unreadable(pdf_path, password=password)
+            logger.warning("statement refused | %s", reason)
+            raise ValueError(reason)
 
         parsed = ParsedFile(
             transactions=parser.parse(pdf_path, password=password),
@@ -582,10 +580,12 @@ def ingest_pdf(
             account_ref=parser.extract_account_ref(pdf_path, password=password),
             printed=parser.extract_period(pdf_path, password=password),
         )
-        return ingest_parsed(
+        statement = ingest_parsed(
             _conn, file_sha256, parsed,
             lambda c, st: resolve_account(c, st.bank_name, st.account_ref),
         )
+        statement.notices.extend(parser.notices)
+        return statement
     finally:
         if conn is None:
             _conn.close()

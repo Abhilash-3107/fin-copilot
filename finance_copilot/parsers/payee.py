@@ -102,7 +102,7 @@ def classify_payee(name: str | None) -> str:
     if not all(_TOKEN_RE.fullmatch(t) for t in raw_tokens):
         return UNKNOWN  # punctuation or symbols inside a word: not a plain name
     tokens = [t.upper() for t in raw_tokens]
-    # 'M S KINGSTON' / 'M/S KINGSTON' is a firm (messrs), not Ms.
+    # 'M S HARTFORD' / 'M/S HARTFORD' is a firm (messrs), not Ms.
     if tokens[:2] == ["M", "S"] or any(t in _BUSINESS_MARKERS for t in tokens):
         return BUSINESS
     words = tokens[1:] if tokens[0] in _TITLES else tokens

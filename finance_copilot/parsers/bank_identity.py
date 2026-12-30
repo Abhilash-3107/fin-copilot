@@ -92,6 +92,19 @@ def identify_bank(page_text: str) -> str | None:
     return _BANK_NAMES[match.group(1).lower()] if match else None
 
 
+def most_named_bank(text: str) -> str | None:
+    """The bank a statement's cover names most often: a last resort, for a statement
+    whose own header has the bank's name only as a picture. None when two tie."""
+    counts: dict[str, int] = {}
+    for match in _NAME_RE.finditer(text):
+        bank = _BANK_NAMES[match.group(1).lower()]
+        counts[bank] = counts.get(bank, 0) + 1
+    ranked = sorted(counts.values(), reverse=True)
+    if not ranked or (len(ranked) > 1 and ranked[0] == ranked[1]):
+        return None
+    return max(counts, key=lambda bank: counts[bank])
+
+
 # Canonical bank key -> how the bank is written in the interface. Keys that are
 # not here (a bank no parser knows, or text a user typed) are shown as they are,
 # title-cased when they came in lower case.

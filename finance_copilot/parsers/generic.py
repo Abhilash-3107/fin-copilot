@@ -2,12 +2,14 @@
 
 Works on any text-native PDF whose transactions are laid out as a table with a
 recognizable header row (date / description / debit / credit / balance in any
-order, or a single amount column with Dr/Cr markers). Correctness is enforced
+order, or a single amount column with Dr/Cr markers). The table is read twice,
+from its ruled lines and from where its words sit (parsers/layout.py), and the
+reading the balances agree with most is kept. Correctness is enforced
 arithmetically: each row must satisfy balance[i] == balance[i-1] ± amount, so
 detect() only claims a PDF when the extracted rows are mathematically verified.
 
 All parsing logic operates on plain row lists so it can be unit-tested without
-PDFs; pdfplumber is only used in the thin _extract_tables wrapper.
+PDFs; pdfplumber is only used in read_statement.
 """
 from __future__ import annotations
 
@@ -21,8 +23,9 @@ import pdfplumber
 
 from finance_copilot.config import settings
 from finance_copilot.models.transaction import Transaction
-from finance_copilot.parsers.bank_identity import identify_bank
-from finance_copilot.parsers.base import StatementParser
+from finance_copilot.parsers.bank_identity import identify_bank, most_named_bank
+from finance_copilot.parsers.base import StatementParser, head_text, upright
+from finance_copilot.parsers.layout import Columns, Word, page_words, read_rows
 from finance_copilot.parsers.upi import parse_upi_description
 
 logger = logging.getLogger(__name__)
@@ -41,6 +44,8 @@ _ROLE_KEYWORDS: list[tuple[str, list[str]]] = [
 
 # A header row must resolve at least these roles to be trusted.
 _REQUIRED_ROLES = {"date", "description"}
+# Headings too short to look for inside a longer one: they must be the whole cell.
+_WHOLE_CELL_ROLES = {"dr": "debit", "cr": "credit", "withdrawals": "debit", "deposits": "credit", "bal": "balance"}
 
 _DATE_FORMATS = [
     "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d-%m-%y", "%d.%m.%Y",
@@ -62,6 +67,10 @@ _CURRENCY_RE = re.compile(r"(?:₹|inr|rs\.?)", re.IGNORECASE)
 _DECIMAL_COMMA_RE = re.compile(r"\d,\d{2}$")
 # A time of day after a date ("01/10/2026 10:15:00", "2026-10-01T10:15", "... 10:15 PM").
 _TIME_RE = re.compile(r"[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AaPp][Mm])?$")
+
+_OPENING_RE = re.compile(
+    r"^\W*(?:opening\s+balance|(?:balance\s+)?brought\s+forward|(?:balance\s+)?b/f)(?!\w)", re.IGNORECASE
+)
 
 _VERIFY_TOLERANCE = 0.011  # rupee rounding slack on balance arithmetic
 _MIN_VERIFIED_FRACTION = 0.8
@@ -118,6 +127,8 @@ class ParseResult:
     verified_fraction: float = 0.0
     checks: int = 0
     has_balances: bool = False
+    # What the statement says the account opened with, when it prints a line for it.
+    opening_balance: float | None = None
     # Rows that had an amount and no way to tell money in from money out.
     skipped_unknown_direction: int = 0
     # Consecutive balances that do not agree with the amount between them, in the
@@ -135,8 +146,12 @@ class ParseResult:
 
     @property
     def is_confident(self) -> bool:
-        """True when there are enough rows and the balance arithmetic checks out."""
-        if len(self.transactions) < _MIN_TRANSACTIONS:
+        """True when there are enough rows and the balance arithmetic checks out. A
+        quiet month of one or two payments is enough when the printed opening balance
+        leads to every balance after it."""
+        if len(self.transactions) < _MIN_TRANSACTIONS and not (
+            self.transactions and self.opening_balance is not None and self.verified_fraction == 1.0
+        ):
             return False
         if not self.has_balances or self.checks == 0:
             return False
@@ -155,6 +170,10 @@ def header_roles(row: list[str]) -> dict[str, int]:
     for idx, raw in enumerate(row):
         cell = _norm_header(raw or "")
         if not cell:
+            continue
+        whole = _WHOLE_CELL_ROLES.get(cell)
+        if whole is not None:
+            roles.setdefault(whole, idx)
             continue
         for role, keywords in _ROLE_KEYWORDS:
             if role in roles:
@@ -228,7 +247,8 @@ def _parse_amount(raw: str) -> tuple[float, Direction | None] | None:
     m = _DRCR_RE.search(cleaned)
     if m:
         marker = "credit" if m.group(1).lower().startswith("cr") else "debit"
-        cleaned = _DRCR_RE.sub("", cleaned)
+        # "100.00(Dr)" leaves its brackets behind.
+        cleaned = _DRCR_RE.sub("", cleaned).replace("()", "")
 
     cleaned = cleaned.strip().replace("\u2212", "-")
     # Brackets and a minus behind the figure are signs: the sign is read by
@@ -274,6 +294,15 @@ def is_negative(raw: str) -> bool:
     ) is not None
 
 
+def _signed_balance(raw: str) -> float | None:
+    """A balance cell's figure, below zero when the account is overdrawn: written
+    with a minus, or as "Dr"."""
+    parsed = _parse_amount(raw)
+    if parsed is None:
+        return None
+    return -parsed[0] if is_negative(raw) or parsed[1] == "debit" else parsed[0]
+
+
 def _clean_text(raw: str) -> str:
     return re.sub(r"\s+", " ", (raw or "")).strip()
 
@@ -293,8 +322,7 @@ def _row_to_entry(row: list[str], cmap: ColumnMap, date_order: str = "dmy") -> _
     debit = _parse_amount(row[cmap.debit]) if cmap.debit is not None else None
     credit = _parse_amount(row[cmap.credit]) if cmap.credit is not None else None
     amount = _parse_amount(row[cmap.amount]) if cmap.amount is not None else None
-    balance_parsed = _parse_amount(row[cmap.balance]) if cmap.balance is not None else None
-    balance = balance_parsed[0] if balance_parsed else None
+    balance = _signed_balance(row[cmap.balance]) if cmap.balance is not None else None
 
     if txn_date is None:
         # Wrapped description lines carry text but no date and no amounts
@@ -310,9 +338,9 @@ def _row_to_entry(row: list[str], cmap: ColumnMap, date_order: str = "dmy") -> _
         direction: Direction | None = amount[1]
         if direction is None and cmap.drcr is not None:
             cell = (row[cmap.drcr] or "").strip().lower()
-            if cell.startswith("cr"):
+            if cell.startswith("cr") or cell in ("c", "deposit"):
                 direction = "credit"
-            elif cell.startswith("dr"):
+            elif cell.startswith(("dr", "debit")) or cell in ("d", "withdrawal"):
                 direction = "debit"
         if direction is None and cmap.signed:
             direction = "debit" if is_negative(row[cmap.amount]) else "credit"
@@ -321,11 +349,12 @@ def _row_to_entry(row: list[str], cmap: ColumnMap, date_order: str = "dmy") -> _
     return None  # dated row with no amount (e.g. "Opening Balance" line)
 
 
-def _chain_score(entries: list[_Entry]) -> tuple[float, int]:
-    """Fraction of consecutive balance pairs consistent with the amounts between them."""
+def _chain_score(entries: list[_Entry], opening: float | None = None) -> tuple[float, int]:
+    """Fraction of consecutive balance pairs consistent with the amounts between them,
+    the printed opening balance and the first payment being one such pair."""
     checks = 0
     ok = 0
-    prev_balance: float | None = None
+    prev_balance = opening
     for e in entries:
         if e.balance is None:
             prev_balance = None
@@ -348,9 +377,9 @@ def _date_order_score(entries: list[_Entry]) -> float:
     return good / len(pairs)
 
 
-def _infer_directions(entries: list[_Entry]) -> None:
+def _infer_directions(entries: list[_Entry], opening: float | None = None) -> None:
     """Fill unknown debit/credit using the running-balance delta (in place)."""
-    prev_balance: float | None = None
+    prev_balance = opening
     for e in entries:
         if e.debit_credit is None and e.balance is not None and prev_balance is not None:
             e.debit_credit = "credit" if e.balance >= prev_balance else "debit"
@@ -366,7 +395,7 @@ def _swap_directions(entries: list[_Entry]) -> list[_Entry]:
     ]
 
 
-def _resolve(entries: list[_Entry]) -> tuple[list[_Entry], float, int]:
+def _resolve(entries: list[_Entry], opening: float | None = None) -> tuple[list[_Entry], float, int]:
     """Pick the (order, debit/credit polarity) variant the balance chain agrees with most."""
     best: tuple[float, float, list[_Entry], int] | None = None
     for ordered in (entries, list(reversed(entries))):
@@ -375,8 +404,8 @@ def _resolve(entries: list[_Entry]) -> tuple[list[_Entry], float, int]:
                 _Entry(e.txn_date, e.description, e.amount, e.debit_credit, e.balance, e.row)
                 for e in candidate
             ]
-            _infer_directions(candidate)
-            frac, checks = _chain_score(candidate)
+            _infer_directions(candidate, opening)
+            frac, checks = _chain_score(candidate, opening)
             key = (frac, _date_order_score(candidate))
             if best is None or key > (best[0], best[1]):
                 best = (frac, key[1], candidate, checks)
@@ -401,13 +430,13 @@ def _chain_breaks(entries: list[_Entry]) -> list[ChainBreak]:
     return found
 
 
-def _finish(entries: list[_Entry]) -> ParseResult:
+def _finish(entries: list[_Entry], opening: float | None = None) -> ParseResult:
     """Entries as read -> verified transactions: the order and direction polarity the
     balance chain agrees with most, then one Transaction each."""
     if not entries:
         return ParseResult()
 
-    entries, verified_fraction, checks = _resolve(entries)
+    entries, verified_fraction, checks = _resolve(entries, opening)
     has_balances = any(e.balance is not None for e in entries)
 
     transactions = []
@@ -435,15 +464,29 @@ def _finish(entries: list[_Entry]) -> ParseResult:
         verified_fraction=verified_fraction,
         checks=checks,
         has_balances=has_balances,
+        opening_balance=opening,
         skipped_unknown_direction=skipped_unknown_direction,
         breaks=_chain_breaks(entries),
     )
+
+
+def _opening_balance(row: list[str], cmap: ColumnMap) -> float | None:
+    """The balance of a line that says what the account opened with ("B/F"), which
+    is no payment: it has a balance and no amount."""
+    cells = row + [""] * (cmap.width - len(row))
+    if cmap.balance is None or not _OPENING_RE.match(_clean_text(cells[cmap.description])):
+        return None
+    money = (cmap.debit, cmap.credit, cmap.amount)
+    if any(c is not None and (_parse_amount(cells[c]) or (0.0,))[0] > 0 for c in money):
+        return None
+    return _signed_balance(cells[cmap.balance])
 
 
 def extract_transactions(tables: list[list[list[str | None]]]) -> ParseResult:
     """Pure-logic core: tables (lists of rows) → verified transactions."""
     cmap: ColumnMap | None = None
     entries: list[_Entry] = []
+    opening: float | None = None
 
     for table in tables:
         for raw_row in table:
@@ -456,13 +499,17 @@ def extract_transactions(tables: list[list[list[str | None]]]) -> ParseResult:
                 continue
             if cmap is None:
                 continue
+            if (brought := _opening_balance(row, cmap)) is not None:
+                # Only the first is the statement's; later ones open a page.
+                opening = brought if opening is None and not entries else opening
+                continue
             result = _row_to_entry(row, cmap)
             if isinstance(result, _Entry):
                 entries.append(result)
             elif isinstance(result, str) and entries:
                 entries[-1].description = f"{entries[-1].description} {result}".strip()
 
-    return _finish(entries)
+    return _finish(entries, opening)
 
 
 def extract_with_map(
@@ -525,6 +572,91 @@ def extract_with_map(
     return parsed
 
 
+def heading_columns(row: list[str]) -> Columns | None:
+    """A heading row's columns, for the reader that goes by position."""
+    cmap = _map_header(row)
+    if cmap is None:
+        return None
+    money = [c for c in (cmap.debit, cmap.credit, cmap.amount) if c is not None]
+    return Columns(cmap.date, cmap.description, money, cmap.balance)
+
+
+@dataclass
+class StatementReading:
+    """What a PDF's pages gave: the payments, and why there are none when there are none."""
+
+    result: ParseResult
+    has_text: bool
+    has_heading: bool
+
+    @property
+    def refusal(self) -> str | None:
+        """What to tell the person when the payments cannot be trusted; None when they can."""
+        if self.result.is_confident:
+            return None
+        if not self.has_text:
+            return (
+                "This PDF is a scan or a photo, so there is no text in it to read. "
+                "Download the statement from your bank's website or app, or add it as a CSV or Excel file."
+            )
+        if not self.has_heading:
+            return (
+                "This PDF has no table of transactions that Unomic can read. "
+                "It looks for a heading with the date, description, amount and balance. "
+                "If your bank offers the statement as a CSV or Excel file, add that instead."
+            )
+        count = len(self.result.transactions)
+        if not count:
+            return (
+                "Unomic found the table in this PDF but could not read any transactions in it. "
+                "If your bank offers the statement as a CSV or Excel file, add that instead."
+            )
+        rows = "1 transaction" if count == 1 else f"{count} transactions"
+        return (
+            f"Unomic read {rows} in this PDF, but the running balance does not confirm them, "
+            "so nothing was added. "
+            "If your bank offers the statement as a CSV or Excel file, add that instead."
+        )
+
+
+def _confirmed(result: ParseResult) -> int:
+    """How many balances agree with the payment before them."""
+    return round(result.verified_fraction * result.checks)
+
+
+def read_statement(pdf_path: str, password: str | None = None) -> StatementReading:
+    """Read a PDF's payments both ways and keep the better reading: one that can be
+    trusted before one that cannot, then the one with more balances confirmed. The
+    ruled reading wins a tie, since cells a bank drew need no working out. Both are
+    always read: a table ruled on some pages only would otherwise lose the others
+    without a sign."""
+    tables: list[list[list[str | None]]] = []
+    pages: list[list[Word]] = []
+    with pdfplumber.open(pdf_path, password=password) as pdf:
+        for original in pdf.pages:
+            page = upright(original)
+            tables.extend(t for t in page.extract_tables() if t)
+            pages.append(page_words(page))
+            original.close()
+
+    ruled = extract_transactions(tables)
+    by_position = read_rows(pages, heading_columns, lambda text: parse_date_either_way(text) is not None)
+    placed = extract_transactions([[list(row) for row in table] for table in by_position])
+    better = (placed.is_confident, _confirmed(placed)) > (ruled.is_confident, _confirmed(ruled))
+    result = placed if better else ruled
+    logger.info(
+        "generic parser | ruled: txns=%d verified=%.0f%% | by position: txns=%d verified=%.0f%% | kept %s",
+        len(ruled.transactions), ruled.verified_fraction * 100,
+        len(placed.transactions), placed.verified_fraction * 100, "position" if better else "ruled",
+    )
+    return StatementReading(
+        result=result,
+        has_text=any(pages),
+        has_heading=bool(by_position)
+        or any(_map_header([c or "" for c in row]) for table in tables for row in table if row),
+    )
+
+
 class GenericStatementParser(StatementParser):
     """Fallback parser for banks without a dedicated implementation.
 
@@ -532,51 +664,49 @@ class GenericStatementParser(StatementParser):
     running-balance verification, so it cannot silently ingest wrong amounts.
     """
 
-    version: str = "0.1.0"
+    version: str = "0.2.0"
     bank_name: str = "generic"
 
     def __init__(self) -> None:
-        self._cache: dict[str, ParseResult] = {}
+        self._cache: dict[str, StatementReading] = {}
 
     def detect(self, pdf_path: str, password: str | None = None) -> bool:
         try:
-            result = self._parse_pdf(pdf_path, password)
+            return self._read(pdf_path, password).result.is_confident
         except Exception as exc:
-            logger.debug("generic parser | detect failed for %s: %s", pdf_path, exc)
+            logger.warning("generic parser | could not read the PDF: %s", type(exc).__name__)
             return False
-        logger.info(
-            "generic parser | detect %s | txns=%d verified=%.0f%% checks=%d",
-            pdf_path, len(result.transactions), result.verified_fraction * 100, result.checks,
-        )
-        return result.is_confident
 
     def parse(self, pdf_path: str, password: str | None = None) -> list[Transaction]:
-        result = self._parse_pdf(pdf_path, password)
+        result = self._read(pdf_path, password).result
         if result.transactions and result.verified_fraction < 1.0:
             logger.warning(
-                "generic parser | %s: balance chain verified for %.0f%% of %d checks",
-                pdf_path, result.verified_fraction * 100, result.checks,
+                "generic parser | balance chain verified for %.0f%% of %d checks",
+                result.verified_fraction * 100, result.checks,
             )
         return result.transactions
 
-    def _parse_pdf(self, pdf_path: str, password: str | None) -> ParseResult:
-        if pdf_path in self._cache:
-            return self._cache[pdf_path]
+    def refusal(self, pdf_path: str, password: str | None = None) -> str | None:
+        """Why detect() said no, in words for the person; None when it said yes or
+        the file could not be opened at all."""
+        try:
+            return self._read(pdf_path, password).refusal
+        except Exception:
+            return None
 
-        tables: list[list[list[str | None]]] = []
-        first_page_text = ""
-        with pdfplumber.open(pdf_path, password=password) as pdf:
-            for i, page in enumerate(pdf.pages):
-                if i == 0:
-                    first_page_text = page.extract_text() or ""
-                tables.extend(t for t in page.extract_tables() if t)
-
-        result = extract_transactions(tables)
-        if result.transactions:
-            self.bank_name = self._detect_bank_name(first_page_text)
-        self._cache[pdf_path] = result
-        return result
-
-    def _detect_bank_name(self, page_text: str) -> str:
-        bank = identify_bank(page_text)
-        return f"{bank} (auto)" if bank else "generic"
+    def _read(self, pdf_path: str, password: str | None) -> StatementReading:
+        if pdf_path not in self._cache:
+            reading = read_statement(pdf_path, password)
+            if reading.result.transactions:
+                head = head_text(pdf_path, password)
+                bank = identify_bank(head.text) or most_named_bank(head.cover)
+                self.bank_name = f"{bank} (auto)" if bank else "generic"
+            skipped = reading.result.skipped_unknown_direction
+            if skipped:
+                what = "1 transaction was" if skipped == 1 else f"{skipped} transactions were"
+                self.notices = (
+                    f"{what} left out because the statement does not say if the money went in or out. "
+                    "Check the first transactions against the PDF.",
+                )
+            self._cache[pdf_path] = reading
+        return self._cache[pdf_path]
