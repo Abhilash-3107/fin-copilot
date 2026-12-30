@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 - 2026-12-30
+
+The first stable release since 0.3.0, with a new name and a new design.
+It is also the first with undo, closing a month, Solon and assistant apps.
+
+### Upgrading from 0.3.0
+
+Versions 0.4.0 to 0.9.0 were never published, so 0.10.0 brings everything listed under them in CHANGELOG.md as well:
+
+- a new design that also works on a tablet and a phone (0.4.0 and 0.6.0);
+- closing a month once it is checked (0.5.0);
+- undo for the changes you make, and restore points in the app (0.7.0);
+- assistant apps such as Claude Code, Codex and Cursor, which ask before they change anything, and your year on one page (0.8.0);
+- Solon, called Ask AI in the sections below, for questions and changes in your own words (0.9.0 and 0.10.0rc1).
+
+Solon needs a model that passes the check in Settings > Assistant.
+Everything else works without it.
+
+### Before you upgrade
+
+Download a backup first: Settings > Data > Download backup.
+On the first start the app adds its new tables (migrations 046 to 055) and reads the payee from your UPI lines again.
+Your transactions, balances and categories stay as they are.
+You cannot go back by installing 0.3.0 on the same folder, so keep that backup.
+
+A few figures are shown differently from 0.3.0.
+"Figures that change in this release", under 0.5.0rc1 to 0.8.0rc1 in CHANGELOG.md, lists them.
 
 ### A new name
 

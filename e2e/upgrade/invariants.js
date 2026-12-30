@@ -941,6 +941,18 @@ function theOldBackupRestores(before, after) {
 /** The bin keeps a statement this long, and its delete can be undone for as long. */
 const BIN_DAYS = 30
 
+/** The previous release remembered a payee from this many answers on. */
+const ANSWERS_BEFORE = 3
+
+/**
+ * What the new release says about the same ledger and the old one did not: the count of Check by month,
+ * and the payees with too few answers for the old release to remember.
+ */
+function isNewInTheAnswer({ kind, path, to }) {
+  if (kind !== 'added') return false
+  return path === 'reviewCounts.months' || (/^learnedRules\[[^\]]*\]$/.test(path) && to.total < ANSWERS_BEFORE)
+}
+
 /**
  * A statement deleted before the upgrade can be put back from the list of changes, and the ledger is
  * then the one there was before the delete: every stored fact, its payments' labels and notes, its
@@ -968,9 +980,18 @@ function aDeleteCanStillBeUndone(before, after) {
     }
   }
   for (const change of diff(before.copies.beforeDelete, undo.ledger)) {
+    if (isNewInTheAnswer(change)) continue
     problems.push(`after undoing the delete, ${change.path} is not as it was before it: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`)
   }
   return problems
+}
+
+/** What waits in Check, counted by month, adds up to what waits in all. */
+function reviewMonthsAddUp(before, after) {
+  const { unsorted, guesses, months } = after.facts.reviewCounts
+  if (!months) return []
+  const total = Object.values(months).reduce((sum, n) => sum + n, 0)
+  return total === unsorted + guesses ? [] : [`Check counts ${total} by month and ${unsorted + guesses} in all`]
 }
 
 /** The kept trend lists exactly the ledger's months, each with that month's Kept. */
@@ -1026,6 +1047,7 @@ export function checkLedgerInvariants(before, after) {
     ...groupMembersAgreeWithTheirPayment(before, after),
     ...learnedRulePayeesAreThePayeesNames(before, after),
     ...categoryIdsNameTheirLabel(before, after),
+    ...reviewMonthsAddUp(before, after),
     ...noMonthIsClosedOnUpgrade(before, after),
     ...closedMonthsStayClosed(before, after),
     ...closedMonthsStayLocked(before, after),
