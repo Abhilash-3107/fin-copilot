@@ -108,8 +108,13 @@ jobs:
           wait "$SERVER_PID" || true
 
   e2e:
-    name: End to end (Playwright, built wheel)
+    # In three parts side by side, as in ci.yml.
+    name: End to end (Playwright, built wheel, ${{ matrix.part }}/3)
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -141,13 +146,13 @@ jobs:
         env:
           FC_E2E_SERVER: wheel
           FC_E2E_WHEEL: ${{ github.workspace }}/dist
-        run: npm test
+        run: npm test -- --shard=${{ matrix.part }}/3
 
       - name: Keep the report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             e2e/playwright-report
             e2e/test-results

@@ -95,6 +95,7 @@ Ask AI is now Ask Solon, after the Athenian statesman who championed it.
 
 - Solon says that checking best guesses is optional when a month is ready to close, and what happens to them.
 - With amounts hidden, an online model is told when an amount is zero, so Solon no longer writes "₹0" where a count belongs.
+- An answer finished in another window could take a few seconds longer to show when you came back.
 - "Ask Solon" is no longer on a page while Solon is already open beside it.
 - A request from another chat or a connected assistant no longer moves the message box on Solon's full screen where there is room beside it.
 
