@@ -837,17 +837,15 @@ describe('the side panel', () => {
 describe('the first time with a hosted model', () => {
   const NEW = { ...READY, consent_needed: true }
 
-  it('names the host and what is sent, and takes the place of the box', async () => {
+  it('names the model, hides amounts to begin with, and takes the place of the box', async () => {
     chatServer({ status: NEW })
     app()
     const consent = await screen.findByRole('region', { name: 'Before your first question' })
-    expect(consent.textContent).toContain('api.openai.com')
     const said = [...consent.querySelectorAll('p')].map(p => p.textContent.replace(/\s+/g, ' '))
     expect(said).toEqual([
-      'Solon uses GPT-6 Luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.',
-      'Amounts are replaced with placeholders and filled in on your computer. Counts, dates, zeros and the share of your income you kept are not. A provider that tried could still work some amounts out.',
-      'It can prepare changes, and nothing changes without your approval.',
+      'Solon will use GPT-6 Luna to answer your questions about your ledger. It can prepare changes, and nothing changes without your approval.',
     ])
+    expect(within(consent).getByRole('switch', { name: 'Hide amounts from this online model' })).toBeChecked()
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()
   })
@@ -856,7 +854,7 @@ describe('the first time with a hosted model', () => {
     const server = chatServer({ status: NEW })
     app()
     await userEvent.click(await screen.findByRole('switch', { name: 'Hide amounts from this online model' }))
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Before your first question' }).textContent).toMatch(/sent as they are/))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Hide amounts from this online model' })).not.toBeChecked())
     await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
     expect(await box()).toHaveFocus()
     expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ hide_amounts: false }, { agree: true }])

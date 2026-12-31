@@ -636,7 +636,7 @@ test.describe('J14 Ask Solon', () => {
     // Before agreement there is no box to type in, and nothing has gone to the model.
     await page.goto('/#/ask')
     const consent = page.getByRole('region', { name: 'Before your first question' })
-    await expect(consent).toContainText('ollama.com')
+    await expect(consent).toContainText('Solon will use')
     await expect(consent.getByRole('switch', { name: 'Hide amounts from this online model' })).toBeChecked()
     await expect(box(page)).toHaveCount(0)
     expect(app.stub.chatRequests(), 'sent before it was agreed to').toEqual([])

@@ -645,7 +645,7 @@ export default function ModelSettings() {
               <h3 className="mb-1 text-sm font-medium text-ink">Matching similar transactions</h3>
               <p className="text-sm text-muted">
                 Unomic compares a new transaction with ones you already categorised, so it
-                can categorise similar ones on its own. All of it stays on your computer.
+                can categorise similar ones on its own.
               </p>
             </div>
 

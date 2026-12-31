@@ -53,10 +53,6 @@
     .beside.flip { grid-template-columns: 7fr 5fr; }
     .beside.flip > :first-child { order: 2; }
   }
-  .sent { display: grid; gap: 1.5rem clamp(2rem, 5vw, 5rem); margin-top: 2.5rem; }
-  @media (min-width: 48rem) { .sent { grid-template-columns: 1fr 1fr; } }
-  .sent dt { font-weight: 600; }
-  .sent dd { margin-top: 0.25rem; max-width: 34rem; }
   .run { background: var(--surface); border-radius: 12px; padding: clamp(1.5rem, 5vw, 4rem); }
   .cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin: 1.75rem 0; }
   .cmd code { font: 1.25rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
@@ -85,7 +81,6 @@
       </p>
       <div class="act">
         <a class="button" href="#run">Run it on your computer</a>
-        <a href="#sent">What leaves your computer</a>
       </div>
     </header>
 
@@ -130,32 +125,6 @@
       </div>
     </section>
 
-    <section id="sent">
-      <h2>What leaves your computer</h2>
-      <p>
-        Your ledger is one file on your computer. Unomic has no analytics and no server of its
-        own. What is sent depends on what you switch on.
-      </p>
-      <dl class="sent">
-        <div>
-          <dt>AI off, or a model on your computer</dt>
-          <dd>None of your transactions. Rules, remembered payees and matching all run on your computer.</dd>
-        </div>
-        <div>
-          <dt>An online model for categorising</dt>
-          <dd>The transactions the earlier steps couldn't place, amounts included, with a few similar ones as examples.</dd>
-        </div>
-        <div>
-          <dt>Solon, the assistant, on an online model</dt>
-          <dd>Your question and what it looks up to answer. Amounts are replaced by placeholders unless you turn that off.</dd>
-        </div>
-        <div>
-          <dt>Claude Code, Codex or Cursor</dt>
-          <dd>Whatever the assistant reads, amounts included. Off until you turn it on.</dd>
-        </div>
-      </dl>
-    </section>
-
     <section id="run" class="run">
       <h2>Run it on your computer</h2>
       <div class="cmd">
@@ -167,6 +136,7 @@
         command to install. The first run takes a minute, and there is sample data to look around with.
         The command still has the original name, Finance Copilot.
       </p>
+      <p>Your ledger is one file on your computer. Unomic has no analytics and no server of its own.</p>
       <ul class="limits">
         <li>Amounts are in Indian rupees for now.</li>
         <li>Statements need a running balance. Scans and most credit card statements can't be read.</li>
