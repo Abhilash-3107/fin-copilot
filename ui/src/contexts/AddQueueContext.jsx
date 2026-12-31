@@ -57,6 +57,11 @@ export function addReport(entries, refused = []) {
 let batches = 0
 const newBatch = () => `${Date.now().toString(36)}-${++batches}`
 
+// The same each time a file is sent, so the server can tell a copy (the browser sends a
+// request again by itself when the connection drops) from the file being chosen again.
+// Not crypto.randomUUID, which a page opened over the home network does not have.
+const newUploadId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
 export function AddQueueProvider({ children }) {
   const { watchJobs } = useAnnotationJob()
   const { reload: reloadLedger } = useLedger()
@@ -87,7 +92,7 @@ export function AddQueueProvider({ children }) {
     if (!latest.current.entries.some(e => IN_FLIGHT.includes(e.status))) setBatch(newBatch())
     setEntries(list => [
       ...list.filter(e => e.status !== 'sorted'),
-      ...ours.map(file => ({ id: nextId.current++, file, status: 'ready' })),
+      ...ours.map(file => ({ id: nextId.current++, uploadId: newUploadId(), file, status: 'ready' })),
     ])
   }, [])
 
@@ -115,6 +120,7 @@ export function AddQueueProvider({ children }) {
     try {
       const form = new FormData()
       form.append('file', entry.file)
+      form.append('upload_id', entry.uploadId)
       if (password) form.append('password', password)
       for (const [key, value] of Object.entries(given ?? {})) form.append(key, String(value))
       const result = await api.upload('/statements/upload', form)

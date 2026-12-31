@@ -1930,9 +1930,11 @@ class TestUploadStartsSorting:
 
         return FakeParser()
 
-    def _upload(self, client, parser, content=b"%PDF one", name="stmt.pdf"):
+    def _upload(self, client, parser, content=b"%PDF one", name="stmt.pdf", **form):
         with patch("finance_copilot.pipeline.ingest.detect_parser", return_value=parser):
-            return client.post("/api/statements/upload", files={"file": (name, content, "application/pdf")})
+            return client.post(
+                "/api/statements/upload", files={"file": (name, content, "application/pdf")}, data=form,
+            )
 
     def test_upload_queues_a_job_for_the_statement_and_it_runs(self, file_db_client):
         client, conn = file_db_client
@@ -1977,6 +1979,38 @@ class TestUploadStartsSorting:
         assert self._upload(client, parser).status_code == 200
         assert self._upload(client, parser).status_code == 409
         assert conn.execute("SELECT COUNT(*) FROM annotation_jobs").fetchone()[0] == 1
+
+    def test_a_second_copy_of_an_upload_gets_the_first_ones_answer(self, file_db_client):
+        client, conn = file_db_client
+        parser = self._parser([(5, "Netflix subscription")])
+        first = self._upload(client, parser, upload_id="copy-1")
+        second = self._upload(client, parser, upload_id="copy-1")
+        assert (first.status_code, second.status_code) == (200, 200)
+        assert second.json() == first.json()
+        assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM annotation_jobs").fetchone()[0] == 1
+
+    def test_the_file_chosen_again_is_still_refused(self, file_db_client):
+        client, _ = file_db_client
+        parser = self._parser([(5, "Netflix subscription")])
+        assert self._upload(client, parser, upload_id="chosen-1").status_code == 200
+        assert self._upload(client, parser, upload_id="chosen-2").status_code == 409
+
+    def test_an_id_never_answers_for_another_file(self, file_db_client):
+        client, _ = file_db_client
+        first = self._upload(client, self._parser([(5, "Netflix subscription")]), upload_id="same")
+        other = self._upload(client, self._parser([(6, "Book shop")]), content=b"%PDF two", upload_id="same")
+        assert (first.status_code, other.status_code) == (200, 200)
+        assert other.json()["id"] != first.json()["id"]
+
+    def test_a_statement_deleted_since_is_added_again(self, file_db_client):
+        client, conn = file_db_client
+        parser = self._parser([(5, "Netflix subscription")])
+        first = self._upload(client, parser, upload_id="again").json()
+        assert client.delete(f"/api/statements/{first['id']}").status_code < 300
+        again = self._upload(client, parser, upload_id="again")
+        assert again.status_code == 200
+        assert conn.execute("SELECT id FROM statements").fetchall()[0][0] == again.json()["id"]
 
     def test_a_file_that_is_not_a_statement_is_refused_before_parsing(self, file_db_client):
         client, conn = file_db_client

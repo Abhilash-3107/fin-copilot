@@ -270,3 +270,20 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
+
+  all-checks:
+    # The one check branch protection needs to require. A check that is skipped because the
+    # changed files do not affect it counts as passed, and the browser tests, whose names are
+    # not reported when they are skipped, are covered too. A new job belongs in `needs`.
+    name: All checks
+    needs: [changes, backend, python-compat, frontend, wheel, e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed or was not needed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

@@ -521,6 +521,11 @@ describe('AddStatements', () => {
       const retry = mockApi.upload.mock.calls[2][1]
       expect(retry.get('file').name).toBe('locked.pdf')
       expect(retry.get('password')).toBe('hunter2')
+      // Still the same upload to the server; the other file is one of its own.
+      const ids = mockApi.upload.mock.calls.map(([, form]) => form.get('upload_id'))
+      expect(ids[2]).toBeTruthy()
+      expect(ids.filter(id => id === ids[2])).toHaveLength(2)
+      expect(new Set(ids).size).toBe(2)
     })
 
     it('refuses a file that is not a PDF before anything is uploaded', async () => {

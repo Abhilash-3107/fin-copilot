@@ -48,6 +48,31 @@ test.describe('J3 add a statement', () => {
     await expect(statementRows(page)).toContainText('balance checked')
   })
 
+  test('a statement the browser sends twice is added once, and lands on its month', async ({ page, app, tolerate }) => {
+    // A browser sends a request again by itself when the connection drops before the answer,
+    // and the page only sees the answer to the last copy. Here it gets a refusal if there is one.
+    await page.addInitScript(() => {
+      const send = window.fetch
+      window.uploadAnswers = []
+      window.fetch = async (url, options) => {
+        if (!String(url).endsWith('/statements/upload')) return send(url, options)
+        const answers = await Promise.all([send(url, options), send(url, options)])
+        window.uploadAnswers.push(...answers.map((answer) => answer.status))
+        return answers.find((answer) => !answer.ok) ?? answers[1]
+      }
+    })
+    await addAndLand(page, FIXTURE_PDF)
+    await expect(note(page, '8 transactions added')).toBeVisible()
+    expect(await page.evaluate(() => window.uploadAnswers)).toEqual([200, 200])
+    expect(await app.api.get('/statements')).toHaveLength(1)
+    expect(await app.api.get('/annotations/jobs')).toHaveLength(1)
+
+    // Choosing the same file again is not a second copy: the person hears that it is there.
+    await tolerate(/\/api\/statements\/upload/, 409)
+    await chooseStatements(page, FIXTURE_PDF)
+    await expect(page.getByText(/This statement was already added/)).toBeVisible()
+  })
+
   test('a statement row keeps everything in its menu, and none of the memory controls', async ({ page }) => {
     await addAndLand(page, asUpload('sample_statement.pdf', FIXTURE_PDF))
     await open(page, '/statements')
