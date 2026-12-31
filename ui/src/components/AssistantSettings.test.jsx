@@ -126,7 +126,7 @@ describe('access', () => {
     show()
     expect(await radio(/^Off/)).toBeChecked()
     expect(screen.getAllByRole('radio')).toHaveLength(3)
-    expect(screen.getByText(/What an assistant reads here goes to the company that runs its model/)).toBeInTheDocument()
+    expect(screen.getByText(/Only programs on this computer can connect/)).toBeInTheDocument()
     expect(screen.getByText(/could change your files without asking here/)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: /^Setup for/ })).toBeNull()
   })

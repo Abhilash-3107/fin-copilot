@@ -507,7 +507,6 @@ export default function AddStatements() {
                   <span className="text-[1.625rem] font-medium tracking-[-0.015em] text-ink max-nav:text-[1.3125rem]">Drop your statement here</span>
                   <span className="text-muted">We read every transaction and categorise it for you.</span>
                   <span aria-hidden="true" className="mt-3 inline-flex h-11 items-center rounded-control bg-accent px-5 font-semibold text-on-accent">Choose a file</span>
-                  <span className="text-sm text-muted">Your statement stays on this computer.</span>
                 </>
               )}
             </>
@@ -533,11 +532,6 @@ export default function AddStatements() {
                 <li>Any date range, a mid-month download included. Transactions you already have are skipped, so statements can overlap.</li>
                 <li>Spreadsheets (CSV, XLSX, XLS) from any bank. A new layout asks what each column is, and the next file like it goes in by itself.</li>
                 <li>Password-protected PDFs: you are asked for the password if a file needs it.</li>
-                <li>
-                  Your statement stays on this computer. If you connect an online AI model in Settings, each
-                  transaction&apos;s date, amount, description and note are sent to it for categorising, along with
-                  a few similar ones you have already categorised.
-                </li>
               </ul>
             </details>
             {!hasData && <Button variant="ghost" className="max-sm:-ml-4" onClick={loadDemoData} loading={seeding}>Try it with sample data</Button>}

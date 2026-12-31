@@ -73,24 +73,6 @@ At the moment that means an online one: GPT-6 Luna passes, and the 4B model we t
 - **Hide amounts**: Shift+P blurs every figure when someone is looking over your shoulder.
 - **Assistant apps**: Claude Code, Codex or Cursor can read the ledger and ask to change it. [Off until you turn it on](https://github.com/Abhilash-3107/unomic/blob/main/docs/assistants.md#claude-code-codex-or-cursor).
 
-## What leaves your computer
-
-That depends on what you switch on, so here it is in full.
-
-| If you use | What is sent, and to whom |
-|---|---|
-| Rules, remembered payees and built-in matching | None of your transactions |
-| An AI model on your computer | None of your transactions |
-| An online model for categorising | For each transaction the earlier steps couldn't place: its date, **amount**, description and note, your categories, and up to five similar transactions of yours. Sent to the provider you chose |
-| Solon with an online model | Your question and what Solon looks up to answer it, with amounts replaced by placeholders unless you turn that off. Sent to the same provider |
-| Claude Code, Codex or Cursor | Whatever the assistant reads, amounts included. Sent to the company that runs its model |
-
-Unomic has no analytics and no server of its own.
-It does download itself, and a small matching model the first time it's needed.
-The ledger file isn't encrypted by Unomic, so it is as safe as your computer's login and disk.
-
-[Your data](https://github.com/Abhilash-3107/unomic/blob/main/docs/your-data.md) has the details, along with where the file lives, backups, and what stays after you delete something.
-
 ## How it decides
 
 The language model goes last.
@@ -122,6 +104,10 @@ It's built for one person on one computer.
 - **There is no bank connection and no phone app.**
   You add statements yourself.
 - **The first statement needs the most from you**, because it has no history to go by.
+
+Unomic has no analytics and no server of its own.
+The ledger file isn't encrypted by Unomic, so it is as safe as your computer's login and disk.
+[Your data](https://github.com/Abhilash-3107/unomic/blob/main/docs/your-data.md) has the details of what is stored and sent, where the file lives, backups, and what stays after you delete something.
 
 ## Documentation
 

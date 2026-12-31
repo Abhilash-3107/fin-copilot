@@ -8,13 +8,15 @@ import { useChat } from '../../contexts/ChatContext.jsx'
 export const PILL = 'inline-flex h-10 min-w-0 items-center gap-1 rounded-full px-3 text-sm text-muted transition-colors duration-base hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink pointer-coarse:h-11'
 const LINK = 'inline-flex min-h-9 items-center rounded-control font-medium text-accent hover:underline pointer-coarse:min-h-11'
 
-// The button says how it answers, whichever model that is; a click names the model and says what it is sent.
+// The button says how it answers, whichever model that is; a click names the model.
 export default function ModelButton() {
   const { status } = useChat()
-  const [open, setOpen] = useState(null)
+  const [open, setOpen] = useState(false)
   const trigger = useRef(null)
   if (!status?.model) return null
-  const close = () => setOpen(null)
+  const close = () => setOpen(false)
+  // Beside another page, the chat stays when the link is followed.
+  const follow = () => { close(); trigger.current?.focus() }
   const name = modelName(status.model)
   return (
     <>
@@ -23,36 +25,17 @@ export default function ModelButton() {
         type="button"
         aria-label="Model: Fast"
         aria-haspopup="dialog"
-        aria-expanded={Boolean(open)}
-        onClick={() => setOpen(open ? null : 'model')}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
         className={PILL}
       >
         <span className="truncate">Fast</span>
         <ChevronDown size={16} aria-hidden="true" className="shrink-0" />
       </button>
-      {open === 'model' && (
-        <Popover key="model" label="Model" trigger={trigger} onClose={close} under className="left-0 w-44 max-w-full px-3.5 pb-1 pt-2.5 text-[0.8125rem] @min-[35rem]:left-11">
+      {open && (
+        <Popover label="Model" trigger={trigger} onClose={close} under className="left-0 w-44 max-w-full px-3.5 pb-1 pt-2.5 text-[0.8125rem] @min-[35rem]:left-11">
           <p className="text-muted [overflow-wrap:anywhere]">{name}</p>
-          <button type="button" className={LINK} onClick={() => setOpen('sent')}>What is sent</button>
-        </Popover>
-      )}
-      {open === 'sent' && (
-        <Popover key="sent" label="What is sent" trigger={trigger} onClose={close} under className="left-0 w-[22.5rem] max-w-full space-y-2 px-4 pb-2.5 pt-3.5 text-sm @min-[35rem]:left-11">
-          <p className="font-medium [overflow-wrap:anywhere]">What is sent to {name}</p>
-          {status.hosted ? (
-            <>
-              <p>
-                Your question, and what is looked up to answer it: names, dates, notes and bank
-                descriptions of transactions, and your accounts, categories, groups and people.
-              </p>
-              <p>
-                {status.hide_amounts
-                  ? 'Amounts are replaced with placeholders and filled in on this computer.'
-                  : 'Amounts are sent as they are.'}
-              </p>
-            </>
-          ) : <p>Nothing leaves this computer: the model runs here.</p>}
-          <Link to="/settings/assistant" className={LINK}>Open Settings</Link>
+          <Link to="/settings/assistant" onClick={follow} className={LINK}>Open Settings</Link>
         </Popover>
       )}
     </>

@@ -11,7 +11,7 @@ import { useAnnotationJob } from '../contexts/AnnotationJobContext.jsx'
 
 // Plain words first: where the model runs. Which model it is, is a choice inside that.
 const PROVIDERS = [
-  { id: 'openai', label: 'Use your own API key', hint: 'Connect Claude, OpenAI or another service.' },
+  { id: 'openai', label: 'Use your own API key', hint: 'Connect Claude, GPT or another service.' },
   { id: 'computer', label: 'On this computer', hint: 'Private. Nothing leaves your computer.' },
   { id: 'none', label: 'None', hint: 'Only your rules and remembered payees are used.' },
 ]
@@ -37,7 +37,7 @@ const SERVICES = [
   },
   {
     id: 'openai',
-    name: 'OpenAI',
+    name: 'GPT',
     company: 'OpenAI',
     address: 'https://api.openai.com/v1',
     keys: 'https://platform.openai.com/api-keys',
@@ -584,9 +584,6 @@ export default function ModelSettings() {
                               placeholder={service.address ?? 'https://openrouter.ai/api/v1'}
                             />
                           </Field>
-                          <p className="text-sm text-muted">
-                            Transaction details are sent to {service.address && origin(service.address) === origin(cfg.llm_base_url) ? service.company : 'the service at this endpoint'}.
-                          </p>
                         </>
                       )}
                     </div>
@@ -648,7 +645,7 @@ export default function ModelSettings() {
               <h3 className="mb-1 text-sm font-medium text-ink">Matching similar transactions</h3>
               <p className="text-sm text-muted">
                 Unomic compares a new transaction with ones you already categorised, so it
-                can categorise similar ones on its own. All of it stays on your computer.
+                can categorise similar ones on its own.
               </p>
             </div>
 

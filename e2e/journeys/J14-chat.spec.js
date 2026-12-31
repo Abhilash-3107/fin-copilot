@@ -636,7 +636,7 @@ test.describe('J14 Ask Solon', () => {
     // Before agreement there is no box to type in, and nothing has gone to the model.
     await page.goto('/#/ask')
     const consent = page.getByRole('region', { name: 'Before your first question' })
-    await expect(consent).toContainText('ollama.com')
+    await expect(consent).toContainText('Solon will use')
     await expect(consent.getByRole('switch', { name: 'Hide amounts from this online model' })).toBeChecked()
     await expect(box(page)).toHaveCount(0)
     expect(app.stub.chatRequests(), 'sent before it was agreed to').toEqual([])
@@ -887,9 +887,11 @@ test.describe('J14 Ask Solon', () => {
     const wide = page.viewportSize().width >= 700
     await button.click()
     expect(await places('Model')).toBe(wide ? 'under' : 'over')
-    await page.getByRole('button', { name: 'What is sent' }).click()
-    expect(await places('What is sent')).toBe(wide ? 'under' : 'over')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('link', { name: 'Open Settings' })).toBeFocused()
     await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Model' })).toHaveCount(0)
+    await expect(button).toBeFocused()
 
     // Under way, the message box is at the foot of the screen.
     await say(page, 'Hi')

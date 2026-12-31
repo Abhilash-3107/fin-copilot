@@ -18,7 +18,7 @@ A built-in language model is downloaded only if you ask for it.
 
 ### With an online model for categorising
 
-Settings > Categorising lets you use your own key with Claude, OpenAI or any OpenAI-compatible service.
+Settings > Categorising lets you use your own key with Claude, GPT or any OpenAI-compatible service.
 The model is asked only about transactions that your rules, remembered payees and history could not place.
 For each of those the provider is sent:
 

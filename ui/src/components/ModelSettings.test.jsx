@@ -187,7 +187,7 @@ describe('ModelSettings', () => {
       await open(CONFIG)
       pick(/^Use your own API key/)
       const providers = within(screen.getByRole('group', { name: 'Provider' })).getAllByRole('radio')
-      expect(providers.map(r => r.closest('label').textContent)).toEqual(['Claude', 'OpenAI', 'Other'])
+      expect(providers.map(r => r.closest('label').textContent)).toEqual(['Claude', 'GPT', 'Other'])
       providers.forEach(r => expect(r).not.toBeChecked())
       expect(screen.queryByLabelText('API key')).not.toBeInTheDocument()
       save()
@@ -202,7 +202,6 @@ describe('ModelSettings', () => {
       expect(model()).toHaveDisplayValue('Claude Haiku 5.5')
       expect(within(model()).queryByText(/GPT/)).not.toBeInTheDocument()
       expect(screen.getByLabelText('Endpoint')).toHaveValue('https://api.anthropic.com/v1')
-      expect(screen.getByText('Transaction details are sent to Anthropic.')).toBeInTheDocument()
       save()
       expect(await screen.findByText('Enter your Anthropic API key.')).toBeInTheDocument()
       expect(mockApi.put).not.toHaveBeenCalled()
@@ -213,7 +212,7 @@ describe('ModelSettings', () => {
 
     it('opens on the saved service, model and endpoint', async () => {
       await open(LUNA)
-      expect(screen.getByRole('radio', { name: 'OpenAI' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'GPT' })).toBeChecked()
       expect(model()).toHaveDisplayValue('GPT-6 Luna')
       expect(screen.getByLabelText('Endpoint')).toHaveValue('https://api.openai.com/v1')
       expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/A key is saved/)
@@ -230,10 +229,9 @@ describe('ModelSettings', () => {
       await sent({ llm_base_url: 'https://api.openai.com/v1', llm_model: 'gpt-7' })
     })
 
-    it('says who gets the details when the endpoint is changed, and that the key stays behind', async () => {
+    it('says that the saved key stays behind when the endpoint is changed', async () => {
       await open(LUNA)
       type('Endpoint', 'https://proxy.example.com/v1')
-      expect(screen.getByText('Transaction details are sent to the service at this endpoint.')).toBeInTheDocument()
       expect(screen.getByLabelText('API key')).toHaveAccessibleDescription(/belongs to another service/)
     })
 

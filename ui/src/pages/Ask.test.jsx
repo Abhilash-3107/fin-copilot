@@ -94,9 +94,10 @@ describe('the empty state', () => {
     expect(menu).toHaveFocus()
     expect(menu).toHaveTextContent('GPT-6 Luna')
     expect(menu).not.toHaveTextContent(/online|openai/i)
-    await userEvent.click(within(menu).getByRole('button', { name: 'What is sent' }))
-    const sent = screen.getByRole('dialog', { name: 'What is sent' })
-    expect(within(sent).getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings/assistant')
+    const settings = within(menu).getByRole('link', { name: 'Open Settings' })
+    expect(settings).toHaveAttribute('href', '/settings/assistant')
+    await userEvent.tab()
+    expect(settings).toHaveFocus()
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(button).toHaveFocus()
@@ -623,12 +624,21 @@ describe('the model’s name', () => {
     const popover = screen.getByRole('dialog', { name: 'Model' })
     expect(popover).toHaveTextContent('GPT-6 Luna')
     expect(popover).not.toHaveTextContent('gpt-6-luna')
-    await userEvent.click(within(popover).getByRole('button', { name: 'What is sent' }))
-    expect(screen.getByText('What is sent to GPT-6 Luna')).toBeInTheDocument()
 
     server.status = { ...server.status, model: 'mistral:7b' }
     await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
-    expect(screen.getByText('What is sent to mistral:7b')).toBeInTheDocument()
+    expect(popover).toHaveTextContent('mistral:7b')
+  })
+
+  it('closes on the way to Settings, with the chat still beside the page', async () => {
+    chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
+    const button = await screen.findByRole('button', { name: 'Model: Fast' })
+    await userEvent.click(button)
+    await userEvent.click(screen.getByRole('link', { name: 'Open Settings' }))
+    expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull()
+    expect(button).toHaveFocus()
   })
 })
 
@@ -694,11 +704,10 @@ describe('two tabs', () => {
     const server = chatServer()
     app()
     await box()
-    server.status = { ...READY, hosted: false, host: null }
+    server.status = { ...READY, hosted: false, host: null, model: 'mistral:7b' }
     await focusWindow()
     await userEvent.click(screen.getByRole('button', { name: 'Model: Fast' }))
-    await userEvent.click(screen.getByRole('button', { name: 'What is sent' }))
-    expect(await screen.findByText('Nothing leaves this computer: the model runs here.')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('mistral:7b')
   })
 })
 
@@ -828,17 +837,15 @@ describe('the side panel', () => {
 describe('the first time with a hosted model', () => {
   const NEW = { ...READY, consent_needed: true }
 
-  it('names the host and what is sent, and takes the place of the box', async () => {
+  it('names the model, hides amounts to begin with, and takes the place of the box', async () => {
     chatServer({ status: NEW })
     app()
     const consent = await screen.findByRole('region', { name: 'Before your first question' })
-    expect(consent.textContent).toContain('api.openai.com')
     const said = [...consent.querySelectorAll('p')].map(p => p.textContent.replace(/\s+/g, ' '))
     expect(said).toEqual([
-      'Solon uses GPT-6 Luna at api.openai.com. It is sent your question as you type it, and what it looks up to answer: your accounts with their bank and the dates your statements cover, your categories, groups and rules, people with their UPI address and relationship, and transactions with their names, dates, notes, tags and bank descriptions.',
-      'Amounts are replaced with placeholders and filled in on your computer. Counts, dates, zeros and the share of your income you kept are not. A provider that tried could still work some amounts out.',
-      'It can prepare changes, and nothing changes without your approval.',
+      'Solon will use GPT-6 Luna to answer your questions about your ledger. It can prepare changes, and nothing changes without your approval.',
     ])
+    expect(within(consent).getByRole('switch', { name: 'Hide amounts from this online model' })).toBeChecked()
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Examples' })).toBeNull()
   })
@@ -847,7 +854,7 @@ describe('the first time with a hosted model', () => {
     const server = chatServer({ status: NEW })
     app()
     await userEvent.click(await screen.findByRole('switch', { name: 'Hide amounts from this online model' }))
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Before your first question' }).textContent).toMatch(/sent as they are/))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Hide amounts from this online model' })).not.toBeChecked())
     await userEvent.click(screen.getByRole('button', { name: 'Agree and continue' }))
     expect(await box()).toHaveFocus()
     expect(server.sent('PUT /chat/settings').map(c => c.body)).toEqual([{ hide_amounts: false }, { agree: true }])

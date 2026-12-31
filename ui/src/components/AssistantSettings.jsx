@@ -256,7 +256,7 @@ function OtherApps() {
         <h2 id={titleId} className="mb-1 text-base font-medium text-ink">Assistant apps</h2>
         <p className="mb-3 max-w-xl text-sm text-muted">
           Let an app such as Claude Code, Codex or Cursor use what is here. Only programs on this
-          computer can connect. What an assistant reads here goes to the company that runs its model.
+          computer can connect.
         </p>
         {error && data == null ? (
           <InlineError what="your assistant settings" error={error} onRetry={read} />
