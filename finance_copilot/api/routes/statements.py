@@ -1,6 +1,7 @@
 """Statement routes: upload PDF, list statements, list transactions for a statement."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 from typing import Annotated
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from finance_copilot.api.deps import get_db
+from finance_copilot.api.upload_once import uploads
 from finance_copilot.changes.engine import apply_now
 from finance_copilot.db.queries.accounts import account_labels, label_for_statement, list_accounts
 from finance_copilot.db.queries.annotations import sorted_counts_by_statement
@@ -75,6 +77,10 @@ def _held_body(held: OverlapNeedsConfirmation, conn: sqlite3.Connection) -> dict
     }
 
 
+def _still_there(conn: sqlite3.Connection, statement_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM statements WHERE id = ?", (statement_id,)).fetchone() is not None
+
+
 @router.post("/upload")
 def upload_statement(
     file: UploadFile,
@@ -89,6 +95,8 @@ def upload_statement(
     confirm_overlap: Annotated[bool, Form()] = False,
     # "dmy" or "mdy": which way round a date column that does not say goes.
     date_order: Annotated[str | None, Form()] = None,
+    # The page's own id for this file, the same each time it is sent (api/upload_once.py).
+    upload_id: Annotated[str | None, Form(max_length=100)] = None,
     conn: sqlite3.Connection = Depends(get_db),
 ):
     """Upload a PDF, CSV, XLSX or XLS, read it, persist statement + transactions, return the Statement.
@@ -108,25 +116,29 @@ def upload_statement(
         )
     contents, kind = _read_upload(file)
 
-    try:
-        if kind == "pdf":
-            statement = ingest_pdf_bytes(contents, password, conn)
-        else:
-            statement = ingest_spreadsheet(
-                conn, contents, mapping=mapping, account_id=account_id,
-                new_account_name=new_account_name, confirm_overlap=confirm_overlap,
-                date_order=date_order,
-            )
-    except (DuplicateStatementError, NothingNewError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except NeedsAnswer as asked:
-        return JSONResponse(status_code=422, content=asked.body)
-    except OverlapNeedsConfirmation as held:
-        return JSONResponse(status_code=422, content=_held_body(held, conn))
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with uploads.turn(upload_id, hashlib.sha256(contents).hexdigest()) as upload:
+        if upload.answer and _still_there(conn, upload.answer["id"]):
+            return upload.answer
+        try:
+            if kind == "pdf":
+                statement = ingest_pdf_bytes(contents, password, conn)
+            else:
+                statement = ingest_spreadsheet(
+                    conn, contents, mapping=mapping, account_id=account_id,
+                    new_account_name=new_account_name, confirm_overlap=confirm_overlap,
+                    date_order=date_order,
+                )
+        except (DuplicateStatementError, NothingNewError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except NeedsAnswer as asked:
+            return JSONResponse(status_code=422, content=asked.body)
+        except OverlapNeedsConfirmation as held:
+            return JSONResponse(status_code=422, content=_held_body(held, conn))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return landed(conn, statement)
+        upload.answer = landed(conn, statement)
+        return upload.answer
 
 
 @router.post("/upload/preview")

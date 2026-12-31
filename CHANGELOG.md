@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A statement could be reported as already added although it had just gone in, when the connection dropped while it was being sent.
+
 ## 0.10.0 - 2026-12-30
 
 The first stable release since 0.3.0, with a new name and a new design.
