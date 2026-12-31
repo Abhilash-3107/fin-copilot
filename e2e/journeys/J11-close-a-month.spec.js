@@ -109,8 +109,9 @@ test.describe('J11 close a month', () => {
     await page.getByRole('link', { name: 'Summary', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'October 2026 summary' })).toBeVisible()
     expect(await figureNear(page, 'Left')).toBe(keptBefore)
-    await expect(page.getByText(/^Closed\s\d+\s\w+\s2026/).first()).toBeVisible()
-    await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed\s\d+\s\w+\s2026/)
+    // The app stamps a close with the real clock, not the day the journeys run on, so any year will do.
+    await expect(page.getByText(/^Closed\s\d+\s\w+\s\d{4}/).first()).toBeVisible()
+    await expect(page.getByRole('region', { name: 'History' })).toContainText(/^History\s*Closed\s\d+\s\w+\s\d{4}/)
 
     // Statements marks the closed month.
     await open(page, '/statements')
