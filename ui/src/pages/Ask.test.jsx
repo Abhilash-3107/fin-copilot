@@ -94,9 +94,10 @@ describe('the empty state', () => {
     expect(menu).toHaveFocus()
     expect(menu).toHaveTextContent('GPT-6 Luna')
     expect(menu).not.toHaveTextContent(/online|openai/i)
-    await userEvent.click(within(menu).getByRole('button', { name: 'What is sent' }))
-    const sent = screen.getByRole('dialog', { name: 'What is sent' })
-    expect(within(sent).getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings/assistant')
+    const settings = within(menu).getByRole('link', { name: 'Open Settings' })
+    expect(settings).toHaveAttribute('href', '/settings/assistant')
+    await userEvent.tab()
+    expect(settings).toHaveFocus()
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(button).toHaveFocus()
@@ -623,12 +624,21 @@ describe('the model’s name', () => {
     const popover = screen.getByRole('dialog', { name: 'Model' })
     expect(popover).toHaveTextContent('GPT-6 Luna')
     expect(popover).not.toHaveTextContent('gpt-6-luna')
-    await userEvent.click(within(popover).getByRole('button', { name: 'What is sent' }))
-    expect(screen.getByText('What is sent to GPT-6 Luna')).toBeInTheDocument()
 
     server.status = { ...server.status, model: 'mistral:7b' }
     await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 0)) })
-    expect(screen.getByText('What is sent to mistral:7b')).toBeInTheDocument()
+    expect(popover).toHaveTextContent('mistral:7b')
+  })
+
+  it('closes on the way to Settings, with the chat still beside the page', async () => {
+    chatServer()
+    app('/month')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Solon' }))
+    const button = await screen.findByRole('button', { name: 'Model: Fast' })
+    await userEvent.click(button)
+    await userEvent.click(screen.getByRole('link', { name: 'Open Settings' }))
+    expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull()
+    expect(button).toHaveFocus()
   })
 })
 
@@ -694,11 +704,10 @@ describe('two tabs', () => {
     const server = chatServer()
     app()
     await box()
-    server.status = { ...READY, hosted: false, host: null }
+    server.status = { ...READY, hosted: false, host: null, model: 'mistral:7b' }
     await focusWindow()
     await userEvent.click(screen.getByRole('button', { name: 'Model: Fast' }))
-    await userEvent.click(screen.getByRole('button', { name: 'What is sent' }))
-    expect(await screen.findByText('Nothing leaves this computer: the model runs here.')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Model' })).toHaveTextContent('mistral:7b')
   })
 })
 

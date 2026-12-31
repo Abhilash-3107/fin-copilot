@@ -409,9 +409,6 @@ describe('AddStatements', () => {
       expect(screen.getByText(/Statements from any bank/)).toBeInTheDocument()
       expect(screen.getByText(/running-balance column/)).toBeInTheDocument()
       expect(screen.getByText(/Password-protected PDFs/)).toBeInTheDocument()
-      expect(screen.getByText(
-        /Your statement stays on this computer\. If you connect an online AI model in Settings, each transaction.s date, amount, description and note are sent to it for categorising, along with a few similar ones you have already categorised\./,
-      )).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '#/month')
     })
 

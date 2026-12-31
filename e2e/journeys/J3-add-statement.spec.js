@@ -31,13 +31,9 @@ test.describe('J3 add a statement', () => {
   test('the screen says what it takes before the first statement', async ({ page }) => {
     await open(page, '/add')
     await expect(page.getByText('Drop your statement here')).toBeVisible()
-    await expect(page.getByText('Your statement stays on this computer.', { exact: true })).toBeVisible()
     await page.getByText('What can be added?').click()
     await expect(page.getByText(/Statements from any bank, when the PDF has a running-balance column/)).toBeVisible()
     await expect(page.getByText(/Password-protected PDFs/)).toBeVisible()
-    await expect(page.getByText(
-      /If you connect an online AI model in Settings, each transaction.s date, amount, description and note are sent to it for categorising, along with a few similar ones you have already categorised\./,
-    )).toBeVisible()
     await expect(page.getByRole('list', { name: 'Steps' }).getByRole('listitem')).toContainText(['Add statement', 'Categorise', 'Check'])
   })
 

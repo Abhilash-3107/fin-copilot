@@ -887,9 +887,11 @@ test.describe('J14 Ask Solon', () => {
     const wide = page.viewportSize().width >= 700
     await button.click()
     expect(await places('Model')).toBe(wide ? 'under' : 'over')
-    await page.getByRole('button', { name: 'What is sent' }).click()
-    expect(await places('What is sent')).toBe(wide ? 'under' : 'over')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('link', { name: 'Open Settings' })).toBeFocused()
     await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Model' })).toHaveCount(0)
+    await expect(button).toBeFocused()
 
     // Under way, the message box is at the foot of the screen.
     await say(page, 'Hi')
