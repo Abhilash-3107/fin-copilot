@@ -259,19 +259,26 @@ export function ChatProvider({ children }) {
 
   // Loads a conversation on screen again, saying nothing if it cannot. An answer being
   // written here, and anything that happens while the question is out, is left alone.
+  // The answer to an earlier look is not such a thing: the later look's takes its place.
+  const looks = useRef(0)
+  const looked = useRef(new Map())
   const reload = useCallback(async (id, { until } = {}) => {
+    const mine = ++looks.current
     const before = held.current.get(id)
     if (!before?.loaded || isDraft(id) || before.turn?.running) return false
     const found = await fetched(id).catch(() => null)
     const now = held.current.get(id)
-    if (!found || !now || now.messages !== before.messages || now.turn !== before.turn) return false
+    const last = looked.current.get(id)
+    const fromEarlierLook = last?.messages === now?.messages && last?.look < mine
+    if (!found || !now || (now.messages !== before.messages && !fromEarlierLook) || now.turn !== before.turn) return false
     if (until && !until(found)) return false
     const next = keptAs(now, found)
     put(id, next)
+    looked.current.set(id, { look: mine, messages: next.messages })
     setConversations(list => list.map(c => (c.id === id && next.title ? { ...c, title: next.title } : c)))
     // Made already in an answer that was stopped, that failed or that another window asked
     // for: the screens read again, as after one that ended here.
-    const had = new Set(before.messages.map(m => m.id))
+    const had = new Set(now.messages.map(m => m.id))
     if (found.messages.some(m => !had.has(m.id) && changesOf(m).some(c => c.at_once))) announceDecided()
     return true
   }, [fetched, put])

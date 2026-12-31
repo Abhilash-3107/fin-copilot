@@ -205,11 +205,16 @@ jobs:
   e2e:
     # Drives the real app in a real browser, from the built wheel, so a
     # packaging fault (missing UI bundle, missing package data) fails here too.
-    name: End to end (Playwright, built wheel)
+    # In three parts side by side: one job came too close to its time limit.
+    name: End to end (Playwright, built wheel, ${{ matrix.part }}/3)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -241,10 +246,12 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Lint the journeys
+        if: matrix.part == 1
         working-directory: e2e
         run: npm run lint
 
       - name: Test the upgrade journey's comparison
+        if: matrix.part == 1
         working-directory: e2e
         run: npm run test:lib
 
@@ -253,13 +260,13 @@ jobs:
         env:
           FC_E2E_SERVER: wheel
           FC_E2E_WHEEL: ${{ github.workspace }}/dist
-        run: npm test
+        run: npm test -- --shard=${{ matrix.part }}/3
 
       - name: Keep the report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             e2e/playwright-report
             e2e/test-results

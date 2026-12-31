@@ -644,6 +644,26 @@ describe('two tabs', () => {
     expect(screen.queryByText('An answer is still being written.')).toBeNull()
   })
 
+  it.each([['first', [0, 1]], ['last', [1, 0]]])('shows what the latest look found when an earlier one answers %s', async (_when, order) => {
+    const waiting = { ...kept([msg('1', 'user', 'Hi')]), running: true }
+    const server = chatServer({ stored: { c1: waiting } })
+    app('/ask/c1')
+    expect(await screen.findByText('An answer is still being written.')).toBeInTheDocument()
+    const answer = globalThis.fetch
+    const looks = []
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      if (url !== '/api/chat/conversations/c1') return answer(url, options)
+      const found = structuredClone(server.stored.c1)
+      return new Promise(resolve => { looks.push(() => resolve(Response.json(found))) })
+    }))
+    await focusWindow()
+    server.stored.c1 = kept([msg('1', 'user', 'Hi'), msg('2', 'assistant', 'From the other tab.')])
+    await focusWindow()
+    expect(looks).toHaveLength(2)
+    for (const i of order) await act(async () => { looks[i]() })
+    expect(await within(log()).findByText('From the other tab.')).toBeInTheDocument()
+  })
+
   it('offers Try again at once for a question that no turn is answering', async () => {
     const server = chatServer({ stored: { c1: { ...kept([msg('1', 'user', 'Hi')]), running: false } } })
     app('/ask/c1')
