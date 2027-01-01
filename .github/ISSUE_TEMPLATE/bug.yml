@@ -1,0 +1,32 @@
+name: Something else is wrong
+description: Anything that broke, looks off or was hard to understand.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public, so please leave out real names and amounts.
+        The sample data, or Shift+P to blur every figure, helps with screenshots.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I see it too?
+      description: The steps, and whether it also happens with the sample data.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your computer and browser
+      placeholder: Windows 11, Chrome
+  - type: input
+    id: version
+    attributes:
+      label: Unomic version
+      description: It's at the bottom of Settings. Leave this empty if the app didn't open.

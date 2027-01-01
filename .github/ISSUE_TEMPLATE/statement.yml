@@ -1,0 +1,55 @@
+name: My bank's statement doesn't load
+description: A PDF, CSV or Excel statement is refused, or loads with something wrong.
+title: "Statement: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please never attach a real statement, or a screenshot of one.** Issues are public.
+        A few made-up rows in the same layout are all that's needed to fix it.
+  - type: input
+    id: bank
+    attributes:
+      label: Bank and kind of account
+      placeholder: SBI savings account
+    validations:
+      required: true
+  - type: dropdown
+    id: file
+    attributes:
+      label: Kind of file
+      options: [PDF, CSV, Excel]
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The message Unomic showed, or what is wrong with the transactions it read.
+    validations:
+      required: true
+  - type: textarea
+    id: layout
+    attributes:
+      label: The layout, with made-up rows
+      description: Copy the column headings exactly, then write 3 or 4 rows with invented names, numbers and amounts. Keep the date style and any Dr or Cr marks.
+      render: text
+      placeholder: |
+        Date       | Description              | Debit  | Credit   | Balance
+        01/10/2026 | UPI/EXAMPLE SHOP/1234    | 250.00 |          | 9,750.00
+        02/10/2026 | NEFT/EXAMPLE EMPLOYER    |        | 5,000.00 | 14,750.00
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Unomic version
+      description: It's at the bottom of Settings. Leave this empty if the app didn't open.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: There are no real names, account numbers, references or amounts in this issue.
+          required: true
