@@ -903,6 +903,10 @@ describe('several changes', () => {
   })
 
   describe('that read the same', () => {
+    // A date is written without its year only in that year, and these are in 2026.
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00') }) })
+    afterEach(() => { vi.useRealTimers() })
+
     const NAME = 'Put a transaction to Uber in Travel'
     const ride = (date, amount) => ({ summary: NAME, request: NAME, rows: [{ transaction_id: `t-${date}-${amount}`, name: 'Uber', date, amount, direction: 'debit', facts: [], together: [] }] })
     const rides = async more => {
